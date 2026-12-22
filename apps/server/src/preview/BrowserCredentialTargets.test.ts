@@ -132,7 +132,11 @@ it.effect("a concurrent claimant and different ref cannot repeat a dispatched fi
     state.blockNativeReply = true;
     const first = yield* fill.pipe(Effect.forkChild);
     yield* Deferred.await(entered);
-    assert.equal((yield* fill.pipe(Effect.flip)).reason, "already_used");
+    // Only the first reply waits, so a second fill that got through fails here instead of hanging.
+    state.blockNativeReply = false;
+    const second = yield* fill.pipe(Effect.result);
+    assert.equal(state.fills, 1);
+    assert.equal(second._tag === "Failure" ? second.failure.reason : second._tag, "already_used");
     yield* Deferred.succeed(release, undefined);
     assert.equal((yield* Fiber.join(first)).outcome, "filled");
     assert.equal(
@@ -179,6 +183,26 @@ it.effect("navigation during a provider await refuses the sink and spends the at
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("a page that reacts to its filled value does not undo the fill", () =>
+  Effect.gen(function* () {
+    const { targets, binding, state, invalidate } = yield* setup;
+    yield* targets.bindRequest(caller, binding.useId, "card");
+    const receipt = yield* targets.fill(
+      // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- This fills a browser credential field.
+      caller,
+      { useId: binding.useId, secretRef },
+      (_binding, sink) =>
+        sink("synthetic-password", Effect.void).pipe(
+          Effect.andThen(invalidate),
+          // The approval checks its field once more after the sink returns.
+          Effect.andThen(targets.validateRequest(binding, "card")),
+        ),
+    );
+    assert.equal(receipt.outcome, "filled");
+    assert.equal(state.fills, 1);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("lost reply after native dispatch is uncertain and never sends the value again", () =>
   Effect.gen(function* () {
     const { targets, binding, fill, state, entered, invalidate } = yield* setup;
@@ -198,7 +222,9 @@ it.effect("expired or cancelled captures never read credentials", () =>
   Effect.gen(function* () {
     const { targets, binding, fill, state } = yield* setup;
     yield* targets.bindRequest(caller, binding.useId, "card");
+    const ended = yield* targets.awaitEnd(binding).pipe(Effect.forkChild);
     yield* TestClock.adjust("2 minutes");
+    assert.equal(yield* Fiber.join(ended), "expired");
     assert.equal((yield* fill.pipe(Effect.flip)).reason, "expired");
     assert.equal((yield* fill).outcome, "refused");
     assert.equal(state.reads, 0);

@@ -305,6 +305,10 @@ function PendingSecretRequestForm(props: {
             ))}
           </dl>
         ) : null}
+        {/* Shown outright, because the person should know this before typing. */}
+        {browserTarget.length > 0 ? (
+          <p className="px-1 text-sm text-muted-foreground">{privacyNote}</p>
+        ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {sources.length > 0 || sourceId !== null ? (

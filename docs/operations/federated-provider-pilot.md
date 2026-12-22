@@ -672,7 +672,8 @@ If the desktop or server cannot read its feature selection, it blocks preview na
 
 Agents can ask for one approved fill in the server-owned browser. `preview_prepare_credential`
 captures the field, `request_secret` shows the user the website and field the browser host observed,
-and `preview_fill_credential` writes the value once without submitting. Tabs drawn by the desktop app
+and `preview_fill_credential` writes the value once without submitting. The page gets one `input`
+event and may react to it. Tabs drawn by the desktop app
 refuse the capture. Browser snapshots are not redacted, so an agent can read a filled text or email
 field back, and can read any field through a script. Submitting stays an ordinary browser action with
 no separate approval.

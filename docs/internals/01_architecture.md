@@ -51,9 +51,13 @@ exposes a display URL and a tab lifetime for preview controls. It cannot name a 
 destination: the host observes the actual origin, profile, tab incarnation, frame, document, and
 field itself. Permission to fill once is bound to that target, the environment, and the current
 control owner. It is checked after approval or vault unlock and again when the browser host executes
-the fill. Navigation, target replacement, a control change, or revocation ends a pending fill.
+the fill. Navigation, target replacement, a control change, or revocation ends a pending fill, and
+its card closes with it. Embedded frames may navigate: they cannot move a field in the page's own
+document. A form or submit button that points to another site is refused.
 
-Approval to fill authorizes only the fill, and the fill never submits. If the browser loses the
+Approval to fill authorizes only the fill, and the fill never submits. It sends the page one `input`
+event, because a framework that owns the field would otherwise submit its old value, so page scripts
+can react. The host reports a fill only if the value is still there afterwards. If the browser loses the
 acknowledgement, the outcome is uncertain and another attempt needs a new approval. The agent gets
 status without the credential. The destination page can read a filled value, and so can an agent that
 reads the page: a guarantee against readback would also require redaction in browser observations.

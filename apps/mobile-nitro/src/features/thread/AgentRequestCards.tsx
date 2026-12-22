@@ -271,6 +271,11 @@ function PendingSecretRequest(props: {
           <Text fontSize={14}>{value}</Text>
         </View>
       ))}
+      {browserTarget.length > 0 ? (
+        <Text fontSize={13} color={theme.muted}>
+          {privacyNote}
+        </Text>
+      ) : null}
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button

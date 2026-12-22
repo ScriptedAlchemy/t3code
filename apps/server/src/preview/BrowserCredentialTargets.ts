@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -75,6 +76,8 @@ export class BrowserCredentialTargets extends Context.Service<
       binding: BrowserCredentialBinding,
       requestId: string,
     ) => Effect.Effect<void, BrowserCredentialError>;
+    /** Waits until the captured field can no longer be filled, and says why. */
+    readonly awaitEnd: (binding: BrowserCredentialBinding) => Effect.Effect<"expired" | "revoked">;
     readonly fill: <E, R>(
       caller: BrowserCredentialCaller,
       input: { readonly useId: string; readonly secretRef: SecretRef },
@@ -98,6 +101,8 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
     readonly expiresAt: number;
     requestId?: string;
     phase: "prepared" | "claimed" | "settled";
+    /** The page has the value, so its own reaction no longer matters to this approval. */
+    delivered?: boolean;
     secretRef?: SecretRef;
     receipt?: BrowserCredentialReceipt;
   }
@@ -111,6 +116,7 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
     left.thread.subagent === right.thread.subagent;
 
   const validate = Effect.fn("BrowserCredentialTargets.validate")(function* (capture: Capture) {
+    if (capture.delivered === true) return;
     if (!open || adapters.get(capture.adapter.id) !== capture.adapter) return yield* unavailable();
     if ((yield* Clock.currentTimeMillis) >= capture.expiresAt)
       return yield* new BrowserCredentialError({ reason: "expired" });
@@ -264,6 +270,20 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
     if (!available()) return yield* unavailable();
   });
 
+  const awaitEnd: BrowserCredentialTargets["Service"]["awaitEnd"] = Effect.fn(
+    "BrowserCredentialTargets.awaitEnd",
+  )(function* (binding) {
+    const capture = captures.get(binding.useId);
+    if (capture === undefined || capture.phase === "settled") return "revoked";
+    const remaining = capture.expiresAt - (yield* Clock.currentTimeMillis);
+    return yield* capture.target.awaitInvalidation.pipe(
+      Effect.as("revoked" as const),
+      Effect.raceFirst(
+        Effect.sleep(Duration.millis(Math.max(0, remaining))).pipe(Effect.as("expired" as const)),
+      ),
+    );
+  });
+
   const fill: BrowserCredentialTargets["Service"]["fill"] = Effect.fn(
     "BrowserCredentialTargets.fill",
   )(function* (caller, input, consume) {
@@ -299,6 +319,7 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
                 value,
                 approvalValid.pipe(Effect.andThen(validate(capture))),
               );
+              capture.delivered = true;
             }),
           );
           return {
@@ -309,7 +330,13 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
         }).pipe(
           Effect.raceFirst(
             capture.target.awaitInvalidation.pipe(
-              Effect.andThen(Effect.fail(new BrowserCredentialError({ reason: "stale" }))),
+              Effect.andThen(
+                Effect.suspend(() =>
+                  capture.delivered === true
+                    ? Effect.never
+                    : Effect.fail(new BrowserCredentialError({ reason: "stale" })),
+                ),
+              ),
             ),
           ),
         );
@@ -331,6 +358,7 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
     bindRequest,
     cancel,
     validateRequest,
+    awaitEnd,
     fill,
   });
 });

@@ -230,11 +230,20 @@ describe("browser fill cards", () => {
 
   it("asks for approval of one fill and never claims the value is stored", () => {
     expect(secretRequestSaveLabel(item)).toBe("Approve fill");
-    expect(secretRequestPrivacyNote(item)).toContain("The website receives the value");
+    expect(secretRequestPrivacyNote(item)).toContain(
+      "the website and the agent can read the value",
+    );
     expect(secretRequestPrivacyLabel(item)).toBe("Sent to the website");
     expect(secretRequestDisplay({ ...item, secretStatus: "saved" }, "local")).toMatchObject({
       label: "Approved for one browser fill",
     });
+    for (const [secretEnd, label] of [
+      ["expired", "Time ran out for this browser fill. The agent can ask again"],
+      ["revoked", "The page or request changed. The agent can ask again"],
+    ] as const)
+      expect(
+        secretRequestDisplay({ ...item, secretStatus: "cancelled", secretEnd }, "local"),
+      ).toMatchObject({ kind: "ended", label });
     expect(secretRequestSaveLabel({})).toBe("Save securely");
     expect(secretRequestBrowserTarget({})).toEqual([]);
   });

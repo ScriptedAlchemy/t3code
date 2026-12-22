@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- CDP identities and deadlines belong to the native Promise boundary.
-import { BrowserCredentialError } from "@t3tools/contracts";
+import { BrowserCredentialError, BrowserCredentialReceipt } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -28,10 +28,30 @@ const Metadata = Schema.Struct({
   fieldName: Schema.String,
   fieldType: Schema.Literals(["password", "text", "email"]),
 });
-const decodeMetadata = Schema.decodeUnknownSync(Metadata);
+const decodeRawMetadata = Schema.decodeUnknownSync(Metadata);
+
+/** The page picks this name, so it must not add lines to a card or reverse the text around it. */
+export const cardFieldName = (raw: string, fallback: string) =>
+  raw
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
+    // Invisible formatting, such as bidi controls. Joiners stay: some scripts need them.
+    .replace(/(?![\u200c\u200d])\p{Cf}/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim() || fallback;
+
+const decodeMetadata = (value: unknown) => {
+  const metadata = decodeRawMetadata(value);
+  return { ...metadata, fieldName: cardFieldName(metadata.fieldName, metadata.fieldType) };
+};
 const stale = () => new BrowserCredentialError({ reason: "stale" });
 const unsupported = () => new BrowserCredentialError({ reason: "unsupported" });
 const COMMAND_BUDGET_MS = 10_000;
+/** Frameworks render after the event, so a value they reject disappears a moment later. */
+const SETTLE_MS = 100;
+
+/** The one command that carries the value; the Chromium proof counts it. */
+export const FILL_CALL = "function (value, settleMs) { return this.fill(value, settleMs); }";
+const decodeOutcome = Schema.decodeUnknownSync(BrowserCredentialReceipt.fields.outcome);
 
 /** A timeout abandons this attempt; it never retries a native command. */
 function bounded<A>(work: Promise<A>, deadline: number, signal?: AbortSignal): Promise<A> {
@@ -53,7 +73,8 @@ function bounded<A>(work: Promise<A>, deadline: number, signal?: AbortSignal): P
 }
 
 // The isolated-world closure retains the exact element and form. Native accessors avoid
-// page-owned setters, and no input, key, blur or submit event is dispatched.
+// page-owned setters. One `input` event tells the page its field changed, because a framework
+// that owns the field would otherwise submit its old value. Nothing else is dispatched.
 const bindField = `function (notifyName) {
   const field = this;
   const inputGet = (name) => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, name).get.call(field);
@@ -67,19 +88,37 @@ const bindField = `function (notifyName) {
   };
   let used = false;
   let observer;
+  const documentAll = (selector) => Array.from(Document.prototype.querySelectorAll.call(document, selector));
+  const buttonGet = (node, name) => Object.getOwnPropertyDescriptor(
+    (node instanceof HTMLInputElement ? HTMLInputElement : HTMLButtonElement).prototype, name).get.call(node);
+  const isButton = (node) => node instanceof HTMLInputElement || node instanceof HTMLButtonElement;
+  const hasOwnAction = (node) => isButton(node) && Element.prototype.hasAttribute.call(node, 'formaction');
+  const sameSite = (action, url) => action.origin === url.origin && !action.username && !action.password;
+  // A submit button's own formaction replaces the form's action.
+  const buttonsStayHere = (form, url) => form === null || documentAll('button[formaction], input[formaction]').every((button) =>
+    !isButton(button) || buttonGet(button, 'form') !== form || !['submit', 'image'].includes(buttonGet(button, 'type')) ||
+    sameSite(new URL(buttonGet(button, 'formAction'), location.href), url));
+  const isOnTop = () => {
+    const rect = Element.prototype.getBoundingClientRect.call(field);
+    return Document.prototype.elementFromPoint.call(document, rect.x + rect.width / 2, rect.y + rect.height / 2) === field;
+  };
+  const canBeSeen = () => {
+    if (!Element.prototype.checkVisibility.call(field, { opacityProperty: true, visibilityProperty: true })) return false;
+    if (isOnTop()) return true;
+    Element.prototype.scrollIntoView.call(field, { block: 'center', inline: 'center', behavior: 'instant' });
+    return isOnTop();
+  };
   const read = () => {
     if (!(field instanceof HTMLInputElement) || !field.isConnected || field.ownerDocument !== document ||
         inputGet('disabled') || inputGet('readOnly') || Element.prototype.matches.call(field, ':disabled')) return null;
     const type = inputGet('type');
     if (!['password', 'text', 'email'].includes(type)) return null;
     if (!Array.from(Element.prototype.getClientRects.call(field)).some((rect) => rect.width > 0 && rect.height > 0)) return null;
-    const style = getComputedStyle(field);
-    if (style.visibility !== 'visible' || style.display === 'none' || style.opacity === '0') return null;
     const url = new URL(location.href);
     if (!['https:', 'http:'].includes(url.protocol)) return null;
     const form = inputGet('form');
     const action = new URL(form === null ? location.href : formGet(form, 'action'), location.href);
-    if (action.origin !== url.origin || action.username || action.password) return null;
+    if (!sameSite(action, url) || !buttonsStayHere(form, url) || !canBeSeen()) return null;
     const attr = (name) => Element.prototype.getAttribute.call(field, name);
     const fieldName = (attr('aria-label') || attr('name') || attr('id') || type).trim().slice(0, 256);
     if (!fieldName) return null;
@@ -90,16 +129,22 @@ const bindField = `function (notifyName) {
   if (initial === null) return null;
   const isBase = (node) => node.nodeType === 1 &&
     (node.nodeName === 'BASE' || Element.prototype.querySelector.call(node, 'base') !== null);
+  const submitsHere = (node) => hasOwnAction(node) && buttonGet(node, 'form') === initial.form;
+  const addsButton = (node) => initial.form !== null && node.nodeType === 1 && (submitsHere(node) ||
+    Array.from(Element.prototype.querySelectorAll.call(node, 'button[formaction], input[formaction]')).some(submitsHere));
   const mutations = (records) => {
     for (const record of records) {
       if (record.type === 'attributes') {
         if (record.target === field || record.target === initial.form || record.target.nodeName === 'BASE' ||
-            (record.attributeName === 'disabled' && contains(record.target, field))) invalidate();
+            (record.attributeName === 'disabled' && contains(record.target, field)) ||
+            (initial.form !== null && isButton(record.target) && buttonGet(record.target, 'form') === initial.form &&
+              (record.attributeName === 'formaction' ||
+                (['type', 'form'].includes(record.attributeName) && hasOwnAction(record.target))))) invalidate();
       } else {
         for (const node of record.removedNodes) {
           if (contains(node, field) || (initial.form !== null && contains(node, initial.form)) || isBase(node)) invalidate();
         }
-        for (const node of record.addedNodes) if (isBase(node)) invalidate();
+        for (const node of record.addedNodes) if (isBase(node) || addsButton(node)) invalidate();
       }
     }
   };
@@ -119,11 +164,15 @@ const bindField = `function (notifyName) {
   };
   return Object.freeze({
     inspect,
-    fill(value) {
-      if (used || inspect() === null) return false;
+    async fill(value, settleMs) {
+      if (used || inspect() === null) return 'refused';
       used = true;
+      // The page may now change its own form in response; the approval has been spent.
+      observer.disconnect();
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
-      return true;
+      EventTarget.prototype.dispatchEvent.call(field, new Event('input', { bubbles: true, composed: true }));
+      await new Promise((resolve) => setTimeout(resolve, settleMs));
+      return field.isConnected && inputGet('value') === value ? 'filled' : 'uncertain';
     },
     close() { invalid = true; observer.disconnect(); },
   });
@@ -138,6 +187,7 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
   let epoch = 0;
   let contextId: number | undefined;
   let bindingObjectId: string | undefined;
+  let mainFrameId: string | undefined;
   const objects = new Set<string>();
   const bindingName = "__t3_credential_" + NodeCrypto.randomUUID().replaceAll("-", "");
   let armed = false;
@@ -152,13 +202,21 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
   const onBinding = (event: { readonly name: string; readonly executionContextId: number }) => {
     if (event.name === bindingName && event.executionContextId === contextId) changed();
   };
+  // An embedded frame, such as an ad, cannot move the captured field. Until the page's own frame is
+  // known, every frame counts.
+  const frameChanged = (event: { readonly frameId: string }) => {
+    if (mainFrameId === undefined || event.frameId === mainFrameId) changed();
+  };
+  const frameNavigated = (event: { readonly frame: { readonly parentId?: string } }) => {
+    if (event.frame.parentId === undefined) changed();
+  };
   const unsubscribe = input.onInvalidation(changed);
   const contextDestroyed = (event: { readonly executionContextId: number }) => {
     if (event.executionContextId === contextId) changed();
   };
-  cdp.on("Page.frameNavigated", changed);
-  cdp.on("Page.navigatedWithinDocument", changed);
-  cdp.on("Page.frameDetached", changed);
+  cdp.on("Page.frameNavigated", frameNavigated);
+  cdp.on("Page.navigatedWithinDocument", frameChanged);
+  cdp.on("Page.frameDetached", frameChanged);
   cdp.on("Runtime.executionContextsCleared", changed);
   cdp.on("Runtime.executionContextDestroyed", contextDestroyed);
   cdp.on("Runtime.bindingCalled", onBinding);
@@ -180,9 +238,9 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
     open = false;
     notifyInvalidated?.();
     unsubscribe();
-    cdp.off("Page.frameNavigated", changed);
-    cdp.off("Page.navigatedWithinDocument", changed);
-    cdp.off("Page.frameDetached", changed);
+    cdp.off("Page.frameNavigated", frameNavigated);
+    cdp.off("Page.navigatedWithinDocument", frameChanged);
+    cdp.off("Page.frameDetached", frameChanged);
     cdp.off("Runtime.executionContextsCleared", changed);
     cdp.off("Runtime.executionContextDestroyed", contextDestroyed);
     cdp.off("Runtime.bindingCalled", onBinding);
@@ -220,6 +278,7 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
         const before = (await bounded(cdp.send("Page.getFrameTree"), deadline, signal)).frameTree
           .frame;
         if (!before.id || !before.loaderId) throw unsupported();
+        mainFrameId = before.id;
         const document = await bounded(cdp.send("DOM.getDocument", { depth: 0 }), deadline, signal);
         const found = await bounded(
           cdp.send("DOM.querySelectorAll", {
@@ -371,8 +430,9 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
               const result = await bounded(
                 cdp.send("Runtime.callFunctionOn", {
                   objectId: native.binding,
-                  functionDeclaration: "function (value) { return this.fill(value); }",
-                  arguments: [{ value }],
+                  functionDeclaration: FILL_CALL,
+                  arguments: [{ value }, { value: SETTLE_MS }],
+                  awaitPromise: true,
                   returnByValue: true,
                   silent: true,
                 }),
@@ -380,7 +440,7 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
                 signal,
               );
               if (result.exceptionDetails !== undefined) return "uncertain" as const;
-              return result.result.value === true ? ("filled" as const) : ("refused" as const);
+              return decodeOutcome(result.result.value);
             } catch {
               return "uncertain" as const;
             }

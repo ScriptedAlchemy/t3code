@@ -8,6 +8,7 @@ import {
   AuthSessionId,
   McpServerName,
   EnvironmentId,
+  BrowserCredentialError,
   type BrowserCredentialBinding,
   ProviderInstanceId,
   ProjectId,
@@ -135,6 +136,10 @@ const withService = <A, E>(
     readonly initialStatus?: "pending" | "saved";
     readonly afterCreate?: Effect.Effect<void>;
     readonly browserUse?: BrowserCredentialBinding;
+    readonly field?: {
+      changed: boolean;
+      readonly end: Deferred.Deferred<"expired" | "revoked">;
+    };
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -153,10 +158,14 @@ const withService = <A, E>(
           (real) => ({
             ...real,
             validateRequest: (binding, requestId) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
                 assert.deepEqual(binding, options.browserUse);
                 assert.equal(requestId, turnItemId);
+                return options.field?.changed === true
+                  ? Effect.fail(new BrowserCredentialError({ reason: "stale" }))
+                  : Effect.void;
               }),
+            awaitEnd: () => options.field === undefined ? Effect.never : Deferred.await(options.field.end),
           }),
         ),
       ).pipe(Layer.provide(NodeCrypto.layer)),
@@ -1350,6 +1359,41 @@ it.effect("browser approval metadata cannot restore a typed value after host res
           );
         }),
       { stored, browserUse, initialStatus: "saved" },
+    );
+  }),
+);
+
+it.effect("a browser card closes with its field and tells the person what happened", () =>
+  Effect.gen(function* () {
+    const answer = {
+      threadId,
+      turnItemId,
+      answer: { type: "save" as const, secret: "synthetic-browser-password" },
+    };
+    const late = { changed: true, end: yield* Deferred.make<"expired" | "revoked">() };
+    yield* withService(
+      ({ service, stored }) =>
+        Effect.gen(function* () {
+          const refused = yield* service.answer(answer, principal).pipe(Effect.flip);
+          assert.equal(refused.reason, "browser_field_ended");
+          assert.notMatch(refused.message, /secretRef|request_secret/);
+          assert.deepEqual(valuesOf(stored), []);
+        }),
+      { browserUse, field: late },
+    );
+    const approved = { changed: false, end: yield* Deferred.make<"expired" | "revoked">() };
+    yield* withService(
+      ({ service, dispatched }) =>
+        Effect.gen(function* () {
+          yield* service.answer(answer, principal);
+          yield* Deferred.succeed(approved.end, "revoked");
+          yield* TestClock.adjust("0 millis");
+          assert.include(dispatched.at(-1) as object, {
+            secretStatus: "cancelled",
+            secretEnd: "revoked",
+          });
+        }),
+      { browserUse, field: approved },
     );
   }),
 );

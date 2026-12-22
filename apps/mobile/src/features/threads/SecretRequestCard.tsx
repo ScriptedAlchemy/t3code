@@ -176,6 +176,11 @@ function PendingSecretRequestForm(props: {
           </Text>
         </View>
       ))}
+      {browserTarget.length > 0 ? (
+        <Text className="font-sans text-sm leading-5 text-foreground-muted">
+          {secretRequestPrivacyNote(item, m)}
+        </Text>
+      ) : null}
       {link !== null ? (
         <View className="gap-1.5">
           <Button

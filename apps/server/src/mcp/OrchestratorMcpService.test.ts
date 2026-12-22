@@ -10,6 +10,7 @@ import {
   ContextTransferId,
   EnvironmentId,
   type BrowserCredentialBinding,
+  SECRET_REQUEST_UNSAVED_NOTE,
   EventId,
   type ExecutionEnvironmentDescriptor,
   GitCommandError,
@@ -2097,6 +2098,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         | undefined;
       let boundCard: string | undefined;
       let cancelled = false;
+      let fieldEnded = false;
       const targets = Layer.effect(
         BrowserCredentialTargets.BrowserCredentialTargets,
         Effect.map(BrowserCredentialTargets.make(scope.environmentId), (real) => ({
@@ -2108,6 +2110,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               boundCard = requestId;
               return binding;
             }),
+          awaitEnd: () => (fieldEnded ? Effect.succeed("revoked" as const) : Effect.never),
           cancel: (_caller, useId) =>
             Effect.sync(() => {
               assert.equal(useId, binding.useId);
@@ -2131,7 +2134,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                             ...card,
                             type: "secret_request",
                             id: card.turnItemId,
-                            secretStatus: "declined",
+                            secretStatus: fieldEnded ? card.secretStatus : "declined",
                           },
                         ],
                 }) as never,
@@ -2163,6 +2166,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.deepEqual(card?.browserUse, binding);
         assert.equal(card?.url, binding.origin);
         assert.isTrue(cancelled);
+        fieldEnded = true;
+        assert.deepEqual(yield* service.requestSecret(browserScope, input), {
+          status: "cancelled",
+          note: SECRET_REQUEST_UNSAVED_NOTE.browser_field_ended,
+        });
+        assert.include(card, { secretStatus: "cancelled", secretEnd: "revoked" });
         for (const alternate of [{ delivery: "file" as const }, { value: "synthetic-secret" }]) {
           assert.equal(
             (yield* service

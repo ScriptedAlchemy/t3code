@@ -3,6 +3,7 @@ import {
   AuthProvidersManageScope,
   resolveProjectProviderInstanceEnabled,
   SecretRequestError,
+  type BrowserCredentialBinding,
   type OrchestrationV2TurnItem,
   type OrchestrationV2StoredEvent,
   type ProjectId,
@@ -44,6 +45,7 @@ const isDestination = Schema.is(SecretDestination);
 const unavailable = () => new SecretRequestError({ reason: "ref_unavailable" });
 const unreadable = () => new SecretRequestError({ reason: "reference_unreadable" });
 const stopped = () => new SecretRequestError({ reason: "agent_stopped" });
+const fieldEnded = () => new SecretRequestError({ reason: "browser_field_ended" });
 
 type RequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "secret_request" }>;
 
@@ -74,6 +76,8 @@ export class ApprovedSecretUse extends Context.Service<
     readonly approve: <E, R>(
       input: ApprovalInput,
       persist: (approvalId: string) => Effect.Effect<void, E, R>,
+      /** Told when a captured browser field ends before the agent claims the approval. */
+      onLapse?: (end: "expired" | "revoked") => Effect.Effect<void>,
     ) => Effect.Effect<void, E | SecretRequestError, R>;
     /** `sink` receives the one destination the approval is bound to; it writes nowhere else. */
     readonly deliver: <A, E, R>(
@@ -188,7 +192,9 @@ const make = Effect.gen(function* () {
     readonly cancelled: Deferred.Deferred<void>;
     phase: "approving" | "ready" | "claimed";
     invalid: boolean;
+    fieldEnded?: boolean;
   }
+  const refusal = (grant: Grant) => (grant.fieldEnded === true ? fieldEnded() : unavailable());
   const grants = new Map<string, Grant>();
   const requests = new Map<string, number>();
 
@@ -335,7 +341,7 @@ const make = Effect.gen(function* () {
     statuses: ReadonlyArray<RequestItem["secretStatus"]>,
   ) {
     yield* catchUp(grant);
-    if (!open || grant.invalid) return yield* unavailable();
+    if (!open || grant.invalid) return yield* refusal(grant);
     if ((yield* Clock.currentTimeMillis) >= grant.deadline)
       return yield* new SecretRequestError({ reason: "ref_expired" });
     yield* checkPrincipal(grant.input.principal, grant.input.reference !== undefined);
@@ -358,7 +364,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(browserTargets)) return yield* unavailable();
       yield* browserTargets.value
         .validateRequest(current.item.browserUse, current.item.id)
-        .pipe(Effect.mapError(() => unavailable()));
+        .pipe(Effect.mapError(() => fieldEnded()));
     }
   });
 
@@ -385,7 +391,9 @@ const make = Effect.gen(function* () {
       Effect.raceFirst(sessionInvalidated),
       Effect.raceFirst(requestInvalidated),
       Effect.raceFirst(
-        Deferred.await(grant.cancelled).pipe(Effect.andThen(Effect.fail(unavailable()))),
+        Deferred.await(grant.cancelled).pipe(
+          Effect.andThen(Effect.suspend(() => Effect.fail(refusal(grant)))),
+        ),
       ),
       Effect.timeoutOption(Duration.millis(remaining)),
     );
@@ -430,8 +438,37 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  // Drops the approval, and any typed value it holds, as soon as its field or time is gone.
+  // It looks the grant up by id so this wait never keeps the value in memory itself.
+  const scope = yield* Effect.scope;
+  const watchField = (
+    id: string,
+    binding: BrowserCredentialBinding,
+    onLapse: ((end: "expired" | "revoked") => Effect.Effect<void>) | undefined,
+  ) =>
+    (Option.isNone(browserTargets)
+      ? Effect.succeed("revoked" as const)
+      : browserTargets.value.awaitEnd(binding)
+    ).pipe(
+      Effect.raceFirst(Effect.sleep(APPROVAL_TTL_MS).pipe(Effect.as("expired" as const))),
+      Effect.flatMap((end) =>
+        Effect.gen(function* () {
+          const grant = grants.get(id);
+          // A claimed approval is being filled, and that delivery closes the card.
+          if (grant === undefined || grant.phase === "claimed") return;
+          grant.invalid = true;
+          grant.fieldEnded = true;
+          grants.delete(id);
+          yield* Deferred.fail(grant.ready, fieldEnded());
+          yield* Deferred.succeed(grant.cancelled, undefined);
+          if (onLapse !== undefined) yield* onLapse(end);
+        }),
+      ),
+      Effect.forkIn(scope),
+    );
+
   const approve: ApprovedSecretUse["Service"]["approve"] = Effect.fn("ApprovedSecretUse.approve")(
-    function* (input, persist) {
+    function* (input, persist, onLapse) {
       const now = yield* Clock.currentTimeMillis;
       for (const [key, deadline] of requests) if (deadline <= now) requests.delete(key);
       for (const [id, grant] of grants) if (grant.deadline <= now) grants.delete(id);
@@ -489,6 +526,8 @@ const make = Effect.gen(function* () {
         };
         const id = approvalId;
         grants.set(id, grant);
+        if (request.item.browserUse !== undefined)
+          yield* watchField(id, request.item.browserUse, onLapse);
         yield* guarded(
           grant,
           validate(grant, ["pending"]).pipe(
@@ -496,6 +535,7 @@ const make = Effect.gen(function* () {
             Effect.andThen(validate(grant, ["saved"])),
           ),
         );
+        if (grant.invalid) return yield* refusal(grant);
         grant.phase = "ready";
         yield* Deferred.succeed(grant.ready, undefined);
       }).pipe(

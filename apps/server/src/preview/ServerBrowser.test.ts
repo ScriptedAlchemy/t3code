@@ -813,6 +813,10 @@ it.live("fills only the field its own agent captured, until a human takes the ta
         yield* targets.bindRequest(scope, second.useId, "card-2");
         const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
         yield* viewer.input({ type: "takeControl" });
+        // Taking control signals the end by itself, which closes the card.
+        expect(
+          yield* targets.awaitEnd(second).pipe(Effect.timeoutOption("5 seconds")),
+        ).toEqual(Option.some("revoked"));
         expect((yield* fill(second.useId).pipe(Effect.flip)).reason).toBe("stale");
         expect(yield* value).toBe("");
       }).pipe(
@@ -824,6 +828,25 @@ it.live("fills only the field its own agent captured, until a human takes the ta
         ),
       );
     }),
+  ),
+);
+
+it.effect("refuses to capture a field in a tab the desktop app draws", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const targets = yield* BrowserCredentialTargets.BrowserCredentialTargets;
+      yield* ready;
+      const { tabId } = yield* openDesktopViewer;
+      const refused = yield* targets.prepare(scope, { tabId, selector: "input" }).pipe(Effect.flip);
+      expect(refused.reason).toBe("unsupported");
+    }),
+  ).pipe(
+    Effect.provide(
+      ServerBrowser.layer.pipe(
+        Layer.provideMerge(BrowserCredentialTargets.layer),
+        Layer.provideMerge(dependencies),
+      ),
+    ),
   ),
 );
 

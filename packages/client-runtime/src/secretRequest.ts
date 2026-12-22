@@ -41,7 +41,7 @@ export const secretRequestPrivacyNote = (
   item.browserUse !== undefined
     ? resolve(
         msg(
-          "Approves one fill into the selected field without submitting. The website receives the value.",
+          "Fills this field once and doesn't submit the form. After that, the website and the agent can read the value.",
         ),
       )
     : item.delivery !== "file"
@@ -259,13 +259,19 @@ export function secretRequestDisplay(
           return {
             kind: "ended",
             end: "expired",
-            label: resolve(msg("Expired. Ask again for a fresh one")),
+            label:
+              item.browserUse === undefined
+                ? resolve(msg("Expired. Ask again for a fresh one"))
+                : resolve(msg("Time ran out for this browser fill. The agent can ask again")),
           };
         case "revoked":
           return {
             kind: "ended",
             end: "revoked",
-            label: resolve(msg("Revoked. Ask again for a fresh one")),
+            label:
+              item.browserUse === undefined
+                ? resolve(msg("Revoked. Ask again for a fresh one"))
+                : resolve(msg("The page or request changed. The agent can ask again")),
           };
         default:
           return { kind: "answered", outcome: "ended", label: resolve(msg("Request ended")) };
@@ -455,6 +461,10 @@ export function secretRequestFailureMessage(failure: unknown, resolve: M = mSour
     typeof failure.message === "string" &&
     failure.message.trim().length > 0
   ) {
+    if ("reason" in failure && failure.reason === "browser_field_ended")
+      return resolve(
+        msg("The page changed or time ran out, so nothing was filled. The agent can ask again."),
+      );
     return errorDisplayMessage(failure, resolve) ?? failure.message;
   }
   return resolve(msg("Could not answer the request. Try again."));

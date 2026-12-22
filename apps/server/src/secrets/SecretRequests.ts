@@ -9,6 +9,7 @@ import {
   SecretRequestError,
   type OrchestrationV2TurnItem,
   type ProjectId,
+  type SecretReference,
   type SecretRequestAnswerInput,
   ThreadId,
   TurnItemId,
@@ -214,7 +215,12 @@ const make = Effect.gen(function* () {
       return yield* new SecretRequestError({ reason: "not_found" });
     }
     if (item.secretStatus !== "pending") {
-      return yield* new SecretRequestError({ reason: "already_answered" });
+      return yield* new SecretRequestError({
+        reason:
+          item.browserUse !== undefined && item.secretStatus === "cancelled"
+            ? "browser_field_ended"
+            : "already_answered",
+      });
     }
     const run = records.runs.find((candidate) => candidate.id === item.runId);
     if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
@@ -290,41 +296,45 @@ const make = Effect.gen(function* () {
         return yield* new SecretRequestError({ reason: "agent_stopped" });
       }
     });
+    const approve = (
+      granted: AuthenticatedSession,
+      source: { readonly reference: SecretReference } | { readonly value: string },
+    ) =>
+      Effect.gen(function* () {
+        const close = closeCard({ threadId: input.threadId, turnItemId: item.id });
+        yield* approvals
+          .approve(
+            {
+              threadId: input.threadId,
+              turnItemId: input.turnItemId,
+              ref: yield* refFor(input.threadId, item.id),
+              principal: granted,
+              ...source,
+            },
+            (approvalId) => complete(undefined, approvalId),
+            close,
+          )
+          .pipe(
+            Effect.onError(() =>
+              removeAnswered(input.threadId, item).pipe(
+                // The field can end just after the card was recorded as saved.
+                Effect.andThen(item.browserUse === undefined ? Effect.void : close("revoked")),
+              ),
+            ),
+          );
+      });
     if (input.answer.type === "reference") {
       if (principal === undefined)
         return yield* new SecretRequestError({ reason: "reference_unreadable" });
       if (item.fields !== undefined)
         return yield* new SecretRequestError({ reason: "fields_mismatch" });
-      const ref = yield* refFor(input.threadId, item.id);
-      return yield* approvals
-        .approve(
-          {
-            threadId: input.threadId,
-            turnItemId: input.turnItemId,
-            reference: input.answer.reference,
-            ref,
-            principal,
-          },
-          (approvalId) => complete(undefined, approvalId),
-        )
-        .pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+      return yield* approve(principal, { reference: input.answer.reference });
     }
     // A value typed for a browser field is never stored: it lives in the approval until its one fill.
     if (item.browserUse !== undefined && input.answer.type === "save") {
       if (principal === undefined || !("secret" in input.answer) || item.fields !== undefined)
         return yield* new SecretRequestError({ reason: "fields_mismatch" });
-      return yield* approvals
-        .approve(
-          {
-            threadId: input.threadId,
-            turnItemId: input.turnItemId,
-            value: input.answer.secret,
-            ref: yield* refFor(input.threadId, item.id),
-            principal,
-          },
-          (approvalId) => complete(undefined, approvalId),
-        )
-        .pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+      return yield* approve(principal, { value: input.answer.secret });
     }
     const values =
       input.answer.type === "decline"

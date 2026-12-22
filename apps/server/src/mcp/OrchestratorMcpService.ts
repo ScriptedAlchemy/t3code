@@ -19,6 +19,7 @@ import {
   TurnItemId,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
+  type OrchestrationV2SecretRequestEnd,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -3049,7 +3050,10 @@ const make = Effect.gen(function* () {
           : yield* browserTargets.value
               .bindRequest(threadScope, input.browserUseId, turnItemId)
               .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
-      const record = (secretStatus: "pending" | "cancelled") =>
+      const record = (
+        secretStatus: "pending" | "cancelled",
+        secretEnd?: OrchestrationV2SecretRequestEnd,
+      ) =>
         threadManagement
           .dispatch({
             type: "secret_request.record",
@@ -3074,6 +3078,7 @@ const make = Effect.gen(function* () {
             ...(delivery === "file" ? { delivery: "file" as const } : {}),
             ...(input.fields === undefined ? {} : { fields: input.fields }),
             secretStatus,
+            ...(secretEnd === undefined ? {} : { secretEnd }),
           })
           .pipe(
             Effect.mapError((error) =>
@@ -3091,6 +3096,15 @@ const make = Effect.gen(function* () {
           Effect.logWarning("Could not close a secret request card", { error: error.message }),
         ),
       );
+
+      // A card must not ask for a value once its field can no longer be filled.
+      const fieldEnded =
+        browserUse === undefined || Option.isNone(browserTargets)
+          ? Effect.never
+          : browserTargets.value.awaitEnd(browserUse).pipe(
+              Effect.flatMap((end) => record("cancelled", end)),
+              Effect.as({ kind: "browser_field_ended" as const }),
+            );
 
       const answered = yield* Effect.acquireUseRelease(
         record("pending"),
@@ -3139,6 +3153,7 @@ const make = Effect.gen(function* () {
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
           }).pipe(
+            Effect.raceFirst(fieldEnded),
             Effect.timeoutOption(
               Duration.millis(
                 Math.min(
@@ -3181,7 +3196,11 @@ const make = Effect.gen(function* () {
       if (status !== "saved") {
         if (browserUse !== undefined && Option.isSome(browserTargets))
           yield* browserTargets.value.cancel(threadScope, browserUse.useId);
-        return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
+        const ending =
+          Option.isSome(answered) && answered.value.kind === "browser_field_ended"
+            ? answered.value.kind
+            : status;
+        return { status, note: SECRET_REQUEST_UNSAVED_NOTE[ending] };
       }
       if (delivery === "file") {
         const saved = yield* secretRequests

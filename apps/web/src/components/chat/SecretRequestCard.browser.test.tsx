@@ -69,6 +69,9 @@ it("shows the website and field a browser fill would reach, not the agent's own 
   await expect.element(screen.getByRole("definition").nth(1)).toHaveTextContent("Password");
   await expect.element(screen.getByRole("button", { name: "Approve fill" })).toBeVisible();
   await expect
+    .element(screen.getByText(/the website and the agent can read the value/).last())
+    .toBeVisible();
+  await expect
     .element(screen.getByRole("link"))
     .toHaveAttribute("href", "https://account.example.test/");
 });

@@ -5,6 +5,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSessionId,
+  BrowserCredentialError,
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   EventId,
@@ -116,6 +117,7 @@ interface State {
   reads: number;
   value: string;
   readonly delivered: string[];
+  fieldChanged: boolean;
 }
 
 interface Harness {
@@ -124,6 +126,8 @@ interface Harness {
   readonly entered: Deferred.Deferred<void>;
   readonly release: Deferred.Deferred<void>;
   readonly revoked: Deferred.Deferred<void>;
+  readonly fieldEnd: Deferred.Deferred<"expired" | "revoked">;
+  readonly lapsed: Deferred.Deferred<"expired" | "revoked">;
   readonly settings: typeof Settings.ServerSettingsService.Service;
   readonly approve: Effect.Effect<string, SecretRequestError>;
   readonly deliver: (approvalId: string) => Effect.Effect<string, SecretRequestError>;
@@ -152,7 +156,10 @@ const withBroker = <A, E, R>(
       reads: 0,
       value: "synthetic-live-secret",
       delivered: [],
+      fieldChanged: false,
     };
+    const fieldEnd = yield* Deferred.make<"expired" | "revoked">();
+    const lapsed = yield* Deferred.make<"expired" | "revoked">();
     const entered = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const revoked = yield* Deferred.make<void>();
@@ -239,10 +246,14 @@ const withBroker = <A, E, R>(
           (real) => ({
             ...real,
             validateRequest: (binding, requestId) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
                 assert.deepEqual(binding, options.browserUse);
                 assert.equal(requestId, turnItemId);
+                return state.fieldChanged
+                  ? Effect.fail(new BrowserCredentialError({ reason: "stale" }))
+                  : Effect.void;
               }),
+            awaitEnd: () => Deferred.await(fieldEnd),
           }),
         ),
       ).pipe(Layer.provide(NodeCrypto.layer)),
@@ -315,6 +326,7 @@ const withBroker = <A, E, R>(
               id = approvalId;
               state.status = "saved";
             }),
+          (end) => Deferred.succeed(lapsed, end).pipe(Effect.asVoid),
         );
         return id;
       });
@@ -343,6 +355,8 @@ const withBroker = <A, E, R>(
         entered,
         release,
         revoked,
+        fieldEnd,
+        lapsed,
         settings: settingsService,
         approve,
         deliver,
@@ -935,4 +949,55 @@ it.effect("typed browser approval cannot survive requester disable followed by r
       }),
     { realSettings: true, browserUse, typedValue: "synthetic-browser-password" },
   ),
+);
+
+it.effect.each(["before the read", "at the fill"] as const)(
+  "a field that changed %s never receives the approved value",
+  (moment) =>
+    withBroker(
+      ({ service, approve, state }) =>
+        Effect.gen(function* () {
+          const approvalId = yield* approve;
+          state.fieldChanged = moment === "before the read";
+          const refused = yield* service
+            .deliver(
+              {
+                approvalId,
+                ref,
+                projectId,
+                delivery: "secretRef",
+                caller,
+                destination: { kind: "browser-field", binding: browserUse },
+              },
+              (value, validate) => {
+                state.fieldChanged = true;
+                return validate.pipe(
+                  Effect.andThen(Effect.sync(() => void state.delivered.push(value))),
+                );
+              },
+            )
+            .pipe(Effect.flip);
+          assert.equal(refused.reason, "browser_field_ended");
+          assert.deepEqual(state.delivered, []);
+        }),
+      { browserUse, typedValue: "synthetic-browser-password" },
+    ),
+);
+
+it.effect.each(["expired", "revoked"] as const)(
+  "an unused typed value is dropped as soon as its field ends: %s",
+  (end) =>
+    withBroker(
+      ({ approve, deliver, fieldEnd, lapsed, state }) =>
+        Effect.gen(function* () {
+          const id = yield* approve;
+          if (end === "expired") yield* TestClock.adjust("2 minutes");
+          else yield* Deferred.succeed(fieldEnd, end);
+          assert.equal(yield* Deferred.await(lapsed), end);
+          // The approval is gone. One that only expired would still say so here.
+          assert.equal((yield* deliver(id).pipe(Effect.flip)).reason, "ref_unavailable");
+          assert.deepEqual(state.delivered, []);
+        }),
+      { browserUse, typedValue: "synthetic-browser-password" },
+    ),
 );
