@@ -136,6 +136,36 @@ export const UiContextCodecDeclaration = Schema.Struct({
   schemaVersion: Schema.Int.check(Schema.isGreaterThan(0)),
 });
 
+export const COMPOSER_LAYOUT_SLOTS = [
+  "editor",
+  "attachments",
+  "context-items",
+  "toolbar",
+  "model-controls",
+  "submit-controls",
+  "footer",
+] as const;
+export type ComposerLayoutSlot = (typeof COMPOSER_LAYOUT_SLOTS)[number];
+
+export const ComposerIntentField = Schema.Literals(["text", "dispatchMode"]);
+export type ComposerIntentField = typeof ComposerIntentField.Type;
+
+export const ComposerLayoutDeclaration = Schema.Struct({
+  ...orderFields,
+  kind: Schema.Literal("composer.layout"),
+  slots: Schema.Array(Schema.Literals(COMPOSER_LAYOUT_SLOTS)).check(
+    Schema.isBetweenLength(COMPOSER_LAYOUT_SLOTS.length, COMPOSER_LAYOUT_SLOTS.length),
+    Schema.isUnique(),
+  ),
+});
+
+export const ComposerPrepareDeclaration = Schema.Struct({
+  ...orderFields,
+  kind: Schema.Literal("composer.intent.prepare"),
+  fields: Schema.NonEmptyArray(ComposerIntentField).check(Schema.isMaxLength(2), Schema.isUnique()),
+  required: Schema.optionalKey(Schema.Boolean),
+});
+
 /**
  * Feature kinds the browser can register. UI-only and hosted feature releases keep the narrower
  * set, so these never bypass the feature manifest format that introduced them.
@@ -162,6 +192,8 @@ export const BrowserUiContributionDeclaration = Schema.Union([
     kind: Schema.Literal("sidebar.collection"),
     fields: sidebarCollectionFields,
   }),
+  ComposerLayoutDeclaration,
+  ComposerPrepareDeclaration,
 ]);
 export type BrowserUiContributionDeclaration = typeof BrowserUiContributionDeclaration.Type;
 
@@ -172,6 +204,8 @@ export const BROWSER_UI_CONTRIBUTION_KINDS: ReadonlySet<string> = new Set([
   "composer.editor",
   "replacement",
   "composer.intent.validate",
+  "composer.layout",
+  "composer.intent.prepare",
   "navigation.page",
   "workspace.panel",
   ...UiViewKind.literals,
@@ -206,6 +240,7 @@ export type BrowserUiPluginRelease = typeof BrowserUiPluginRelease.Type;
 export const UiPluginSelection = Schema.Struct({
   format: Schema.Literal(1),
   plugins: Schema.Array(Schema.Struct({ enabled: Schema.Boolean, release: UiPluginRelease })),
+  selectedLayout: Schema.optionalKey(ContributionId),
   selectedReplacement: Schema.optionalKey(ContributionId),
   selectedEditor: Schema.optionalKey(ContributionId),
   selectedViews: Schema.optionalKey(Schema.Record(UiViewName, Schema.optionalKey(ContributionId))),
