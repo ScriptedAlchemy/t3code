@@ -8,6 +8,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -157,16 +158,15 @@ const send = (threadId: ThreadId, text: string, type: "start_immediately" | "que
     });
   });
 
-const delegate = (parentThreadId: ThreadId, task: string) =>
+const delegateFrom = (run: OrchestrationV2Run, task: string) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!;
     yield* orchestrator.dispatch({
       type: "delegated_task.request",
       commandId: CommandId.make(`delegate:${task}`),
-      parentThreadId,
-      parentRunId: parentRun.id,
-      parentNodeId: parentRun.rootNodeId!,
+      parentThreadId: run.threadId,
+      parentRunId: run.id,
+      parentNodeId: run.rootNodeId!,
       task,
       modelSelection,
       runtimeMode: "full-access",
@@ -175,6 +175,13 @@ const delegate = (parentThreadId: ThreadId, task: string) =>
       createdBy: "agent",
       creationSource: "mcp",
     });
+  });
+
+const delegate = (parentThreadId: ThreadId, task: string) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!;
+    yield* delegateFrom(parentRun, task);
     const projection = yield* orchestrator.getThreadProjection(parentThreadId);
     return projection.subagents.find((candidate) => candidate.prompt === task)!.childThreadId!;
   });
@@ -779,22 +786,7 @@ it.effect.each(["captured", "legacy"] as const)(
         scope === "legacy" ? before : { ...before, runs: ["interrupted", "starting"] },
       );
       if (scope === "captured") {
-        const refusal = yield* orchestrator
-          .dispatch({
-            type: "delegated_task.request",
-            commandId: CommandId.make("delegate:late-child"),
-            parentThreadId: childThreadId,
-            parentRunId: source.id,
-            parentNodeId: source.rootNodeId!,
-            task: "Late local task",
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            completionWake: "always",
-            createdBy: "agent",
-            creationSource: "mcp",
-          })
-          .pipe(Effect.flip);
+        const refusal = yield* delegateFrom(source, "Late local task").pipe(Effect.flip);
         assert.equal(refusal._tag, "OrchestratorDispatchError");
         assert.isEmpty((yield* orchestrator.getThreadProjection(childThreadId)).subagents);
       }
@@ -1035,6 +1027,122 @@ it.effect("a completed descendant stays closed to remote follow-ups after cleanu
     const resumedTasks = (yield* orchestrator.getThreadProjection(childThreadId)).subagents;
     assert.equal(resumedTasks.find((task) => task.prompt.includes("new run"))?.runId, resumed.id);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["before", "after"] as const)(
+  "a completed child with background work cannot delegate when its queue is held %s cleanup",
+  (held) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const parentThreadId = ThreadId.make("thread:stop-background-source");
+      yield* createWatchingThread(parentThreadId, 1);
+      yield* send(parentThreadId, "parent", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "ordinary child");
+      const child = yield* orchestrator.getThreadProjection(childThreadId);
+      const source = child.runs[0]!;
+      const providerThread = child.providerThreads.find(
+        (thread) => thread.id === source.providerThreadId,
+      )!;
+      const commandId = CommandId.make("stop:background-source");
+      yield* orchestrator.dispatch({ type: "thread.stop", threadId: parentThreadId, commandId });
+      yield* send(childThreadId, "later user work", "queue_after_active");
+      const laterRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[1]!;
+
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:stop-background-source:run"),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: source.id,
+        occurredAt: now,
+        payload: { ...source, status: "completed", startedAt: now, completedAt: now },
+      });
+      yield* projections.apply({
+        id: EventId.make("event:stop-background-source:turn"),
+        type: "provider-turn.updated",
+        threadId: childThreadId,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make("provider-turn:stop-background-source"),
+          providerThreadId: providerThread.id,
+          nodeId: source.rootNodeId!,
+          runAttemptId: source.activeAttemptId!,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+      const holdBehindBackgroundWork = Effect.gen(function* () {
+        yield* projections.apply({
+          id: EventId.make("event:stop-background-source:background"),
+          type: "provider-thread.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            ...providerThread,
+            pendingBackgroundTasks: [{ taskId: "native", kind: "subagent" }],
+          },
+        });
+        yield* projections.apply({
+          id: EventId.make("event:stop-background-source:held"),
+          type: "run.updated",
+          threadId: childThreadId,
+          runId: laterRun.id,
+          occurredAt: now,
+          payload: { ...laterRun, queueHeld: true },
+        });
+      });
+      const effectId = `effect:${commandId}:delegated-tasks.stop`;
+      const cleanUp = Effect.gen(function* () {
+        yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id != ${effectId}`;
+        yield* worker.drain();
+        const effects = yield* EffectOutbox.EffectOutboxV2;
+        assert.equal(Option.getOrThrow(yield* effects.get(effectId)).status, "succeeded");
+      });
+      const backgroundTasks = projections
+        .getThreadShell(childThreadId)
+        .pipe(
+          Effect.map((shell) => (shell?.pendingBackgroundTasks ?? []).map((task) => task.taskId)),
+        );
+
+      if (held === "before") yield* holdBehindBackgroundWork;
+      yield* cleanUp;
+      if (held === "after") yield* holdBehindBackgroundWork;
+
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(delegateFrom(source, "late local task"))));
+      assert.deepEqual(yield* backgroundTasks, held === "before" ? [] : ["native"]);
+      yield* sql`
+        UPDATE orchestration_v2_effect_outbox
+        SET status = 'pending', completed_at = NULL
+        WHERE effect_id = ${effectId}
+      `;
+      yield* cleanUp;
+      const after = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.isEmpty(after.subagents);
+      assert.deepEqual(
+        after.turnItems.flatMap((item) =>
+          item.type === "run_interrupt_request" ? [item.runId] : [],
+        ),
+        [source.id],
+      );
+      assert.deepEqual((yield* threadState(childThreadId)).runs, ["completed", "queued:held"]);
+
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make("resume:stop-background-source"),
+        threadId: childThreadId,
+        runId: laterRun.id,
+      });
+      const resumed = yield* projections.getRun(childThreadId, laterRun.id);
+      assert.equal(resumed?.status, "starting");
+      yield* delegateFrom(resumed!, "task from the user's resumed run");
+      assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).subagents, 1);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([
