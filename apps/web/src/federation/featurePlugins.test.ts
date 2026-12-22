@@ -22,6 +22,24 @@ const feature: FeaturePluginRelease = {
     web: { entry: "/federation/feature/mf-manifest.json", expose: "./ui" },
   },
 };
+const nodeOnly = {
+  ...feature,
+  format: 29,
+  pluginId: "example/node-only",
+  operations: [],
+  contributions: [],
+  contexts: [
+    {
+      localId: "policy",
+      version: 1,
+      order: 10,
+      policy: "required",
+      maxTokens: 64,
+      phases: ["start", "steer"],
+    },
+  ],
+  artifacts: { node: feature.artifacts.node },
+} as const satisfies FeaturePluginRelease;
 const ui: UiPluginRelease = {
   format: 1,
   pluginId: "example/ui",
@@ -227,7 +245,7 @@ describe("feature UI startup", () => {
     }
   });
 
-  it("keeps inspectable releases out of the web loader while composing supported plugins", async () => {
+  it("omits Node-only and unsupported releases from the web loader", async () => {
     const unsupported = {
       ...feature,
       format: 28,
@@ -236,7 +254,14 @@ describe("feature UI startup", () => {
     const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(
       select(ui),
-      { format: 1, plugins: [...select(unsupported).plugins, ...select(feature).plugins] },
+      {
+        format: 1,
+        plugins: [
+          ...select(unsupported).plugins,
+          ...select(nodeOnly).plugins,
+          ...select(feature).plugins,
+        ],
+      },
       loader,
     );
     try {
@@ -254,17 +279,20 @@ describe("feature UI startup", () => {
     }
   });
 
-  it("rejects overlapping plugin ownership before evaluating any remote", () => {
-    const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
-    expect(() =>
-      initializeFederatedFeaturePlugins(
-        select({ ...ui, pluginId: feature.pluginId }),
-        select(feature),
-        loader,
-      ),
-    ).toThrow();
-    expect(loader).not.toHaveBeenCalled();
-  });
+  it.each([feature, nodeOnly])(
+    "rejects overlapping ownership of $pluginId before evaluating any remote",
+    (release) => {
+      const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
+      expect(() =>
+        initializeFederatedFeaturePlugins(
+          select({ ...ui, pluginId: release.pluginId }),
+          select(release),
+          loader,
+        ),
+      ).toThrow();
+      expect(loader).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["effectVersion", "reactVersion", "hostApiVersion"] as const)(
     "rejects incompatible %s before evaluation while keeping other contributions",

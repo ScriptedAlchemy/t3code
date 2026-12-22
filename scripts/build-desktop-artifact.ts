@@ -2953,8 +2953,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   arch?: typeof BuildArch.Type,
 ) {
   const macAppId = yield* Config.String("T3CODE_MACOS_APP_ID").pipe(Config.option);
+  const indexFixture = yield* Config.Boolean("T3CODE_DESKTOP_INDEX_FIXTURE").pipe(
+    Config.withDefault(false),
+  );
+  const path = yield* Path.Path;
+  const root = yield* RepoRoot;
   const buildConfig: Record<string, unknown> = {
-    afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
+    afterPack: path.join(root, "scripts/prepare-server-compile-cache.cjs"),
     appId:
       platform === "mac"
         ? Option.getOrUndefined(macAppId)?.trim() || DESKTOP_APP_ID
@@ -2994,6 +2999,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(indexFixture
+        ? [
+            {
+              from: path.join(root, "examples/plugin-thread-context/dist/index-companion"),
+              to: "feature-companion",
+              filter: ["federation-artifacts.json", "plugin-artifacts/**/*"],
+            },
+          ]
+        : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),

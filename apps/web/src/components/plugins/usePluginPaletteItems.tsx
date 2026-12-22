@@ -11,7 +11,11 @@ import {
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import type { PluginSearchResult } from "@t3tools/plugin-api/ui";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import type { RegisteredPluginPage, RegisteredSearchSource } from "@t3tools/plugin-api/ui-registry";
+import type {
+  RegisteredPluginPage,
+  RegisteredSearchSource,
+  RegisteredSettingsPage,
+} from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { PlugIcon } from "lucide-react";
@@ -27,11 +31,13 @@ import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../CommandPalette.logic";
+import { readPluginSettingsWorld } from "./openSiblingPage";
 import {
   livePluginWorktree,
   pluginPageLink,
   type validatePluginPageSearch,
 } from "./pluginPageNavigation";
+import { pluginSettingsPageLink, pluginSettingsSearch } from "./pluginPageSettings";
 import { queryPluginSource } from "./queryPluginSource";
 import {
   readRuntimeRequestSession,
@@ -43,6 +49,11 @@ const noConfig = Atom.make(null);
 const noThread = Atom.make(null);
 
 type Scope = Omit<ReturnType<typeof validatePluginPageSearch>, "resultKey">;
+
+/** A search hit opens a navigation page in the palette's scope, or a settings page on its project. */
+type PaletteDestination =
+  | { readonly kind: "pages"; readonly entry: RegisteredPluginPage }
+  | { readonly kind: "settingsPages"; readonly entry: RegisteredSettingsPage };
 
 function generation(
   config: ServerConfig | null,
@@ -120,7 +131,7 @@ function releaseIsCurrent(
 
 export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   const registry = useUiComposition();
-  const { pages, searchSources } = useSyncExternalStore(
+  const { pages, settingsPages, searchSources } = useSyncExternalStore(
     registry.subscribe,
     registry.getSnapshot,
     registry.getSnapshot,
@@ -128,7 +139,9 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
   const query = input.trim().slice(0, 256);
-  const { environmentId, projectId, threadId } = pages.length ? (scope ?? {}) : {};
+  // A release with only settings pages can still own a search source that opens them.
+  const { environmentId, projectId, threadId } =
+    pages.length || settingsPages.length ? (scope ?? {}) : {};
   const projectRef = environmentId && projectId ? { environmentId, projectId } : null;
   const threadRef = environmentId && projectId && threadId ? { environmentId, threadId } : null;
   const project = useProject(projectRef);
@@ -257,18 +270,19 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
   }, [owner, router]);
 
   function openPage(
-    page: RegisteredPluginPage,
+    destination: PaletteDestination,
     resultKey?: string,
     source?: RegisteredSearchSource,
   ) {
     return async () => {
       const current = registry.getSnapshot();
+      const { entry: page } = destination;
       if (
         !owner ||
         committed.current !== owner ||
         !ownerIsCurrent(owner, router.latestLocation.href) ||
         !releaseIsCurrent(owner, page) ||
-        !current.pages.some(
+        !current[destination.kind].some(
           (active) => active.id === page.id && active.instanceId === page.instanceId,
         ) ||
         (source &&
@@ -277,37 +291,61 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
           ))
       )
         return;
-      await router.navigate(pluginPageLink(page, scope, resultKey));
+      if (destination.kind === "pages") {
+        await router.navigate(pluginPageLink(destination.entry, scope, resultKey));
+        return;
+      }
+      // Settings selects its own target. A scope the host cannot vouch for opens nothing, so a hit
+      // never lands on a broader environment target.
+      const search = pluginSettingsSearch(
+        {
+          environmentId: owner.environmentId,
+          projectId: owner.projectId,
+          ...(owner.threadId && { threadId: owner.threadId }),
+        },
+        readPluginSettingsWorld(),
+      );
+      if (search) {
+        await router.navigate(pluginSettingsPageLink(destination.entry, search, resultKey));
+      }
     };
   }
 
   if (!owner) {
     return { pageItems: [], searchItems: [] };
   }
-  const visiblePages = pages.filter(
-    (page) => generation(owner.config, owner.environmentId, page) !== null,
-  );
+  const visible = (entry: Pick<RegisteredPluginPage, "pluginId" | "releaseId">) =>
+    generation(owner.config, owner.environmentId, entry) !== null;
+  const visiblePages = pages.filter(visible);
+  const destinations: readonly PaletteDestination[] = [
+    ...visiblePages.map((entry) => ({ kind: "pages" as const, entry })),
+    ...settingsPages.filter(visible).map((entry) => ({ kind: "settingsPages" as const, entry })),
+  ];
   const pageItems = visiblePages.map<CommandPaletteActionItem>((page) => ({
     kind: "action",
     value: `plugin-page:${page.id}`,
     title: page.title,
-    searchTerms: [page.title],
+    searchTerms: [
+      page.title,
+      ...(owner.config?.featurePlugins?.find((plugin) => plugin.pluginId === page.pluginId)
+        ?.navigationPageSearchTerms?.[page.id] ?? []),
+    ],
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
-    run: openPage(page),
+    run: openPage({ kind: "pages", entry: page }),
   }));
   const searchItems =
     batch?.owner !== owner
       ? []
       : searchSources.flatMap((source) =>
           (batch.hits.get(source.id) ?? []).flatMap<CommandPaletteActionItem>((hit) => {
-            const page = visiblePages.find(
-              (entry) =>
+            const destination = destinations.find(
+              ({ entry }) =>
                 entry.id === (hit.destination?.pageId ?? hit.pageId) &&
                 entry.pluginId === source.pluginId &&
                 entry.releaseId === source.releaseId &&
                 entry.instanceId === source.instanceId,
             );
-            if (!page) return [];
+            if (!destination) return [];
             return [
               {
                 kind: "action",
@@ -315,7 +353,7 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
                 title: hit.title,
                 searchTerms: [owner.query],
                 icon: <PlugIcon className={ITEM_ICON_CLASS} />,
-                run: openPage(page, hit.destination?.resultKey, source),
+                run: openPage(destination, hit.destination?.resultKey, source),
               },
             ];
           }),

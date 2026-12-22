@@ -15,7 +15,7 @@ import {
   type PluginOperationScope,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
+import type { FeaturePluginIdentity, FeatureOperation } from "@t3tools/plugin-api/feature";
 import type {
   FeaturePluginRelease,
   FeatureToolDeclaration,
@@ -31,7 +31,7 @@ import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import { stableId } from "./DomainPlanner.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
-import type { FeaturePrincipal, compileFeatureOperations } from "./FeatureRuntime.ts";
+import type { FeaturePrincipal } from "./FeatureRuntime.ts";
 import { sameAdmittedThread } from "./featureWorkerReadAdmission.ts";
 
 export interface FeatureToolBinding extends FeaturePluginIdentity {
@@ -92,7 +92,12 @@ export interface ToolDispatch {
 export function compileFeatureTools(
   release: FeaturePluginRelease,
   generation: string,
-  operations: ReturnType<typeof compileFeatureOperations>,
+  operations: ReadonlyMap<
+    string,
+    Pick<FeatureOperation<unknown, unknown, unknown>, "version" | "scope" | "input" | "output"> & {
+      readonly requiresCheckout?: boolean | undefined;
+    }
+  >,
   domains: ServerFeaturePlugin["domains"],
   isCurrent: () => boolean,
   registered: ReadonlyArray<FeatureToolBinding> = [],

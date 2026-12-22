@@ -363,7 +363,9 @@ const decidePolicy = Effect.fn("ThreadPolicyRegistry.decidePolicy")(function* <
   return decision;
 });
 
-const copyDeclaration = (declaration: FeatureThreadKindDeclaration): FeatureThreadKindDeclaration =>
+export const copyThreadKindDeclaration = (
+  declaration: FeatureThreadKindDeclaration,
+): FeatureThreadKindDeclaration =>
   Object.freeze({
     ...declaration,
     routing: Object.freeze({ ...declaration.routing }),
@@ -687,7 +689,7 @@ const make = Effect.gen(function* () {
               supportsContinuationApprovals: release.format >= 14,
               supportsRoutingSource: release.format >= 15,
               supportsReplacementRouting: release.format >= 21,
-              declaration: copyDeclaration(declaration),
+              declaration: copyThreadKindDeclaration(declaration),
             }),
           );
         }

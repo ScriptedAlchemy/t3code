@@ -210,6 +210,10 @@ describe("FeatureRuntime subscriptions", () => {
       expect(runtime.catalog[0]).toMatchObject({ available: true, subscriptions: [subscription] });
       const commits = yield* DomainCommit.DomainCommit;
       const pull = yield* Stream.toPull(runtime.subscribe(request(runtime), reader));
+      const revoked = { ...reader, scopes: [...reader.scopes] };
+      const other = yield* Stream.toPull(runtime.subscribe(request(runtime), revoked));
+      expect((yield* other)[0].type).toBe("snapshot");
+      revoked.scopes.length = 0;
       expect((yield* pull)[0]).toMatchObject({
         type: "snapshot",
         snapshot: { revision: 0, state: 0 },
@@ -236,6 +240,7 @@ describe("FeatureRuntime subscriptions", () => {
         events: [{ event: { localId: "added", payload: 1 } }],
       });
 
+      expect(yield* Effect.flip(other)).toMatchObject({ code: "forbidden" });
       const failure = (input: PluginSubscriptionInput, principal = reader) =>
         runtime.subscribe(input, principal).pipe(Stream.runDrain, Effect.flip);
       for (const patch of [

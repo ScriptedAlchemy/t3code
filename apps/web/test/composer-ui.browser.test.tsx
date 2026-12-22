@@ -383,7 +383,9 @@ async function installRetainedComposer() {
     },
     async () => ({
       uiPlugin: {
-        ...release,
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
         target: "web",
         contributions: [
           { kind: "composer.layout", localId: "layout", Component: RetainedLayout },

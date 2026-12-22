@@ -128,6 +128,10 @@ export class FeatureCommitHooks extends Context.Service<
       pluginId: string,
       sourceId: string,
     ) => Effect.Effect<void, unknown>;
+    readonly previewEvents?: (
+      events: ReadonlyArray<OrchestrationV2StoredEvent>,
+      commandType?: string,
+    ) => Effect.Effect<void>;
     /** Ends a thread's feature preview sessions after a committed Stop, interrupt or delete. */
     readonly stopThread?: (threadId: ThreadId, deleted: boolean) => Effect.Effect<void>;
     /** Observes terminal runs in the same transaction as their events. */
@@ -488,15 +492,19 @@ const layerBase: Layer.Layer<
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
       outcomes: { readonly runs: ReadonlyArray<RunOutcome>; readonly scrub: boolean },
     ) =>
-      runOutcomes
-        .record(outcomes.runs)
-        .pipe(
-          Effect.andThen(
-            outcomes.scrub ? effectOutbox.notifyAvailable(["maintenance"]) : Effect.void,
-          ),
-          Effect.andThen(eventStore.publishCommitted(events)),
-          Effect.andThen(publishLiveEvents(events)),
-        );
+      (events.some(
+        ({ event }) => event.type === "run.updated" && event.payload.completedAt !== null,
+      )
+        ? (featureHooks?.previewEvents?.(events) ?? Effect.void)
+        : Effect.void
+      ).pipe(
+        Effect.andThen(runOutcomes.record(outcomes.runs)),
+        Effect.andThen(
+          outcomes.scrub ? effectOutbox.notifyAvailable(["maintenance"]) : Effect.void,
+        ),
+        Effect.andThen(eventStore.publishCommitted(events)),
+        Effect.andThen(publishLiveEvents(events)),
+      );
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);
@@ -1980,6 +1988,7 @@ const layerBase: Layer.Layer<
             }
             resolvingApproval = record;
           }
+          let continuationLimit: { readonly maxContinuations: number } | undefined;
           const proposal = input.approvalProposal;
           if (proposal !== undefined) {
             if (
@@ -2050,6 +2059,14 @@ const layerBase: Layer.Layer<
                     ))
               )
                 return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+              if (
+                payload.continuation.decision.type === "continue" &&
+                owner.continuation.declaration.maxContinuations <
+                  claim.observation.lineage.maxContinuations
+              )
+                continuationLimit = {
+                  maxContinuations: owner.continuation.declaration.maxContinuations,
+                };
               if (!(yield* continuations.isClaimCurrent(claim)))
                 return yield* new ThreadPolicyRefusal({
                   threadId: input.threadId,
@@ -2164,6 +2181,13 @@ const layerBase: Layer.Layer<
                 threadId: input.threadId,
                 reason: "stale-decision",
               });
+            if (
+              continuationSource.outcome === "continue" &&
+              owner.continuation.declaration.maxContinuations < lineage.maxContinuations
+            )
+              continuationLimit = {
+                maxContinuations: owner.continuation.declaration.maxContinuations,
+              };
             const readSet = continuation?.readSet;
             if (readSet !== undefined) {
               if (
@@ -2530,6 +2554,7 @@ const layerBase: Layer.Layer<
             proposal?.continuationClaim !== undefined &&
             (continuations === undefined ||
               !(yield* continuations.transferApproval(proposal.continuationClaim, {
+                ...continuationLimit,
                 proposalId: proposal.record.id,
                 resultSequence: sequence,
               })))
@@ -2542,6 +2567,7 @@ const layerBase: Layer.Layer<
             approvedContinuation !== undefined &&
             (continuations === undefined ||
               !(yield* continuations.completeApproval(approvedContinuation.identity, {
+                ...continuationLimit,
                 outcome: approvedContinuation.outcome,
                 commandId: approvedContinuation.identity.commandId,
                 resultSequence: sequence,
@@ -2558,6 +2584,7 @@ const layerBase: Layer.Layer<
             continuation !== undefined &&
             continuations !== undefined &&
             !(yield* continuations.complete(continuation.claim, {
+              ...continuationLimit,
               outcome: continuation.outcome,
               commandId: input.commandId,
               resultSequence: sequence,
@@ -2621,6 +2648,14 @@ const layerBase: Layer.Layer<
                   yield* stopThread(event.threadId, true);
               }
             }
+            // Admit a committed user run before waking its worker. Replayed receipts never grant access.
+            if (
+              result.committed &&
+              (input.commandType === "message.dispatch" || input.commandType === "thread.create")
+            )
+              yield* (
+                featureHooks?.previewEvents?.(result.storedEvents, input.commandType) ?? Effect.void
+              );
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(
@@ -2689,13 +2724,7 @@ const layerBase: Layer.Layer<
         return yield* new DomainStore.DomainError({ operation: "commit", reason: "unavailable" });
       }
       const fence =
-        input.taskClaim === undefined
-          ? undefined
-          : {
-              effectId: input.taskClaim.taskId,
-              workerId: input.taskClaim.workerId,
-              attemptCount: input.taskClaim.attempt,
-            };
+        input.taskClaim === undefined ? undefined : EffectOutbox.taskClaimFence(input.taskClaim);
       const result = yield* commitThenPublish(
         input.write.coreRevisions.map((entry) => entry.threadId),
         Effect.gen(function* () {
@@ -2886,9 +2915,11 @@ const layerBase: Layer.Layer<
           }),
         "background",
         (committed) =>
-          committed.replayed || input.isCurrent()
-            ? Effect.void
-            : Effect.fail(new DomainStore.DomainError({ operation: "commit", reason: "stale" })),
+          Effect.suspend(() =>
+            committed.replayed || input.isCurrent()
+              ? Effect.void
+              : Effect.fail(new DomainStore.DomainError({ operation: "commit", reason: "stale" })),
+          ),
       ).pipe(
         Effect.mapError((cause) =>
           isDomainError(cause)

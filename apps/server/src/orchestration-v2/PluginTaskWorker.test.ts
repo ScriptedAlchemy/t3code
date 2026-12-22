@@ -318,17 +318,12 @@ it.effect("recovers only replay-safe plugin tasks that still have attempts", () 
     assert.isFalse(
       yield* outbox.succeedFenced({
         effectId: ids[0],
+        commandId: claim.commandId,
         workerId: "lost-worker",
         attemptCount: 1,
       }),
     );
-    assert.isTrue(
-      yield* outbox.succeedFenced({
-        effectId: "task-replay-safe",
-        workerId: "restored-worker",
-        attemptCount: 2,
-      }),
-    );
+    assert.isTrue(yield* outbox.succeedFenced(EffectOutbox.claimFence(claim, "restored-worker")));
     assert.equal(Option.getOrThrow(yield* outbox.get("task-replay-safe")).status, "succeeded");
   }).pipe(Effect.provide(layerOutbox)),
 );
@@ -401,13 +396,7 @@ it.effect.each(finalizationScenarios)("fences finalization admission for $key", 
             return preparation;
           }),
         completeTask: ({ claim }) =>
-          outbox
-            .succeedFenced({
-              effectId: claim.taskId,
-              workerId: claim.workerId,
-              attemptCount: claim.attempt,
-            })
-            .pipe(Effect.orDie),
+          outbox.succeedFenced(EffectOutbox.taskClaimFence(claim)).pipe(Effect.orDie),
       },
       {
         admitFinalization: (input) =>
@@ -511,13 +500,7 @@ it.effect.each(["general", "generation"] as const)(
         {
           prepareTask: () => latest,
           completeTask: ({ claim }) =>
-            outbox
-              .succeedFenced({
-                effectId: claim.taskId,
-                workerId: claim.workerId,
-                attemptCount: claim.attempt,
-              })
-              .pipe(Effect.orDie),
+            outbox.succeedFenced(EffectOutbox.taskClaimFence(claim)).pipe(Effect.orDie),
         },
         {
           admitFinalization: () => Effect.sync(() => (current ? "current" : "stale")),

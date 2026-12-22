@@ -248,18 +248,52 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.updatedAt).toEqual(projection.updatedAt);
   });
 
-  it.each(["thread.pull-request-synced"] as const)(
-    "keeps the thread's activity time on %s",
-    (type) => {
-      const later = DateTime.makeUnsafe("2026-06-20T01:00:00.000Z");
-      const next = applyOrchestrationV2ProjectionEvent(emptyProjection, {
-        id: "background-sync" as OrchestrationV2DomainEvent["id"],
+  it.each([
+    ["thread.metadata-updated", "older"],
+    ["thread.metadata-updated", "absent"],
+    ["thread.pull-request-synced", "older"],
+    ["thread.visited", "older"],
+  ] as const)(
+    "keeps the selected policy on %s when the snapshot policy is %s",
+    (type, snapshot) => {
+      const selectedAt = DateTime.add(now, { minutes: 1 });
+      const updatedAt = DateTime.add(now, { minutes: 2 });
+      const occurredAt = DateTime.add(now, { minutes: 3 });
+      const policy = {
+        kind: { pluginId: "example/review", localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        revision: 2,
+      };
+      const bound = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+        id: EventId.make("bind-review"),
+        type: "thread.policy-summary-bound",
+        threadId,
+        occurredAt: selectedAt,
+        payload: { previousRevision: 1, policy },
+      });
+      const payload = {
+        ...emptyProjection.thread,
+        title: "Updated",
+        updatedAt,
+        ...(snapshot === "older"
+          ? { policy: threadPolicySummaryOf(BUILTIN_CHAT_POLICY_BINDING) }
+          : {}),
+      };
+      const next = applyOrchestrationV2ProjectionEvent(bound, {
+        id: EventId.make("background-sync"),
         type,
         threadId,
-        occurredAt: later,
-        payload: emptyProjection.thread,
-      } as OrchestrationV2DomainEvent);
-      expect(next?.updatedAt).toEqual(emptyProjection.thread.updatedAt);
+        occurredAt,
+        payload,
+      });
+      expect(next?.thread).toEqual({ ...payload, policy });
+      expect(next?.updatedAt).toEqual(
+        type === "thread.visited"
+          ? selectedAt
+          : type === "thread.pull-request-synced"
+            ? updatedAt
+            : occurredAt,
+      );
     },
   );
 

@@ -9705,6 +9705,31 @@
   "c073826b4a985c97": "Kein passender Befehl.",
   "4d6e99a8f2d89906": "Anbietereinstellungen öffnen",
   "4a2910e1cc245da8": "Kein Anbieter verfügbar",
+  "f1b4cc4ce9a2542b": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil das Release ihres Plugins nicht geladen werden konnte."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil ihre Dienste zyklisch voneinander abhängen."
+  ],
+  "af830cb34848a8a6": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil mehr als ein Plugin einen Dienst bereitstellt, den sie benötigt."
+  ],
+  "67476a8c4fcb9602": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil kein geladenes Plugin einen Dienst bereitstellt, den sie benötigt."
+  ],
+  "6b78c3df344af36a": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil ein Plugin, das einen von ihr benötigten Dienst bereitstellt, nicht verfügbar ist."
+  ],
   "bfe31dadc9126bc6": "Die Zwischenablage-API ist beim Kopieren der Codex-Feedback-Thread-ID nicht verfügbar.",
   "d76cb55304e8b30c": "Die Codex-Feedback-Thread-ID konnte nicht in die Zwischenablage kopiert werden.",
   "868c5460ca1ae356": "Thread-ID konnte nicht kopiert werden",

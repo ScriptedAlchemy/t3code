@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunAttemptId,
   ThreadId,
   type OrchestrationV2Command,
   type ThreadPolicyRebindRequest,
@@ -31,6 +32,12 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
+import { awaitProviderTurn, awaitRunStatus } from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
@@ -106,16 +113,13 @@ const adapter = {
 const layerRuntime = (
   name: string,
   settings?: ProviderReplayHarness.ProviderReplayLayerOptions["settings"],
+  providers = ProviderAdapterRegistry.layerFromAdapters([adapter]),
 ) =>
-  ProviderReplayHarness.layerWithRegistry(
-    { name },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    {
-      databaseLayer: SqlitePersistence.layerMemory,
-      runEffectWorker: false,
-      ...(settings && { settings }),
-    },
-  ).pipe(
+  ProviderReplayHarness.layerWithRegistry({ name }, providers, {
+    databaseLayer: SqlitePersistence.layerMemory,
+    runEffectWorker: false,
+    ...(settings && { settings }),
+  }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         ThreadPolicyRegistry.layer,
@@ -385,14 +389,77 @@ it.effect("binds, rebinds and keeps history readable when the policy's plugin un
   }).pipe(Effect.provide(layerRuntime("thread-policy-selection")), Effect.scoped),
 );
 
+it.effect.each(["custom", "builtin"] as const)(
+  "gives a delegated child independent history after the parent selects %s",
+  (kind) =>
+    Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      yield* activate();
+      yield* createProject(projectId);
+      const parent = create(
+        "delegating-parent",
+        kind === "custom" ? BUILTIN_CHAT_POLICY_BINDING : selection,
+      );
+      yield* api.dispatch(parent);
+      const selected = kind === "custom" ? selection : BUILTIN_CHAT_POLICY_BINDING;
+      const rebound = yield* api.rebindThreadPolicy(
+        {
+          ...policyRead(parent.threadId),
+          commandId: CommandId.make("parent-rebind"),
+          expectedBindingRevision: 1,
+          selection: selected,
+        },
+        operateScopes,
+      );
+      yield* api.dispatch(send(parent.threadId, "parent", { type: "start_immediately" }));
+      const run = (yield* api.getThreadProjection(parent.threadId)).runs[0]!;
+      yield* api.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate"),
+        parentThreadId: parent.threadId,
+        parentRunId: run.id,
+        parentNodeId: run.rootNodeId!,
+        task: "Review this change",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const childId = (yield* api.getThreadProjection(parent.threadId)).subagents[0]!
+        .childThreadId!;
+      const child = yield* api.getScopedThreadPolicy(policyRead(childId), readScopes);
+      assert.deepEqual(child.binding, { ...selected, revision: 1 });
+      assert.deepEqual(
+        child.history.entries.map((entry) => entry.binding),
+        [child.binding],
+      );
+      assert.deepEqual((yield* api.getThreadProjection(childId)).thread.policy, {
+        kind: selected.kind,
+        configVersion: selected.configVersion,
+        revision: 1,
+      });
+      const unchanged = yield* api.getScopedThreadPolicy(policyRead(parent.threadId), readScopes);
+      assert.deepEqual(unchanged.binding, rebound.binding);
+      assert.lengthOf(unchanged.history.entries, 2);
+    }).pipe(
+      Effect.provide(layerRuntime("delegated-policy", { defaultThreadPolicySelection: selection })),
+      Effect.scoped,
+    ),
+);
+
 it.effect("refuses a rebind while the thread has unfinished work", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    yield* activate();
+    const active = yield* activate();
     yield* createProject(projectId);
     const command = create("policy-busy", selection);
     yield* orchestrator.dispatch(command);
     yield* orchestrator.dispatch(send(command.threadId, "policy-busy", { type: "defer_start" }));
+    yield* orchestrator.dispatch({
+      ...send(command.threadId, "policy-queued", { type: "defer_start" }),
+      dispatchMode: { type: "queue_after_active" },
+    });
     const busy = yield* orchestrator
       .rebindThreadPolicy(
         {
@@ -405,6 +472,26 @@ it.effect("refuses a rebind while the thread has unfinished work", () =>
       )
       .pipe(Effect.flip);
     assert.equal(busy.refusal?.reason, "busy");
+    yield* Scope.close(active, Exit.void);
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("stop-while-unavailable"),
+      threadId: command.threadId,
+    });
+    const stopped = yield* orchestrator.getThreadProjection(command.threadId);
+    const queued = stopped.runs.find((run) => run.status === "queued");
+    assert.isTrue(queued?.queueHeld);
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("cancel-while-unavailable"),
+      threadId: command.threadId,
+      runId: queued!.id,
+    });
+    assert.isFalse(
+      (yield* orchestrator.getThreadProjection(command.threadId)).runs.some(
+        (run) => run.status === "queued",
+      ),
+    );
   }).pipe(Effect.provide(layerRuntime("thread-policy-busy")), Effect.scoped),
 );
 
@@ -555,4 +642,200 @@ it.effect("work delegated here answers to the receiving project's default policy
     ),
     Effect.scoped,
   ),
+);
+
+it.effect.each([
+  [0, "retire"],
+  [4, "retire"],
+  [4, "stop"],
+  [4, "replacement"],
+  [4, "unavailable"],
+  [4, "required-context-retired"],
+  [4, "unrelated-context-failure"],
+] as const)(
+  "handles policy retirement without sending after %i attempts (%s)",
+  ([attempts, scenario]) =>
+    Effect.gen(function* () {
+      const starts: string[] = [];
+      const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: ({ attemptId }) => Effect.sync(() => void starts.push(attemptId)),
+      });
+      let retire: Effect.Effect<void, ContextCoordinator.ContextPreparationError> = Effect.void;
+      const coordinator = Layer.succeed(ContextCoordinator.ContextCoordinator, {
+        hasSessionTransitions: Effect.succeed(false),
+        prepareSessionTransition: () => Effect.succeedNone,
+        hasContributors: () => Effect.succeed(true),
+        checkReplay: () => Effect.void,
+        deliver: (_input, send) => retire.pipe(Effect.andThen(() => send(""))),
+        dropped: () => Effect.void,
+      });
+      yield* Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sql = yield* SqlClient.SqlClient;
+        const active = yield* activate();
+        retire = Scope.close(active, Exit.void);
+        yield* createProject(projectId);
+        const command = create("policy-start", selection);
+        const { threadId } = command;
+        yield* api.dispatch(command);
+        const message = send(threadId, "policy-start", { type: "start_immediately" });
+        yield* api.dispatch(message);
+        if (scenario === "unavailable") yield* retire;
+        if (scenario === "required-context-retired" || scenario === "unrelated-context-failure") {
+          const failed = Effect.fail(
+            new ContextCoordinator.ContextPreparationError({ reason: "stale" }),
+          );
+          retire =
+            scenario === "required-context-retired" ? Effect.andThen(retire, failed) : failed;
+        }
+        if (scenario === "stop")
+          retire = retire.pipe(
+            Effect.andThen(
+              api.dispatch({
+                type: "thread.stop",
+                threadId,
+                commandId: CommandId.make("stop-before-prompt"),
+              }),
+            ),
+            Effect.orDie,
+            Effect.asVoid,
+          );
+        const effect = outbox
+          .listByCommandId(message.commandId)
+          .pipe(
+            Effect.map((rows) => rows.find((row) => row.request.type === "provider-turn.start")!),
+          );
+        const before = yield* api.getThreadProjection(threadId);
+        const run = before.runs[0]!;
+        assert.isNotNull(run.activeAttemptId);
+        const replacement = RunAttemptId.make("replacement");
+        if (scenario === "replacement") {
+          const sink = yield* EventSink.EventSinkV2;
+          retire = retire.pipe(
+            Effect.andThen(
+              Effect.gen(function* () {
+                const current = (yield* api.getThreadProjection(threadId)).runs[0]!;
+                assert.equal(current.status, "running");
+                yield* sink.write({
+                  events: [
+                    {
+                      id: EventId.make("replacement-attempt"),
+                      type: "run.updated",
+                      threadId,
+                      runId: run.id,
+                      occurredAt: yield* DateTime.now,
+                      payload: { ...current, activeAttemptId: replacement },
+                    },
+                  ],
+                });
+              }),
+            ),
+            Effect.orDie,
+          );
+        }
+        yield* sql`UPDATE orchestration_v2_effect_outbox SET attempt_count = ${attempts} WHERE effect_id = ${(yield* effect).id}`;
+        yield* worker.drain();
+        assert.isEmpty(starts);
+        const parked = yield* api.getThreadProjection(threadId);
+        if (scenario === "unrelated-context-failure") {
+          assert.equal(parked.runs[0]?.status, "failed");
+          assert.deepInclude(yield* effect, { status: "succeeded", attemptCount: attempts + 1 });
+          return;
+        }
+        if (scenario === "replacement") {
+          assert.equal(parked.runs[0]?.activeAttemptId, replacement);
+          assert.equal(parked.runs[0]?.status, "running");
+          assert.equal((yield* effect).status, "succeeded");
+          return;
+        }
+        if (scenario === "stop") {
+          assert.equal(parked.runs[0]?.status, "interrupted");
+          assert.equal(parked.attempts[0]?.status, "interrupted");
+          assert.notEqual((yield* effect).status, "pending");
+          return;
+        }
+        assert.equal(parked.runs[0]?.status, "starting");
+        assert.equal(parked.runs[0]?.activeAttemptId, run.activeAttemptId);
+        assert.equal(parked.attempts[0]?.status, before.attempts[0]?.status);
+        assert.equal(parked.nodes[0]?.status, before.nodes[0]?.status);
+        assert.deepInclude(yield* effect, { status: "pending", attemptCount: attempts });
+        retire = Effect.void;
+        yield* activate();
+        yield* TestClock.adjust("31 seconds");
+        yield* worker.drain();
+        assert.deepEqual(starts, [run.activeAttemptId]);
+        assert.deepInclude(yield* effect, { status: "succeeded", attemptCount: attempts + 1 });
+        yield* awaitProviderTurn(threadId, run.id);
+        yield* provider.finish(run.id, "completed");
+        yield* awaitRunStatus(threadId, run.id, "completed", 0);
+      }).pipe(
+        Effect.provide(
+          layerRuntime("policy-start", undefined, provider.layer).pipe(Layer.provide(coordinator)),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect.each(["reactivate", "thread.stop", "thread.delete"] as const)(
+  "handles %s after parking a fresh steer without replaying accepted sends",
+  (action) =>
+    Effect.gen(function* () {
+      const steers: MessageId[] = [];
+      const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        onSteer: ({ message }) => Effect.sync(() => void steers.push(message.messageId)),
+      });
+      yield* Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const active = yield* activate();
+        yield* createProject(projectId);
+        const command = create("policy-steer", selection);
+        const { threadId } = command;
+        yield* api.dispatch(command);
+        yield* api.dispatch(send(threadId, "start", { type: "start_immediately" }));
+        yield* worker.drain();
+        const run = (yield* api.getThreadProjection(threadId)).runs[0]!;
+        yield* awaitProviderTurn(threadId, run.id);
+        const steer = {
+          ...send(threadId, "steer", { type: "start_immediately" }),
+          dispatchMode: { type: "steer_active" as const, targetRunId: run.id },
+        };
+        yield* api.dispatch(steer);
+        yield* Scope.close(active, Exit.void);
+        yield* worker.drain();
+        const effect = outbox
+          .listByCommandId(steer.commandId)
+          .pipe(
+            Effect.map((rows) => rows.find((row) => row.request.type === "provider-turn.steer")!),
+          );
+        assert.deepInclude(yield* effect, { status: "pending", attemptCount: 0 });
+        assert.isEmpty(steers);
+        yield* TestClock.adjust("31 seconds");
+        if (action !== "reactivate") {
+          const stop = { type: action, commandId: CommandId.make(action), threadId };
+          yield* api.dispatch(stop);
+          assert.equal((yield* effect).status, "cancelled");
+          assert.isTrue((yield* api.dispatch(stop)).replayed);
+          yield* activate();
+          yield* worker.drain();
+          assert.isEmpty(steers);
+          return;
+        }
+        yield* activate();
+        yield* worker.drain();
+        assert.deepInclude(yield* effect, { status: "succeeded", attemptCount: 1 });
+        assert.isTrue((yield* api.dispatch(steer)).replayed);
+        yield* worker.drain();
+        assert.deepEqual(steers, [steer.messageId]);
+        yield* provider.finish(run.id, "completed");
+        yield* awaitRunStatus(threadId, run.id, "completed", 0);
+      }).pipe(
+        Effect.provide(layerRuntime("policy-steer", undefined, provider.layer)),
+        Effect.scoped,
+      );
+    }),
 );

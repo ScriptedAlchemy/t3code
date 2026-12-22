@@ -1,0 +1,32 @@
+.action {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  inline-size: max-content;
+  max-inline-size: 12rem;
+  gap: 0.125rem;
+}
+
+.status {
+  max-inline-size: 100%;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  opacity: 0.8;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  .action {
+    max-inline-size: clamp(5rem, 100vw - 15rem, 8rem);
+    align-items: center;
+    text-align: center;
+  }
+
+  .action button {
+    max-inline-size: 100%;
+    min-block-size: 2.75rem;
+    white-space: normal;
+    line-height: 1.2;
+  }
+}

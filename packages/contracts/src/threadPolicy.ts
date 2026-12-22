@@ -268,7 +268,7 @@ export class ThreadPolicyRefusal extends Schema.TaggedError<ThreadPolicyRefusal>
       case "incompatible":
         return "The selected thread policy requires a compatible plugin version. Thread history and Stop remain available.";
       case "invalid-config":
-        return "The selected thread policy configuration is invalid.";
+        return "The selected thread policy configuration is invalid. Correct it before sending another message. Thread history and Stop remain available.";
       case "invalid-decision":
         return "The selected thread policy returned an invalid decision. Update or correct its plugin before sending another message. Thread history and Stop remain available.";
       case "refused":
@@ -278,7 +278,7 @@ export class ThreadPolicyRefusal extends Schema.TaggedError<ThreadPolicyRefusal>
       case "stale-binding":
         return "The thread policy changed before this command committed. Refresh the thread and retry with its current selection.";
       case "busy":
-        return "The thread policy cannot change while this thread has unfinished work.";
+        return "The thread policy cannot change while this thread has unfinished work. Finish or cancel queued and active work, and resolve pending approvals before trying again.";
     }
   }
 }

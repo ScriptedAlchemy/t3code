@@ -233,6 +233,8 @@ import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { providerOptionDescriptors, refuseAgentModePick } from "../mcp/delegatedTaskModes.ts";
+import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
@@ -2165,6 +2167,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const providerInstances = yield* ProviderInstanceRegistry;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const policyTurnControl = yield* Effect.serviceOption(
@@ -11957,6 +11960,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: childThread,
       });
+      if (childThread.policy !== undefined && !isBuiltinChatPolicy(childThread.policy)) {
+        const { config } = yield* loadPolicy(parentProjection.thread);
+        yield* emitEvent({
+          type: "thread.policy-summary-bound",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: { previousRevision: 0, policy: childThread.policy, config },
+        });
+      }
       yield* emitEvent({
         type: "node.updated",
         threadId: command.parentThreadId,
@@ -16524,6 +16536,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return;
   });
 
+  // A fresh or in-flight steer still needs to record its delivery outcome.
+  const cancelDeferredSteers = (runId: RunId) =>
+    ({
+      effectTypes: ["provider-turn.steer"],
+      deferredOnly: true,
+      reason: `Run ${runId} was stopped.`,
+    }) as const;
+
   const dispatchRunInterrupt = Effect.fn("Orchestrator.dispatchRunInterrupt")(function* (
     command: RunInterruptCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -16882,7 +16902,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ]),
       ]);
       return {
-        effectTypes: ["provider-turn.start", "provider-turn.restart"],
+        effectTypes: ["provider-turn.start", "provider-turn.restart", "provider-turn.steer"],
         reason: `Run ${run.id} was interrupted before its provider turn started.`,
       } satisfies {
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -16961,7 +16981,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
       yield* Ref.update(effects, (existing) => [...existing, ...otherProviderInterrupts]);
-      return cancellation;
+      return cancellation ?? cancelDeferredSteers(run.id);
     }
     if (providerThread.providerSessionId === null) {
       return yield* new OrchestratorDispatchError({
@@ -17005,7 +17025,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies PendingOrchestrationEffectV2,
       ...otherProviderInterrupts,
     ]);
-    return undefined;
+    return cancelDeferredSteers(run.id);
   });
 
   /** Writes a parent's app-owned task, and sets its node and turn items to the task's status. */
@@ -19331,6 +19351,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason: "invalid-decision",
         });
       yield* refuseAboveDispatchModeLimit(command, command.threadId, modes);
+      const requested = work.intent.modelSelection;
+      if (requested?.options?.length) {
+        const instance = yield* providerInstances.getInstance(requested.instanceId);
+        const snapshot = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
+        yield* refuseAgentModePick({
+          callerRuntimeMode: projection.thread.runtimeMode,
+          picked: requested.options,
+          descriptors: providerOptionDescriptors(snapshot),
+          held:
+            requested.instanceId === parentRun.modelSelection.instanceId
+              ? parentRun.modelSelection.options
+              : undefined,
+        }).pipe(
+          Effect.tapError(({ code }) => Effect.logDebug("Thread routing mode rejected", { code })),
+          Effect.mapError(
+            () =>
+              new ThreadPolicyRefusal({ threadId: command.threadId, reason: "invalid-decision" }),
+          ),
+        );
+      }
       const parentProjection = yield* getProjectionWithPendingEvents(command.threadId, events, {
         keepRunIds: [parentRun.id],
         keepMessageId: command.messageId,
@@ -19344,7 +19384,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           parentNodeId: parentRun.rootNodeId!,
           task: work.intent.task,
           ...(work.intent.title === undefined ? {} : { title: work.intent.title }),
-          modelSelection: work.intent.modelSelection ?? parentRun.modelSelection,
+          modelSelection: requested ?? parentRun.modelSelection,
           ...modes,
           completionWake: "always",
           createdBy: command.createdBy,
@@ -19458,6 +19498,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly domainPlan?: ThreadPolicyRouting.PreparedRouting;
       readonly cancelUnsettledEffects?: {
         readonly threadIds?: ReadonlyArray<ThreadId>;
+        readonly deferredOnly?: true;
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
       };
@@ -19476,6 +19517,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let cancelUnsettledEffects:
       | {
           readonly threadIds?: ReadonlyArray<ThreadId>;
+          readonly deferredOnly?: true;
           readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
           readonly reason: string;
         }
@@ -19745,6 +19787,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               "thread-title.generate",
               "provider-turn.start",
               "provider-turn.restart",
+              "provider-turn.steer",
               "provider-thread.rollback",
             ],
             reason: "Thread deleted.",
@@ -22901,6 +22944,7 @@ export const layer: Layer.Layer<
   | IdAllocator.IdAllocatorV2
   | ProjectStore.ProjectStoreV2
   | ProviderAdapterRegistryV2
+  | ProviderInstanceRegistry
   | ProviderSessionManagerV2
   | ProviderSwitchServiceV2
   | ProjectionStoreV2

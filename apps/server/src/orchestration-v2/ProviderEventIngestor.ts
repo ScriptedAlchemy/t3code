@@ -2,6 +2,9 @@ import {
   NodeId,
   CommandId,
   isOrchestrationV2WorkActive,
+  isBuiltinChatPolicy,
+  threadPolicyOf,
+  ThreadPolicyRefusal,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
@@ -607,6 +610,54 @@ export const layer: Layer.Layer<
               )
                 return [];
               const now = yield* DateTime.now;
+              if (existing === null && offered.lineage.relationshipToParent === "subagent") {
+                const stale = () =>
+                  new ThreadPolicyRefusal({ threadId: offered.id, reason: "stale-binding" });
+                const { parentThreadId, rootThreadId } = offered.lineage;
+                if (parentThreadId === null) return yield* stale();
+                const parent = yield* projections.getThread(parentThreadId);
+                // A nested native child can report through the session of an ancestor.
+                const seen = new Set([offered.id]);
+                let ancestor = parent;
+                while (true) {
+                  if (
+                    ancestor.deletedAt !== null ||
+                    ancestor.projectId !== offered.projectId ||
+                    ancestor.lineage.rootThreadId !== rootThreadId ||
+                    seen.has(ancestor.id)
+                  )
+                    return yield* stale();
+                  if (ancestor.id === input.threadId) break;
+                  seen.add(ancestor.id);
+                  if (
+                    ancestor.lineage.relationshipToParent !== "subagent" ||
+                    ancestor.lineage.parentThreadId === null
+                  )
+                    return yield* stale();
+                  ancestor = yield* projections.getThread(ancestor.lineage.parentThreadId);
+                }
+                const policy = { ...threadPolicyOf(parent), revision: 1 };
+                const created = yield* makeDomainEvent(input, {
+                  type: "thread.created",
+                  threadId: offered.id,
+                  payload:
+                    parent.policy === undefined && offered.policy === undefined
+                      ? offered
+                      : { ...offered, policy },
+                  occurredAt: now,
+                });
+                if (isBuiltinChatPolicy(policy)) return [created];
+                const { config } = yield* projections.getThreadPolicyBinding(parent);
+                return [
+                  created,
+                  yield* makeDomainEvent(input, {
+                    type: "thread.policy-summary-bound",
+                    threadId: offered.id,
+                    payload: { previousRevision: 0, policy, config },
+                    occurredAt: now,
+                  }),
+                ];
+              }
               return [
                 yield* makeDomainEvent(input, {
                   type: existing === null ? "thread.created" : "thread.metadata-updated",

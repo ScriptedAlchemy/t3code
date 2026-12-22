@@ -91,11 +91,7 @@ it.effect(
       const claimed = Option.getOrThrow(
         yield* outbox.claimNext({ workerId: "worker", pluginTasks: [eligible(latest)] }),
       );
-      const fence = {
-        effectId: claimed.id,
-        workerId: "worker",
-        attemptCount: claimed.attemptCount,
-      };
+      const fence = EffectOutbox.claimFence(claimed, "worker");
       yield* outbox.enqueue([
         task("new", latest),
         task("other-owner", latest, "example/unrelated"),
@@ -143,11 +139,7 @@ it.effect(
       expect(
         Option.isNone(yield* outbox.claimNext({ workerId: "three", pluginTasks: handlers })),
       ).toBe(true);
-      yield* outbox.succeedFenced({
-        effectId: first.id,
-        workerId: "one",
-        attemptCount: first.attemptCount,
-      });
+      yield* outbox.succeedFenced(EffectOutbox.claimFence(first, "one"));
       const third = Option.getOrThrow(
         yield* outbox.claimNext({ workerId: "three", pluginTasks: handlers }),
       );

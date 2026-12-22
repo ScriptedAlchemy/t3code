@@ -33,3 +33,31 @@
   color: inherit;
   font: inherit;
 }
+
+@media (max-width: 40rem) {
+  .frame {
+    /* Leave room for the model picker and submit button beside the fixture. */
+    max-inline-size: 55%;
+  }
+
+  .frame,
+  .compact {
+    justify-content: center;
+  }
+
+  .summary,
+  .compact > button {
+    white-space: normal;
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  .compact,
+  .compact > button {
+    max-inline-size: 100%;
+  }
+
+  .compact > button {
+    min-block-size: min-content;
+  }
+}
