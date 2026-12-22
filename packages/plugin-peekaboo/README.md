@@ -22,7 +22,7 @@ t3 plugins feature enable "$distribution" --manifest-sha256 "$pin" --base-dir "$
 t3 plugins feature status --base-dir "$profile"
 ```
 
-Restart T3 on that profile. Installing grants nothing. To update, repeat with the new distribution and pin. Updates keep the user's access choice. To remove the companion, run `t3 plugins feature disable t3/peekaboo --base-dir "$profile"` and restart. The feature installer retains artifacts. Its rollback restores the entire previous selection and may re-enable Peekaboo. See [companion management](../../docs/operations/federated-provider-pilot.md) for the shared lifecycle.
+Restart T3 on that profile. Installing grants nothing. To update, repeat with the new distribution and pin. Updates keep the user's access choice. To turn the companion off, run `t3 plugins feature disable t3/peekaboo --base-dir "$profile"` and restart. Disabling keeps the files, and a rollback restores the entire previous selection and may re-enable Peekaboo. To delete the files and rule that out, choose **Uninstall** in **Settings → Tools → Feature companions**, which also revokes access, or run `t3 plugins feature uninstall t3/peekaboo --base-dir "$profile"`. The command does not change saved access, so revoke it in Settings first. See [companion management](../../docs/operations/federated-provider-pilot.md) for the shared lifecycle.
 
 ## Turn on access
 

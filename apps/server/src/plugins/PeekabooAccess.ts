@@ -437,7 +437,10 @@ export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(fun
   },
 ) {
   const { installer, access, previews } = services;
-  if (input.action === "disable" && input.pluginId === PEEKABOO_PLUGIN_ID) {
+  if (
+    (input.action === "disable" || input.action === "uninstall") &&
+    input.pluginId === PEEKABOO_PLUGIN_ID
+  ) {
     return yield* access.disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID)).pipe(
       Effect.andThen(() => installer.manageCompanions(input)),
       Effect.uninterruptible,

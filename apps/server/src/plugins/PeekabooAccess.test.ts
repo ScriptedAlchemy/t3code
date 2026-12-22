@@ -210,67 +210,69 @@ it.layer(layer)("Peekaboo access", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("revokes only when companion selection disables or rolls away from Peekaboo", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      for (const action of ["disable", "rollback"] as const) {
-        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-        const access = yield* boot(baseDir);
-        const host = (yield* access.executionHost)!;
-        yield* access.enable(host, Effect.void);
-        const restricted = yield* access.setLevel(observeOnly, Effect.void);
-        const companion = {
-          pluginId: PEEKABOO_PLUGIN_ID,
-          enabled: true,
-          releaseId: "r1",
-          manifestSha256: "a".repeat(64),
-        };
-        const enabled = {
-          companions: [companion],
-          releases: [],
-          canRollback: true,
-          overridden: false,
-        };
-        const stopped: string[] = [];
-        const services = {
-          access,
-          previews: {
-            endPlugin: (id: string) =>
-              Effect.sync(() => {
-                stopped.push(id);
-              }),
-          },
-          installer: { manageCompanions: () => Effect.succeed(enabled) },
-        };
-        yield* PeekabooAccess.manageCompanions(
-          { action: "disable", pluginId: "t3/other" },
-          services,
-        );
-        yield* PeekabooAccess.manageCompanions(
-          { action: "enable", manifestSha256: companion.manifestSha256 },
-          services,
-        );
-        yield* PeekabooAccess.manageCompanions({ action: "rollback" }, services);
-        expect(access.current()).toEqual(restricted);
-        expect(stopped).toEqual([]);
-        yield* PeekabooAccess.manageCompanions(
-          action === "disable" ? { action, pluginId: PEEKABOO_PLUGIN_ID } : { action },
-          {
-            ...services,
-            installer: {
-              manageCompanions: (input) =>
-                Effect.succeed(
-                  input.action === "status" ? enabled : { ...enabled, companions: [] },
-                ),
+  it.effect(
+    "revokes only when companion selection disables, uninstalls or rolls away from Peekaboo",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        for (const action of ["disable", "uninstall", "rollback"] as const) {
+          const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+          const access = yield* boot(baseDir);
+          const host = (yield* access.executionHost)!;
+          yield* access.enable(host, Effect.void);
+          const restricted = yield* access.setLevel(observeOnly, Effect.void);
+          const companion = {
+            pluginId: PEEKABOO_PLUGIN_ID,
+            enabled: true,
+            releaseId: "r1",
+            manifestSha256: "a".repeat(64),
+          };
+          const enabled = {
+            companions: [companion],
+            releases: [],
+            canRollback: true,
+            overridden: false,
+          };
+          const stopped: string[] = [];
+          const services = {
+            access,
+            previews: {
+              endPlugin: (id: string) =>
+                Effect.sync(() => {
+                  stopped.push(id);
+                }),
             },
-          },
-        );
-        expect(stopped).toEqual([PEEKABOO_PLUGIN_ID]);
-        expect(access.current()).toBeUndefined();
-        yield* Effect.flip(access.enable(host, Effect.void));
-        expect((yield* boot(baseDir)).current()).toBeUndefined();
-      }
-    }).pipe(Effect.scoped),
+            installer: { manageCompanions: () => Effect.succeed(enabled) },
+          };
+          yield* PeekabooAccess.manageCompanions(
+            { action: "disable", pluginId: "t3/other" },
+            services,
+          );
+          yield* PeekabooAccess.manageCompanions(
+            { action: "enable", manifestSha256: companion.manifestSha256 },
+            services,
+          );
+          yield* PeekabooAccess.manageCompanions({ action: "rollback" }, services);
+          expect(access.current()).toEqual(restricted);
+          expect(stopped).toEqual([]);
+          yield* PeekabooAccess.manageCompanions(
+            action === "rollback" ? { action } : { action, pluginId: PEEKABOO_PLUGIN_ID },
+            {
+              ...services,
+              installer: {
+                manageCompanions: (input) =>
+                  Effect.succeed(
+                    input.action === "status" ? enabled : { ...enabled, companions: [] },
+                  ),
+              },
+            },
+          );
+          expect(stopped).toEqual([PEEKABOO_PLUGIN_ID]);
+          expect(access.current()).toBeUndefined();
+          yield* Effect.flip(access.enable(host, Effect.void));
+          expect((yield* boot(baseDir)).current()).toBeUndefined();
+        }
+      }).pipe(Effect.scoped),
   );
 
   it.effect("keeps Disable effective through a failed save, installer error and retry", () =>

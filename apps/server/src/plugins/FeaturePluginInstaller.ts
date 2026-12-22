@@ -183,6 +183,10 @@ export class FeaturePluginInstaller extends Context.Service<
       id: string | undefined,
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly disable: (pluginId?: string) => Effect.Effect<Status, ProviderInstallationError>;
+    /** Undefined once the last feature is gone. */
+    readonly uninstall: (
+      pluginId: string,
+    ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
     readonly rollback: () => Effect.Effect<Status, ProviderInstallationError>;
   }
 >()("t3/plugins/FeaturePluginInstaller") {}
@@ -267,11 +271,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     Context.add(HostProcess.LinuxLibc, yield* HostProcess.LinuxLibc),
     Context.add(NodeApiVersion, yield* NodeApiVersion),
   );
-  const { activate, exclusive, stageDistribution } = yield* makePluginArtifactStore(
-    "feature",
-    root,
-    encodeFeatureActivation,
-  );
+  const { activate, deactivate, discard, exclusive, stageDistribution } =
+    yield* makePluginArtifactStore("feature", root, encodeFeatureActivation);
   const inspect = (pointer: unknown) =>
     verifyFeatureInstallation(root, pointer).pipe(Effect.map(checkDependencies));
 
@@ -551,6 +552,67 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
+  const uninstall = Effect.fn("FeaturePluginInstaller.uninstall")(function* (target: {
+    readonly pluginId: string;
+    readonly companionOnly?: true;
+  }) {
+    const { pluginId, companionOnly } = target;
+    return yield* exclusive(
+      "uninstall",
+      Effect.gen(function* () {
+        const activation = yield* readFeatureActivation(root);
+        const current = activation && (yield* inspect(activation.active));
+        const installed = current?.requestedSelection.plugins.some(
+          ({ release }, index) =>
+            release.pluginId === pluginId &&
+            (!companionOnly || current.entries[index]!.format === 2),
+        );
+        if (!current || !installed) {
+          return yield* new ProviderInstallationError({
+            problem: `Feature plugin '${pluginId}' is not installed.`,
+          });
+        }
+        // Rollback must not bring the plugin back, so it leaves the previous selection too.
+        const previous =
+          activation.previous === undefined
+            ? undefined
+            : yield* inspect(activation.previous).pipe(Effect.orElseSucceed(() => undefined));
+        const removed = new Map<string, string>();
+        const without = (selection: Verified) => {
+          const kept = selection.entries.filter(({ lockSha256 }, index) => {
+            if (selection.requestedSelection.plugins[index]!.release.pluginId !== pluginId) {
+              return true;
+            }
+            removed.set(lockSha256, selection.inventories[index]!);
+            return false;
+          });
+          if (kept.length === 0) return undefined;
+          const editor =
+            selection.pointer.format === 2 ? selection.pointer.selectedEditor : undefined;
+          const owner = editor?.slice(0, editor.lastIndexOf("/"));
+          return selectionPointer(kept, owner === pluginId ? undefined : editor);
+        };
+        const active = without(current);
+        const restorable = previous && without(previous);
+        const canRollback =
+          active !== undefined &&
+          restorable !== undefined &&
+          canonicalizeJson(active) !== canonicalizeJson(restorable);
+        const remaining = active && (yield* inspect(active));
+        yield* active ? activate(active, canRollback ? restorable : undefined) : deactivate;
+        for (const [pin, inventorySha256] of removed) {
+          // The selection no longer names these files, so a failed delete only leaves them behind.
+          yield* discard(pin, inventorySha256).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not delete uninstalled feature files", { pin, cause }),
+            ),
+          );
+        }
+        return remaining && describe(remaining, canRollback);
+      }),
+    );
+  }, Effect.provide(context));
+
   const selectEditor = Effect.fn("FeaturePluginInstaller.selectEditor")(function* (
     id: string | undefined,
   ) {
@@ -626,6 +688,9 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       case "disable":
         saved = yield* disable({ pluginId: input.pluginId, companionOnly: true });
         break;
+      case "uninstall":
+        saved = yield* uninstall({ pluginId: input.pluginId, companionOnly: true });
+        break;
       case "rollback":
         saved = yield* rollback();
         break;
@@ -651,6 +716,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           : [],
       ),
       canRollback: saved?.canRollback ?? false,
+      canUninstall: true as const,
       overridden,
     };
   });
@@ -663,6 +729,9 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     status,
     disable: Effect.fn("FeaturePluginInstaller.disableSelection")((pluginId) =>
       disable(pluginId === undefined ? {} : { pluginId }),
+    ),
+    uninstall: Effect.fn("FeaturePluginInstaller.uninstallSelection")((pluginId) =>
+      uninstall({ pluginId }),
     ),
     selectEditor,
     rollback,
