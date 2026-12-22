@@ -31,7 +31,7 @@ const Metadata = Schema.Struct({
 const decodeRawMetadata = Schema.decodeUnknownSync(Metadata);
 
 /** The page picks this name, so it must not add lines to a card or reverse the text around it. */
-export const cardFieldName = (raw: string, fallback: string) =>
+const cardFieldName = (raw: string, fallback: string) =>
   raw
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
     // Invisible formatting, such as bidi controls. Joiners stay: some scripts need them.
