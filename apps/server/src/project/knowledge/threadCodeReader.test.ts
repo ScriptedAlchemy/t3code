@@ -1,0 +1,412 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  type AuthEnvironmentScope,
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
+  AuthSessionId,
+  EnvironmentId,
+  EventId,
+  ProjectCodeQuery,
+  ProjectCodeQueryResult,
+  ProjectId,
+  ThreadId,
+  WS_METHODS,
+  WsProjectCodeRpcGroup,
+} from "@t3tools/contracts";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import {
+  FEATURE_PLUGIN_API_VERSION,
+  type FeaturePluginRelease,
+} from "@t3tools/plugin-api/feature-release";
+import { implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Schema from "effect/Schema";
+import * as RpcTest from "effect/rpc/RpcTest";
+import * as TestClock from "effect/testing/TestClock";
+import { McpSchema, McpServer } from "effect/ai";
+import effectPackageJson from "effect/package.json" with { type: "json" };
+
+import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import { makeThread, threadCreatedEvent } from "../../../testkit/PersistenceFixtures.ts";
+import type * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
+import * as RpcAuthorization from "../../auth/RpcAuthorization.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as ProjectCodeHandlers from "../../mcp/toolkits/projectCode/handlers.ts";
+import { ProjectCodeToolkit } from "../../mcp/toolkits/projectCode/tools.ts";
+import * as RpcInstrumentation from "../../observability/RpcInstrumentation.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as PeerForwarding from "../../peer/PeerForwarding.ts";
+import migrateFeatureState from "../../persistence/FederationMigrations/134_FeaturePluginState.ts";
+import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
+import * as FeatureStateStore from "../../plugins/FeatureStateStore.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
+import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
+import { layerProjectCodeRpc } from "../../ws.ts";
+import * as CodeIntelligence from "./CodeIntelligence.ts";
+import * as FileHistory from "./FileHistory.ts";
+
+const environmentId = EnvironmentId.make("environment:code");
+const projectId = ProjectId.make("project:code");
+const threadId = ThreadId.make("thread:code");
+const checkoutPath = process.cwd();
+const now = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
+const pluginId = "example/code";
+const bothScopes = [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+
+const answer = (cited: number): ProjectCodeQueryResult => ({
+  operation: "search",
+  checkoutPath,
+  matches: [],
+  nodes: [],
+  edges: [],
+  files: [],
+  unresolvedReferences: [],
+  selection: { state: "not-required", candidates: [] },
+  sourceDigests: Array.from({ length: cited }, (_, index) => ({
+    path: `src/file-${index}.ts`,
+    digest: "a".repeat(64),
+    verified: index !== 0,
+  })),
+  stats: null,
+  coverage: {
+    state: "partial",
+    catalogRevision: "1",
+    relationSemantics: "static-candidates",
+    columnEncoding: "utf16-code-units",
+    languages: [],
+    filesListed: 1,
+    filesIndexed: 1,
+    filesSkipped: 0,
+    filesUnsupported: 0,
+    filesFailed: 0,
+    pendingReferences: 0,
+    resultLimitReached: false,
+    limitations: ["The search ran out of time."],
+  },
+});
+
+/** The search text picks how the fake plugin behaves. */
+const fakePlugin = Effect.fnUntraced(function* (options: { readonly tool?: boolean } = {}) {
+  const started = yield* Deferred.make<void>();
+  const answerSlow = yield* Deferred.make<void>();
+  const operation = defineFeatureOperation({
+    localId: "code-query",
+    version: "1",
+    scope: "thread",
+    access: "read",
+    input: ProjectCodeQuery,
+    output: ProjectCodeQueryResult,
+    error: Schema.Struct({ code: Schema.String }),
+  });
+  const handler = implementFeatureOperation(operation, (query) =>
+    Effect.gen(function* () {
+      yield* Deferred.succeed(started, undefined);
+      switch (query.operation === "search" ? query.text : "") {
+        case "slow":
+          return yield* Deferred.await(answerSlow).pipe(Effect.as(answer(1)));
+        case "hang":
+          return yield* Effect.never;
+        case "large": {
+          const result = answer(1);
+          const limitations = Array.from({ length: 16 }, () => "x".repeat(2048));
+          const files = Array.from({ length: 17 }, () => ({ path: "x".repeat(2048) }));
+          return { ...result, files, coverage: { ...result.coverage, limitations } };
+        }
+        case "broken":
+          return yield* Effect.fail({ code: "index-corrupt" });
+        default:
+          return answer(200);
+      }
+    }),
+  );
+  const release: FeaturePluginRelease = {
+    format: 29,
+    pluginId,
+    releaseId: "v1",
+    hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+    effectVersion: effectPackageJson.version,
+    reactVersion: "19.2.4",
+    operations: [{ localId: "code-query", version: "1", scope: "thread", access: "read" }],
+    contributions: [],
+    artifacts: {
+      node: { entry: "https://plugins.example.test/mf-manifest.json", expose: "./feature" },
+    },
+    ...(options.tool !== false && {
+      tools: [
+        {
+          localId: "code-query",
+          title: "Code",
+          description: "Query code.",
+          operationId: "code-query",
+          access: "read",
+        },
+      ],
+    }),
+  };
+  const load: FeatureRuntime.FeatureRemoteLoader = () =>
+    Promise.resolve({
+      featurePlugin: {
+        pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "node",
+        activate: Effect.succeed([handler]),
+      },
+    });
+  return { release, load, started, answerSlow };
+});
+
+const seedThread = Effect.gen(function* () {
+  const at = DateTime.formatIso(now);
+  yield* (yield* ProjectStore.ProjectStoreV2).apply({
+    aggregateKind: "project",
+    aggregateId: projectId,
+    occurredAt: at,
+    sequence: 1,
+    eventId: EventId.make("event:project"),
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "project.created",
+    payload: {
+      projectId,
+      title: "Code",
+      workspaceRoot: checkoutPath,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: at,
+      updatedAt: at,
+    },
+  });
+  yield* (yield* ProjectionStore.ProjectionStoreV2).apply(
+    threadCreatedEvent("event:thread", makeThread(threadId, now, { projectId, title: "Code" })),
+  );
+});
+
+interface Selected {
+  readonly configured?: string;
+  readonly enabled?: boolean;
+  readonly tool?: boolean;
+}
+
+const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
+  const plugin = yield* fakePlugin(selected);
+  const warnings: Array<unknown> = [];
+  const environment = HostProcess.Environment.of({
+    T3CODE_THREAD_CODE_PLUGIN: selected.configured ?? pluginId,
+  });
+  const base = Layer.effectDiscard(seedThread).pipe(
+    Layer.provideMerge(
+      McpToolkitSupport.makeMcpTestBaseLayer({
+        environmentDescriptor: {
+          environmentId,
+          label: "Test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        },
+      }),
+    ),
+  );
+  const services = Layer.mergeAll(
+    FileHistory.layer,
+    PeerForwarding.layer,
+    WorkspaceEntries.layer,
+    GitVcsDriver.layerVcs,
+    Layer.succeed(HostProcess.Environment, environment),
+    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(environmentId),
+    }),
+    Logger.layer([Logger.make(({ message }) => warnings.push(message))]),
+  ).pipe(
+    Layer.provideMerge(FeatureStateStore.layer),
+    Layer.provideMerge(Layer.effectDiscard(migrateFeatureState)),
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    Layer.provideMerge(SecureRandom.layerWebCrypto),
+    Layer.provideMerge(WorkspacePaths.layer),
+    Layer.provideMerge(base),
+  );
+  const context = yield* Layer.build(
+    McpHttpServer.toolkitRegistration(ProjectCodeToolkit, ProjectCodeHandlers.layer).pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provideMerge(CodeIntelligence.layer),
+      Layer.provideMerge(
+        FeatureRuntime.layerFromSelection(
+          {
+            format: 1,
+            plugins: [{ enabled: selected.enabled ?? true, release: plugin.release }],
+          },
+          plugin.load,
+        ),
+      ),
+      Layer.provideMerge(services),
+    ),
+  );
+  const input = (text: string) => ({
+    projectId,
+    threadId,
+    query: { operation: "search" as const, text },
+  });
+
+  const mcp = (text: string, scopes: ReadonlyArray<AuthEnvironmentScope> = bothScopes) =>
+    Context.get(context, McpServer.McpServer)
+      .callTool({ name: "t3_project_code_query", arguments: input(text) })
+      .pipe(
+        Effect.map(({ content }) =>
+          content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+        ),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          environmentId,
+          requestNamespace: "client:code",
+          thread: undefined,
+          client: { sessionId: "code", label: "Agent", access: "full-access" },
+          capabilities: new Set(
+            scopes.includes(AuthOrchestrationReadScope)
+              ? (["orchestration", "project-code"] as const)
+              : (["project-code"] as const),
+          ),
+          issuedAt: 0,
+        }),
+        Effect.provideService(
+          McpSchema.McpServerClient,
+          McpSchema.McpServerClient.of({
+            clientId: 1,
+            protocolVersion: "2025-06-18",
+            clientCapabilities: {},
+            clientInfo: { name: "code", version: "1" },
+            initializePayload: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "code", version: "1" },
+            },
+            getClient: Effect.die("unused"),
+          }),
+        ),
+      );
+
+  const ws = Effect.fnUntraced(function* (
+    text: string,
+    scopes: ReadonlyArray<AuthEnvironmentScope> = bothScopes,
+  ) {
+    const session = {
+      sessionId: AuthSessionId.make("session:code"),
+      scopes,
+    } as unknown as EnvironmentAuth.AuthenticatedSession;
+    const client = yield* RpcTest.makeClient(
+      WsProjectCodeRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProjectCodeRpc(session),
+          RpcAuthorization.layer(scopes),
+          RpcInstrumentation.makeRpcInstrumentationLayer({
+            userAgent: undefined,
+            surface: undefined,
+          }),
+        ).pipe(Layer.provide(Layer.succeedContext(context))),
+      ),
+    );
+    return yield* client[WS_METHODS.projectCodeQuery](input(text));
+  });
+  return { mcp, ws, warnings, started: plugin.started, answerSlow: plugin.answerSlow };
+});
+
+describe("saved-thread code queries through a plugin", () => {
+  it.effect.each(["mcp", "ws"] as const)("accepts an answer after 12 seconds on %s", (transport) =>
+    Effect.gen(function* () {
+      const code = yield* setup();
+      const reply = yield* Effect.forkChild(code[transport]("slow"));
+      yield* Deferred.await(code.started);
+      yield* TestClock.adjust("12 seconds");
+      yield* Deferred.succeed(code.answerSlow, undefined);
+      const result = yield* Fiber.join(reply);
+      expect(typeof result === "string" ? JSON.parse(result) : result).toMatchObject({
+        operation: "search",
+        coverage: { limitations: ["The search ran out of time."] },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends a hung query before PR Lens stops waiting for it", () =>
+    Effect.gen(function* () {
+      const agent = yield* setup();
+      const mcp = yield* Effect.forkChild(agent.mcp("hang"));
+      yield* Deferred.await(agent.started);
+      yield* TestClock.adjust("19 seconds");
+      const client = yield* setup();
+      const ws = yield* Effect.forkChild(Effect.flip(client.ws("hang")));
+      yield* Deferred.await(client.started);
+      yield* TestClock.adjust("19 seconds");
+      expect(yield* Fiber.join(mcp)).toContain(`'${pluginId}' did not answer within 18 seconds`);
+      expect(yield* Fiber.join(ws)).toMatchObject({
+        _tag: "analysis-failed",
+        reason: "worker-failed",
+        plugin: { id: pluginId, failure: "timed-out" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["too-large", "large", {}, "Retry with a lower limit"],
+    ["plugin-error", "broken", {}, `'${pluginId}' failed to answer`],
+    ["not-installed", "any", { configured: "example/typo" }, "'example/typo' is not installed"],
+    ["not-running", "any", { enabled: false }, `'${pluginId}' is installed but not running`],
+    ["no-code-query", "any", { tool: false }, `'${pluginId}' has no compatible 'code-query' tool`],
+  ] as const)("says a query failed as %s", ([failure, text, selected, message]) =>
+    Effect.gen(function* () {
+      const code = yield* setup(selected);
+      const configured = "configured" in selected ? selected.configured : pluginId;
+      expect(yield* code.mcp(text)).toContain(message);
+      expect(yield* Effect.flip(code.ws(text))).toMatchObject({
+        _tag: "analysis-failed",
+        reason: "worker-failed",
+        plugin: { id: configured, failure },
+      });
+      const unusable = text === "any";
+      expect(
+        code.warnings.filter((warning) => String(warning).includes("saved threads will fail")),
+      ).toEqual(unusable ? [expect.anything()] : []);
+      if (unusable) expect(String(code.warnings)).toContain(message);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("names the missing permission", () =>
+    Effect.gen(function* () {
+      const code = yield* setup();
+      const filesOnly = [AuthFilesystemReadScope];
+      const denied = yield* code.mcp("any", filesOnly);
+      expect(denied).toContain("capability_denied");
+      expect(denied).toContain("This credential cannot control threads.");
+      expect(yield* Effect.flip(code.ws("any", filesOnly))).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationReadScope,
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives agents only the cited files that changed, and clients every digest", () =>
+    Effect.gen(function* () {
+      const code = yield* setup();
+      const agent = yield* code.mcp("any");
+      expect(JSON.parse(agent).sourceDigests).toEqual([
+        { path: "src/file-0.ts", digest: "", verified: false },
+      ]);
+      const client = yield* code.ws("any");
+      expect(client.sourceDigests).toEqual(answer(200).sourceDigests);
+    }).pipe(Effect.scoped),
+  );
+});

@@ -9,7 +9,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
+  EnvironmentId,
   EventId,
   ProviderInstanceId,
   ThreadId,
@@ -25,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { runCliWith } from "../binCli.ts";
@@ -34,6 +37,7 @@ import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -583,6 +587,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           assert.deepEqual(yield* readNativeThreadState(baseDir, unrelatedId), unrelatedBefore);
           assert.equal(yield* fs.exists(workspaceRoot), workspace === "present");
           assert.isTrue(yield* fs.exists(otherWorkspace));
+        }),
+    );
+
+    it.effect(
+      "force-removes a message awaiting approval and schedules its upload for deletion",
+      () =>
+        Effect.gen(function* () {
+          const { baseDir, project } = yield* makeProjectLookupFixture();
+          const threadId = ThreadId.make("project-cli-awaiting-approval");
+          yield* seedNativeThreads(baseDir, [
+            { id: threadId, projectId: project.id, archived: false },
+          ]);
+          const layer = ThreadPolicyApprovalStore.layer.pipe(
+            Layer.provideMerge(yield* makeThreadPersistenceLayer(baseDir)),
+          );
+          yield* ThreadPolicyApprovalStore.ThreadPolicyApprovalStore.use((approvals) =>
+            approvals.insert({
+              id: "approval:upload",
+              scope: {
+                environmentId: EnvironmentId.make("environment:approval"),
+                projectId: project.id,
+                threadId,
+              },
+              sourceCommandId: CommandId.make("command:approval:source"),
+              digest: "approval-digest",
+              binding: BUILTIN_CHAT_POLICY_BINDING,
+              summary: "Review the upload.",
+              requestedAt: "2026-01-01T00:00:00.000Z",
+              expiresAt: "2026-01-02T00:00:00.000Z",
+              status: "pending",
+              requestingPrincipal: "session",
+              payload: {
+                command: { type: "message.dispatch", attachments: [{ id: "proposal-upload" }] },
+              },
+            }),
+          ).pipe(Effect.provide(layer));
+
+          yield* runCli(["project", "remove", project.id, "--force", "--base-dir", baseDir]);
+
+          const left = yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            return {
+              approvals: yield* sql`SELECT proposal_id FROM plugin_thread_policy_approvals`,
+              uploads: yield* sql`
+              SELECT upload.value AS id FROM orchestration_v2_effect_outbox AS effect,
+                json_each(effect.payload_json, '$.attachmentIds') AS upload
+              WHERE effect.effect_type = 'attachment.cleanup' AND effect.thread_id = ${threadId}
+            `,
+            };
+          }).pipe(Effect.provide(layer));
+          // The server deletes the file itself when it next starts.
+          assert.deepEqual(left, { approvals: [], uploads: [{ id: "proposal-upload" }] });
         }),
     );
   },
