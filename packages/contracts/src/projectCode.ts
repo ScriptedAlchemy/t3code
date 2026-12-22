@@ -291,7 +291,7 @@ export const ProjectCodeQueryResult = Schema.Struct({
   files: Schema.Array(ProjectCodeFile).check(Schema.isMaxLength(200)),
   unresolvedReferences: Schema.Array(ProjectCodeUnresolvedReference).check(Schema.isMaxLength(200)),
   selection: ProjectCodeSelection,
-  sourceDigests: Schema.Array(ProjectCodeSourceDigest).check(Schema.isMaxLength(50)),
+  sourceDigests: Schema.Array(ProjectCodeSourceDigest).check(Schema.isMaxLength(200)),
   stats: Schema.NullOr(ProjectCodeStats),
   coverage: ProjectCodeCoverage,
   // Optional so clients keep decoding servers from before index tracking.

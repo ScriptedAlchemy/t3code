@@ -1,0 +1,13 @@
+{
+  "name": "t3-expo-proof-host",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "@module-federation/metro": "https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058",
+    "@module-federation/runtime": "https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058",
+    "expo": "58.0.26",
+    "react": "19.3.0",
+    "react-native": "0.88.1"
+  }
+}

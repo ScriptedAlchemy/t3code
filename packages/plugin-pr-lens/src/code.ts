@@ -129,7 +129,7 @@ const resultSchema = Schema.Struct({
     state: Schema.Literals(["not-required", "matched", "ambiguous", "not-found"]),
     candidates: rows(symbolSchema),
   }),
-  sourceDigests: rows(Schema.Struct({ path, digest, verified: Schema.Boolean }), 50),
+  sourceDigests: rows(Schema.Struct({ path, digest, verified: Schema.Boolean })),
   stats: Schema.NullOr(
     Schema.Struct({ nodes: count, edges: count, files: count, lastUpdated: count }),
   ),
