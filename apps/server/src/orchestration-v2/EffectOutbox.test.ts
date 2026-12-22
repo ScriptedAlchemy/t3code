@@ -512,6 +512,39 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 
+  it.effect("reschedules a resend whose launch wait fails instead of blocking its thread", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const runId = RunId.make("run:outbox-resend-wait");
+      const effectId = "effect:outbox-resend-wait";
+      yield* outbox.enqueue([
+        {
+          id: effectId,
+          commandId: CommandId.make(`command:restart-resend:${runId}`),
+          threadId: ThreadId.make("thread:outbox-resend-wait"),
+          request: { type: "provider-turn.start", runId },
+        },
+      ]);
+      const failure = new EffectWorker.OrchestrationEffectExecutionError({
+        effectId,
+        effectType: "provider-turn.start",
+        cause: "disk I/O error",
+      });
+      const layerWorker = makeWorkerLayer("resend-wait-worker", outbox, (_effect, options) =>
+        (options?.launchSlot?.setResendWaiting?.(true) ?? Effect.void).pipe(
+          Effect.orDie,
+          Effect.andThen(Effect.fail(failure)),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* worker.runOnce({ launchSlot: { capacity: 1, release: Effect.void } });
+      }).pipe(Effect.provide(layerWorker), Effect.ignore);
+
+      assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "pending");
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
   it.effect("runs distinct threads concurrently while serializing effects within a thread", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;

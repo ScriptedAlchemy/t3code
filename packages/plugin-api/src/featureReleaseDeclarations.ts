@@ -131,7 +131,7 @@ const FeatureServiceToken = Schema.Struct({
 type FeatureServiceToken = typeof FeatureServiceToken.Type;
 
 export const NATIVE_SERVICE_TARGET_REFUSAL =
-  "Native-target services require a NativePluginRelease with the installed services.scoped.v1 capability." as const;
+  "Native-target feature services are not supported yet." as const;
 
 export const FeatureProvidedService = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,

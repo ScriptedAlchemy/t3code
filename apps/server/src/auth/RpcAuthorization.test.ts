@@ -261,6 +261,18 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("lets readers see plugin approval requests but not answer or recover them", () => {
+    expect(requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    for (const method of [
+      ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval,
+      ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
   it("lets only a session that operates threads approve sending a feedback report", () => {
     // Guest links have no RPC session, and read-only sessions lack this scope.
     expect(requiredScopeForRpcMethod(WS_METHODS.agentFeedbackAnswerRequest)).toBe(
