@@ -73,10 +73,12 @@ const make = Effect.gen(function* () {
       [...registrations.values()].flatMap((tasks) =>
         tasks
           .filter((task) => task.isCurrent())
-          .map(({ pluginId, domainId, stateVersion, generation, policy }) => ({
+          .map(({ pluginId, domainId, stateVersion, generation, policy, domain }) => ({
             pluginId,
             domainId,
             stateVersion,
+            minimumStateVersion:
+              domain.domain.declaration.migrations?.[0]?.fromVersion ?? stateVersion,
             generation,
             policy,
           })),

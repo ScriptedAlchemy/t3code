@@ -2694,13 +2694,7 @@ const layerBase: Layer.Layer<
         return yield* new DomainStore.DomainError({ operation: "commit", reason: "unavailable" });
       }
       const fence =
-        input.taskClaim === undefined
-          ? undefined
-          : {
-              effectId: input.taskClaim.taskId,
-              workerId: input.taskClaim.workerId,
-              attemptCount: input.taskClaim.attempt,
-            };
+        input.taskClaim === undefined ? undefined : EffectOutbox.taskClaimFence(input.taskClaim);
       const result = yield* commitThenPublish(
         input.write.coreRevisions.map((entry) => entry.threadId),
         Effect.gen(function* () {

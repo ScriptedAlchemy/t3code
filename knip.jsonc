@@ -235,7 +235,7 @@
     "examples/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
-        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1}.{ts,tsx}!",
+        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer}.{ts,tsx}!",
         "src/threadPolicyServer.ts!",
         "src/threadRoutingServer*.ts!",
         "src/threadContinuationServer.ts!",
@@ -243,7 +243,7 @@
         "src/context{Notes,Policy}Server.ts!",
       ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1}.{ts,tsx}": [
+        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer}.{ts,tsx}": [
           "exports",
         ],
         "src/threadPolicyServer.ts": ["exports"],

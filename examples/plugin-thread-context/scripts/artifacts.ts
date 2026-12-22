@@ -15,24 +15,26 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 const artifactDirectories = {
-  node: "../dist/federation/node",
-  "thread-policy-node": "../dist/thread-policy/node",
-  "thread-routing-node": "../dist/federation/thread-routing-node",
-  "thread-continuation-node": "../dist/thread-continuation/node",
-  "context-notes-node": "../dist/context/notes-node",
-  "context-policy-node": "../dist/context/policy-node",
+  node: "federation/node",
+  "thread-policy-node": "thread-policy/node",
+  "thread-routing-node": "federation/thread-routing-node",
+  "thread-continuation-node": "thread-continuation/node",
+  "context-notes-node": "context/notes-node",
+  "context-policy-node": "context/policy-node",
 };
 
 const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
   port: number,
   rootPath: string,
+  mounts: Readonly<Record<string, string>> = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* path.fromFileUrl(new URL(rootPath, import.meta.url));
-  const root = yield* fs.realPath(directory);
-  yield* fs.access(path.join(root, "mf-manifest.json"));
-  const withinRoot = (file: string) => {
+  const directory = yield* path.fromFileUrl(new URL("../dist", import.meta.url));
+  const dist = yield* fs.realPath(directory);
+  const mainRoot = path.join(dist, rootPath);
+  yield* fs.access(path.join(mainRoot, "mf-manifest.json"));
+  const withinRoot = (root: string, file: string) => {
     const relative = path.relative(root, file);
     return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
   };
@@ -56,10 +58,14 @@ const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
         ) {
           return HttpServerResponse.empty({ status: 400 });
         }
-        const requested = path.resolve(root, `.${decoded.value}`);
-        if (!withinRoot(requested)) return HttpServerResponse.empty({ status: 404 });
+        const pathname = decoded.value;
+        const mount = Object.entries(mounts).find(([name]) => pathname.startsWith(`/${name}/`));
+        const root = mount ? path.join(dist, mount[1]) : mainRoot;
+        const file = mount ? pathname.slice(mount[0].length + 1) : pathname;
+        const requested = path.resolve(root, `.${file}`);
+        if (!withinRoot(root, requested)) return HttpServerResponse.empty({ status: 404 });
         const real = yield* fs.realPath(requested).pipe(Effect.option);
-        if (Option.isNone(real) || !withinRoot(real.value))
+        if (Option.isNone(real) || !withinRoot(root, real.value))
           return HttpServerResponse.empty({ status: 404 });
         const info = yield* fs.stat(real.value).pipe(Effect.option);
         if (Option.isNone(info) || info.value.type !== "File")
@@ -86,10 +92,15 @@ const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
 export const acquireThreadContextArtifacts = (
   port = 3103,
   target: keyof typeof artifactDirectories = "node",
-) => acquireArtifacts(port, artifactDirectories[target]);
+) =>
+  acquireArtifacts(
+    port,
+    artifactDirectories[target],
+    target === "node" ? { transaction: "transaction/node" } : {},
+  );
 
 export const acquirePreviewArtifacts = (port: number) =>
-  acquireArtifacts(port, "../dist/federation/preview-node");
+  acquireArtifacts(port, "federation/preview-node");
 
 /** Promise adapter for the existing packaged-app script; every server resource belongs to this scope. */
 export async function serveThreadContextArtifacts(port = 3103) {

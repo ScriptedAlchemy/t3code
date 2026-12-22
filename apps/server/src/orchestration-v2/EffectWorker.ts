@@ -1034,9 +1034,7 @@ const layerWorkerWithOptions = (
           ? terminalizeClaim(effect, cause)
           : outbox
               .retry({
-                effectId: effect.id,
-                workerId,
-                attemptCount: effect.attemptCount,
+                ...EffectOutbox.claimFence(effect, workerId),
                 error:
                   effect.request.type === "plugin.task"
                     ? "Worker failed before settling the claimed plugin task."
@@ -1071,9 +1069,7 @@ const layerWorkerWithOptions = (
         if (Cause.hasInterruptsOnly(cause)) return Effect.void;
         return outbox
           .fail({
-            effectId: effect.id,
-            workerId,
-            attemptCount: effect.attemptCount,
+            ...EffectOutbox.claimFence(effect, workerId),
             error:
               effect.request.type === "plugin.task"
                 ? "Worker failed to settle the claimed plugin task."
@@ -1136,6 +1132,7 @@ const layerWorkerWithOptions = (
             return false;
           }
           const effect = claimed.value;
+          const fence = EffectOutbox.claimFence(effect, workerId);
           const isPluginTask = effect.request.type === "plugin.task";
           const attemptLimit =
             effect.request.type === "plugin.task" ? effect.request.policy.maxAttempts : maxAttempts;
@@ -1267,11 +1264,7 @@ const layerWorkerWithOptions = (
           }
           if (Exit.isSuccess(exit)) {
             return yield* Effect.gen(function* () {
-              const completed = yield* outbox.succeed({
-                effectId: effect.id,
-                workerId,
-                attemptCount: effect.attemptCount,
-              });
+              const completed = yield* outbox.succeed(fence);
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
                 return yield* new OrchestrationEffectWorkerError({
@@ -1293,9 +1286,7 @@ const layerWorkerWithOptions = (
             // Not an attempt: the work waits until its thread's policy is available again.
             const deferred = yield* outbox
               .deferFenced({
-                effectId: effect.id,
-                workerId,
-                attemptCount: effect.attemptCount,
+                ...fence,
                 delayMs: POLICY_WAIT_MS,
                 ...(effect.request.type === "provider-turn.start" ? { policyAdmission: true } : {}),
               })
@@ -1341,18 +1332,16 @@ const layerWorkerWithOptions = (
           }
           const updated = nonRetryable
             ? yield* outbox
-                .succeed({ effectId: effect.id, workerId, attemptCount: effect.attemptCount })
+                .succeed(fence)
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
             : (lostProcessTask || effect.attemptCount >= attemptLimit) &&
                 (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
               ? yield* outbox
-                  .fail({ effectId: effect.id, workerId, attemptCount: effect.attemptCount, error })
+                  .fail({ ...fence, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
               : yield* outbox
                   .retry({
-                    effectId: effect.id,
-                    workerId,
-                    attemptCount: effect.attemptCount,
+                    ...fence,
                     error,
                     delayMs:
                       effect.request.type === "plugin.task"
