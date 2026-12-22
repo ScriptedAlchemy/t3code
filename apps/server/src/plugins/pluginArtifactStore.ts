@@ -49,6 +49,37 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
     }
   });
 
+  // Stages exist only while their creator holds the activation lock, so under it any found are abandoned.
+  const removeAbandonedStages = Effect.fn("PluginArtifactStore.removeAbandonedStages")(
+    function* () {
+      const stages = [
+        [path.join(root, "installed"), ".install-"],
+        [path.join(root, "locks"), ".lock-"],
+        ...(kind === "feature" ? [[root, ".repair-"] as const] : []),
+      ] as const;
+      const isDirectory = (target: string) =>
+        fs.lstat(target).pipe(
+          Effect.map(({ type }) => type === "Directory"),
+          Effect.orElseSucceed(() => false),
+        );
+      for (const [directory, prefix] of stages) {
+        if (!(yield* isDirectory(directory))) continue;
+        const names = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
+        for (const name of names) {
+          const stage = path.join(directory, name);
+          if (!name.startsWith(prefix) || !(yield* isDirectory(stage))) continue;
+          yield* fs
+            .remove(stage, { recursive: true })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not remove an abandoned plugin stage.", { stage, cause }),
+              ),
+            );
+        }
+      }
+    },
+  );
+
   const exclusive = <A, E, R>(operation: string, body: Effect.Effect<A, E, R>) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -62,6 +93,7 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
           (release) =>
             Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
         );
+        yield* removeAbandonedStages();
         return yield* body;
       }),
     ).pipe(
