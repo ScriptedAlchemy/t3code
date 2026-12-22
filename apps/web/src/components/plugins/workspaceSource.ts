@@ -32,7 +32,7 @@ import { readProject } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
-import { isThreadPoppedOut } from "~/threadPopoutStore";
+import { threadPopoutWindow } from "~/threadPopoutStore";
 import { captureSourceOrigin, revealWorkspaceSource } from "./WorkspaceSourceDialog";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 
@@ -81,7 +81,7 @@ const appSourceIo = {
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection.thread,
   ownerDeleted: (target: ScopedThreadRef) =>
     appAtomRegistry.get(environmentThreadDetails.statusAtom(target)) === "deleted",
-  poppedOut: isThreadPoppedOut,
+  popoutWindow: threadPopoutWindow,
   readOwner: (environmentId: EnvironmentId, threadId: ThreadId) =>
     readOwner.run(appAtomRegistry, { environmentId, input: { threadId, fields: [] } }),
   readFile: (environmentId: EnvironmentId, input: ProjectReadFileInput) =>
@@ -184,7 +184,8 @@ export function createWorkspaceSourceAction(
       if (!root || io.workspaceRoot(projectRef) !== root || !host.allowed(target))
         return refused("scope-mismatch");
       // A thread's own dialog cannot show in a window that no longer shows the thread.
-      if (!host.surface && io.poppedOut(target)) return refused("unavailable");
+      const popout = io.popoutWindow(target);
+      if (!host.surface && popout && popout !== host.view) return refused("unavailable");
       return null;
     };
     const check = () => {

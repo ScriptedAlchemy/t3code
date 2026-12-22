@@ -4,9 +4,14 @@ import {
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RuntimeRequestId,
   TurnItemId,
+  WS_METHODS,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2Subagent,
+  type ProjectReadFileInput,
   type ThreadId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -14,6 +19,7 @@ import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
   WorkspacePanelProps,
   WorkspaceResource,
+  WorkspaceSourceLocation,
   WorkspaceSourceResult,
 } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
@@ -136,12 +142,47 @@ function requestResource(thread: FakeThread): WorkspaceResource {
   };
 }
 
+function linkedAgent(parent: FakeThread, child: FakeThread): OrchestrationV2Subagent {
+  const run = parent.runs[0]!;
+  return {
+    id: NodeId.make(child.id),
+    threadId: parent.id,
+    runId: run.id,
+    parentNodeId: NodeId.make(parent.id),
+    origin: "provider_native",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerThreadId: null,
+    childThreadId: child.id,
+    nativeTaskRef: null,
+    prompt: "Review the draft",
+    title: child.title,
+    model: null,
+    status: "completed",
+    result: null,
+    startedAt: run.requestedAt,
+    completedAt: run.requestedAt,
+    updatedAt: run.requestedAt,
+  };
+}
+
 function installWorkspace(
   resources: ReadonlyArray<WorkspaceResource>,
   onResult: (result: WorkspaceSourceResult) => void,
+  source?: WorkspaceSourceLocation,
 ) {
   function Panel({ actions }: WorkspacePanelProps) {
-    return resources.map((resource) => (
+    const sourceButton = source && (
+      <button
+        key="source"
+        type="button"
+        onClick={() => actions.openSource?.(source).then(onResult)}
+      >
+        Open source
+      </button>
+    );
+    const resourceButtons = resources.map((resource) => (
       <button
         key={`${resource.environmentId}:${resource.threadId}`}
         type="button"
@@ -155,6 +196,7 @@ function installWorkspace(
         {`Open ${resource.threadId}`}
       </button>
     ));
+    return [sourceButton, ...resourceButtons];
   }
   const registry = createComposerUiRegistry({
     format: 1,
@@ -295,4 +337,84 @@ it("loads unlisted sibling and deep project requests into the host chat", async 
   await vi.waitFor(() => expect(popout.activeElement).toBe(popout.querySelector(approval)));
   await expect.element(openDeep).toBeVisible();
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
+
+it("shows source a panel opens from its own worktree or a child agent's checkout", async () => {
+  await using _viewport = await desktopViewport();
+  const digest = "1".repeat(64);
+  const sha256 = "2".repeat(64);
+  const parent = {
+    ...threadWithHistory("source-root", 1),
+    worktreePath: "/worktrees/source-root",
+  };
+  const child = { ...threadWithHistory("source-child", 1), sideChatOf: parent.id };
+  const root = { ...parent, subagents: [linkedAgent(parent, child)] };
+  const result = vi.fn();
+  using _workspace = installWorkspace(
+    [
+      {
+        kind: "file",
+        environmentId: ENVIRONMENT_ID,
+        threadId: child.id,
+        path: "src/child.ts",
+        line: 2,
+      },
+    ],
+    result,
+    {
+      kind: "workspace",
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+      threadId: root.id,
+      path: "src/root.ts",
+      checkoutDigest: digest,
+      sha256,
+      line: 2,
+    },
+  );
+  using _environment = installFakeEnvironment([root, child], {
+    featurePlugins: [advertisedPlugin],
+  });
+  using _owner = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+    ({ threadId }: { threadId: ThreadId }) =>
+      Effect.succeed({
+        thread: {
+          id: threadId,
+          projectId: PROJECT_ID,
+          worktreePath: threadId === root.id ? root.worktreePath : null,
+          deletedAt: null,
+        },
+      }),
+  );
+  using _file = answerRpc(WS_METHODS.projectsReadFile, (input: ProjectReadFileInput) => {
+    const contents = `first\n${input.cwd}\nthird`;
+    return Effect.succeed({
+      relativePath: input.relativePath,
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+      sourceIdentity: { checkoutDigest: digest, sha256 },
+    });
+  });
+  const router = await workspaceRouter(root);
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+
+  for (const [button, path, cwd] of [
+    ["Open source", "src/root.ts", root.worktreePath],
+    [`Open ${child.id}`, "src/child.ts", "/workspace/render"],
+  ] as const) {
+    result.mockClear();
+    const opener = screen.getByRole("button", { name: button });
+    await opener.click();
+    await vi.waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith({ status: "completed" }));
+    const dialog = page.getByRole("dialog", { name: `Read-only · ${path}:2` });
+    await expect.element(dialog.getByText(cwd)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(opener).toHaveFocus();
+  }
 });

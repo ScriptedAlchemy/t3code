@@ -82,7 +82,7 @@ function setup() {
   // Order of origin captures and reads, to prove the way back is recorded first.
   const events: string[] = [];
   const origins: Parameters<WorkspaceSourceIo["captureOrigin"]>[0][] = [];
-  let poppedOut = false;
+  let popout: Window | undefined;
   const reviewReads: { environmentId: EnvironmentId; input: PullRequestRevisionFileInput }[] = [];
   const review = {
     commit: "e".repeat(40),
@@ -104,7 +104,7 @@ function setup() {
     ownerThread: (ref) =>
       ref.environmentId === local.environmentId ? findProjection(ref)?.thread : undefined,
     ownerDeleted: (ref) => !findProjection(ref),
-    poppedOut: () => poppedOut,
+    popoutWindow: () => popout,
     readOwner: (environmentId, threadId) =>
       Effect.sync(() => {
         const ref = scopeThreadRef(environmentId, threadId);
@@ -228,7 +228,7 @@ function setup() {
     origins,
     parent,
     popOut: () => {
-      poppedOut = true;
+      popout = {} as Window;
     },
     fileReads,
     local,
