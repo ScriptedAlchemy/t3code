@@ -1437,6 +1437,160 @@ describe("feature activation and operations", () => {
       }).pipe(Effect.scoped),
   );
 
+  const loadable = (activate: unknown = Effect.succeed([readContext])) => ({
+    featurePlugin: {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "node",
+      activate,
+    },
+  });
+
+  it.effect(
+    "asks for a restart once loading passed the limit, whatever the import does later",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const loading = Promise.withResolvers<unknown>();
+        let loads = 0;
+        const fiber = yield* Effect.forkChild(
+          build(
+            fixture({
+              load: () => {
+                loads++;
+                Deferred.doneUnsafe(started, Effect.void);
+                return loading.promise;
+              },
+            }),
+          ),
+        );
+        yield* Deferred.await(started);
+        yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+        const runtime = yield* Fiber.join(fiber);
+        yield* TestClock.adjust(FEATURE_PLUGIN_START_LIMIT_MS);
+        yield* catalogWhere(runtime, ({ startup }) => startup?.status === "failed");
+        const restartOnly = { status: "failed", phase: "load", canRetry: false };
+        yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+        expect(runtime.catalog[0]?.startup).toEqual(restartOnly);
+        loading.reject(new Error("private late failure"));
+        yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+        expect(runtime.catalog[0]?.startup).toEqual(restartOnly);
+        expect(yield* runtime.retry(release.pluginId)).toBe("unavailable");
+        expect(loads).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["while it started", "after it started"] as const)(
+    "never publishes a plugin changed before the server is up (%s)",
+    (when) =>
+      Effect.gen(function* () {
+        const closing = yield* Deferred.make<void>();
+        let saved = when === "after it started";
+        let reads = 0;
+        const activate = Effect.addFinalizer(() => Deferred.succeed(closing, undefined)).pipe(
+          Effect.as([readContext]),
+        );
+        const runtime = yield* build(
+          fixture({ load: () => Promise.resolve(loadable(activate)) }),
+        ).pipe(
+          Effect.provideService(FeatureSelectionCheck, () =>
+            Effect.sync(() => {
+              // Loading, activating and its result read the selection first; then it changes.
+              if (saved && ++reads > 3) saved = false;
+              return saved;
+            }),
+          ),
+        );
+        expect(runtime.catalog[0]).toMatchObject({
+          available: false,
+          startup: { status: "changed", canRetry: false },
+        });
+        expect(runtime.tools).toEqual([]);
+        if (when === "after it started") yield* Deferred.await(closing);
+        expect(yield* runtime.retry(release.pluginId)).toBe("changed");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("withdraws Try again once the failed plugin's saved release changed", () =>
+    Effect.gen(function* () {
+      let saved = true;
+      const runtime = yield* build(
+        fixture({ load: () => Promise.resolve(loadable(Effect.die("Activation failed"))) }),
+      ).pipe(Effect.provideService(FeatureSelectionCheck, () => Effect.sync(() => saved)));
+      yield* catalogWhere(runtime, ({ startup }) => startup?.canRetry === true);
+      yield* TestClock.adjust("1 minute");
+      expect(runtime.catalog[0]?.startup?.canRetry).toBe(true);
+      saved = false;
+      yield* TestClock.adjust("5 seconds");
+      expect(runtime.catalog[0]?.startup).toMatchObject({ status: "changed", canRetry: false });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not load a plugin whose retry was still pending at shutdown", () =>
+    Effect.gen(function* () {
+      const stateStore = yield* FeatureStateStore.FeatureStateStore;
+      const checking = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const scope = yield* Scope.make();
+      let failing = true;
+      let hold = false;
+      let loads = 0;
+      const stateful = {
+        ...release,
+        format: 29,
+        state: {
+          scope: "environment",
+          namespace: "example.late-retry",
+          schemaVersion: 1,
+          minimumReaderVersion: 1,
+          migrations: [{ id: "initial", checksum: "a".repeat(64), fromVersion: 0, toVersion: 1 }],
+        },
+      } satisfies FeaturePluginRelease;
+      const runtime = Context.get(
+        yield* Layer.buildWithScope(
+          fixture({
+            stateStore: {
+              ...stateStore,
+              reserve: (input) =>
+                Effect.suspend(() =>
+                  failing ? Effect.die("The store is busy") : stateStore.reserve(input),
+                ),
+            },
+            selected: { format: 1, plugins: [{ enabled: true, release: stateful }] },
+            load: () => {
+              loads++;
+              return Promise.resolve(loadable());
+            },
+          }),
+          scope,
+        ).pipe(
+          Effect.provideService(FeatureSelectionCheck, () =>
+            Effect.suspend(() =>
+              hold
+                ? Deferred.succeed(checking, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                    Effect.as(true),
+                  )
+                : Effect.succeed(true),
+            ),
+          ),
+        ),
+        FeatureRuntime,
+      );
+      yield* catalogWhere(runtime, ({ startup }) => startup?.canRetry === true);
+      failing = false;
+      hold = true;
+      const retry = yield* Effect.forkChild(runtime.retry(release.pluginId));
+      yield* Deferred.await(checking);
+      yield* Scope.close(scope, Exit.void);
+      yield* Deferred.succeed(resume, undefined);
+      expect(yield* Fiber.join(retry)).toBe("unavailable");
+      yield* TestClock.adjust("1 second");
+      expect(loads).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
+  );
+
   it.effect("does not activate after the host closes during a state migration", () =>
     Effect.gen(function* () {
       const stateStore = yield* FeatureStateStore.FeatureStateStore;

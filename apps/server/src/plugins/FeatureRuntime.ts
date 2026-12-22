@@ -140,6 +140,8 @@ export type { FeatureToolBinding } from "./FeatureToolDispatch.ts";
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 /** How long that same attempt may go on in the background before it is stopped. */
 export const FEATURE_PLUGIN_START_LIMIT_MS = 120_000;
+/** How often the saved selection is read while Settings offers to start a failed plugin again. */
+const RETRY_SELECTION_POLL_MS = 2_000;
 const MAX_DESCENDANT_DEPTH = 16;
 const MAX_DELEGATION_LINKS = 1024;
 
@@ -313,7 +315,10 @@ interface PluginStart {
   status: "starting" | "waiting" | "active" | "failed" | "changed";
   phase: StartPhase;
   startedAt: number;
-  /** Its code failed while loading. The module cache keeps that result, so only a restart helps. */
+  /**
+   * Its import began and has not succeeded. It cannot be cancelled, and the module cache keeps a
+   * failed one, so only a restart can load the code again.
+   */
   needsRestart?: boolean;
   definition?: {
     readonly plugin: ReturnType<typeof validateServerFeaturePluginIdentity>;
@@ -517,7 +522,19 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     });
 
   const starts = new Map<string, PluginStart>();
-  const notifications: Array<Effect.Effect<void>> = [];
+  const notifications = new Map<string, Effect.Effect<void>>();
+
+  /** The CLI can change the selection from another process, so this has to ask. */
+  const withdrawRetryOnceChanged = Effect.fnUntraced(function* (start: PluginStart) {
+    const { startedAt } = start;
+    const offered = () => !closed && start.status === "failed" && start.startedAt === startedAt;
+    while (offered()) {
+      yield* Effect.sleep(RETRY_SELECTION_POLL_MS);
+      if ((yield* selectionIsCurrent(start.release.pluginId)) || !offered()) continue;
+      start.status = "changed";
+      yield* listUnavailable(start, "changed");
+    }
+  });
 
   /**
    * Runs one phase of a plugin's only attempt. It succeeds once the phase settles, and the host
@@ -546,7 +563,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Exit.fail(new Cause.TimeoutError()),
       );
       const durationMs = (yield* Clock.currentTimeMillis) - startedAt;
-      const changed = published && !closed && !(yield* selectionIsCurrent(pluginId));
+      // A change after this read is missed, exactly like one made after the plugin was published.
+      // Either way it needs the restart that applies every selection change.
+      const changed = !closed && !(yield* selectionIsCurrent(pluginId));
       if (Exit.isSuccess(exit) && !changed && !closed) return yield* onSuccess(exit.value);
       start.status = changed ? "changed" : "failed";
       yield* listUnavailable(start, start.status);
@@ -571,7 +590,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.exit,
         Effect.tap(() =>
           start.status === "failed" && !start.needsRestart && !closed
-            ? listUnavailable(start, "failed", true)
+            ? listUnavailable(start, "failed", true).pipe(
+                Effect.andThen(Effect.forkIn(withdrawRetryOnceChanged(start), parentScope)),
+              )
             : Effect.void,
         ),
         Effect.forkDetach({ startImmediately: true }),
@@ -635,13 +656,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .bind(release, release.resources, resourceRoots.get(release.pluginId)!)
           .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })))
       : undefined;
+    if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
+    start.needsRestart = true;
     const plugin = yield* Effect.tryPromise({
       try: async () => validateServerFeaturePluginIdentity(await remoteLoader(release), release),
-      catch: (cause) => {
-        start.needsRestart = true;
-        return new FeatureActivationError({ cause });
-      },
+      catch: (cause) => new FeatureActivationError({ cause }),
     });
+    start.needsRestart = false;
     return { plugin, resources };
   });
   const load = (start: PluginStart) =>
@@ -690,6 +711,30 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           (positions.get(right.release.pluginId) ?? plan.order.length),
       )
     : selected.plugins;
+  /** Undoes a start before anything could use it. Its registrations end with its scope. */
+  const takeBack = Effect.fnUntraced(function* (start: PluginStart, status: "waiting" | "changed") {
+    const { pluginId } = start.release;
+    const activation = activations.get(pluginId);
+    activations.delete(pluginId);
+    notifications.delete(pluginId);
+    tools.splice(0, tools.length, ...tools.filter((tool) => tool.pluginId !== pluginId));
+    start.status = status;
+    yield* listUnavailable(start, status);
+    yield* Effect.logInfo("Feature plugin was taken back before it was published", {
+      pluginId,
+      reason: status === "changed" ? "selection-changed" : "provider-unavailable",
+    });
+    if (!activation) return;
+    const cleanup = yield* Scope.close(activation.scope, Exit.void).pipe(
+      Effect.exit,
+      Effect.forkDetach({ startImmediately: true }),
+    );
+    const settled = yield* Fiber.await(cleanup).pipe(
+      Effect.timeoutOption(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS),
+    );
+    if (Option.isNone(settled))
+      yield* Effect.logWarning("Feature activation cleanup timed out", { pluginId });
+  });
   const activate = Effect.fnUntraced(function* (
     start: PluginStart,
     { plugin, resources }: NonNullable<PluginStart["definition"]>,
@@ -817,7 +862,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .install(release, () => !closed && scope.state._tag !== "Closed")
           .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
       }
-      if (published && !(yield* selectionIsCurrent(release.pluginId)))
+      if (!(yield* selectionIsCurrent(release.pluginId)))
         return yield* new FeatureActivationError({ cause: "The saved selection changed." });
       const contributions = yield* registerFeatureContributions({
         ...(resources && { resources }),
@@ -857,6 +902,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       );
       activations.set(release.pluginId, activation);
       tools.push(...activation.bindingsForTools);
+      // Its required provider can be taken back while it activates.
+      if (!readyServices(planStarts(), release.pluginId)) return yield* takeBack(start, "waiting");
       start.status = "active";
       yield* Deferred.succeed(ready, undefined);
       const navigationPageSearchTerms: Record<string, readonly string[]> = {};
@@ -899,7 +946,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         }),
       });
       if (!published) {
-        notifications.push(activation.notify);
+        notifications.set(release.pluginId, activation.notify);
         return;
       }
       yield* activation.notify;
@@ -972,13 +1019,26 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     providers: Option.getOrUndefined(yield* Effect.serviceOption(FeatureProviders)),
     previews,
   });
+  // Nothing is callable yet, so a plugin that started before the user changed it is taken back
+  // here. Each round reads every entry again, because taking one back can take a while.
+  for (let settled = false; !settled && !closed;) {
+    settled = true;
+    for (const start of starts.values()) {
+      if (start.status !== "active") continue;
+      const current = yield* selectionIsCurrent(start.release.pluginId);
+      // A consumer goes back to waiting when its required provider was taken back.
+      if (current && readyServices(planStarts(), start.release.pluginId)) continue;
+      settled = false;
+      yield* takeBack(start, current ? "waiting" : "changed");
+    }
+  }
   if (Option.isSome(contexts)) yield* contexts.value.finish;
   if (Option.isSome(threadPolicies)) yield* threadPolicies.value.finish;
   published = !closed;
   yield* publishCatalog;
   yield* Deferred.succeed(publication, undefined);
   if (closed) yield* stopStarts;
-  for (const notify of notifications) yield* notify;
+  for (const notify of notifications.values()) yield* notify;
   if (Option.isSome(continuations)) yield* continuations.value.notifyAvailable;
   // A provider that settled after its consumers were passed over releases them here.
   yield* startWaiting;
@@ -992,7 +1052,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       // Claimed before the first wait, so two requests cannot both start it.
       start.status = "starting";
       start.startedAt = yield* Clock.currentTimeMillis;
-      if (!(yield* selectionIsCurrent(pluginId))) {
+      const current = yield* selectionIsCurrent(pluginId);
+      if (closed) return "unavailable";
+      if (!current) {
         start.status = "changed";
         yield* listUnavailable(start, "changed");
         return "changed";
