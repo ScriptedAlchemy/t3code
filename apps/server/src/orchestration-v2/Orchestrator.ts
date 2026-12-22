@@ -309,7 +309,7 @@ import {
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
-import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { planThreadDeletion, threadOwnedAttachmentIds } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { assistedLearningEffects } from "../project/knowledge/assistedLearningSchedule.ts";
@@ -19722,30 +19722,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: deletion.threadId, cause }),
               ),
             );
-          const attachmentIds = new Set(
-            yield* projectionStore
-              .getThreadAttachmentIds(deletion.threadId)
-              .pipe(mapDispatchError(command)),
-          );
-          const capturedAttachments =
-            approvalStore === undefined
-              ? []
-              : yield* approvalStore
-                  .getThreadAttachmentIds(deletion.threadId)
-                  .pipe(mapDispatchError(command));
-          if (capturedAttachments.length > 0) {
-            const projectedAttachments = yield* projectionStore
-              .getThreadAttachmentIds(deletion.threadId, { includeShownByLiveFork: true })
-              .pipe(mapDispatchError(command));
-            // Proposals can reuse historical files that a live fork still displays.
-            const retained = new Set(projectedAttachments.filter((id) => !attachmentIds.has(id)));
-            for (const id of capturedAttachments) if (!retained.has(id)) attachmentIds.add(id);
-          }
+          const attachmentIds = yield* threadOwnedAttachmentIds({
+            threadId: deletion.threadId,
+            projections: projectionStore,
+            approvals: approvalStore,
+          }).pipe(mapDispatchError(command));
           return yield* mapDispatchError(command)(
             planThreadDeletion({
               command: deletion,
               projection,
-              attachmentIds: Array.from(attachmentIds),
+              attachmentIds,
               now,
               idAllocator,
             }),
@@ -19760,7 +19746,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
               ),
             );
-          if (usage.runs.length > 0 || usage.messages.length > 0) {
+          // A message awaiting approval has neither until the user answers.
+          const awaitingApproval =
+            approvalStore !== undefined &&
+            (yield* approvalStore
+              .hasPending(command.threadId, DateTime.formatIso(now))
+              .pipe(mapDispatchError(command)));
+          if (usage.runs.length > 0 || usage.messages.length > 0 || awaitingApproval) {
             return { events: [], effects: [] };
           }
         }
