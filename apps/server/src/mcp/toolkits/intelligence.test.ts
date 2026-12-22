@@ -212,20 +212,9 @@ it.effect.each([
     const answers: Array<unknown> = [];
     const code = Layer.mock(CodeIntelligence.CodeIntelligence)({
       query: (input, readThread) =>
-        readThread!({ ...input, threadId: input.threadId! }).pipe(
+        readThread!({ ...input, threadId: input.threadId!, checkoutPath: "/checkout" }).pipe(
           Effect.tap((answer) => Effect.sync(() => answers.push(answer))),
           Effect.andThen(Effect.die("answered")),
-          Effect.catchTags({
-            PluginOperationError: () =>
-              Effect.fail(
-                new CodeIntelligence.CodeIntelligenceInspectionFailed({
-                  projectId: input.projectId,
-                  threadId: input.threadId!,
-                  path: "/checkout",
-                  reason: "worker-failed",
-                }),
-              ),
-          }),
         ),
     });
     const runtime = Layer.mock(FeatureRuntime.FeatureRuntime)({

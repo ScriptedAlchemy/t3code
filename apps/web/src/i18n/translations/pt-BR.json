@@ -24230,6 +24230,37 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "A análise de código deste workspace falhou.",
   "496fc9e4772e4714": "A busca de código não está disponível neste servidor.",
+  "3e1749a1f67076a5": [
+    "A busca de código com ",
+    ["plugin"],
+    " demorou demais. Tente uma busca mais específica."
+  ],
+  "5b0c76b51989d46e": [
+    "A busca de código com ",
+    ["plugin"],
+    " encontrou resultados demais para uma única resposta. Tente uma busca mais específica."
+  ],
+  "52877b48fe2ae5ff": [
+    "Este servidor está configurado para buscar código com ",
+    ["plugin"],
+    ", que não está instalado."
+  ],
+  "c07746aecd121e8b": [
+    "Este servidor está configurado para buscar código com ",
+    ["plugin"],
+    ", que não está em execução. Ele pode estar desativado."
+  ],
+  "c1942b196a7371d2": [
+    "Este servidor está configurado para buscar código com ",
+    ["plugin"],
+    ", que não oferece suporte à busca de código."
+  ],
+  "394cfc05f613bb47": [
+    "A busca de código com ",
+    ["plugin"],
+    " não consegue ler esta thread. Ela pode estar arquivada."
+  ],
+  "6125e4b7ccabf199": ["A busca de código com ", ["plugin"], " falhou."],
   "73f1387f3b44fd6c": "Esta conexão não pode ler os arquivos do projeto.",
   "0d63e08e57084f71": "O índice de código deste projeto ainda não está pronto.",
   "05553073ce882da5": ["Explore ", ["name"]],
