@@ -275,8 +275,12 @@ This check opens a stock package three times with one temporary home. A thread's
 ```sh
 vp run --filter @t3tools/provider-fixture build:federation
 vp run --filter @t3tools/plugin-thread-context build:policy-recovery
+vp run --filter @t3tools/plugin-thread-context build:context
+vp run --filter @t3tools/plugin-thread-context build:conversation
 node scripts/smoke-policy-recovery.ts --executable "$APP_EXECUTABLE" --artifacts-dir policy-recovery-check
 ```
+
+A fourth launch runs one conversation through the app's own controls with three other plugins. Two add context to each prompt, and the third delegates a review and proposes follow-ups. The check compares each accepted context plan with the stored user text and the input the provider reports. It does not cover composer or index plugins.
 
 The artifacts directory holds the public state compared at each stage, screenshots and the process IDs of each launch. CI includes it in `federated-provider-stock-linux`. The fixture cannot resume a session, so this does not cover turns that continue after a restart.
 

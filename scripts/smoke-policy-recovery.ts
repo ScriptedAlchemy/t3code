@@ -2,6 +2,7 @@
 // Launches a packaged desktop app three times over one T3 home: with a thread's routing plugin
 // available, with its code missing, and with it restored. Work and approvals the first launch
 // leaves unfinished must survive exactly, and Stop and Decline must work without the plugin.
+// A fourth launch selects three other plugins and runs one conversation that uses them all.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -20,6 +21,8 @@ import {
   WS_METHODS,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { notes, policy } from "@t3tools/plugin-thread-context/context-sources";
+import { conversationRelease } from "@t3tools/plugin-thread-context/conversation-metadata";
 import {
   policyRecoveryFollowUp,
   policyRecoveryPrompts,
@@ -29,7 +32,8 @@ import {
 import * as Effect from "effect/Effect";
 import { chromium, type Browser, type Page } from "playwright-core";
 
-import { servePolicyRecoveryArtifacts } from "../examples/plugin-thread-context/scripts/artifacts.ts";
+import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import { serveThreadContextArtifacts } from "../examples/plugin-thread-context/scripts/artifacts.ts";
 import { serveFixtureArtifacts } from "../examples/provider-fixture/scripts/artifacts.ts";
 import {
   checkPolicyRecovery,
@@ -46,6 +50,12 @@ import {
   connectPolicyRecoveryClient,
   type PolicyRecoveryClient,
 } from "./lib/policyRecoveryClient.ts";
+
+import {
+  checkContextDeliveries,
+  readContextDeliveries,
+  runPluginConversation,
+} from "./lib/pluginConversation.ts";
 
 const STEP_TIMEOUT_MS = 60_000;
 const { values } = NodeUtil.parseArgs({
@@ -190,13 +200,16 @@ const isRunning = (pid: number) => {
   }
 };
 
-const launch = async (phase: string, routingEntry: string): Promise<Launch> => {
+const launch = async (
+  phase: string,
+  releases: ReadonlyArray<FeaturePluginRelease>,
+): Promise<Launch> => {
   const previous = launches.at(-1);
   if (previous) {
     enter("waiting for the previous backend to exit");
     await waitFor(async () => (isRunning(previous.runtime.pid) ? undefined : true));
   }
-  enter(`launching with routing code ${phase}`);
+  enter(`launching with plugins ${phase}`);
   const running = NodeChildProcess.spawn(
     executable,
     // Linux CI runners do not allow the Chromium sandbox's user namespaces.
@@ -208,7 +221,7 @@ const launch = async (phase: string, routingEntry: string): Promise<Launch> => {
         ELECTRON_RUN_AS_NODE: undefined,
         T3CODE_FEATURE_PLUGINS: JSON.stringify({
           format: 1,
-          plugins: [{ enabled: true, release: policyRecoveryRelease(routingEntry) }],
+          plugins: releases.map((release) => ({ enabled: true, release })),
         }),
       },
     },
@@ -313,10 +326,8 @@ const verify = async (
 
 const ui = ({ page, client }: Launch) => {
   const editor = page.getByTestId("composer-editor");
-  const card = (label: string) =>
-    page
-      .getByRole("region", { name: label, exact: true })
-      .filter({ hasText: policyRecoverySummary });
+  const card = (label: string, summary: string = policyRecoverySummary) =>
+    page.getByRole("region", { name: label, exact: true }).filter({ hasText: summary });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   return {
     card,
@@ -527,30 +538,79 @@ const approveRestored = async (app: Launch) => {
   await view.captureSettled("Approved", "approved");
 };
 
+const converse = async (app: Launch) => {
+  const view = ui(app);
+  return runPluginConversation({
+    client: app.client,
+    projectId,
+    providerInstanceId,
+    enter,
+    waitForThread: (threadId, select) => waitForThread(app.client, threadId, select),
+    settle: () => NodeTimersPromises.setTimeout(3_000),
+    view: {
+      open: view.open,
+      send: view.send,
+      draft: async (text) => {
+        if (text !== undefined) await view.editor.fill(text);
+        return view.editor.textContent();
+      },
+      press: (name) => view.button(name).click(),
+      answer: (summary, decision) =>
+        view.card("Approval requested", summary).getByRole("button", { name: decision }).click(),
+      capture: view.capture,
+    },
+  });
+};
+
 let provider: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
-let routing: Awaited<ReturnType<typeof servePolicyRecoveryArtifacts>> | undefined;
+let routing: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
+const conversation: Array<Awaited<ReturnType<typeof serveThreadContextArtifacts>>> = [];
 try {
   provider = await serveFixtureArtifacts();
-  routing = await servePolicyRecoveryArtifacts();
+  routing = await serveThreadContextArtifacts(0, "policy-recovery-node");
+  const conversationReleases: FeaturePluginRelease[] = [];
+  for (const [target, release] of [
+    ["context-notes-node", notes.release],
+    ["context-policy-node", policy.release],
+    ["conversation-node", conversationRelease],
+  ] as const) {
+    const artifacts = await serveThreadContextArtifacts(0, target);
+    conversation.push(artifacts);
+    conversationReleases.push(release(artifacts.entry));
+  }
   enter("registering the provider fixture with the packaged CLI");
   await runPackagedCli("plugins", "add", provider.providerUrl);
 
-  const available = await launch("available", routing.entry);
+  const available = await launch("available", [policyRecoveryRelease(routing.entry)]);
   const baseline = await createWork(available);
   await verify("available", available.client, baseline);
   await closeApp();
 
-  const missing = await launch("missing", new URL("missing.json", routing.entry).href);
+  const missing = await launch("missing", [
+    policyRecoveryRelease(new URL("missing.json", routing.entry).href),
+  ]);
   await verify("missing", missing.client, baseline);
   await answerWithoutCode(missing, baseline);
   await verify("stopped", missing.client, baseline);
   await closeApp();
 
-  const restored = await launch("restored", routing.entry);
+  const restored = await launch("restored", [policyRecoveryRelease(routing.entry)]);
   await verify("restored", restored.client, baseline);
   await approveRestored(restored);
   await verify("approved", restored.client, baseline);
+  await closeApp();
   console.log("Policy recovery check passed across three packaged launches.");
+
+  const inputs = await converse(await launch("conversation", conversationReleases));
+  await closeApp();
+  enter("comparing accepted context with the provider's inputs");
+  const accepted = readContextDeliveries(NodePath.join(t3Home, "userdata/statev2.sqlite"), inputs);
+  NodeFS.writeFileSync(
+    NodePath.join(artifactsDir, "conversation.json"),
+    JSON.stringify({ inputs, accepted }, null, 2),
+  );
+  checkContextDeliveries(inputs, accepted);
+  console.log("Plugin conversation check passed in a packaged launch.");
 } catch (error) {
   console.error(`Policy recovery check failed while ${step}.`);
   console.error(error);
@@ -570,4 +630,5 @@ try {
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await provider?.close();
   await routing?.close();
+  for (const artifacts of conversation) await artifacts.close();
 }

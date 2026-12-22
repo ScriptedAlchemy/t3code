@@ -19,6 +19,8 @@ const artifactDirectories = {
   "thread-policy-node": "thread-policy/node",
   "thread-routing-node": "thread-routing/node",
   "thread-continuation-node": "thread-continuation/node",
+  "conversation-node": "conversation/node",
+  "policy-recovery-node": "policy-recovery/node",
   "context-notes-node": "context/notes-node",
   "context-policy-node": "context/policy-node",
 };
@@ -101,11 +103,10 @@ export const acquireThreadContextArtifacts = (
 
 export const acquirePreviewArtifacts = (port: number) => acquireArtifacts(port, "preview/node");
 
-export const serveThreadContextArtifacts = (port = 3103) =>
-  serveArtifacts(acquireThreadContextArtifacts(port));
-
-export const servePolicyRecoveryArtifacts = (port = 0) =>
-  serveArtifacts(acquireArtifacts(port, "../dist/policy-recovery/node"));
+export const serveThreadContextArtifacts = (
+  port = 3103,
+  target: keyof typeof artifactDirectories = "node",
+) => serveArtifacts(acquireThreadContextArtifacts(port, target));
 
 /** Promise adapter for the packaged-app scripts; every server resource belongs to this scope. */
 async function serveArtifacts(acquire: ReturnType<typeof acquireArtifacts>) {

@@ -710,6 +710,8 @@ jobs:
         run: |
           vp run --filter @t3tools/provider-fixture build:federation
           vp run --filter @t3tools/plugin-thread-context build:policy-recovery
+          vp run --filter @t3tools/plugin-thread-context build:context
+          vp run --filter @t3tools/plugin-thread-context build:conversation
           vp run --filter @t3tools/plugin-thread-context build:index
           companion="$PWD/examples/plugin-thread-context/dist/index-companion"
           echo 'T3CODE_DESKTOP_INDEX_FIXTURE=true' >> "$GITHUB_ENV"
