@@ -397,7 +397,7 @@ node scripts/build-cli-archive.ts --platform mac --arch arm64 --version "$VERSIO
   --feature-companion ./companion --feature-companion-sha256 "$TRUSTED_MANIFEST_SHA256"
 ```
 
-The builder selects the variant for the archive's platform and architecture. Linux archives use glibc, and Node-API comes from the Node that builds the executable. It verifies the variant's inventory and files and copies only that variant to `feature-companions/<digest>/` beside the executable. The build fails if no variant matches, the digest differs, or a file has changed. Without these flags, the archive is unchanged.
+The builder selects the variant for the archive's platform and architecture. Linux archives use glibc, and Node-API comes from the Node that builds the executable. The standalone executable and Electron run plugin scripts and workers with their bundled Node, so native addons must support its Node-API version. It verifies the variant's inventory and files and copies only that variant to `feature-companions/<digest>/` beside the executable. The build fails if no variant matches, the digest differs, or a file has changed. Without these flags, the archive is unchanged.
 
 Packaged companions stay inactive until an operator enables one with the publisher's digest. `t3 plugins feature bundled` lists those that verify on this host. The digests it prints come from the archive, so compare each with the publisher before you trust it.
 

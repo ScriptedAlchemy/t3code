@@ -77,6 +77,7 @@ function withFakeClaudeEnv<A, E, R>(
     configDirMustBe?: string;
     cwdMustNotBe?: string;
     settingsLog?: string;
+    envLog?: string;
     claudeConfig?: Partial<ClaudeSettings>;
     preparedModelIds?: ReadonlyArray<string>;
   },
@@ -101,6 +102,7 @@ function withFakeClaudeEnv<A, E, R>(
       T3_FAKE_CLAUDE_IMAGE_ATTEMPT_LOG: input.imageAttemptLog,
       T3_FAKE_CLAUDE_CWD_MUST_NOT_BE: input.cwdMustNotBe,
       T3_FAKE_CLAUDE_SETTINGS_LOG: input.settingsLog,
+      T3_FAKE_CLAUDE_ENV_LOG: input.envLog,
       T3_FAKE_CLAUDE_CONFIG_DIR_MUST_BE: input.configDirMustBe,
     };
     const environment: NodeJS.ProcessEnv = {
@@ -692,6 +694,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const settingsLog = yield* fs.makeTempFileScoped({ prefix: "t3code-claude-settings-" });
+        const envLog = yield* fs.makeTempFileScoped({ prefix: "t3code-claude-env-" });
         const reported: TurnTokenUsage[] = [];
         const exit = yield* withFakeClaudeEnv(
           {
@@ -702,6 +705,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
             })}\n`,
             exitCode,
             settingsLog,
+            envLog,
             claudeConfig: {
               launchArgs: `--settings '{"env":{"CLAUDE_CODE_MAX_RETRIES":"5"}}'`,
             },
@@ -737,12 +741,14 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
             outputTokens: 3,
           },
         ]);
-        expect(JSON.parse(yield* fs.readFileString(settingsLog)).env).toMatchObject({
+        const singleAttempt = {
           CLAUDE_CODE_MAX_RETRIES: "0",
           CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
           CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0",
           CLAUDE_CODE_NO_MODEL_FALLBACK: "1",
-        });
+        };
+        expect(JSON.parse(yield* fs.readFileString(settingsLog)).env).toMatchObject(singleAttempt);
+        expect(JSON.parse(yield* fs.readFileString(envLog))).toMatchObject(singleAttempt);
       }).pipe(Effect.scoped),
   );
 
