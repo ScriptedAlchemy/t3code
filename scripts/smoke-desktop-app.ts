@@ -232,6 +232,7 @@ try {
               enabled: true,
             },
           },
+          pluginGeneration: { [scoringIdentity.pluginId]: { enabled: true } },
         }),
       }),
     );

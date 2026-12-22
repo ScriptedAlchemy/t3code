@@ -316,6 +316,7 @@ export const make = Effect.gen(function* () {
       triage: true,
       oneTimeSchedules: true,
       modelEvaluations: true,
+      pluginGenerationControls: true,
       freshContext: true,
       scheduledTaskThreadModes: true,
       scheduledTaskSendMode: true,

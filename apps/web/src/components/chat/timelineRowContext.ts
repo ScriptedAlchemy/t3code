@@ -1,3 +1,4 @@
+import type { RestorableHeldMessage } from "@t3tools/client-runtime/thread-policy-approval";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
@@ -96,6 +97,8 @@ export interface TimelineRowSharedState {
   onForkFromRun:
     | ((input: { readonly sourceThreadId: ThreadId; readonly runId: RunId }) => Promise<void>)
     | undefined;
+  /** Puts an unsent held message in the composer and returns the error to show, if any. */
+  onRestoreHeldMessage: ((message: RestorableHeldMessage) => Promise<string | null>) | undefined;
   onToggleTurnFold: (runId: RunId) => void;
   onToggleAttemptFold: (attemptId: RunAttemptId) => void;
   onFileOpen: (attachment: ChatFileAttachment) => void;

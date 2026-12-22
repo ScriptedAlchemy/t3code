@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-approval";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -35,12 +36,18 @@ export function useThreadPolicyRecoveryBanner(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly threadId: ThreadId | null;
-  readonly policy: ThreadPolicySummary | undefined;
+  readonly projection:
+    | {
+        readonly thread: { readonly policy?: ThreadPolicySummary | undefined };
+        readonly turnItems: Parameters<typeof hasPendingPolicyApproval>[0];
+      }
+    | null
+    | undefined;
 }): ComposerBannerStackItem | null {
   const { environmentId, projectId, threadId } = input;
   const gt = useGT();
   const messages = useMessages();
-  const policy = threadPolicyOf(input);
+  const policy = threadPolicyOf({ policy: input.projection?.thread.policy });
   // Built-in chat always loads, so only a plugin policy needs its availability read.
   const policyState = useAtomValue(
     threadId === null || projectId === null || isBuiltinChatPolicy(policy)
@@ -101,6 +108,19 @@ export function useThreadPolicyRecoveryBanner(input: {
               built-in chat policy to continue.
             </T>
           ),
+          // The description is cut to one line, and this must be read before resetting.
+          ...(hasPendingPolicyApproval(input.projection?.turnItems)
+            ? {
+                children: (
+                  <p className="ps-7 pe-2 pb-1 text-muted-foreground">
+                    <T>
+                      After the reset, messages waiting for approval can no longer be approved, but
+                      you can put them back in the composer.
+                    </T>
+                  </p>
+                ),
+              }
+            : {}),
         }
       : {}),
     actions: (

@@ -9,6 +9,8 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ContextTransferId,
   EnvironmentId,
+  type BrowserCredentialBinding,
+  SECRET_REQUEST_UNSAVED_NOTE,
   EventId,
   type ExecutionEnvironmentDescriptor,
   GitCommandError,
@@ -100,6 +102,7 @@ import { buildUnavailableProviderSnapshot } from "../provider/unavailableProvide
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -2058,6 +2061,130 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           }),
         ),
       );
+    }),
+  );
+
+  it.effect("browser secret cards use the captured destination and reject alternate delivery", () =>
+    Effect.gen(function* () {
+      if (scope.thread === undefined)
+        throw new Error("The browser fixture requires a thread caller.");
+      const browserScope = {
+        ...scope,
+        thread: scope.thread,
+        capabilities: new Set(["orchestration", "preview"] as const),
+      };
+      const binding: BrowserCredentialBinding = {
+        version: 1,
+        useId: "captured-field",
+        environmentId: scope.environmentId,
+        threadId: parentThreadId,
+        executionHostId: "host",
+        adapterId: "server-browser",
+        browserSessionId: "native-session",
+        sessionGeneration: 1,
+        profileId: "profile",
+        tabId: "tab",
+        tabIncarnation: "incarnation",
+        frameId: "frame",
+        documentId: "document",
+        fieldId: "field",
+        origin: "https://account.example.test",
+        formActionOrigin: "https://account.example.test",
+        fieldName: "Password",
+        fieldType: "password",
+      };
+      let card:
+        | Extract<OrchestrationV2ServerCommand, { type: "secret_request.record" }>
+        | undefined;
+      let boundCard: string | undefined;
+      let cancelled = false;
+      let fieldEnded = false;
+      const targets = Layer.effect(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+        Effect.map(BrowserCredentialTargets.make(scope.environmentId), (real) => ({
+          ...real,
+          bindRequest: (caller, useId, requestId) =>
+            Effect.sync(() => {
+              assert.deepEqual(caller, browserScope);
+              assert.equal(useId, binding.useId);
+              boundCard = requestId;
+              return binding;
+            }),
+          awaitEnd: () => (fieldEnded ? Effect.succeed("revoked" as const) : Effect.never),
+          cancel: (_caller, useId) =>
+            Effect.sync(() => {
+              assert.equal(useId, binding.useId);
+              cancelled = true;
+            }),
+        })),
+      ).pipe(Layer.provide(NodeCrypto.layer));
+      const dependencies = layerOrchestratorMcp({
+        wrapThreads: (real) => ({
+          ...real,
+          getThreadRecords: () =>
+            Effect.sync(
+              () =>
+                ({
+                  ...parentProjection([]),
+                  turnItems:
+                    card === undefined
+                      ? []
+                      : [
+                          {
+                            ...card,
+                            type: "secret_request",
+                            id: card.turnItemId,
+                            secretStatus: fieldEnded ? card.secretStatus : "declined",
+                          },
+                        ],
+                }) as never,
+            ),
+          dispatch: (command) => {
+            if (command.type !== "secret_request.record") return Effect.die("Unexpected command");
+            return Effect.sync(() => {
+              card = command;
+              return emptyDispatchResult;
+            });
+          },
+        }),
+      }).pipe(Layer.provide(targets));
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const input = {
+          label: "Password",
+          reason: "Fill the selected account field.",
+          browserUseId: binding.useId,
+        };
+        assert.equal(
+          (yield* service.requestSecret(browserScope, {
+            ...input,
+            url: "https://unrelated.example.test",
+          })).status,
+          "declined",
+        );
+        assert.equal(card?.turnItemId, boundCard);
+        assert.deepEqual(card?.browserUse, binding);
+        assert.equal(card?.url, binding.origin);
+        assert.isTrue(cancelled);
+        fieldEnded = true;
+        assert.deepEqual(yield* service.requestSecret(browserScope, input), {
+          status: "cancelled",
+          note: SECRET_REQUEST_UNSAVED_NOTE.browser_field_ended,
+        });
+        assert.include(card, { secretStatus: "cancelled", secretEnd: "revoked" });
+        for (const alternate of [{ delivery: "file" as const }, { value: "synthetic-secret" }]) {
+          assert.equal(
+            (yield* service
+              .requestSecret(browserScope, { ...input, ...alternate })
+              .pipe(Effect.flip)).code,
+            "invalid_request",
+          );
+        }
+        assert.equal(
+          (yield* service.requestSecret(scope, input).pipe(Effect.flip)).code,
+          "invalid_request",
+        );
+      }).pipe(Effect.provide(dependencies));
     }),
   );
 

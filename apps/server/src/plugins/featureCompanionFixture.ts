@@ -26,6 +26,7 @@ const manifest = (expose: string) =>
 export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   root: string,
   options: {
+    readonly pluginId?: string;
     readonly nativeWorker?: boolean;
     readonly executableWorker?: boolean;
     readonly releaseId?: string;
@@ -42,7 +43,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const sha = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
-  const pluginId = "example/companion";
+  const pluginId = options.pluginId ?? "example/companion";
   const resources =
     options.resourceTarget ??
     (options.hosted

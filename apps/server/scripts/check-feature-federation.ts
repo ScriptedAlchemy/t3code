@@ -46,6 +46,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -447,11 +448,15 @@ const verifyTla = Effect.gen(function* () {
     path.join(root, "tla", "toggle.tla.ts"),
     "let on = false; export function toggle() { on = !on; } export function off() { return !on; }",
   );
-  const [reply] = yield* bound
-    .openQuery("worker", Stream.make('{"id":1,"worktreePath":null,"input":{"action":"check"}}\n'))
-    .pipe(Stream.runCollect);
+  const check = '{"id":1,"worktreePath":null,"input":{"action":"check"}}\n';
+  // Each reply waits briefly for the check, which first loads the checker.
+  const reply = yield* bound.openQuery("worker", Stream.forever(Stream.make(check))).pipe(
+    Stream.dropWhile((frame) => JSON.stringify(frame).includes('"status":"pending"')),
+    Stream.runHead,
+    Effect.timeout("30 seconds"),
+  );
   yield* assert("invocation", () =>
-    NodeAssert.partialDeepStrictEqual(reply, {
+    NodeAssert.partialDeepStrictEqual(Option.getOrUndefined(reply), {
       id: 1,
       value: { models: [{ status: "violation", property: "off", steps: ["toggle"] }] },
     }),
