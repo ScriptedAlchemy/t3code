@@ -3003,6 +3003,15 @@
   "a9406cb603a18154": "Angehängte Bilder",
   "d18a37db2d462005": ["Datei: ", ["name"]],
   "27a6b1d0f7d6626c": "Neuer Thread",
+  "7e964d0182e4a227": "Verbinde eine Umgebung, um ihre Plugins zu sehen.",
+  "2c67898d16ecc40a": [
+    "Diese Einstellungen begrenzen Plugins auf ",
+    ["environments"],
+    " nicht. Aktualisiere T3 Code dort, um sie zu verwenden."
+  ],
+  "b1ed4d4af0ef8fc9": "Kein Plugin in deinen verbundenen Umgebungen ruft im Hintergrund ein Modell auf.",
+  "178859c4efb64c1b": "Durch den Schalter oben pausiert.",
+  "fcf3cfbe481eecd2": ["Pausiert auf ", ["environments"], "."],
   "ea2b33276d923e40": [
     ["calls"],
     " von ",
@@ -17990,13 +17999,13 @@
   "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
   "9deae3f5c9da2159": "Modellnutzung durch Plugins",
-  "a30d9907b8a0815b": "Stoppt alle eigenen Modellaufrufe von Plugins. Agentenläufe, die Plugins in Threads starten, laufen weiter, ebenso Thread-Titel, Commit-Nachrichten und die übrige Textgenerierung von T3 Code.",
+  "9c2d7fd66238aff3": "Plugins rufen von sich aus nur dann Modelle auf, wenn du sie hier einschaltest. Agentenläufe, die sie in Threads starten, werden weder pausiert noch begrenzt oder gezählt.",
+  "be39c667fb67ae87": "Stoppt alle eigenen Modellaufrufe von Plugins. Thread-Titel, Commit-Nachrichten und die übrige Textgenerierung von T3 Code laufen weiter.",
   "c1f16e44f347c24e": "Modellnutzung durch Plugins pausieren",
-  "164579ed2e09d692": "Dieses Plugin darf ein Modell aufrufen, bis zu einer täglichen Anzahl von Aufrufen. Agentenläufe, die es in Threads startet, werden weder begrenzt noch gezählt.",
+  "4411c67d2ffae499": "Dieses Plugin darf ein Modell aufrufen, bis zu einer täglichen Anzahl von Aufrufen.",
   "36ceb92404e279e4": ["Tägliches Aufruflimit für ", ["pluginId"], " auf Standard zurücksetzen"],
   "5f3a028a6315cbf3": ["Tägliches Aufruflimit für ", ["pluginId"]],
   "7048f1a7783fc47f": [["pluginId"], " darf ein Modell aufrufen"],
-  "8544bee158672dc1": "Kein installiertes Plugin ruft im Hintergrund ein Modell auf.",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
     {

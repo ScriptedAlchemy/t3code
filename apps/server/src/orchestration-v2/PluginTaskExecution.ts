@@ -12,6 +12,7 @@ import {
   FeatureServiceInvocation,
   FeatureServiceError,
 } from "@t3tools/plugin-api/feature-services";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -224,6 +225,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 return "settled" as const;
               }
               const original = preparation.value;
+              let generationRefused = false;
               const generationPort =
                 request.policy.resourceClass === "generation" ? options?.generation : undefined;
               const generation =
@@ -266,6 +268,9 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                           ),
                           Effect.orElseSucceed(() => false),
                         ),
+                      onRefused: () => {
+                        generationRefused = true;
+                      },
                     });
               let settlement = original;
               let used = false;
@@ -293,7 +298,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 return true;
               }).pipe(Effect.orElseSucceed(() => false));
               // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
-              const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
+              const outcome = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
                 Effect.provideService(
                   FeatureServices,
                   registered.services ?? {
@@ -393,7 +398,22 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     closed = true;
                   }),
                 ),
+                Effect.asSome,
+                // Plugins map the refusal to their own errors, so the failure itself cannot show it.
+                Effect.catchCause((cause) =>
+                  Effect.gen(function* () {
+                    if (!generationRefused || Cause.hasInterrupts(cause))
+                      return yield* Effect.failCause(cause);
+                    yield* Effect.logWarning("Plugin task ended: its model call was refused", {
+                      effectId: effect.id,
+                    });
+                    yield* outbox.fail({ ...fence, error: "Plugin model use was refused." });
+                    return Option.none();
+                  }),
+                ),
               );
+              if (Option.isNone(outcome)) return "settled" as const;
+              const plan = outcome.value;
               if (settlement !== original && (plan.intents.length > 0 || plan.jobs.length > 0)) {
                 return yield* new OrchestrationEffectExecutionError({
                   effectId: effect.id,

@@ -38,6 +38,8 @@ export interface GenerationTaskBinding {
   readonly isCurrent: () => boolean;
   readonly admitted: Effect.Effect<boolean>;
   readonly sourcesCurrent?: (phase: "dispatch" | "delivery") => Effect.Effect<boolean>;
+  /** The user's settings refused a call, so another attempt at this task would be refused too. */
+  readonly onRefused?: () => void;
 }
 
 type TaskGenerationService = FeatureGeneration["Service"] & {
@@ -200,6 +202,7 @@ const make = Effect.gen(function* () {
       isCurrent,
       admitted,
       sourcesCurrent,
+      onRefused,
     }) {
       const scope = yield* Effect.scope;
       const fence = {
@@ -347,6 +350,11 @@ const make = Effect.gen(function* () {
             duration: timeoutMs ?? maxTimeoutMs,
             orElse: () => new FeatureGenerationError({ code: "deadline", retryable: false }),
           }),
+          Effect.tapError(({ code }) =>
+            Effect.sync(() => {
+              if (code === "background-off" || code === "daily-limit") onRefused?.();
+            }),
+          ),
         );
         return yield* Effect.acquireUseRelease(
           Effect.forkIn(request, scope),

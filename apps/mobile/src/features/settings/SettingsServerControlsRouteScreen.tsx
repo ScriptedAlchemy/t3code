@@ -696,7 +696,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   ))}
                 <PluginGenerationSettings
                   targets={displayTargets}
-                  paused={uniform("pausePluginGeneration")}
                   projectSelected={projectSelected}
                   disabled={disabledFor("pluginGeneration")}
                   pauseDisabled={disabledFor("pausePluginGeneration")}

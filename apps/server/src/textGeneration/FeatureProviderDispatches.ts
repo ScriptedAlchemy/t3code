@@ -124,6 +124,7 @@ export const make = Effect.gen(function* () {
     id: string,
     claim: DispatchClaim,
     route: DispatchRoute,
+    step: DispatchStep | undefined,
   ) {
     if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
       return yield* internal();
@@ -132,6 +133,8 @@ export const make = Effect.gen(function* () {
     const { dailyCallLimit } = yield* admit(pluginId);
     const today = yield* startOfToday;
     const started = DateTime.formatIso(yield* DateTime.now);
+    // A step also needs a call left for the answer it precedes, or it is paid for nothing.
+    const needed = step === undefined ? 1 : 2;
     // Counting inside the insert keeps concurrent calls from sharing the last one allowed.
     const inserted = yield* sql`INSERT INTO t3_feature_provider_dispatches (
         dispatch_id, task_id, command_id, attempt_count, plugin_id, domain_id,
@@ -140,7 +143,7 @@ export const make = Effect.gen(function* () {
         ${scope.environmentId}, ${scope.projectId}, ${scope.threadId}, ${route.instanceId},
         ${route.model}, ${route.revision}, ${started}, 'unknown'
       WHERE (SELECT COUNT(*) FROM t3_feature_provider_dispatches
-        WHERE plugin_id = ${pluginId} AND started_at >= ${today}) < ${dailyCallLimit}
+        WHERE plugin_id = ${pluginId} AND started_at >= ${today}) + ${needed} <= ${dailyCallLimit}
       ON CONFLICT (dispatch_id) DO NOTHING
       RETURNING dispatch_id`.pipe(Effect.mapError(internal));
     if (inserted.length > 0) return;
@@ -196,7 +199,7 @@ export const make = Effect.gen(function* () {
       Effect.andThen(
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
-            yield* reserve(id, claim, route);
+            yield* reserve(id, claim, route, step);
             yield* restore(preflight);
             const exit = yield* Effect.exit(
               restore(generate).pipe(Effect.provideService(ReportUsage, report(id))),

@@ -1,6 +1,9 @@
 import {
   generationPluginIds,
+  pluginGenerationNotice,
+  pluginGenerationPausedLabel,
   pluginGenerationUsageLabel,
+  supportsPluginGeneration,
   uniformPluginGeneration,
   usesPluginGeneration,
 } from "@t3tools/client-runtime/pluginGeneration";
@@ -10,58 +13,72 @@ import {
   resolvePluginGeneration,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 import { pluginGeneration } from "../../state/pluginGeneration";
 import { useEnvironmentQuery } from "../../state/query";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
-import { ScopedSwitch } from "./ScopedSwitch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { useUpdateScopedSettings } from "./useScopedSettings";
 
 /** Host-owned limits on plugin model calls. A plugin's own settings page cannot change them. */
 export function PluginGenerationSettings() {
   const gt = useGT();
+  const m = useMessages();
   const setting = useSearchableSetting();
-  const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { connectedEnvironments } = useSettingsScope();
+  const { targets, connectedEnvironments } = useSettingsScope();
+  const supported = new Set(
+    connectedEnvironments.flatMap(({ environmentId, serverConfig }) =>
+      supportsPluginGeneration(serverConfig) ? [environmentId] : [],
+    ),
+  );
+  const pauses = targets.flatMap(({ environmentId, settings }) =>
+    supported.has(environmentId) ? [settings.pausePluginGeneration] : [],
+  );
+  const mixed = pauses.some((paused) => paused !== pauses[0]);
+  const notice = pluginGenerationNotice(connectedEnvironments, m);
   const pluginIds = generationPluginIds(
     connectedEnvironments.map((environment) => environment.serverConfig),
   );
   return (
-    <SettingsSection title={gt`Plugin model use`}>
+    <SettingsSection
+      title={gt`Plugin model use`}
+      description={gt`Plugins call models on their own only when you turn them on here. Agent runs they start in threads are not paused, limited or counted.`}
+    >
       <SettingsRow
         serverScoped
         settingKeys={["pausePluginGeneration"]}
+        mixed={mixed}
         {...setting("plugin-model-use")}
-        description={gt`Stop every plugin's own model calls. Agent runs that plugins start in threads continue, and so do thread titles, commit messages and T3 Code's other text generation.`}
+        description={gt`Stop every plugin's own model calls. Thread titles, commit messages and T3 Code's other text generation continue.`}
         control={
-          <ScopedSwitch
-            settingKeys={["pausePluginGeneration"]}
+          <Switch
             aria-label={gt`Pause plugin model use`}
-            checked={settings.pausePluginGeneration}
+            disabled={supported.size === 0}
+            mixed={mixed}
+            checked={!mixed && pauses[0] === true}
             onCheckedChange={(paused) => updateSettings({ pausePluginGeneration: paused })}
           />
         }
       />
-      {pluginIds.length === 0 ? (
-        <p className="px-4 py-3 text-xs text-muted-foreground sm:px-5">
-          <T>No installed plugin calls a model in the background.</T>
-        </p>
-      ) : (
-        pluginIds.map((pluginId) => <PluginGenerationRow key={pluginId} pluginId={pluginId} />)
+      {notice === null ? null : (
+        <p className="px-3 py-3 text-xs text-muted-foreground sm:px-4">{notice}</p>
       )}
+      {pluginIds.map((pluginId) => (
+        <PluginGenerationRow key={pluginId} pluginId={pluginId} />
+      ))}
     </SettingsSection>
   );
 }
 
 function PluginGenerationRow({ pluginId }: { readonly pluginId: string }) {
   const gt = useGT();
+  const m = useMessages();
   const updateSettings = useUpdateScopedSettings();
   const { targets, connectedEnvironments } = useSettingsScope();
   const installed = connectedEnvironments.flatMap(({ environmentId, label, serverConfig }) => {
@@ -74,6 +91,7 @@ function PluginGenerationRow({ pluginId }: { readonly pluginId: string }) {
     installed.map((environment) => environment.settings),
     pluginId,
   );
+  const paused = pluginGenerationPausedLabel(installed, m);
   const update = (patch: { enabled?: boolean; dailyCallLimit?: number }) =>
     updateSettings({ pluginGeneration: { [pluginId]: patch } });
   return (
@@ -82,16 +100,23 @@ function PluginGenerationRow({ pluginId }: { readonly pluginId: string }) {
       settingKeys={["pluginGeneration"]}
       mixed={enabled === null || dailyCallLimit === null}
       title={pluginId}
-      description={gt`Let this plugin call a model, up to a daily number of calls. Agent runs it starts in threads are not limited or counted.`}
-      status={installed.map((environment) => (
-        <PluginUsage
-          key={environment.environmentId}
-          pluginId={pluginId}
-          environmentId={environment.environmentId}
-          label={installed.length > 1 ? environment.label : null}
-          limit={resolvePluginGeneration(environment.settings, pluginId).dailyCallLimit}
-        />
-      ))}
+      description={gt`Let this plugin call a model, up to a daily number of calls.`}
+      status={
+        <>
+          {paused === null ? null : (
+            <span className="block font-medium text-foreground">{paused}</span>
+          )}
+          {installed.map((environment) => (
+            <PluginUsage
+              key={environment.environmentId}
+              pluginId={pluginId}
+              environmentId={environment.environmentId}
+              label={installed.length > 1 ? environment.label : null}
+              limit={resolvePluginGeneration(environment.settings, pluginId).dailyCallLimit}
+            />
+          ))}
+        </>
+      }
       resetAction={
         dailyCallLimit !== DEFAULT_PLUGIN_DAILY_CALL_LIMIT ? (
           <SettingResetButton

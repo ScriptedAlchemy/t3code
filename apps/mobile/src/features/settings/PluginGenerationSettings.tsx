@@ -1,6 +1,9 @@
 import {
   generationPluginIds,
+  pluginGenerationNotice,
+  pluginGenerationPausedLabel,
   pluginGenerationUsageLabel,
+  supportsPluginGeneration,
   uniformPluginGeneration,
   usesPluginGeneration,
 } from "@t3tools/client-runtime/pluginGeneration";
@@ -19,31 +22,34 @@ import { useEnvironmentQuery } from "../../state/query";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import type { ScopedMobileSettingsTarget } from "./settings-scoped-server";
+import { uniformMobileSetting, type ScopedMobileSettingsTarget } from "./settings-scoped-server";
 
 const DAILY_LIMIT_CHOICES = [10, 25, DEFAULT_PLUGIN_DAILY_CALL_LIMIT, 100, 250, 500];
 
 export function PluginGenerationSettings(props: {
   readonly targets: readonly ScopedMobileSettingsTarget[];
-  readonly paused: boolean | null;
   readonly projectSelected: boolean;
   readonly disabled: boolean;
   readonly pauseDisabled: boolean;
   readonly write: (patch: ServerSettingsPatch) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const pluginIds = generationPluginIds(
     props.targets.map((target) => target.environment.serverConfig),
+  );
+  const supported = props.targets.filter((target) =>
+    supportsPluginGeneration(target.environment.serverConfig),
+  );
+  const notice = pluginGenerationNotice(
+    props.targets.map((target) => target.environment),
+    m,
   );
   return (
     <>
       <SettingsSection
         title={gt`Plugin model use`}
-        footer={
-          pluginIds.length === 0
-            ? gt`No installed plugin calls a model in the background.`
-            : undefined
-        }
+        footer={gt`Plugins call models on their own only when you turn them on here. Agent runs they start in threads are not paused, limited or counted.`}
       >
         <SettingsSwitchRow
           icon="pause.fill"
@@ -51,12 +57,15 @@ export function PluginGenerationSettings(props: {
           subtitle={
             props.projectSelected
               ? gt`Environment-wide setting. Select All projects to change it.`
-              : gt`Stop every plugin's own model calls. Agent runs that plugins start in threads continue, and so do thread titles, commit messages and T3 Code's other text generation.`
+              : gt`Stop every plugin's own model calls. Thread titles, commit messages and T3 Code's other text generation continue.`
           }
-          value={props.paused}
-          disabled={props.pauseDisabled}
+          value={supported.length > 0 && uniformMobileSetting(supported, "pausePluginGeneration")}
+          disabled={props.pauseDisabled || supported.length === 0}
           onValueChange={(value) => props.write({ pausePluginGeneration: value })}
         />
+        {notice === null ? null : (
+          <Text className="px-4 pb-3 text-sm text-foreground-muted">{notice}</Text>
+        )}
       </SettingsSection>
       {pluginIds.map((pluginId) => (
         <PluginGenerationSection key={pluginId} {...props} pluginId={pluginId} />
@@ -68,10 +77,12 @@ export function PluginGenerationSettings(props: {
 function PluginGenerationSection(props: {
   readonly pluginId: string;
   readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly projectSelected: boolean;
   readonly disabled: boolean;
   readonly write: (patch: ServerSettingsPatch) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { pluginId, disabled } = props;
   const [choosingLimit, setChoosingLimit] = useState(false);
   const installed = props.targets.filter((target) =>
@@ -86,12 +97,20 @@ function PluginGenerationSection(props: {
   const environments = [
     ...new Map(installed.map((target) => [target.environment.environmentId, target])).values(),
   ];
+  const paused = pluginGenerationPausedLabel(
+    environments.map(({ environment, settings }) => ({ label: environment.label, settings })),
+    m,
+  );
   return (
     <SettingsSection title={pluginId}>
       <SettingsSwitchRow
         icon="bolt.circle"
         label={gt`Call a model in the background`}
-        subtitle={gt`Agent runs it starts in threads are not limited or counted.`}
+        subtitle={
+          props.projectSelected
+            ? gt`Environment-wide setting. Select All projects to change it.`
+            : undefined
+        }
         value={enabled}
         disabled={disabled}
         onValueChange={(value) => update({ enabled: value })}
@@ -121,6 +140,9 @@ function PluginGenerationSection(props: {
               />
             ))
         : null}
+      {paused === null ? null : (
+        <Text className="px-4 pb-3 text-sm font-t3-medium text-foreground">{paused}</Text>
+      )}
       {environments.map((target) => (
         <PluginUsage
           key={target.environment.environmentId}

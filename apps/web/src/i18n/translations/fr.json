@@ -2998,6 +2998,15 @@
   "a9406cb603a18154": "Images jointes",
   "d18a37db2d462005": ["Fichier : ", ["name"]],
   "27a6b1d0f7d6626c": "Nouveau fil",
+  "7e964d0182e4a227": "Connectez un environnement pour voir ses extensions.",
+  "2c67898d16ecc40a": [
+    "Ces réglages ne limitent pas les extensions sur ",
+    ["environments"],
+    ". Mettez T3 Code à jour à cet endroit pour les utiliser."
+  ],
+  "b1ed4d4af0ef8fc9": "Aucune extension de vos environnements connectés n’appelle de modèle en arrière-plan.",
+  "178859c4efb64c1b": "Suspendue par l’interrupteur ci-dessus.",
+  "fcf3cfbe481eecd2": ["Suspendue sur ", ["environments"], "."],
   "ea2b33276d923e40": [
     ["calls"],
     " appels sur ",
@@ -18008,13 +18017,13 @@
   "a6f0345697704afa": "Chargement des mentions open source…",
   "b52370a0dcac31a2": "Rejouer l’aperçu de l’animation du panneau",
   "9deae3f5c9da2159": "Utilisation des modèles par les extensions",
-  "a30d9907b8a0815b": "Arrête les appels de modèle effectués par les extensions elles-mêmes. Les exécutions d’agents que les extensions lancent dans des conversations continuent, tout comme les titres de conversations, les messages de commit et les autres générations de texte de T3 Code.",
+  "9c2d7fd66238aff3": "Les extensions n’appellent des modèles d’elles-mêmes que si vous les activez ici. Les exécutions d’agents qu’elles lancent dans des conversations ne sont ni suspendues, ni limitées, ni comptées.",
+  "be39c667fb67ae87": "Arrête les appels de modèle effectués par les extensions elles-mêmes. Les titres de conversations, les messages de commit et les autres générations de texte de T3 Code continuent.",
   "c1f16e44f347c24e": "Suspendre l’utilisation des modèles par les extensions",
-  "164579ed2e09d692": "Autorise cette extension à appeler un modèle, jusqu’à un nombre quotidien d’appels. Les exécutions d’agents qu’elle lance dans des conversations ne sont ni limitées ni comptées.",
+  "4411c67d2ffae499": "Autorise cette extension à appeler un modèle, jusqu’à un nombre quotidien d’appels.",
   "36ceb92404e279e4": ["Réinitialiser la limite quotidienne d’appels de ", ["pluginId"]],
   "5f3a028a6315cbf3": ["Limite quotidienne d’appels de ", ["pluginId"]],
   "7048f1a7783fc47f": ["Autoriser ", ["pluginId"], " à appeler un modèle"],
-  "8544bee158672dc1": "Aucune extension installée n’appelle de modèle en arrière-plan.",
   "1ecf552066a9867c": ["Envoyer ", ["signal"]],
   "7048eb1a797cac72": [
     "Envoyer ",

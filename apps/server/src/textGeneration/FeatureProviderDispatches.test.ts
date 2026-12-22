@@ -174,3 +174,21 @@ it.effect("concurrent calls from two clients share one daily limit that resets t
     assert.strictEqual(yield* fake.calls, 4);
   }).pipe(Effect.scoped, Effect.provide(layerSettings(3))),
 );
+
+it.effect("a two-step answer never spends the last call on its first step", () =>
+  Effect.gen(function* () {
+    const db = yield* makeScratchLedgerDatabase;
+    const fake = yield* makeFakeProvider;
+    yield* Effect.gen(function* () {
+      const ledger = yield* Dispatches.make;
+      const call = (commandId: string, step?: Dispatches.DispatchStep) =>
+        ledger.run({ ...claim, commandId }, route, Effect.void, fake.returns("reply"), step);
+      yield* call("two-step", "workspace-file-selection");
+      yield* call("two-step");
+      const refusal = yield* Effect.flip(call("next", "workspace-file-selection"));
+      assert.strictEqual(refusal.code, "daily-limit");
+      yield* call("next");
+      assert.strictEqual(yield* fake.calls, 3);
+    }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open));
+  }).pipe(Effect.scoped, Effect.provide(layerSettings(3))),
+);

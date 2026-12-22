@@ -3627,6 +3627,15 @@
   "a9406cb603a18154": "Załączone obrazy",
   "d18a37db2d462005": ["Plik: ", ["name"]],
   "27a6b1d0f7d6626c": "Nowy wątek",
+  "7e964d0182e4a227": "Połącz środowisko, aby zobaczyć jego wtyczki.",
+  "2c67898d16ecc40a": [
+    "Te ustawienia nie ograniczają wtyczek w środowiskach: ",
+    ["environments"],
+    ". Zaktualizuj tam T3 Code, aby z nich korzystać."
+  ],
+  "b1ed4d4af0ef8fc9": "Żadna wtyczka w połączonych środowiskach nie wywołuje modelu w tle.",
+  "178859c4efb64c1b": "Wstrzymano przełącznikiem powyżej.",
+  "fcf3cfbe481eecd2": ["Wstrzymano w środowiskach: ", ["environments"], "."],
   "ea2b33276d923e40": [
     "Dzisiejsze wywołania: ",
     ["calls"],
@@ -19375,13 +19384,13 @@
   "a6f0345697704afa": "Wczytywanie uwag open source…",
   "b52370a0dcac31a2": "Podgląd animacji panelu powtórek",
   "9deae3f5c9da2159": "Użycie modeli przez wtyczki",
-  "a30d9907b8a0815b": "Zatrzymuje własne wywołania modeli przez wszystkie wtyczki. Uruchomienia agentów, które wtyczki rozpoczynają w wątkach, działają dalej, podobnie jak tytuły wątków, opisy commitów i pozostałe generowanie tekstu w T3 Code.",
+  "9c2d7fd66238aff3": "Wtyczki samodzielnie wywołują modele tylko wtedy, gdy włączysz je tutaj. Uruchomienia agentów, które rozpoczynają w wątkach, nie są wstrzymywane, ograniczane ani liczone.",
+  "be39c667fb67ae87": "Zatrzymuje własne wywołania modeli przez wszystkie wtyczki. Tytuły wątków, opisy commitów i pozostałe generowanie tekstu w T3 Code działają dalej.",
   "c1f16e44f347c24e": "Wstrzymaj użycie modeli przez wtyczki",
-  "164579ed2e09d692": "Pozwala tej wtyczce wywoływać model do dziennego limitu wywołań. Uruchomienia agentów, które rozpoczyna w wątkach, nie są ograniczane ani liczone.",
+  "4411c67d2ffae499": "Pozwala tej wtyczce wywoływać model do dziennego limitu wywołań.",
   "36ceb92404e279e4": ["Przywróć domyślny dzienny limit wywołań dla ", ["pluginId"]],
   "5f3a028a6315cbf3": ["Dzienny limit wywołań dla ", ["pluginId"]],
   "7048f1a7783fc47f": ["Pozwól ", ["pluginId"], " wywoływać model"],
-  "8544bee158672dc1": "Żadna zainstalowana wtyczka nie wywołuje modelu w tle.",
   "1ecf552066a9867c": ["Wyślij ", ["signal"]],
   "7048eb1a797cac72": [
     "Wyślij ",

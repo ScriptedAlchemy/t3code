@@ -93,6 +93,8 @@ export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
   modelEvaluations: Schema.optionalKey(Schema.Boolean),
+  /** Enforces pausePluginGeneration and pluginGeneration, and answers plugins.generationUsage. */
+  pluginGenerationControls: Schema.optionalKey(Schema.Boolean),
   projectKnowledge: Schema.optionalKey(Schema.Boolean),
   /** projectKnowledge.readFact, projectKnowledge.status and the supersede mutation. */
   projectKnowledgeHistory: Schema.optionalKey(Schema.Boolean),

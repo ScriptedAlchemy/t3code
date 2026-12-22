@@ -2985,6 +2985,15 @@
   "a9406cb603a18154": "Imágenes adjuntas",
   "d18a37db2d462005": ["Archivo: ", ["name"]],
   "27a6b1d0f7d6626c": "Nuevo hilo",
+  "7e964d0182e4a227": "Conecta un entorno para ver sus plugins.",
+  "2c67898d16ecc40a": [
+    "Estos ajustes no limitan los plugins en ",
+    ["environments"],
+    ". Actualiza T3 Code allí para usarlos."
+  ],
+  "b1ed4d4af0ef8fc9": "Ningún plugin de tus entornos conectados llama a un modelo en segundo plano.",
+  "178859c4efb64c1b": "En pausa por el interruptor de arriba.",
+  "fcf3cfbe481eecd2": ["En pausa en ", ["environments"], "."],
   "ea2b33276d923e40": [["calls"], " de ", ["limit"], " llamadas hoy. Detenido hasta medianoche."],
   "4f2e365adce4d421": [
     ["calls"],
@@ -17905,13 +17914,13 @@
   "a6f0345697704afa": "Cargando avisos de código abierto…",
   "b52370a0dcac31a2": "Repetir la vista previa de la animación del panel",
   "9deae3f5c9da2159": "Uso de modelos por plugins",
-  "a30d9907b8a0815b": "Detiene las llamadas a modelos que hacen los propios plugins. Las ejecuciones de agentes que los plugins inician en hilos continúan, igual que los títulos de hilos, los mensajes de commit y el resto de la generación de texto de T3 Code.",
+  "9c2d7fd66238aff3": "Los plugins solo llaman a modelos por su cuenta cuando los activas aquí. Las ejecuciones de agentes que inician en hilos no se pausan, limitan ni cuentan.",
+  "be39c667fb67ae87": "Detiene las llamadas a modelos que hacen los propios plugins. Los títulos de hilos, los mensajes de commit y el resto de la generación de texto de T3 Code continúan.",
   "c1f16e44f347c24e": "Pausar el uso de modelos por plugins",
-  "164579ed2e09d692": "Permite que este plugin llame a un modelo, hasta un número diario de llamadas. Las ejecuciones de agentes que inicia en hilos no se limitan ni se cuentan.",
+  "4411c67d2ffae499": "Permite que este plugin llame a un modelo, hasta un número diario de llamadas.",
   "36ceb92404e279e4": ["Restablecer el límite diario de llamadas de ", ["pluginId"]],
   "5f3a028a6315cbf3": ["Límite diario de llamadas de ", ["pluginId"]],
   "7048f1a7783fc47f": ["Permitir que ", ["pluginId"], " llame a un modelo"],
-  "8544bee158672dc1": "Ningún plugin instalado llama a un modelo en segundo plano.",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",

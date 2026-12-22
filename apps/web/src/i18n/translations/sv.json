@@ -2978,6 +2978,15 @@
   "a9406cb603a18154": "Bifogade bilder",
   "d18a37db2d462005": ["Fil: ", ["name"]],
   "27a6b1d0f7d6626c": "Ny tråd",
+  "7e964d0182e4a227": "Anslut en miljö för att se dess insticksprogram.",
+  "2c67898d16ecc40a": [
+    "De här inställningarna begränsar inte insticksprogram på ",
+    ["environments"],
+    ". Uppdatera T3 Code där för att använda dem."
+  ],
+  "b1ed4d4af0ef8fc9": "Inget insticksprogram i dina anslutna miljöer anropar en modell i bakgrunden.",
+  "178859c4efb64c1b": "Pausat med reglaget ovan.",
+  "fcf3cfbe481eecd2": ["Pausat på ", ["environments"], "."],
   "ea2b33276d923e40": [["calls"], " av ", ["limit"], " anrop i dag. Stoppat till midnatt."],
   "4f2e365adce4d421": [
     ["calls"],
@@ -17805,13 +17814,13 @@
   "a6f0345697704afa": "Läser in meddelanden om öppen källkod…",
   "b52370a0dcac31a2": "Spela upp förhandsvisningen av panelanimeringen igen",
   "9deae3f5c9da2159": "Insticksprogrammens modellanvändning",
-  "a30d9907b8a0815b": "Stoppar alla insticksprograms egna modellanrop. Agentkörningar som insticksprogram startar i trådar fortsätter, liksom trådtitlar, commitmeddelanden och T3 Codes övriga textgenerering.",
+  "9c2d7fd66238aff3": "Insticksprogram anropar modeller på egen hand bara när du slår på dem här. Agentkörningar som de startar i trådar pausas, begränsas eller räknas inte.",
+  "be39c667fb67ae87": "Stoppar alla insticksprograms egna modellanrop. Trådtitlar, commitmeddelanden och T3 Codes övriga textgenerering fortsätter.",
   "c1f16e44f347c24e": "Pausa insticksprogrammens modellanvändning",
-  "164579ed2e09d692": "Låt det här insticksprogrammet anropa en modell, upp till ett dagligt antal anrop. Agentkörningar som det startar i trådar begränsas eller räknas inte.",
+  "4411c67d2ffae499": "Låt det här insticksprogrammet anropa en modell, upp till ett dagligt antal anrop.",
   "36ceb92404e279e4": ["Återställ den dagliga anropsgränsen för ", ["pluginId"], " till standard"],
   "5f3a028a6315cbf3": ["Daglig anropsgräns för ", ["pluginId"]],
   "7048f1a7783fc47f": ["Låt ", ["pluginId"], " anropa en modell"],
-  "8544bee158672dc1": "Inget installerat insticksprogram anropar en modell i bakgrunden.",
   "1ecf552066a9867c": ["Skicka ", ["signal"]],
   "7048eb1a797cac72": [
     "Skicka ",
