@@ -26,9 +26,8 @@ export const FeatureServiceToken = Schema.Struct({
 export type FeatureServiceToken = typeof FeatureServiceToken.Type;
 export type FeatureServiceTarget = FeatureServiceToken["target"];
 
-/** Node/web feature releases cannot select the separately admitted native runtime. */
-export const NATIVE_SERVICE_TARGET_REFUSAL =
-  "Native-target services require a NativePluginRelease with the installed services.scoped.v1 capability." as const;
+/** No installed host runs native feature services, so releases cannot declare them. */
+export { NATIVE_SERVICE_TARGET_REFUSAL } from "./featureReleaseDeclarations.ts";
 
 export const FeatureProvidedService = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
