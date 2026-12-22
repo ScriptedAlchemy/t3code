@@ -44,7 +44,6 @@ export const layer = HttpRouter.use((router) =>
                   [PLUGIN_PREVIEW_OBSERVATION_HEADER]: encodeURIComponent(
                     JSON.stringify(frame.observation),
                   ),
-                  "access-control-expose-headers": PLUGIN_PREVIEW_OBSERVATION_HEADER,
                 },
               }),
             ),

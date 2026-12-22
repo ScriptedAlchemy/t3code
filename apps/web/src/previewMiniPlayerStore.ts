@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { DevicePlatform, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
+import type { PluginPreviewHandle } from "@t3tools/contracts";
 
 export interface PreviewMiniPlayerPosition {
   readonly x: number;
@@ -18,6 +19,12 @@ export type PreviewMiniPlayerSource =
       readonly tabId: string;
       /** A side chat's tab floating over the chat whose panel hosts that side chat. */
       readonly threadId?: ThreadId;
+    }
+  | {
+      readonly kind: "plugin";
+      readonly target: PluginPreviewHandle;
+      readonly title: string;
+      readonly ownerThreadId?: ThreadId;
     }
   | {
       readonly kind: "device";
@@ -55,7 +62,9 @@ interface PreviewMiniPlayerStoreState {
 export function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): string {
   return source.kind === "browser"
     ? `browser:${source.tabId}`
-    : `device:${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
+    : source.kind === "plugin"
+      ? `plugin:${encodeURIComponent(source.target.sessionId)}:${encodeURIComponent(source.target.incarnation)}`
+      : `device:${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
 }
 
 export const browserMiniPlayerSource = (
@@ -93,7 +102,20 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
         byThreadKey: {
           ...state.byThreadKey,
           [threadKey]: {
-            source,
+            source:
+              source.kind === "plugin"
+                ? {
+                    kind: "plugin",
+                    target: {
+                      sessionId: source.target.sessionId,
+                      incarnation: source.target.incarnation,
+                    },
+                    title: source.title,
+                    ...(source.ownerThreadId === undefined
+                      ? {}
+                      : { ownerThreadId: source.ownerThreadId }),
+                  }
+                : source,
             position: current?.position ?? null,
             width: current?.width ?? null,
           },

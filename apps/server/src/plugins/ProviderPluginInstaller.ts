@@ -70,6 +70,7 @@ export class ProviderPluginInstaller extends Context.Service<
     readonly install: (
       source: string,
       pin?: string,
+      options?: { readonly keepRemotes: boolean },
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly add: (url: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
@@ -152,8 +153,14 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
   const install = Effect.fn("ProviderPluginInstaller.install")(function* (
     source: string,
     pin?: string,
+    options?: { readonly keepRemotes: boolean },
   ) {
     if (isUrl(source)) {
+      if (options?.keepRemotes) {
+        return yield* new ProviderInstallationError({
+          problem: "Use add to keep other providers when installing a publisher URL.",
+        });
+      }
       if (pin !== undefined) {
         return yield* new ProviderInstallationError({
           problem: "A lock SHA-256 pin applies only to a local distribution.",
@@ -166,9 +173,18 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
       "install",
       Effect.gen(function* () {
         yield* requireComplete(distribution);
-        const activation = yield* readProviderActivation(root, { recoverMalformed: true });
+        const activation = yield* readProviderActivation(root, {
+          recoverMalformed: !options?.keepRemotes,
+        });
+        const remotes =
+          options?.keepRemotes && activation ? (yield* inspect(activation.active)).remotes : [];
         yield* stageDistribution(distribution, verifyProviderArtifact);
-        return yield* replaceWith(distribution.pointer, activation);
+        return yield* replaceWith(
+          remotes.length > 0
+            ? { format: 2, local: distribution.pointer, remotes }
+            : distribution.pointer,
+          activation,
+        );
       }),
     );
   }, Effect.provide(context));

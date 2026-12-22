@@ -1,4 +1,6 @@
 import * as NodeEvents from "node:events";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Chromium needs real loopback HTTP responses to follow redirects.
+import * as NodeHttp from "node:http";
 import * as NodeVM from "node:vm";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Playwright download mocks perform real file operations outside the Effect runtime.
 import * as NodeFSP from "node:fs/promises";
@@ -565,7 +567,7 @@ beforeEach(() => {
   desktopConnections.length = 0;
 });
 
-const originPolicyEnvironment = {
+const originPolicyEnvironment = (deniedOrigin = "https://blocked.example") => ({
   T3CODE_FEATURE_PLUGINS: JSON.stringify({
     format: 1,
     plugins: [
@@ -584,7 +586,7 @@ const originPolicyEnvironment = {
               localId: "deny",
               order: 0,
               kind: "browser.navigation.deny",
-              origins: ["https://blocked.example"],
+              origins: [deniedOrigin],
             },
           ],
           artifacts: {
@@ -595,7 +597,7 @@ const originPolicyEnvironment = {
       },
     ],
   }),
-};
+});
 
 it.effect(
   "applies the server's origin rules to navigation requests, popup adoption and download retention",
@@ -665,8 +667,89 @@ it.effect(
       }),
     ).pipe(
       Effect.provide(layer),
-      Effect.provideService(HostProcess.Environment, originPolicyEnvironment),
+      Effect.provideService(HostProcess.Environment, originPolicyEnvironment()),
     ),
+);
+
+it.live("enforces the server's origin rules on Chromium documents and redirects", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const listen = Effect.fnUntraced(function* (handler: NodeHttp.RequestListener) {
+        const server = yield* Effect.acquireDisposable(
+          Effect.sync(() => NodeHttp.createServer(handler)),
+        );
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              server.once("error", reject);
+              server.listen(0, "127.0.0.1", () => {
+                server.off("error", reject);
+                resolve();
+              });
+            }),
+        );
+        const address = server.address();
+        if (address === null || typeof address === "string") {
+          throw new Error("Expected a loopback port for the Chromium test server");
+        }
+        return `http://127.0.0.1:${address.port}`;
+      });
+
+      const deniedRequests: Array<string | undefined> = [];
+      const deniedOrigin = yield* listen((request, response) => {
+        deniedRequests.push(request.url);
+        response.writeHead(200, { "Content-Type": "text/html" }).end("<title>Denied</title>");
+      });
+      const allowedRequests: Array<string | undefined> = [];
+      const allowedOrigin = yield* listen((request, response) => {
+        allowedRequests.push(request.url);
+        if (request.url === "/redirect-to-denied") {
+          response.writeHead(302, { Location: `${deniedOrigin}/redirected` }).end();
+        } else if (request.url === "/redirect-to-allowed") {
+          response.writeHead(302, { Location: "/arrived" }).end();
+        } else {
+          response.writeHead(200, { "Content-Type": "text/html" }).end("<title>Allowed</title>");
+        }
+      });
+
+      const browser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => browser.newContext());
+      realContextOverride = context;
+
+      yield* Effect.gen(function* () {
+        yield* ready;
+        const page = context.pages()[0]!;
+        yield* Effect.promise(async () => {
+          await page.goto(`${allowedOrigin}/direct`);
+          expect(await page.title()).toBe("Allowed");
+          await page.goto(`${allowedOrigin}/redirect-to-allowed`);
+          expect(page.url()).toBe(`${allowedOrigin}/arrived`);
+
+          await expect(page.goto(`${deniedOrigin}/direct`)).rejects.toThrow(
+            /ERR_BLOCKED_BY_CLIENT/,
+          );
+          await expect(page.goto(`${allowedOrigin}/redirect-to-denied`)).rejects.toThrow(
+            /ERR_BLOCKED_BY_CLIENT/,
+          );
+        });
+        expect(allowedRequests).toEqual(
+          expect.arrayContaining([
+            "/direct",
+            "/redirect-to-allowed",
+            "/arrived",
+            "/redirect-to-denied",
+          ]),
+        );
+        expect(deniedRequests).toEqual([]);
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(HostProcess.Environment, originPolicyEnvironment(deniedOrigin)),
+      );
+    }),
+  ),
 );
 
 const blockedNavigationFailure = (page: ReturnType<typeof makeContext>["page"], url: string) => {
