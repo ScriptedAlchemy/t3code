@@ -473,6 +473,19 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
 
+### Policy composition and process loss
+
+This check loads two built plugins into one host: one routes messages and one continues finished runs. It needs no provider account.
+
+```sh
+(cd examples/plugin-thread-context && vp exec rslib build --config rslib.policy-composition-node.config.ts)
+node apps/server/scripts/check-policy-composition.ts
+```
+
+It covers approvals, a missing plugin and its return, in both plugin orders. It also kills three hosts with `SIGKILL` and reopens their database. Each kill follows a SQLite commit and comes before the worker or caller gets a result.
+
+A killed process is not a power loss. Provider workers stay off and the check ends runs itself, so it proves nothing about live delivery or a lease that expires while a worker holds it.
+
 ### Project worker evidence
 
 Workers that declare canonical project evidence can read inactive threads without a client opening them. T3 owns the transcripts, thread relationships and linked pull requests. Keep source references in derived indexes and hydrate through scoped host reads. A move or deletion invalidates evidence selected through the old project. Use the query page’s whole-thread revision when reading all chunks of a record.
