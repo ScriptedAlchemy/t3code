@@ -614,8 +614,8 @@ export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
     });
   let previous: string | undefined;
   let anrWaits = 0;
+  let nodes = yield* device.nodes;
   for (let swipes = 0; ;) {
-    const nodes = yield* device.nodes;
     const anr = androidAnrDialog(nodes);
     if (anr) {
       // Only system apps are waited out. Any other app's ANR, or one that returns, is reported.
@@ -629,14 +629,15 @@ export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
       anrWaits++;
       yield* Console.error(`Android showed "${anr.title}" over the app; pressing Wait.`);
       yield* device.press(`@${anr.wait.ref}`);
-      // Another app's dialog may follow this one; the next pass judges it by its own title.
       const stayed = (current: ReadonlyArray<AxNode>) =>
         androidAnrDialog(current)?.title === anr.title;
-      let after = nodes;
-      for (let read = 0; read < ANR_CLEAR_READS && stayed(after); read++)
-        after = yield* device.nodes;
-      if (stayed(after))
-        return yield* fail(`the dialog "${anr.title}" stayed after Wait`, after, swipes);
+      for (let read = 0; read < ANR_CLEAR_READS && stayed(nodes); read++)
+        nodes = yield* device.nodes;
+      if (stayed(nodes))
+        return yield* fail(`the dialog "${anr.title}" stayed after Wait`, nodes, swipes);
+      // Another app's dialog may show in this read alone, so the next pass judges it. Without one,
+      // read again: the list may still be settling.
+      if (!androidAnrDialog(nodes)) nodes = yield* device.nodes;
       // A swipe the dialog swallowed did not move the list; compare afresh.
       previous = undefined;
       continue;
@@ -671,6 +672,7 @@ export const revealAndroidRow = Effect.fn("device.revealAndroidRow")(function* (
       location.direction === "down" ? upper : lower,
     );
     swipes++;
+    nodes = yield* device.nodes;
   }
 });
 
