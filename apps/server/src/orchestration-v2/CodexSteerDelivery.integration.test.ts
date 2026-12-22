@@ -194,6 +194,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
     const started = yield* Queue.unbounded<string>();
     const steered = yield* Deferred.make<void>();
     const fail = yield* Deferred.make<void>();
+    const runFailed = yield* Deferred.make<void>();
     let live: { controller: FakeCodexClientController; threadId: string; turnId: string };
     const completeTurn = Effect.suspend(() =>
       live.controller.completeTurn({ ...live, status: "completed" }),
@@ -219,9 +220,9 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
             if (scenario.fails === "refusal")
               return yield* codexRpcError(method, -32600, "no active turn to steer");
             const exited = new CodexError.CodexAppServerProcessExitedError({ code: 9 });
-            // The host can learn of the exit before the request fails.
             yield* controller.crash(exited);
-            yield* Effect.yieldNow;
+            // The host can fail the run before the request fails.
+            if (scenario.ends === null) yield* Deferred.await(runFailed);
             return yield* exited;
           });
         },
@@ -261,6 +262,10 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
         );
       }
       yield* Deferred.succeed(fail, undefined);
+      if (scenario.ends === null && scenario.fails === "exit") {
+        yield* awaitThread(({ runs }) => runs[0]?.status === "failed");
+        yield* Deferred.succeed(runFailed, undefined);
+      }
       yield* Effect.forEach(
         yield* outbox.listUnsettledSteerEffectIds(threadId, steer.messageId),
         outbox.awaitSettled,
