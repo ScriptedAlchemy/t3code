@@ -73,6 +73,7 @@ on:
       - apps/server/src/mcp/McpSessionRegistry.ts
       - apps/server/src/orchestration-v2/ProviderSessionManager.ts
       - apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
+      - apps/server/scripts/paired-preview-proof.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
@@ -143,6 +144,8 @@ on:
       - packages/client-runtime/src/registry/**
       - packages/client-runtime/src/state/server.ts
       - packages/client-runtime/src/state/orchestrationV2Projection*
+      - packages/client-runtime/src/state/pluginPreviews.ts
+      - packages/client-runtime/scripts/check-remote-preview.ts
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/rpc/threadPolicies*
@@ -503,6 +506,9 @@ jobs:
         run: |
           vp run --filter @t3tools/plugin-thread-context build:preview
           node apps/server/scripts/check-feature-preview-runtime.ts
+          # The opt-in exact-window path, against a disposable fake CLI: no Mac, display or permission.
+          T3_PEEKABOO_PROOF_FAKE_CLI=1 node apps/server/scripts/check-feature-preview-runtime.ts
+          T3_PEEKABOO_PROOF_FAKE_CLI=1 T3_PEEKABOO_PROOF_CLICK_AT=12,16 node apps/server/scripts/check-feature-preview-runtime.ts
 
       - name: Verify the emitted Node thread policy across SQLite reopens
         timeout-minutes: 3
