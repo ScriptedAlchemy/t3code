@@ -175,11 +175,59 @@ describe("workerQueryChannel", () => {
     }),
   );
 
-  it.effect("interrupts the worker on caller cancellation before admitting another query", () =>
+  it.effect("keeps a starting worker when its callers give up and answers a later one", () =>
     Effect.gen(function* () {
       const worker = yield* makeWorker();
-      const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+      const first = yield* worker.query("query", null, "first").pipe(Effect.forkChild);
       const session = yield* worker.started;
+      const abandoned = yield* worker.takeRequest;
+      yield* Fiber.interrupt(first);
+      const second = yield* worker
+        .query("query", null, "second")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Fiber.interrupt(second);
+      expect(yield* Deferred.isDone(session.stopped)).toBe(false);
+
+      const third = yield* worker
+        .query("query", null, "third")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      expect(yield* Queue.size(worker.requests)).toBe(0);
+      yield* Queue.offer(session.frames, { id: abandoned.id, value: "abandoned reply" });
+      const request = yield* worker.takeRequest;
+      expect(request.input).toBe("third");
+      yield* Queue.offer(session.frames, { id: request.id, value: "third reply" });
+      expect(yield* Fiber.join(third)).toBe("third reply");
+      expect(worker.launches()).toBe(1);
+    }),
+  );
+
+  it.effect(
+    "stops a starting worker its caller abandoned when it stays silent or loses its owner",
+    () =>
+      Effect.gen(function* () {
+        const worker = yield* makeWorker({ idleTimeout: "1 minute" });
+        const abandon = Effect.gen(function* () {
+          const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
+          const session = yield* worker.started;
+          yield* worker.takeRequest;
+          yield* Fiber.interrupt(caller);
+          return session;
+        });
+        const silent = yield* abandon;
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.await(silent.stopped);
+        const revoked = yield* abandon;
+        yield* Scope.close(worker.owner, Exit.void);
+        expect(yield* Deferred.isDone(revoked.stopped)).toBe(true);
+        expect(worker.launches()).toBe(2);
+      }),
+  );
+
+  it.effect("interrupts a ready worker on caller cancellation before admitting another query", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker();
+      const { session } = yield* answer(worker);
+      const caller = yield* worker.query("query", null, null).pipe(Effect.forkChild);
       const request = yield* worker.takeRequest;
       yield* Fiber.interrupt(caller);
       expect(yield* Deferred.isDone(session.stopped)).toBe(true);

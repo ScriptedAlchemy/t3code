@@ -6,6 +6,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -19,6 +20,7 @@ const workerScript = String.raw`
 import { createInterface } from "node:readline";
 
 const send = (id, value) => console.log(JSON.stringify({ id, value }));
+await new Promise((resolve) => setTimeout(resolve, Number(process.argv[2])));
 const lines = createInterface({ input: process.stdin });
 for await (const line of lines) {
   const { id, worktreePath, repositoryRoot, input } = JSON.parse(line);
@@ -45,7 +47,7 @@ for await (const line of lines) {
 
 const decodeFrame = Schema.decodeEffect(Schema.fromJsonString(PluginOperationJson));
 
-const makeWorker = Effect.fnUntraced(function* () {
+const makeWorker = Effect.fnUntraced(function* ({ startupMs = 0 } = {}) {
   const owner = yield* Effect.scope;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -69,7 +71,7 @@ const makeWorker = Effect.fnUntraced(function* () {
           const exited = yield* Deferred.make<void>();
           yield* Effect.addFinalizer(() => Deferred.succeed(exited, undefined));
           const child = yield* spawner.spawn(
-            ChildProcess.make(process.execPath, [script], {
+            ChildProcess.make(process.execPath, [script, String(startupMs)], {
               stdin: "pipe",
               stdout: "pipe",
               stderr: "pipe",
@@ -145,9 +147,23 @@ describe("workerQueryChannel subprocess", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live("waits for the child to die when a caller cancels a scheduled late reply", () =>
+  it.live("answers from the same child after a caller times out during its cold start", () =>
+    Effect.gen(function* () {
+      const worker = yield* makeWorker({ startupMs: 500 });
+      const cold = yield* worker
+        .query("query", null, "cold")
+        .pipe(Effect.timeoutOption("100 millis"));
+      expect(Option.isNone(cold)).toBe(true);
+      const { pid } = yield* worker.started;
+      const next = yield* worker.query("query", null, "next");
+      expect(next).toEqual({ pid, worktreePath: null, input: "next" });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("waits for a ready child to die when a caller cancels a scheduled late reply", () =>
     Effect.gen(function* () {
       const worker = yield* makeWorker();
+      yield* worker.query("query", null, "ready");
       const caller = yield* worker.query("query", null, "late").pipe(Effect.forkChild);
       const first = yield* worker.started;
       yield* Deferred.await(first.lateReplyScheduled);
