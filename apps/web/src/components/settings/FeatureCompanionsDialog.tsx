@@ -8,9 +8,11 @@ import {
   type ServerFeaturePlugin,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
+import { featureKey, unloadedFeaturesAtom } from "../../federation/unloadedFeatures";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -26,21 +28,69 @@ import {
 } from "../ui/dialog";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
+const NONE_UNLOADED: ReadonlySet<string> = new Set();
 const isManagementError = Schema.is(FeatureCompanionManagementError);
 
-type Startup = NonNullable<ServerFeaturePlugin["startup"]>;
-
-function StartupDescription({ status }: Pick<Startup, "status">) {
+function StartupDescription({
+  status,
+  canRetry,
+}: Pick<NonNullable<ServerFeaturePlugin["startup"]>, "status" | "canRetry">) {
   switch (status) {
     case "starting":
       return <T>Still starting. It becomes available here when it is ready.</T>;
     case "waiting":
       return <T>Waiting for another plugin it depends on.</T>;
     case "failed":
-      return <T>Did not start. The server log has the reason.</T>;
+      return canRetry ? (
+        <T>Did not start. The server log shows which step failed.</T>
+      ) : (
+        <T>Did not start. Restart T3 Code to try again.</T>
+      );
     case "changed":
       return <T>Changed while it was starting. Restart T3 Code to apply the change.</T>;
   }
+}
+
+/** The plugins that need attention: not started yet, or started after this page loaded. */
+export function FeatureStartupRows({
+  plugins,
+  unloaded,
+  busy,
+  onRetry,
+  onReload,
+}: {
+  readonly plugins: ReadonlyArray<ServerFeaturePlugin>;
+  /** Keys of the releases this page can only pick up by reloading. */
+  readonly unloaded: ReadonlySet<string>;
+  readonly busy: boolean;
+  readonly onRetry: (pluginId: string) => void;
+  readonly onReload: () => void;
+}) {
+  return plugins.map((plugin) => {
+    const { pluginId, title, startup, available } = plugin;
+    if (!startup && !(available && unloaded.has(featureKey(plugin)))) return null;
+    return (
+      <SettingsRow
+        key={pluginId}
+        title={title ?? pluginId}
+        status={title && pluginId}
+        description={
+          startup ? <StartupDescription {...startup} /> : <T>Ready. Reload to use it here.</T>
+        }
+        control={
+          !startup ? (
+            <Button size="xs" variant="outline" onClick={onReload}>
+              <T>Reload</T>
+            </Button>
+          ) : startup.canRetry ? (
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => onRetry(pluginId)}>
+              <T>Try again</T>
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  });
 }
 
 export function FeatureCompanionsDialog({
@@ -62,6 +112,16 @@ export function FeatureCompanionsDialog({
   const [pending, setPending] = useState<FeatureCompanionManagementInput["action"]>();
   const [error, setError] = useState<string>();
   const [changed, setChanged] = useState(false);
+  const unloaded = AsyncResult.getOrElse(
+    useAtomValue(
+      unloadedFeaturesAtom(
+        featurePlugins
+          ?.flatMap((plugin) => (plugin.available ? [featureKey(plugin)] : []))
+          .join() ?? "",
+      ),
+    ),
+    () => NONE_UNLOADED,
+  );
 
   if (!canManage) return null;
 
@@ -107,26 +167,14 @@ export function FeatureCompanionsDialog({
           <T>Manage companions</T>
         </Button>
       </SettingsRow>
-      {featurePlugins?.map(
-        ({ pluginId, startup }) =>
-          startup && (
-            <SettingsRow
-              key={pluginId}
-              title={pluginId}
-              description={<StartupDescription status={startup.status} />}
-            >
-              {startup.canRetry && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void run({ action: "retry", pluginId })}
-                >
-                  <T>Try again</T>
-                </Button>
-              )}
-            </SettingsRow>
-          ),
+      {featurePlugins && (
+        <FeatureStartupRows
+          plugins={featurePlugins}
+          unloaded={unloaded}
+          busy={busy}
+          onRetry={(pluginId) => void run({ action: "retry", pluginId })}
+          onReload={() => window.location.reload()}
+        />
       )}
       {error && !open && (
         <p role="alert" className="px-4 py-3 text-sm text-destructive">

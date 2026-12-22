@@ -428,9 +428,11 @@ describe("feature activation and operations", () => {
           {
             ...advertised,
             available: false,
-            ...(enabled && { startup: { status: "failed", phase: "load", canRetry: true } }),
+            ...(enabled && { startup: { status: "failed", phase: "load", canRetry: false } }),
           },
         ]);
+        // The module cache keeps code that threw, so loading it again cannot help.
+        expect(yield* unavailable.retry(kinds.pluginId)).toBe("unavailable");
       }
     }).pipe(Effect.scoped),
   );

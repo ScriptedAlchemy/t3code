@@ -17311,8 +17311,10 @@
   "ea1f9aef834ede55": "Ative ou desative complementos verificados neste ambiente ou restaure a seleção anterior.",
   "a4969565290fdef2": "Ainda iniciando. Ele ficará disponível aqui quando estiver pronto.",
   "78945b092c503d2d": "Aguardando outro plugin do qual ele depende.",
-  "38995d410f9d3f42": "Não foi iniciado. O motivo está no log do servidor.",
+  "9dddf2448abea6b7": "Não iniciou. O log do servidor mostra qual etapa falhou.",
+  "8629b6a1f81cbaa5": "Não iniciou. Reinicie o T3 Code para tentar novamente.",
   "35f731166a75fa9f": "Alterado durante a inicialização. Reinicie o T3 Code para aplicar a alteração.",
+  "02219ce936e20269": "Pronto. Recarregue para usar aqui.",
   "de0d06f057459f58": "Gerenciar complementos",
   "ea92a5fc43bd4333": "Complementos de recursos",
   "701aa1b1d2d4a0d4": [

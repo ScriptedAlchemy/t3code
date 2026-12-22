@@ -17360,8 +17360,10 @@
   "ea1f9aef834ede55": "Activez ou désactivez les modules vérifiés sur cet environnement, ou rétablissez la sélection précédente.",
   "a4969565290fdef2": "Démarrage toujours en cours. L’extension sera disponible ici dès qu’elle sera prête.",
   "78945b092c503d2d": "En attente d’une autre extension dont elle dépend.",
-  "38995d410f9d3f42": "L’extension n’a pas démarré. Le journal du serveur en indique la raison.",
+  "9dddf2448abea6b7": "N’a pas démarré. Le journal du serveur indique l’étape qui a échoué.",
+  "8629b6a1f81cbaa5": "N’a pas démarré. Redémarrez T3 Code pour réessayer.",
   "35f731166a75fa9f": "L’extension a été modifiée pendant son démarrage. Redémarrez T3 Code pour appliquer la modification.",
+  "02219ce936e20269": "Prêt. Rechargez pour l’utiliser ici.",
   "de0d06f057459f58": "Gérer les modules",
   "ea92a5fc43bd4333": "Modules complémentaires",
   "701aa1b1d2d4a0d4": [

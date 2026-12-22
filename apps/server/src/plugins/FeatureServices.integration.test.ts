@@ -512,6 +512,47 @@ describe("declared feature services through the real runtime, worker and SQLite"
     }).pipe(Effect.provide(host(openRegistries)), Effect.scoped),
   );
 
+  it.effect("binds an optional service once its slow provider starts", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const { load } = fixture();
+      const held = Promise.withResolvers<void>();
+      const loading = yield* Deferred.make<void>();
+      const { requiredServices, ...optionalConsumer } = consumerRelease;
+      const selected = {
+        format: 1,
+        plugins: [
+          providerRelease,
+          {
+            ...optionalConsumer,
+            optionalServices: [...requiredServices, ...consumerRelease.optionalServices],
+          },
+        ].map((entry) => ({ enabled: true, release: entry })),
+      };
+      const fiber = yield* Effect.forkChild(
+        Layer.build(
+          layerFromSelection(selected, ({ pluginId }) => {
+            if (pluginId !== providerId) return load(pluginId);
+            Deferred.doneUnsafe(loading, Effect.void);
+            return held.promise.then(() => load(pluginId));
+          }),
+        ),
+      );
+      yield* Deferred.await(loading);
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      const runtime = Context.get(yield* Fiber.join(fiber), FeatureRuntime);
+      expect(runtime.catalog.map(({ available }) => available)).toEqual([false, true]);
+      held.resolve();
+      yield* runtime.catalogChanges.pipe(
+        Stream.filter((catalog) => catalog.every(({ available }) => available)),
+        Stream.runHead,
+      );
+      const { taskId } = yield* enqueue("late");
+      expect(yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).runOnce()).toBe(true);
+      expect(yield* statusOf(taskId)).toBe("succeeded");
+    }).pipe(Effect.provide(host(openRegistries)), Effect.scoped),
+  );
+
   it.effect.each(["contexts", "threadPolicies"] as const)(
     "withholds service calls and durable tasks until %s finish publishing",
     (held) =>

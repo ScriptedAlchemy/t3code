@@ -17075,8 +17075,10 @@
   "ea1f9aef834ede55": "Enable, disable, or roll back verified companions on this environment.",
   "a4969565290fdef2": "Still starting. It becomes available here when it is ready.",
   "78945b092c503d2d": "Waiting for another plugin it depends on.",
-  "38995d410f9d3f42": "Did not start. The server log has the reason.",
+  "9dddf2448abea6b7": "Did not start. The server log shows which step failed.",
+  "8629b6a1f81cbaa5": "Did not start. Restart T3 Code to try again.",
   "35f731166a75fa9f": "Changed while it was starting. Restart T3 Code to apply the change.",
+  "02219ce936e20269": "Ready. Reload to use it here.",
   "de0d06f057459f58": "Manage companions",
   "ea92a5fc43bd4333": "Feature companions",
   "701aa1b1d2d4a0d4": [

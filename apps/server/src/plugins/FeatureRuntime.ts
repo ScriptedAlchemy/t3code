@@ -297,6 +297,14 @@ export class FeatureSelectionCheck extends Context.Reference<
   defaultValue: () => () => Effect.succeed(true),
 }) {}
 
+/** Releases carry no name of their own, so use what the plugin calls its page or panel. */
+function featureTitle({ contributions }: FeaturePluginRelease): { readonly title?: string } {
+  const titled =
+    contributions.find(({ kind }) => kind === "navigation.page") ??
+    contributions.find(({ kind }) => kind === "workspace.panel");
+  return titled && "title" in titled ? { title: titled.title } : {};
+}
+
 type StartPhase = NonNullable<ServerFeaturePlugin["startup"]>["phase"];
 
 interface PluginStart {
@@ -305,6 +313,8 @@ interface PluginStart {
   status: "starting" | "waiting" | "active" | "failed" | "changed";
   phase: StartPhase;
   startedAt: number;
+  /** Its code failed while loading. The module cache keeps that result, so only a restart helps. */
+  needsRestart?: boolean;
   definition?: {
     readonly plugin: ReturnType<typeof validateServerFeaturePluginIdentity>;
     readonly resources: FeatureTaskResources.BoundTaskResources | undefined;
@@ -469,6 +479,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
   const advertise = (release: FeaturePluginRelease) => ({
     pluginId: release.pluginId,
+    ...featureTitle(release),
     releaseId: release.releaseId,
     hostApiVersion: release.hostApiVersion,
     ...(release.threadKinds && {
@@ -559,7 +570,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.andThen(release(exit)),
         Effect.exit,
         Effect.tap(() =>
-          start.status === "failed" && !closed
+          start.status === "failed" && !start.needsRestart && !closed
             ? listUnavailable(start, "failed", true)
             : Effect.void,
         ),
@@ -598,7 +609,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       });
   });
 
-  const loadDefinition = Effect.fnUntraced(function* (release: FeaturePluginRelease) {
+  const loadDefinition = Effect.fnUntraced(function* (start: PluginStart) {
+    const { release } = start;
     yield* Effect.try({
       try: () => {
         validateFeatureReleaseCompatibility(release, {
@@ -623,18 +635,17 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .bind(release, release.resources, resourceRoots.get(release.pluginId)!)
           .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })))
       : undefined;
-    const module = yield* Effect.tryPromise({
-      try: () => remoteLoader(release),
-      catch: (cause) => new FeatureActivationError({ cause }),
-    });
-    const plugin = yield* Effect.try({
-      try: () => validateServerFeaturePluginIdentity(module, release),
-      catch: (cause) => new FeatureActivationError({ cause }),
+    const plugin = yield* Effect.tryPromise({
+      try: async () => validateServerFeaturePluginIdentity(await remoteLoader(release), release),
+      catch: (cause) => {
+        start.needsRestart = true;
+        return new FeatureActivationError({ cause });
+      },
     });
     return { plugin, resources };
   });
   const load = (start: PluginStart) =>
-    runPhase(start, "load", loadDefinition(start.release), (definition) => {
+    runPhase(start, "load", loadDefinition(start), (definition) => {
       start.definition = definition;
       start.status = "waiting";
       return published ? startWaiting : Effect.void;
@@ -694,6 +705,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       pluginId: release.pluginId,
       environmentId,
       bindings: services,
+      // An optional provider can load after this plugin started without it.
+      lateProvider: (localId) =>
+        planStarts()
+          .plugins.find(({ pluginId }) => pluginId === release.pluginId)
+          ?.services.find((service) => service.localId === localId)?.provider,
       activations,
       isCurrent,
       published: Deferred.await(publication),

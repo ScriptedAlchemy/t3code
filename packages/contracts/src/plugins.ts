@@ -288,6 +288,8 @@ const NavigationPageSearchTerms = Schema.Record(
 
 export const ServerFeaturePlugin = Schema.Struct({
   pluginId: Identifier,
+  /** What the plugin calls its main page or panel. */
+  title: Schema.optionalKey(Schema.NonEmptyString),
   releaseId: Identifier,
   hostApiVersion: Identifier,
   /** An active project worker can supply canonical owners of pending requests. */
@@ -299,6 +301,7 @@ export const ServerFeaturePlugin = Schema.Struct({
       /** `changed`: the saved selection no longer holds this release, so a restart decides. */
       status: Schema.Literals(["starting", "waiting", "failed", "changed"]),
       phase: Schema.Literals(["load", "activate"]),
+      /** False for a `failed` plugin that only a restart can start again. */
       canRetry: Schema.Boolean,
     }),
   ),
