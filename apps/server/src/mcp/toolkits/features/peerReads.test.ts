@@ -65,7 +65,7 @@ const operation = defineFeatureOperation({
   output: PluginOperationJson,
   error: Schema.Never,
 });
-const selection = decodeFeaturePluginSelection({
+const plainSelection = {
   format: 1,
   plugins: [
     {
@@ -105,12 +105,34 @@ const selection = decodeFeaturePluginSelection({
       },
     },
   ],
-});
+};
+
+interface Release {
+  readonly enabled?: boolean;
+  readonly releaseId?: string;
+  readonly linkedEnvironments?: boolean;
+}
+/** The same plugin, as another host may run it. */
+const selectionOf = ({ enabled = true, releaseId = "activity-1", linkedEnvironments }: Release) => {
+  const { release } = plainSelection.plugins[0]!;
+  const tool = release.tools[0]!;
+  const { linkedEnvironments: _, ...ordinary } = tool;
+  return decodeFeaturePluginSelection({
+    format: 1,
+    plugins: [
+      {
+        enabled,
+        release: { ...release, releaseId, tools: [linkedEnvironments === false ? ordinary : tool] },
+      },
+    ],
+  });
+};
 
 // The fixture supplies only the Node module. Both hosts admit and activate its release independently.
 const runtimeFor = Effect.fn("test.pairedFeatureRuntime")(function* (
   host: ExecutionEnvironmentDescriptor,
   entered: (invocation: FeatureInvocation["Service"]) => Effect.Effect<void>,
+  release: Release = {},
 ) {
   const stores = yield* Layer.build(
     layerCommits(host).pipe(
@@ -145,12 +167,11 @@ const runtimeFor = Effect.fn("test.pairedFeatureRuntime")(function* (
       updatedAt: at,
     },
   });
-  yield* Context.get(stores, ProjectionStore.ProjectionStoreV2).apply(
-    threadCreatedEvent(
-      "created:thread",
-      makeThread(thread.id, thread.createdAt, { projectId: thread.projectId }),
-    ),
+  const created = threadCreatedEvent(
+    "created:thread",
+    makeThread(thread.id, thread.createdAt, { projectId: thread.projectId }),
   );
+  yield* Context.get(stores, ProjectionStore.ProjectionStoreV2).apply(created);
   const run = makeRun(thread.id, thread.activeRunId!, thread.createdAt, { status: "running" });
   yield* Context.get(stores, ProjectionStore.ProjectionStoreV2).apply({
     id: EventId.make("running"),
@@ -176,12 +197,12 @@ const runtimeFor = Effect.fn("test.pairedFeatureRuntime")(function* (
     }),
   );
   const activation = yield* Layer.build(
-    FeatureRuntime.layerFromSelection(selection, (release) =>
+    FeatureRuntime.layerFromSelection(selectionOf(release), (selected) =>
       Promise.resolve({
         featurePlugin: {
-          pluginId: release.pluginId,
-          releaseId: release.releaseId,
-          hostApiVersion: release.hostApiVersion,
+          pluginId: selected.pluginId,
+          releaseId: selected.releaseId,
+          hostApiVersion: selected.hostApiVersion,
           target: "node",
           activate: Effect.succeed([handler]),
         },
@@ -198,12 +219,20 @@ const runtimeFor = Effect.fn("test.pairedFeatureRuntime")(function* (
     ),
   );
   const runtime = Context.get(activation, FeatureRuntime.FeatureRuntime);
-  expect(runtime.tools).toHaveLength(1);
+  expect(runtime.tools).toHaveLength(release.enabled === false ? 0 : 1);
   return {
     runtime,
     previews: Context.get(activation, FeaturePreviews.FeaturePreviews),
     commits: Context.get(stores, DomainCommit.DomainCommit),
     threads: Context.get(stores, ThreadManagement.ThreadManagementService),
+    deleteThread: Context.get(stores, ProjectionStore.ProjectionStoreV2)
+      .apply({
+        ...created,
+        id: EventId.make("deleted:thread"),
+        type: "thread.deleted",
+        payload: { ...created.payload, deletedAt: thread.createdAt },
+      })
+      .pipe(Effect.orDie),
   };
 });
 
@@ -213,6 +242,40 @@ const registrations = (host: Effect.Success<ReturnType<typeof runtimeFor>>) =>
     Layer.provide(Layer.succeed(DomainCommit.DomainCommit, host.commits)),
     Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, host.runtime)),
     Layer.provide(Layer.succeed(ThreadManagement.ThreadManagementService, host.threads)),
+  );
+
+/** Calls `tool` on the local host's `/mcp` as its provider would. */
+const callTool = (tool: string, authorization: string, args: object) =>
+  HttpClient.HttpClient.pipe(
+    Effect.flatMap((http) =>
+      http.post("/mcp", {
+        headers: {
+          authorization,
+          accept: "application/json, text/event-stream",
+          "mcp-method": "tools/call",
+          "mcp-name": tool,
+          "mcp-protocol-version": "2026-07-28",
+        },
+        body: HttpBody.text(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: tool,
+              arguments: args,
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+              },
+            },
+          }),
+          "application/json",
+        ),
+      }),
+    ),
+    Effect.flatMap((response) => response.json),
   );
 
 it.live(
@@ -255,41 +318,13 @@ it.live(
         disableListenLog: true,
         disableLogger: true,
       }).pipe(Layer.provide(Layer.succeedContext(services)), Layer.build);
-      const http = yield* HttpClient.HttpClient;
       const { config } = yield* registry.issue({
         threadId: thread.id,
         providerInstanceId: thread.providerInstanceId,
       });
       const tool = host.runtime.tools[0]!.name;
       const call = (args: object = { input: { compare: true } }, credentials = config) =>
-        http
-          .post("/mcp", {
-            headers: {
-              authorization: credentials.authorizationHeader,
-              accept: "application/json, text/event-stream",
-              "mcp-method": "tools/call",
-              "mcp-name": tool,
-              "mcp-protocol-version": "2026-07-28",
-            },
-            body: HttpBody.text(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                id: 1,
-                method: "tools/call",
-                params: {
-                  name: tool,
-                  arguments: args,
-                  _meta: {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {},
-                    "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
-                  },
-                },
-              }),
-              "application/json",
-            ),
-          })
-          .pipe(Effect.flatMap((response) => response.json));
+        callTool(tool, credentials.authorizationHeader, args);
       const target = {
         environmentId: remote.environmentId,
         projectId: thread.projectId,
@@ -323,6 +358,10 @@ it.live(
       during = Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(resume)));
       const reading = yield* Effect.forkChild(call());
       yield* Deferred.await(started);
+      // While the read is in flight, its lent methods are useless outside that invocation.
+      expect(yield* outgoing.at(-1)!.listPeers!().pipe(Effect.flip)).toMatchObject({
+        reason: "unavailable",
+      });
       yield* peer.auth.revokeSession(session!.sessionId);
       yield* Deferred.succeed(resume, undefined);
       expect(yield* Fiber.join(reading)).toMatchObject(failed);
@@ -364,6 +403,17 @@ it.live(
       yield* Deferred.succeed(releaseProvider, undefined);
       expect(yield* Fiber.join(expiring)).toMatchObject(failed);
       expect(yield* call(direct, second.config)).toMatchObject({ error: "invalid_mcp_credential" });
+      // The destination thread is deleted while its read is in flight.
+      const deleting = yield* Deferred.make<void>();
+      const deleted = yield* Deferred.make<void>();
+      during = Deferred.succeed(deleting, undefined).pipe(Effect.andThen(Deferred.await(deleted)));
+      const orphaned = yield* Effect.forkChild(call(direct));
+      yield* Deferred.await(deleting);
+      yield* peerRuntime.deleteThread;
+      yield* Deferred.succeed(deleted, undefined);
+      expect(yield* Fiber.join(orphaned)).toMatchObject(failed);
+      during = Effect.void;
+      expect(yield* call(direct)).toMatchObject(failed);
       const seen = (yield* Ref.get(peer.bearers)).length;
       yield* Ref.set(peer.descriptor, descriptorOf("environment:another", "Another"));
       expect(yield* call(direct)).toMatchObject(failed);
@@ -371,7 +421,123 @@ it.live(
       yield* Scope.close(peerScope, Exit.void);
       expect(yield* call()).toMatchObject(failed);
       expect(yield* call(direct)).toMatchObject(failed);
-      expect(incoming).toHaveLength(6);
+      expect(incoming).toHaveLength(7);
       expect(outgoing).toHaveLength(4);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const target = {
+  environmentId: remote.environmentId,
+  projectId: thread.projectId,
+  threadId: thread.id,
+};
+const failed = { result: { isError: true } };
+const linksOff = {
+  organization: "Example",
+  lockedSettings: [],
+  limits: { linkedEnvironments: false },
+};
+
+/** A provider credential on a local host paired read-only with a separately served peer. */
+const pairHosts = Effect.fn("test.pairHosts")(function* (options: {
+  readonly peerRelease?: Release;
+  readonly peerPolicy?: typeof linksOff;
+  readonly peerEntered?: Effect.Effect<void>;
+  readonly hostLifetime?: Scope.Scope;
+}) {
+  const incoming: Array<FeatureInvocation["Service"]> = [];
+  const outgoing: Array<FeatureInvocation["Service"]> = [];
+  const peerRuntime = yield* runtimeFor(
+    remote,
+    (invocation) =>
+      Effect.sync(() => incoming.push(invocation)).pipe(
+        Effect.andThen(options.peerEntered ?? Effect.void),
+      ),
+    options.peerRelease,
+  );
+  const peer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
+    Effect.flatMap((http) =>
+      servePeer(remote, registrations(peerRuntime), Layer.empty, options.peerPolicy).pipe(
+        Effect.provideContext(http),
+      ),
+    ),
+  );
+  const localRuntime = runtimeFor(local, (invocation) =>
+    Effect.sync(() => outgoing.push(invocation)),
+  );
+  const host = yield* options.hostLifetime === undefined
+    ? localRuntime
+    : localRuntime.pipe(Scope.provide(options.hostLifetime));
+  const services = yield* Layer.build(
+    Layer.merge(
+      PeerForwarding.layer,
+      Layer.effect(McpSessionRegistry.McpSessionRegistry, McpSessionRegistry.__testing.make()),
+    ).pipe(
+      Layer.provide(Layer.succeed(ThreadManagement.ThreadManagementService, host.threads)),
+      Layer.provideMerge(layerLinkingEnvironment(local)),
+    ),
+  );
+  // Pairing uses the peer's default settings; its `/mcp` reads `peerPolicy`.
+  yield* linkTo(Context.get(services, PeerLinks.PeerLinks), peer, "read-only");
+  yield* HttpRouter.serve(McpHttpServer.layerMcpTransport(registrations(host)), {
+    disableListenLog: true,
+    disableLogger: true,
+  }).pipe(Layer.provide(Layer.succeedContext(services)), Layer.build);
+  const { config } = yield* Context.get(services, McpSessionRegistry.McpSessionRegistry).issue({
+    threadId: thread.id,
+    providerInstanceId: thread.providerInstanceId,
+  });
+  const call = (args: object) =>
+    callTool(host.runtime.tools[0]!.name, config.authorizationHeader, args);
+  return { call, incoming, outgoing };
+});
+
+it.live.each([
+  { label: "turns links off by policy", peerPolicy: linksOff },
+  { label: "has the plugin disabled", peerRelease: { enabled: false } },
+  { label: "runs the read without the opt-in", peerRelease: { linkedEnvironments: false } },
+  { label: "runs another release of the plugin", peerRelease: { releaseId: "activity-2" } },
+])("refuses a paired read where the destination $label, without a local fallback", (peerCase) =>
+  Effect.gen(function* () {
+    const { call, incoming, outgoing } = yield* pairHosts(peerCase);
+    expect(yield* call({ ...target, input: { compare: false } })).toMatchObject(failed);
+    // A direct call never ran the read here.
+    expect(outgoing).toEqual([]);
+    expect(yield* call({ input: { compare: true } })).toMatchObject(failed);
+    // Only the comparing read ran here; its peer read did not become a local one.
+    expect(outgoing).toHaveLength(1);
+    expect(incoming).toEqual([]);
+    // The same host still serves its own read.
+    expect(yield* call({ input: { compare: false } })).toMatchObject({
+      result: { structuredContent: { value: { ...target, environmentId: local.environmentId } } },
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("interrupts the paired read and ends its methods when the calling host unloads", () =>
+  Effect.gen(function* () {
+    const hostLifetime = yield* Scope.fork(yield* Effect.scope);
+    const waiting = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
+    const { call, incoming, outgoing } = yield* pairHosts({
+      hostLifetime,
+      peerEntered: Deferred.succeed(waiting, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+      ),
+    });
+    const pending = yield* Effect.forkChild(call({ input: { compare: true } }));
+    yield* Deferred.await(waiting);
+    const lent = outgoing[0]!;
+    yield* Scope.close(hostLifetime, Exit.void);
+    yield* Deferred.await(interrupted);
+    // It ended with the unload, not at the deadline.
+    const result = yield* Fiber.join(pending);
+    expect(result).toMatchObject(failed);
+    expect(JSON.stringify(result)).not.toContain("deadline");
+    expect(
+      yield* lent.listPeers!().pipe(Effect.provideService(FeatureInvocation, lent), Effect.flip),
+    ).toMatchObject({ reason: "unavailable" });
+    expect(incoming).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 );

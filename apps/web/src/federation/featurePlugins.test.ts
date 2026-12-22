@@ -230,11 +230,8 @@ describe("feature UI startup", () => {
   it("keeps inspectable releases out of the web loader while composing supported plugins", async () => {
     const unsupported = {
       ...feature,
-      format: 29,
+      format: 28,
       pluginId: "example/unsupported",
-      contributions: [
-        { localId: "unsupported", kind: "view.decorator", surface: "file.preview", order: 0 },
-      ],
     } satisfies FeaturePluginRelease;
     const loader = vi.fn(async (release: BrowserUiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(
@@ -531,16 +528,9 @@ describe("feature browser contributions", () => {
   });
   const installed = () => projectBrowserFeatures(select(traceDecay));
 
-  it("omits a whole feature if any browser contribution is unsupported", () => {
+  it("omits an inspectable feature even if its browser contributions are supported", () => {
     expect(installed().plugins).toHaveLength(1);
-    const unsupported = {
-      ...traceDecay,
-      contributions: [
-        ...traceDecay.contributions,
-        { kind: "view.decorator", localId: "editor", surface: "file.preview", order: 1 } as const,
-      ],
-    };
-    expect(projectBrowserFeatures(select(unsupported)).plugins).toEqual([]);
+    expect(projectBrowserFeatures(select({ ...traceDecay, format: 28 })).plugins).toEqual([]);
   });
 
   it("composes all five producer kinds beside UI-only plugins", async () => {

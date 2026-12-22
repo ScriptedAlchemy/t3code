@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 
 import {
   ArtifactPath,
+  type InstallationMode,
   MAX_METADATA_BYTES,
   ProviderInstallationError,
   WEB_INSTALLED_PREFIX,
@@ -126,6 +127,7 @@ interface VerifiedRelease {
   readonly digest: string;
   readonly inventoryBytes: Uint8Array;
   readonly files: ReadonlyMap<string, Uint8Array>;
+  readonly modes: ReadonlyMap<string, number>;
 }
 
 export type LocalRelease = Pick<ProviderPluginRelease, "pluginId" | "releaseId" | "artifacts">;
@@ -158,6 +160,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
   release: LocalArtifactRelease,
   inventorySha256: string,
   remainingBytes = MAX_INSTALLATION_BYTES,
+  mode: InstallationMode = "installed",
 ) {
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
@@ -199,7 +202,7 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
       }),
   });
 
-  const files = yield* readArtifactFiles(fileRoot, inventory.files, directories);
+  const files = yield* readArtifactFiles(fileRoot, inventory.files, directories, mode);
   yield* Effect.try({
     try: () => {
       const { artifacts } = release;
@@ -217,7 +220,12 @@ const verifyArtifact = Effect.fn("PluginInstallation.verifyArtifact")(function* 
     },
     catch: invalidFederationManifest,
   });
-  return { digest: inventorySha256, inventoryBytes, files };
+  return {
+    digest: inventorySha256,
+    inventoryBytes,
+    files,
+    modes: new Map(inventory.files.map((file) => [file.path, file.mode])),
+  };
 });
 
 export const verifyProviderArtifact = (
@@ -399,8 +407,6 @@ export const readFeatureDistribution = Effect.fn("FeatureInstallation.readDistri
   ),
 );
 
-type InstallationMode = "installed" | "distribution";
-
 const verifyLocalProviderInstallation = Effect.fn("ProviderInstallation.verifyLocal")(function* (
   root: string,
   pointer: LocalProviderInstallPointer,
@@ -415,6 +421,25 @@ const verifyLocalProviderInstallation = Effect.fn("ProviderInstallation.verifyLo
     ),
   );
   return yield* verifyLocalInstallation("provider", root, pointer, selection, mode);
+});
+
+export const featureInventoryName = Effect.fn("FeatureInstallation.inventoryName")(function* (
+  installed: string,
+  digest: string,
+  pin: string,
+  isolate = false,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const privateName = digest + "." + pin;
+  if (isolate) return privateName;
+  return yield* fs.lstat(path.join(installed, privateName)).pipe(
+    Effect.as(privateName),
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(digest),
+    ),
+  );
 });
 
 const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLocal")(function* (
@@ -454,6 +479,9 @@ const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLoca
   );
   return {
     ...verified,
+    inventorySha256: release.artifacts.web.entry
+      .slice(WEB_INSTALLED_PREFIX.length)
+      .split("/", 1)[0]!,
     installation: { ...verified.installation, resourceRoots: new Map<string, string>() },
   };
 });
@@ -545,12 +573,18 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
       ).pipe(
         Effect.andThen(requireDirectory(installed)),
         Effect.andThen(
+          kind === "feature" && mode === "installed"
+            ? featureInventoryName(installed, entry.inventorySha256, pointer.lockSha256)
+            : Effect.succeed(entry.inventorySha256),
+        ),
+        Effect.flatMap((directory) =>
           verifyArtifact(
             kind,
-            path.join(installed, entry.inventorySha256),
+            path.join(installed, directory),
             release,
             entry.inventorySha256,
             remainingBytes,
+            mode,
           ),
         ),
         Effect.mapError((cause) =>
@@ -736,7 +770,10 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
       const installed = path.join(canonicalRoot, "installed");
       const artifact = yield* validateCompanionHostCompatibility(variant).pipe(
         Effect.andThen(requireDirectory(installed)),
-        Effect.andThen(verifyCompanionArtifact(path.join(installed, inventorySha256), variant)),
+        Effect.andThen(featureInventoryName(installed, inventorySha256, pointer.lockSha256)),
+        Effect.flatMap((directory) =>
+          verifyCompanionArtifact(path.join(installed, directory), variant),
+        ),
         Effect.result,
       );
       if (artifact._tag === "Failure") {
@@ -773,12 +810,16 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
       resourceRoots,
       unavailable,
     };
-    return { pointer, installation, requestedSelection, companionBytes };
+    return { pointer, installation, requestedSelection, companionBytes, inventorySha256 };
   },
 );
 
 export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")(
-  function* (root: string, input: unknown) {
+  function* (
+    root: string,
+    input: unknown,
+    staged?: { readonly root: string; readonly lockSha256: string },
+  ) {
     const pointer = yield* decodeMetadata("Invalid feature activation pointer.", () =>
       decodeFeaturePointer(input, strict),
     );
@@ -793,10 +834,15 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
     const resourceRoots = new Map<string, string>();
     let remainingBytes = MAX_INSTALLATION_BYTES;
     let remainingCompanionBytes = MAX_COMPANION_SELECTION_BYTES;
+    const damagedInventories = new Map<string, string>();
     for (const entry of entries) {
+      const source = staged?.lockSha256 === entry.lockSha256 ? staged.root : root;
       const local = yield* entry.format === 2
-        ? verifyCompanionInstallation(root, entry)
-        : verifyLocalFeatureInstallation(root, entry, "installed", remainingBytes);
+        ? verifyCompanionInstallation(source, entry)
+        : verifyLocalFeatureInstallation(source, entry, "installed", remainingBytes);
+      if (local.installation.unavailable.length > 0) {
+        damagedInventories.set(local.inventorySha256, entry.lockSha256);
+      }
       if ("companionBytes" in local) {
         remainingCompanionBytes -= local.companionBytes;
         if (remainingCompanionBytes < 0) {
@@ -836,7 +882,7 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
       nodeFiles,
       resourceRoots,
     };
-    return { pointer, entries, installation, requestedSelection };
+    return { pointer, entries, installation, requestedSelection, damagedInventories };
   },
   Effect.mapError((cause) =>
     isProviderInstallationError(cause)

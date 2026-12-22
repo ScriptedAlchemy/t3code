@@ -161,6 +161,12 @@ export const federationEntries = [
     [],
     ["orchestration_v2_active_provider_selection_idx"],
   ],
+  [
+    156,
+    "TurnItemEvidenceRevisions",
+    () => import("./FederationMigrations/156_TurnItemEvidenceRevisions.ts"),
+    [],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

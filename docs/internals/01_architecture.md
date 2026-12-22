@@ -27,13 +27,15 @@ their owning server. An unavailable settings target must never fall back to anot
 **All environments** is an explicit bulk edit of currently connected servers, not a durable global
 default or sync promise.
 
-## Secret provider extensions
+## Browser and secret provider extensions
 
 Federated vault drivers extend the existing secret-provider catalog and `SecretReference` format.
 The server loads the catalog before Settings so it can validate provider configuration before
-hydrating accounts. A disabled or unavailable driver keeps its instance IDs, references and private
-configuration on the server; clients only see a redacted descriptor marked unavailable. A desktop
-vault is never an implicit fallback for a remote environment.
+hydrating accounts. The catalog reserves provider kinds for their owners even if a release is
+disabled or unavailable. Settings keeps the instance IDs, references, and private configuration on
+the owning server. Clients receive only declared public fields for available drivers and a redacted
+descriptor for unavailable ones. A desktop vault is never an implicit fallback for a remote
+environment. Host authentication and bootstrap credentials are independent of the vault catalog.
 
 Selecting a secret, unlocking a vault and permission to consume a value are separate decisions. The
 host owns approval and delivers a value only to the approved consumer. Plugin code never sees
@@ -42,6 +44,24 @@ belongs to its original request, authenticated grantor and execution lifetime. T
 driver afresh outside the thread command lock, so Stop still works, and keeps the approval active
 through the final privileged write. A relevant configuration change invalidates the approval even
 if it is later changed back.
+
+Browser extensions get a [controller](../../packages/plugin-api/src/browser.ts) scoped to the
+current preview tab. The browser host owns the isolated guest and its browser APIs. The controller
+exposes a display URL and a tab lifetime for preview controls. Credential delivery would require
+the host to observe the actual origin,
+profile, tab incarnation, frame, document, and destination field. Bind permission to fill once to
+that target, the environment, and the current control owner. Revalidate after approval or vault
+unlock and again when the browser host executes the fill. Invalidate pending fill on navigation,
+target replacement, revocation, or stale plugin activation.
+
+Approval to fill authorizes only the fill. Require separate consent to submit. If the browser
+loses the fill acknowledgement, report an uncertain outcome and require a new explicit approval
+before retrying. Return status without the credential. The destination page can read a filled
+value. Any guarantee against agent readback would also require redaction in browser observations.
+The broker assumes trusted vault drivers.
+
+See the [pilot limits](../operations/federated-provider-pilot.md#preview-browser-extensions) and
+the [browser and vault design proposal](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481).
 
 ## Durable intent and side effects
 
