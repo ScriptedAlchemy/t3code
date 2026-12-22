@@ -200,6 +200,8 @@ const transitionProof = Effect.fn("ContextProof.transition")(function* (
         turnItemUpdatedEvent("transition-past-item", {
           id: TurnItemId.make("past-item"),
           type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
           threadId: scope.threadId,
           runId: past.id,
           nodeId: null,
