@@ -1,0 +1,373 @@
+import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
+import {
+  useBrowserController,
+  type BrowserController,
+  type UiPlugin,
+} from "@t3tools/plugin-api/ui";
+import { useRef } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
+import { BrowserExtensionSurface } from "~/components/preview/BrowserExtensionSurface";
+import { PreviewChromeRow } from "~/components/preview/PreviewChromeRow";
+import { PreviewMoreMenu, type PreviewMoreMenuActions } from "~/components/preview/PreviewMoreMenu";
+import { previewBridge } from "~/components/preview/previewBridge";
+import { loadHostRemote } from "~/federation/host";
+import { composeUiPlugins } from "~/federation/uiPlugins";
+import {
+  applyPreviewDesktopState,
+  reconcilePreviewServerSessions,
+  useThreadPreviewState,
+} from "~/previewStateStore";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+
+import { ENVIRONMENT_ID, installFakeEnvironment } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
+import { act, render } from "./render";
+
+const threadRef = {
+  environmentId: ENVIRONMENT_ID,
+  threadId: ThreadId.make("browser-toolbar-fixture"),
+};
+const address = "https://example.com/federated-browser";
+const noop = () => {};
+const moreActions: PreviewMoreMenuActions = {
+  hardReload: noop,
+  setColorScheme: noop,
+  zoomIn: noop,
+  zoomOut: noop,
+  resetZoom: noop,
+  clearCookies: noop,
+  clearCache: noop,
+};
+const desktop: PreviewSessionSnapshot = {
+  threadId: threadRef.threadId,
+  tabId: "toolbar-tab",
+  runtime: "desktop",
+  navStatus: { _tag: "Success", url: "https://example.com/", title: "Example" },
+  canGoBack: true,
+  canGoForward: false,
+  updatedAt: "2026-12-01T00:00:00.000Z",
+};
+
+function Chrome({
+  visible,
+  loading,
+  stream,
+  onStop,
+  onFloat,
+  onSubmit,
+}: {
+  visible: boolean;
+  loading: boolean;
+  stream: ServerBrowserHandle;
+  onStop: () => void;
+  onFloat: () => void;
+  onSubmit: (url: string) => void;
+}) {
+  const state = useThreadPreviewState(threadRef);
+  const session = state.sessions[desktop.tabId];
+  const inputRef = useRef<HTMLInputElement>(null);
+  const streamRef = useRef(stream);
+  const streamed = session?.runtime === "server";
+  return (
+    <PreviewChromeRow
+      url=""
+      loading={loading}
+      canGoBack
+      canGoForward={false}
+      refreshDisabled={false}
+      urlInputRef={inputRef}
+      onBack={noop}
+      onForward={noop}
+      onRefresh={noop}
+      onStopLoading={onStop}
+      onSubmit={onSubmit}
+      onOpenInBrowser={noop}
+      onPickElement={streamed ? undefined : noop}
+      onCapture={streamed ? undefined : noop}
+      onPictureInPicture={onFloat}
+      trailingActions={
+        <PreviewMoreMenu
+          enabled
+          actions={moreActions}
+          zoomFactor={1}
+          colorScheme="system"
+          deviceToolbarVisible={false}
+          onToggleDeviceToolbar={noop}
+          nativePictureInPicture={false}
+          profileName={undefined}
+        />
+      }
+      extensionActions={
+        session ? (
+          <BrowserExtensionSurface
+            threadRef={threadRef}
+            session={session}
+            serverEpoch={state.serverEpoch}
+            desktopOverlay={state.desktopByTabId[session.tabId] ?? null}
+            renderer={streamed ? "streamed" : "native"}
+            streamControl="agent"
+            followActiveTab
+            visible={visible}
+            serverSurfaceRef={streamRef}
+            onNavigate={() => {}}
+          />
+        ) : null
+      }
+    />
+  );
+}
+
+const sibling = {
+  ...browserActionRelease,
+  pluginId: "t3/browser-toolbar-sibling",
+  contributions: [
+    { localId: "healthy", kind: "browser.toolbar", order: 20 },
+    { localId: "broken", kind: "browser.toolbar", order: 30 },
+  ],
+} as const;
+
+const siblingModule = {
+  uiPlugin: {
+    pluginId: sibling.pluginId,
+    releaseId: sibling.releaseId,
+    hostApiVersion: sibling.hostApiVersion,
+    target: "web",
+    contributions: [
+      {
+        localId: "healthy",
+        kind: "browser.toolbar",
+        Component: () =>
+          useBrowserController().snapshot.renderer === "streamed" ? (
+            <span>Other extension</span>
+          ) : null,
+      },
+      {
+        localId: "broken",
+        kind: "browser.toolbar",
+        Component: () => {
+          throw new Error("Test toolbar render failure");
+        },
+      },
+    ],
+  } satisfies UiPlugin,
+};
+
+function expectToolbarFits(panel: HTMLElement, input: HTMLInputElement, ...controls: Element[]) {
+  const { left, right, top, bottom } = panel.getBoundingClientRect();
+  expect(panel.scrollWidth).toBe(panel.clientWidth);
+  const font = getComputedStyle(input);
+  const canvas = document.createElement("canvas").getContext("2d")!;
+  canvas.font = font.font;
+  expect(
+    input.clientWidth - parseFloat(font.paddingLeft) - parseFloat(font.paddingRight),
+  ).toBeGreaterThanOrEqual(canvas.measureText(input.placeholder).width);
+  for (const control of controls) {
+    const bounds = control.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(control);
+    expect(bounds.left).toBeGreaterThanOrEqual(left);
+    expect(bounds.right).toBeLessThanOrEqual(right);
+    expect(bounds.top).toBeGreaterThanOrEqual(top);
+    expect(bounds.bottom).toBeLessThanOrEqual(bottom);
+    expect(range.getBoundingClientRect().right).toBeLessThanOrEqual(bounds.right);
+    for (
+      let parent = control.parentElement;
+      parent && panel.contains(parent);
+      parent = parent.parentElement
+    ) {
+      expect(parent.scrollWidth).toBe(parent.clientWidth);
+    }
+  }
+}
+
+it("runs emitted toolbar actions on the live preview route and revokes them when withdrawn", async () => {
+  if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
+  const native = {
+    navigate: vi.mocked(previewBridge.navigate),
+    refresh: vi.mocked(previewBridge.refresh),
+  };
+  createTestFederationHost();
+  using _environment = installFakeEnvironment([]);
+  reconcilePreviewServerSessions(threadRef, {
+    serverEpoch: "desktop",
+    revision: 1,
+    sessions: [desktop],
+  });
+  applyPreviewDesktopState(threadRef, desktop.tabId, {
+    viewerSize: null,
+    hasWebContents: true,
+    navStatus: desktop.navStatus,
+    canGoBack: true,
+    canGoForward: false,
+    loading: false,
+    zoomFactor: 1,
+    pictureInPicture: false,
+    colorScheme: "system",
+    audioMuted: false,
+    audible: false,
+    controller: "human",
+    favicon: null,
+  });
+  const stream = {
+    navigate: vi.fn((_url: string) => true),
+    reload: vi.fn(() => true),
+    withControl: vi.fn<ServerBrowserHandle["withControl"]>(async (signal, run) => {
+      return !signal.aborted && run();
+    }),
+    history: () => {},
+    stopLoading: () => {},
+    viewport: () => {},
+    canvas: () => null,
+  } satisfies ServerBrowserHandle;
+  const onStop = vi.fn();
+  const onFloat = vi.fn();
+  const onSubmit = vi.fn();
+  const view = (visible = true, loading = false) => (
+    <AppAtomRegistryProvider>
+      <div data-right-panel-surface-content>
+        <Chrome
+          visible={visible}
+          loading={loading}
+          stream={stream}
+          onStop={onStop}
+          onFloat={onFloat}
+          onSubmit={onSubmit}
+        />
+      </div>
+    </AppAtomRegistryProvider>
+  );
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1100, 780);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
+  };
+  const panel = document.createElement("div");
+  panel.dataset.previewPanelMode = "inline";
+  panel.style.width = "480px";
+  await using screen = await render(view(), { container: panel });
+  const url = screen.getByRole("textbox", { name: "Search or enter URL" });
+  const input = url.element() as HTMLInputElement;
+  const open = screen.getByRole("button", { name: "Open test page" });
+  const reload = screen.getByRole("button", { name: "Reload test page" });
+  const status = screen.getByRole("status");
+  await expect.element(open).not.toBeInTheDocument();
+  const nativeRowHeight = input.form!.getBoundingClientRect().height;
+  expectToolbarFits(panel, input);
+
+  const fixture = await loadHostRemote<{ readRetainedController(): BrowserController | null }>({
+    ...browserActionRelease.artifacts.web,
+  });
+  const retained = () => {
+    const controller = fixture.readRetainedController();
+    if (!controller) throw new Error("The emitted toolbar did not receive a controller.");
+    return controller;
+  };
+  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  using _console = { [Symbol.dispose]: () => consoleError.mockRestore() };
+  const install = await act(() =>
+    composeUiPlugins(
+      {
+        format: 1,
+        plugins: [browserActionRelease, sibling].map((release) => ({ release, enabled: true })),
+      },
+      (release) =>
+        release.pluginId === sibling.pluginId
+          ? Promise.resolve(siblingModule)
+          : loadHostRemote(release.artifacts.web),
+    ),
+  );
+  using _plugins = { [Symbol.dispose]: () => install.dispose() };
+  await expect.element(open).toBeEnabled();
+  const runtimeTab = previewRuntimeTabId(threadRef, "desktop", desktop.tabId);
+  await url.fill(address);
+  await userEvent.keyboard("{Enter}");
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith(address);
+  await open.click();
+  await expect.element(status).toHaveTextContent("Sent");
+  expect(native.navigate).toHaveBeenCalledExactlyOnceWith(runtimeTab, address);
+  expect(stream.navigate).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(reload).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(native.refresh).toHaveBeenCalledExactlyOnceWith(runtimeTab);
+  expectToolbarFits(panel, input, open.element(), reload.element(), status.element());
+
+  panel.style.width = "900px";
+  expectToolbarFits(panel, input, open.element(), reload.element(), status.element());
+  expect(input.form!.getBoundingClientRect().height).toBe(nativeRowHeight);
+  panel.style.width = "480px";
+  await screen.rerender(view(true, true));
+  const stop = screen.getByRole("button", { name: "Stop", exact: true });
+  const float = screen.getByRole("button", { name: "Float preview over chat" });
+  expectToolbarFits(panel, input, stop.element(), float.element());
+  await stop.click();
+  await float.click();
+  expect(onStop).toHaveBeenCalledTimes(1);
+  expect(onFloat).toHaveBeenCalledTimes(1);
+  await screen.rerender(view());
+  expect(install.registry.getSnapshot().diagnostics).toEqual([
+    expect.objectContaining({ pluginId: sibling.pluginId, stage: "render" }),
+  ]);
+
+  const oldTab = retained();
+  await act(() =>
+    reconcilePreviewServerSessions(threadRef, {
+      serverEpoch: "stream",
+      revision: 1,
+      sessions: [{ ...desktop, runtime: "server", headless: true }],
+    }),
+  );
+  expect(await oldTab.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+  const grant = Promise.withResolvers<void>();
+  stream.withControl.mockImplementationOnce(async (signal, run) => {
+    await grant.promise;
+    return !signal.aborted && run();
+  });
+  await reload.click();
+  expect(stream.withControl).toHaveBeenCalledTimes(1);
+  expect(stream.reload).not.toHaveBeenCalled();
+  grant.resolve();
+  await expect.element(status).toHaveTextContent("Sent");
+  expect(stream.reload).toHaveBeenCalledTimes(1);
+
+  stream.withControl.mockResolvedValueOnce(false);
+  await open.click();
+  await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
+  expectToolbarFits(panel, input, open.element(), reload.element(), status.element());
+  expect(stream.navigate).not.toHaveBeenCalled();
+  expect(native.navigate).toHaveBeenCalledTimes(1);
+  expect(native.refresh).toHaveBeenCalledTimes(1);
+
+  const oldSurface = retained();
+  await screen.rerender(view(false));
+  await expect.element(reload).not.toBeInTheDocument();
+  expectToolbarFits(panel, input);
+  expect(input.form!.getBoundingClientRect().height).toBe(nativeRowHeight);
+  expect(await oldSurface.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+  await screen.rerender(view(true, true));
+  await expect.element(reload).toBeEnabled();
+
+  const oldContribution = retained();
+  const nextGrant = Promise.withResolvers<void>();
+  stream.withControl.mockImplementationOnce(async (signal, run) => {
+    await nextGrant.promise;
+    return !signal.aborted && run();
+  });
+  const queued = oldContribution.actions.navigate(address);
+  expect(stream.withControl).toHaveBeenCalledTimes(3);
+  await act(() =>
+    install.registry.markUnavailable(browserActionRelease.pluginId, new Error("Fixture removed")),
+  );
+  nextGrant.resolve();
+  expect(await queued).toEqual({ status: "refused", reason: "inactive" });
+  expect(stream.navigate).not.toHaveBeenCalled();
+  expect(await oldContribution.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+  await expect.element(screen.getByText("Other extension")).toBeVisible();
+  await expect.element(reload).not.toBeInTheDocument();
+});

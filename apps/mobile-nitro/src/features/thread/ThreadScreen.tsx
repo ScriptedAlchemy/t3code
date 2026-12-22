@@ -1,3 +1,5 @@
+import { PluginPreviewScreen } from "../previews/PluginPreviewScreen.tsx";
+import { usePluginPreviewSessionCount } from "../../state/pluginPreviews.ts";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -396,6 +398,7 @@ type ThreadInspectorMode =
   | "agents"
   | "browser"
   | "device"
+  | "plugin-preview"
   | "preview";
 
 export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
@@ -825,6 +828,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     threadId,
     enabled: deviceSupportEnabled,
   });
+  const pluginPreviewCount = usePluginPreviewSessionCount(environmentId, threadId);
+  const openPluginPreview = () => {
+    if (canUseInspectorColumn) toggleInspectorMode("plugin-preview");
+    else navigation.push("ThreadPluginPreview", { environmentId, threadId });
+  };
   const openBrowserPreviewScreen = useOpenBrowserPreview(environmentId, threadId);
   const openBrowserPreview = () => {
     if (canUseInspectorColumn) toggleInspectorMode("browser");
@@ -958,6 +966,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 }}
               />
             ),
+          },
+          {
+            key: "plugin-preview",
+            title: m(msg({ context: "screen title" })`Preview sessions`),
+            render: () => <PluginPreviewScreen inspector={{ environmentId, threadId }} />,
           },
           {
             key: "device",
@@ -1104,6 +1117,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               msg`${plural({ count: devicePreviewCount }, { "=1": "View device", other: part`View ${{ count: devicePreviewCount }} devices` })}`,
             ),
             systemImage: "iphone",
+          },
+        ]
+      : []),
+    ...(pluginPreviewCount > 0 && inspectorPreview === undefined
+      ? [
+          {
+            id: "plugin-preview",
+            title: m(msg({ context: "screen title" })`Preview sessions`),
+            systemImage: "rectangle.on.rectangle",
           },
         ]
       : []),
@@ -1356,6 +1378,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       showThreadHostPressureNote(hostPressure);
                     } else if (id === "devices") {
                       openDevicePreview();
+                    } else if (id === "plugin-preview") {
+                      openPluginPreview();
                     } else if (id === "browser") {
                       openBrowserPreview();
                     } else if (id === "git") {

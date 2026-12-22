@@ -64,6 +64,7 @@
         "src/claude-history-worker.ts!",
         "src/project/knowledge/codeIntelligenceWorkerThread.ts!",
         "scripts/cli.ts",
+        "scripts/check-feature-preview-runtime.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/replay-project-memory.ts",
@@ -226,13 +227,18 @@
       "entry": ["src/client.tsx!"],
       "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
+    "examples/plugin-browser-action": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
     "examples/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,scoringClient,scoringServer}.{ts,tsx}!",
+        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,scoringClient,scoringServer}.{ts,tsx}!",
       ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,scoringClient,scoringServer}.{ts,tsx}": [
+        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,scoringClient,scoringServer}.{ts,tsx}": [
           "exports",
         ],
       },

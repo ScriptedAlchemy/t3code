@@ -14,16 +14,17 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
-  port = 3103,
+const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
+  port: number,
+  rootPath: string,
+  scoringPath?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* path.fromFileUrl(new URL("../dist", import.meta.url));
   const dist = yield* fs.realPath(directory);
-  const contextRoot = path.join(dist, "federation/node");
-  const scoringRoot = path.join(dist, "scoring/node");
-  yield* fs.access(path.join(contextRoot, "mf-manifest.json"));
+  const mainRoot = path.join(dist, rootPath);
+  yield* fs.access(path.join(mainRoot, "mf-manifest.json"));
   const withinRoot = (root: string, file: string) => {
     const relative = path.relative(root, file);
     return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -48,8 +49,8 @@ export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.a
         ) {
           return HttpServerResponse.empty({ status: 400 });
         }
-        const scoring = decoded.value.startsWith("/scoring/");
-        const root = scoring ? scoringRoot : contextRoot;
+        const scoring = scoringPath !== undefined && decoded.value.startsWith("/scoring/");
+        const root = scoring ? path.join(dist, scoringPath) : mainRoot;
         const file = scoring ? decoded.value.slice("/scoring".length) : decoded.value;
         const requested = path.resolve(root, `.${file}`);
         if (!withinRoot(root, requested)) return HttpServerResponse.empty({ status: 404 });
@@ -77,6 +78,12 @@ export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.a
     return { entry: `http://127.0.0.1:${boundPort}/mf-manifest.json` };
   }).pipe(Effect.provide(context));
 });
+
+export const acquireThreadContextArtifacts = (port = 3103) =>
+  acquireArtifacts(port, "federation/node", "scoring/node");
+
+export const acquirePreviewArtifacts = (port: number) =>
+  acquireArtifacts(port, "federation/preview-node");
 
 /** Promise adapter for the existing packaged-app script; every server resource belongs to this scope. */
 export async function serveThreadContextArtifacts(port = 3103) {

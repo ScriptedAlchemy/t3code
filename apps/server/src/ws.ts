@@ -2593,6 +2593,9 @@ export const layerServerConfigWsRpc = (options: {
           currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { featurePlugins: featureRuntime.catalog }
             : {}),
+          ...(currentSession.scopes.includes(AuthOrchestrationReadScope)
+            ? { pluginPreviews: true }
+            : {}),
           ...discovery,
           observability: {
             logsDirectoryPath: config.logsDir,

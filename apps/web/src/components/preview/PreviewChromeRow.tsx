@@ -99,7 +99,7 @@ export function PreviewChromeRow({
     <div className="relative">
       <form
         onSubmit={submit}
-        className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent"
+        className="flex h-auto min-h-10 shrink-0 flex-wrap content-center items-center gap-1 border-b border-border/60 bg-background px-2 py-1 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-0 in-data-[preview-panel-mode=inline]:py-0"
         data-surface-subheader
       >
         <div className="flex items-center gap-0.5" role="group" aria-label={gt`Navigation`}>
@@ -160,7 +160,7 @@ export function PreviewChromeRow({
 
         {leadingActions}
 
-        <InputGroup variant="ghost" className="group/address h-7 flex-1">
+        <InputGroup variant="ghost" className="group/address h-7 flex-[1_1_11rem]">
           <Tooltip>
             <TooltipTrigger
               render={
@@ -296,12 +296,12 @@ export function PreviewChromeRow({
             <PictureInPicture2 className={cn(pictureInPicture && "text-primary")} />
           </SharedTooltipTrigger>
         ) : null}
+        {trailingActions}
         {extensionActions ? (
-          <div className="flex min-w-0 max-w-60 items-center gap-1 overflow-x-auto empty:hidden">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1 empty:hidden">
             {extensionActions}
           </div>
         ) : null}
-        {trailingActions}
       </form>
       <div
         aria-hidden

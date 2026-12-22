@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { DesktopBackendBootstrap, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { projectBrowserFeatures } from "@t3tools/plugin-api/browser-selection";
+import type { FeatureDependencyDefinition } from "@t3tools/plugin-api/feature-dependency-plan";
 import { selectCompanionVariant } from "@t3tools/plugin-api/feature-installation";
 import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
@@ -45,6 +46,51 @@ const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: strin
   );
   return { source, pin: yield* packFeaturePlugin(selection, files, source) };
 });
+
+const declaration = {
+  localId: "service",
+  token: { id: "example.service", version: "1", scope: "project", target: "node" },
+} as const;
+
+const writeServiceCompanion = Effect.fn("test.writeServiceCompanion")(function* (
+  definition: FeatureDependencyDefinition,
+  releaseId = "service-v1",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const source = yield* fs.makeTempDirectoryScoped();
+  const { pluginId } = definition;
+  const { artifact, inventorySha256: original } = yield* writeCompanion(source, {
+    nodeOnly: true,
+    releaseId,
+    resourceTarget: "resources/" + featureResourceDirectory(pluginId, releaseId),
+  });
+  const inventoryPath = path.join(artifact, "inventory.json");
+  const inventory = JSON.parse(yield* fs.readFileString(inventoryPath));
+  const bytes = new TextEncoder().encode(JSON.stringify({ ...inventory, pluginId }));
+  const inventorySha256 = yield* digest.digestHex(Digest.sha256, bytes);
+  yield* fs.writeFile(inventoryPath, bytes);
+  if (original !== inventorySha256) {
+    yield* fs.rename(artifact, path.join(path.dirname(artifact), inventorySha256));
+  }
+  const manifestPath = path.join(source, "federation-artifacts.json");
+  const manifest = JSON.parse(yield* fs.readFileString(manifestPath));
+  manifest.pluginId = pluginId;
+  manifest.variants[0].inventorySha256 = inventorySha256;
+  Object.assign(manifest.variants[0].release, definition);
+  const encoded = new TextEncoder().encode(JSON.stringify(manifest));
+  yield* fs.writeFile(manifestPath, encoded);
+  return {
+    source,
+    pluginId,
+    inventorySha256,
+    pin: yield* digest.digestHex(Digest.sha256, encoded),
+  };
+});
+
+const writeProvider = (pluginId: string) =>
+  writeServiceCompanion({ pluginId, providedServices: [declaration] });
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
   "feature companion installation",
@@ -121,6 +167,32 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
     );
 
+    it.effect("reuses the verified lock when repeating a healthy local install or add", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const source = yield* fs.makeTempDirectoryScoped();
+        const { artifact } = yield* writeCompanion(source, { hosted: true });
+        const editor = yield* packageEditor(artifact);
+        const service = yield* installer(stateDir);
+        const initial = yield* service.install(editor.source, editor.pin);
+        const root = path.join(stateDir, "feature-artifacts");
+        const activation = path.join(root, "activation.json");
+        const saved = yield* fs.readFileString(activation);
+        const lock = path.join(root, "locks", editor.pin + ".json");
+        yield* fs.utimes(lock, 1, 1);
+        const { mtime } = yield* fs.stat(lock);
+        for (const repeat of [service.install, service.add]) {
+          expect(yield* repeat(editor.source, editor.pin)).toEqual(initial);
+          expect((yield* fs.stat(lock)).mtime).toEqual(mtime);
+          expect(yield* fs.readFileString(activation)).toBe(saved);
+        }
+        yield* service.disable("example/editor");
+        expect((yield* service.add(editor.source, editor.pin)).plugins[0]?.enabled).toBe(true);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect(
       "does not expose a damaged editor or restore it from a previous mixed selection",
       () =>
@@ -154,6 +226,15 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             "example/editor/write",
           );
           expect(yield* fs.readFileString(activation)).toBe(before);
+
+          yield* fs.remove(entry);
+          const disabled = yield* service.disable(companion.pluginId);
+          expect(disabled.plugins.map(({ enabled }) => enabled)).toEqual([false, false]);
+          expect(disabled.unavailable).toMatchObject([{ pluginId: "example/editor" }]);
+          expect(yield* (yield* installer(stateDir)).status()).toEqual(disabled);
+          const repaired = yield* service.add(editor.source, editor.pin);
+          expect(repaired.selectedEditor).toBe("example/editor/write");
+          expect(repaired.plugins.map(({ enabled }) => enabled)).toEqual([true, false]);
         }).pipe(Effect.scoped),
     );
 
@@ -451,6 +532,402 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(yield* fs.readFileString(activation)).toBe(before);
           expect((yield* service.status())?.plugins[0]?.release.releaseId).toBe(initial.releaseId);
         }).pipe(Effect.scoped),
+    );
+
+    it.effect("preserves the active pin when a replacement requires an unselected service", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const source = yield* fs.makeTempDirectoryScoped();
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const initial = yield* writeCompanion(source, { hosted: true });
+        const active = yield* service.enable(source, initial.pin);
+        const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+        const before = yield* fs.readFileString(activation);
+
+        const replacement = yield* writeServiceCompanion({
+          pluginId: initial.pluginId,
+          requiredServices: [{ ...declaration, providers: ["example/provider"] }],
+        });
+        const failure = yield* service
+          .enable(replacement.source, replacement.pin)
+          .pipe(Effect.flip);
+        expect(failure.message).toContain("missing-service:service");
+        expect(yield* fs.readFileString(activation)).toBe(before);
+        expect(yield* (yield* installer(stateDir)).status()).toEqual(active);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("rejects an ambiguous provider during repair in either service order", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* writeProvider("example/root");
+        const required = { ...declaration, providers: [root.pluginId] } as const;
+        const middle = yield* writeServiceCompanion({
+          pluginId: "example/middle",
+          providedServices: [declaration],
+          requiredServices: [required],
+        });
+        const other = yield* writeProvider("example/other");
+        const choice = {
+          ...declaration,
+          localId: "choice",
+          providers: [middle.pluginId, other.pluginId],
+        } as const;
+        for (const requiredServices of [
+          [choice, required],
+          [required, choice],
+        ] as const) {
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const service = yield* installer(stateDir);
+          const consumer = yield* writeServiceCompanion({
+            pluginId: "example/consumer",
+            requiredServices,
+          });
+          for (const plugin of [root, middle, consumer])
+            yield* service.enable(plugin.source, plugin.pin);
+          const disabled = yield* service.disable(root.pluginId);
+          const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+          const before = yield* fs.readFileString(activation);
+          const failure = yield* service.enable(other.source, other.pin).pipe(Effect.flip);
+          expect(failure.message).toContain("ambiguous-service:choice");
+          expect(yield* fs.readFileString(activation)).toBe(before);
+          const restarted = yield* installer(stateDir);
+          expect(yield* restarted.status()).toEqual(disabled);
+          expect((yield* restarted.enable(root.source, root.pin)).unavailable).toEqual([]);
+        }
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps a blocked provider replaceable only by a compatible release", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const root = yield* writeProvider("example/root");
+        const middle = yield* writeServiceCompanion({
+          pluginId: "example/middle",
+          providedServices: [declaration],
+          requiredServices: [{ ...declaration, providers: [root.pluginId] }],
+        });
+        const consumer = yield* writeServiceCompanion({
+          pluginId: "example/consumer",
+          requiredServices: [{ ...declaration, providers: [middle.pluginId] }],
+        });
+        const incompatible = yield* writeServiceCompanion({
+          pluginId: middle.pluginId,
+          providedServices: [{ ...declaration, token: { ...declaration.token, version: "2" } }],
+        });
+        for (const plugin of [root, middle, consumer])
+          yield* service.enable(plugin.source, plugin.pin);
+        const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+        for (const disableRoot of [false, true]) {
+          if (disableRoot) yield* service.disable(root.pluginId);
+          const before = yield* fs.readFileString(activation);
+          const failure = yield* service
+            .enable(incompatible.source, incompatible.pin)
+            .pipe(Effect.flip);
+          expect(failure.message).toContain("missing-service:service");
+          expect(yield* fs.readFileString(activation)).toBe(before);
+        }
+        const restarted = yield* installer(stateDir);
+        const entry = path.join(
+          stateDir,
+          "feature-artifacts",
+          "installed",
+          middle.inventorySha256,
+          "files/node/remoteEntry.js",
+        );
+        yield* fs.remove(entry);
+        const saved = yield* fs.readFileString(activation);
+        yield* restarted.enable(middle.source, middle.pin);
+        expect(yield* fs.readFileString(activation)).toBe(saved);
+        expect((yield* restarted.rollback()).unavailable).toEqual([]);
+        yield* restarted.disable(root.pluginId);
+        const repair = yield* writeProvider(middle.pluginId);
+        expect((yield* restarted.enable(repair.source, repair.pin)).unavailable).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect.each(["enable", "rollback"])(
+      "rejects %s when a damaged provider would stop supplying a required service",
+      (operation) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const service = yield* installer(stateDir);
+          const provider = yield* writeProvider("example/provider");
+          const replacement = yield* writeServiceCompanion({ pluginId: provider.pluginId }, "v2");
+          const consumer = yield* writeServiceCompanion({
+            pluginId: "example/consumer",
+            requiredServices: [{ ...declaration, providers: [provider.pluginId] }],
+          });
+          yield* service.enable(provider.source, provider.pin);
+          yield* service.enable(consumer.source, consumer.pin);
+          yield* service.disable(provider.pluginId);
+          yield* service.enable(replacement.source, replacement.pin);
+          const active = yield* service.enable(provider.source, provider.pin);
+          const root = path.join(stateDir, "feature-artifacts");
+          const activation = path.join(root, "activation.json");
+          const before = yield* fs.readFileString(activation);
+          const artifact = path.join(root, "installed", provider.inventorySha256);
+          const entry = path.join(artifact, "files", "node", "remoteEntry.js");
+          const saved = path.join(stateDir, "saved.js");
+          yield* fs.rename(entry, saved);
+          expect((yield* service.status())?.plugins.map((p) => p.enabled)).toEqual([false, false]);
+
+          const change =
+            operation === "enable"
+              ? service.enable(replacement.source, replacement.pin)
+              : service.rollback();
+          const failure = yield* change.pipe(Effect.flip);
+          expect(failure.message).toContain("missing-service:service");
+          expect(yield* fs.readFileString(activation)).toBe(before);
+          yield* fs.rename(saved, entry);
+          expect(yield* (yield* installer(stateDir)).status()).toEqual(active);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps a working provider when another pin shares a damaged inventory", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const first = yield* writeProvider("example/first");
+        const second = yield* writeProvider("example/second");
+        const consumer = yield* writeServiceCompanion({
+          pluginId: "example/consumer",
+          requiredServices: [{ ...declaration, providers: [first.pluginId, second.pluginId] }],
+        });
+        const plugins = [first, consumer, second];
+        for (const plugin of plugins) yield* service.stage(plugin.source, plugin.pin);
+        const entries = plugins.map(({ pin }) => ({ format: 2, lockSha256: pin, enabled: true }));
+        const root = path.join(stateDir, "feature-artifacts");
+        const activation = path.join(root, "activation.json");
+        const active = { format: 2, entries };
+        const previous = { format: 2, entries: entries.slice(0, 2) };
+        const saved = JSON.stringify({ format: 1, active, previous });
+        yield* fs.writeFileString(activation, saved);
+        const entry = path.join(
+          root,
+          "installed",
+          second.inventorySha256,
+          "files/node/remoteEntry.js",
+        );
+        yield* fs.remove(entry);
+        const before = yield* service.status();
+        expect(before?.plugins.map((plugin) => plugin.enabled)).toEqual([true, true, false]);
+
+        const repin = yield* writeServiceCompanion({
+          pluginId: second.pluginId,
+          providedServices: [declaration],
+          requiredServices: [{ ...declaration, providers: [first.pluginId] }],
+        });
+        const missing = yield* writeServiceCompanion({
+          pluginId: second.pluginId,
+          requiredServices: [{ ...declaration, providers: ["example/absent"] }],
+        });
+        for (const candidate of [missing, repin, second]) {
+          expect(candidate.inventorySha256).toBe(second.inventorySha256);
+          yield* service.enable(candidate.source, candidate.pin).pipe(Effect.flip);
+          expect(yield* fs.readFileString(activation)).toBe(saved);
+          expect(yield* fs.exists(entry)).toBe(false);
+          expect(yield* (yield* installer(stateDir)).status()).toEqual(before);
+        }
+        yield* service.stage(second.source, second.pin).pipe(Effect.flip);
+        yield* service.stage(repin.source, repin.pin);
+        expect(yield* fs.readFileString(activation)).toBe(saved);
+        expect(yield* fs.exists(entry)).toBe(false);
+        expect(yield* (yield* installer(stateDir)).status()).toEqual(before);
+        expect((yield* service.rollback()).unavailable).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("isolates an interrupted repin and retries with the same inventory", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const original = yield* writeProvider("example/provider");
+        const replacement = yield* writeServiceCompanion({ pluginId: original.pluginId });
+        expect(replacement.inventorySha256).toBe(original.inventorySha256);
+        yield* service.enable(original.source, original.pin);
+        const root = path.join(stateDir, "feature-artifacts");
+        const activation = path.join(root, "activation.json");
+        const saved = yield* fs.readFileString(activation);
+        const entry = path.join(
+          root,
+          "installed",
+          original.inventorySha256,
+          "files/node/remoteEntry.js",
+        );
+        yield* fs.remove(entry);
+        const before = yield* service.status();
+        const blocked = path.join(root, "locks", replacement.pin + ".json");
+        yield* fs.makeDirectory(blocked);
+        yield* service.enable(replacement.source, replacement.pin).pipe(Effect.flip);
+        expect(yield* fs.readFileString(activation)).toBe(saved);
+        expect(yield* fs.exists(entry)).toBe(false);
+        const restarted = yield* installer(stateDir);
+        expect(yield* restarted.status()).toEqual(before);
+
+        yield* fs.remove(blocked, { recursive: true });
+        const repaired = yield* restarted.enable(replacement.source, replacement.pin);
+        expect(repaired).toMatchObject({ lockSha256: replacement.pin, unavailable: [] });
+        yield* fs.remove(replacement.source, { recursive: true });
+        expect(yield* (yield* installer(stateDir)).status()).toEqual(repaired);
+        expect(yield* restarted.enable(replacement.source, replacement.pin)).toEqual(repaired);
+        yield* restarted.disable(original.pluginId);
+        expect(yield* restarted.rollback()).toEqual(repaired);
+        const installed = yield* onCompanionHost(readFeatureInstallation(stateDir));
+        const resources = installed!.resourceRoots.get(original.pluginId)!;
+        yield* restarted.stage(original.source, original.pin);
+        yield* fs.remove(path.join(resources, "..", "node", "remoteEntry.js"));
+        expect(yield* fs.exists(entry)).toBe(true);
+        yield* restarted.enable(replacement.source, replacement.pin).pipe(Effect.flip);
+        expect((yield* (yield* installer(stateDir)).status())?.plugins[0]?.enabled).toBe(false);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect.each(["new", "wider"])("rejects a %s ambiguity on enable and rollback", (kind) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const first = yield* writeProvider("example/first");
+        const second = yield* writeProvider("example/second");
+        const third = yield* writeProvider("example/third");
+        const consumer = yield* writeServiceCompanion({
+          pluginId: "example/consumer",
+          optionalServices: [
+            {
+              ...declaration,
+              localId: "next",
+              providers:
+                kind === "new"
+                  ? [first.pluginId, third.pluginId]
+                  : [first.pluginId, second.pluginId, third.pluginId],
+            },
+            { ...declaration, localId: "existing", providers: [first.pluginId, second.pluginId] },
+          ],
+        });
+        const plugins = [first, second, consumer, third];
+        for (const plugin of plugins) yield* service.stage(plugin.source, plugin.pin);
+        const entries = plugins.map(({ pin }) => ({ format: 2, lockSha256: pin, enabled: true }));
+        const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+        const active = { format: 2, entries: entries.slice(0, 3) };
+        const previous = { format: 2, entries };
+        const saved = JSON.stringify({ format: 1, active, previous });
+        yield* fs.writeFileString(activation, saved);
+        for (const operation of [service.enable(third.source, third.pin), service.rollback()]) {
+          const failure = yield* operation.pipe(Effect.flip);
+          expect(failure.message).toContain("ambiguous-service:next");
+          expect(yield* fs.readFileString(activation)).toBe(saved);
+        }
+        yield* fs.writeFileString(
+          activation,
+          JSON.stringify({ format: 1, active: previous, previous: active }),
+        );
+        expect((yield* service.rollback()).unavailable).toHaveLength(1);
+        expect((yield* service.disable(second.pluginId)).unavailable).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("rejects an optional cycle through a provider awaiting repair", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const root = yield* writeProvider("example/root");
+        const middle = yield* writeServiceCompanion({
+          pluginId: "example/middle",
+          providedServices: [declaration],
+          requiredServices: [{ ...declaration, providers: [root.pluginId] }],
+          optionalServices: [{ ...declaration, localId: "extra", providers: ["example/extra"] }],
+        });
+        const extra = { pluginId: "example/extra", providedServices: [declaration] } as const;
+        const cyclic = yield* writeServiceCompanion({
+          ...extra,
+          optionalServices: [{ ...declaration, providers: [middle.pluginId] }],
+        });
+        yield* service.enable(root.source, root.pin);
+        yield* service.enable(middle.source, middle.pin);
+        const disabled = yield* service.disable(root.pluginId);
+        const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+        const before = yield* fs.readFileString(activation);
+        const failure = yield* service.enable(cyclic.source, cyclic.pin).pipe(Effect.flip);
+        expect(failure.message).toContain("dependency-cycle");
+        expect(yield* fs.readFileString(activation)).toBe(before);
+        const independent = yield* writeServiceCompanion(extra);
+        const partial = yield* service.enable(independent.source, independent.pin);
+        expect(partial.unavailable).toEqual(disabled.unavailable);
+        expect((yield* service.enable(root.source, root.pin)).unavailable).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("repairs disabled providers one at a time without enabling a disabled consumer", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const service = yield* installer(stateDir);
+        const first = yield* writeProvider("example/first");
+        const second = yield* writeProvider("example/second");
+        const consumer = yield* writeServiceCompanion({
+          pluginId: "example/consumer",
+          requiredServices: [
+            { ...declaration, providers: [first.pluginId] },
+            { ...declaration, localId: "other", providers: [second.pluginId] },
+          ],
+        });
+        for (const plugin of [first, second, consumer])
+          yield* service.enable(plugin.source, plugin.pin);
+        const partial = yield* service.disable(first.pluginId);
+        yield* service.disable(second.pluginId);
+        const restarted = yield* installer(stateDir);
+        expect(yield* restarted.rollback()).toEqual(partial);
+        expect(partial.unavailable).toEqual([
+          { pluginId: consumer.pluginId, reason: "missing-service:service" },
+        ]);
+        yield* restarted.disable(second.pluginId);
+        const unrelated = yield* writeServiceCompanion({
+          pluginId: "example/unrelated",
+          optionalServices: [{ ...declaration, providers: [first.pluginId] }],
+        });
+        yield* restarted.enable(unrelated.source, unrelated.pin);
+        yield* restarted.enable(first.source, first.pin);
+        expect((yield* restarted.manageCompanions({ action: "status" })).companions).toMatchObject([
+          { pluginId: first.pluginId, enabled: true },
+          { pluginId: second.pluginId, enabled: false },
+          { pluginId: consumer.pluginId, unavailable: true },
+          { pluginId: unrelated.pluginId, enabled: true },
+        ]);
+
+        const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+        const before = yield* fs.readFileString(activation);
+        const broken = yield* writeServiceCompanion({ pluginId: first.pluginId }, "service-v2");
+        const failure = yield* restarted.enable(broken.source, broken.pin).pipe(Effect.flip);
+        expect(failure.message).toContain("missing-service:service");
+        yield* restarted.rollback().pipe(Effect.flip);
+        expect(yield* fs.readFileString(activation)).toBe(before);
+
+        const restored = yield* restarted.enable(second.source, second.pin);
+        expect(restored.unavailable).toEqual([]);
+        expect(restored.plugins.every(({ enabled }) => enabled)).toBe(true);
+        yield* restarted.disable(first.pluginId);
+        yield* restarted.disable(consumer.pluginId);
+        const repaired = yield* restarted.enable(first.source, first.pin);
+        expect(repaired.plugins.map(({ enabled }) => enabled)).toEqual([true, true, false, true]);
+        expect(yield* (yield* installer(stateDir)).status()).toEqual(repaired);
+      }).pipe(Effect.scoped),
     );
 
     it.effect(

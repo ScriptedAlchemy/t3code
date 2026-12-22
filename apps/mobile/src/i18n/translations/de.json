@@ -15204,5 +15204,34 @@
   "b43ed152123f19ae": "Switch to plan mode",
   "ecba6274d5774fc3": "Switch to default mode",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "Eine Anmeldung, ein Kontingent: Diese Instanzen teilen sich dieses Limit."
+  "2a756276fa9be701": "Eine Anmeldung, ein Kontingent: Diese Instanzen teilen sich dieses Limit.",
+  "12a13afce1d1dffe": "Stoppen",
+  "137f33e57951d96e": "Keine Vorschau-Sitzungen in diesem Thread.",
+  "15a6159cfaa28817": "Vorschau kann nicht angezeigt werden",
+  "1e0fe338f70056cc": "Sitzung beendet",
+  "38aed8e11b52c517": "Zugriff auf die Vorschau verweigert",
+  "8e24e6c7d9263a57": "Verbindung zur Vorschau unterbrochen",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Vorschau ansehen",
+        "other": [["count"], " Vorschauen ansehen"]
+      }
+    ]
+  ],
+  "a2f37a9a5a32ee82": "Aktuelle Aufnahme",
+  "a6ac50c39421b909": "Vorschau-Sitzungen schließen",
+  "bcb4cd48faa6cf1a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Eine Vorschau geteilt",
+        "other": [["count"], " Vorschauen geteilt"]
+      }
+    ]
+  ],
+  "d4c04d023c4ba0cf": "Vorschau-Sitzungen"
 }

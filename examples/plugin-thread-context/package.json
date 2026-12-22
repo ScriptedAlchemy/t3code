@@ -27,6 +27,10 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts"
     },
+    "./preview-metadata": {
+      "types": "./src/previewMetadata.ts",
+      "import": "./src/previewMetadata.ts"
+    },
     "./client": {
       "types": "./src/client.tsx",
       "import": "./src/client.tsx"
@@ -40,6 +44,7 @@
     "build:node-services": "rslib build --config rslib.node-services.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.scoring.config.ts",
+    "build:preview": "rslib build --config rslib.preview-node.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {
