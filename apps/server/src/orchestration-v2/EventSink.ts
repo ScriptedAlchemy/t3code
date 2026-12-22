@@ -128,6 +128,10 @@ export class FeatureCommitHooks extends Context.Service<
       pluginId: string,
       sourceId: string,
     ) => Effect.Effect<void, unknown>;
+    readonly previewEvents?: (
+      events: ReadonlyArray<OrchestrationV2StoredEvent>,
+      commandType?: string,
+    ) => Effect.Effect<void>;
     /** Ends a thread's feature preview sessions after a committed Stop, interrupt or delete. */
     readonly stopThread?: (threadId: ThreadId, deleted: boolean) => Effect.Effect<void>;
     /** Observes terminal runs in the same transaction as their events. */
@@ -488,15 +492,19 @@ const layerBase: Layer.Layer<
       events: ReadonlyArray<OrchestrationV2StoredEvent>,
       outcomes: { readonly runs: ReadonlyArray<RunOutcome>; readonly scrub: boolean },
     ) =>
-      runOutcomes
-        .record(outcomes.runs)
-        .pipe(
-          Effect.andThen(
-            outcomes.scrub ? effectOutbox.notifyAvailable(["maintenance"]) : Effect.void,
-          ),
-          Effect.andThen(eventStore.publishCommitted(events)),
-          Effect.andThen(publishLiveEvents(events)),
-        );
+      (events.some(
+        ({ event }) => event.type === "run.updated" && event.payload.completedAt !== null,
+      )
+        ? (featureHooks?.previewEvents?.(events) ?? Effect.void)
+        : Effect.void
+      ).pipe(
+        Effect.andThen(runOutcomes.record(outcomes.runs)),
+        Effect.andThen(
+          outcomes.scrub ? effectOutbox.notifyAvailable(["maintenance"]) : Effect.void,
+        ),
+        Effect.andThen(eventStore.publishCommitted(events)),
+        Effect.andThen(publishLiveEvents(events)),
+      );
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);
@@ -2626,6 +2634,14 @@ const layerBase: Layer.Layer<
                   yield* stopThread(event.threadId, true);
               }
             }
+            // Admit a committed user run before waking its worker. Replayed receipts never grant access.
+            if (
+              result.committed &&
+              (input.commandType === "message.dispatch" || input.commandType === "thread.create")
+            )
+              yield* (
+                featureHooks?.previewEvents?.(result.storedEvents, input.commandType) ?? Effect.void
+              );
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(

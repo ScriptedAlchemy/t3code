@@ -108,6 +108,7 @@ import {
 import { FinalizationContributions } from "./FinalizationContributions.ts";
 import * as CheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
+import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
 import { authorizeWorkerRead } from "./FeatureWorkerAncestry.ts";
@@ -131,6 +132,7 @@ const MAX_DESCENDANT_DEPTH = 16;
 const MAX_DELEGATION_LINKS = 1024;
 
 export interface FeaturePrincipal {
+  readonly peekaboo?: FeaturePreviews.PeekabooCaller;
   readonly sessionId: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
 }
@@ -935,6 +937,20 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     if (!operation || operation.version !== request.operationVersion)
       return yield* failure("incompatible");
     const requestScope = request.scope;
+    const native = request.pluginId === PEEKABOO_PLUGIN_ID ? principal.peekaboo : undefined;
+    if (
+      request.pluginId === PEEKABOO_PLUGIN_ID &&
+      (!tool ||
+        peer ||
+        requestScope.type === "project" ||
+        !native ||
+        native.request.threadId !== requestScope.threadId ||
+        native.sessionId !== principal.sessionId ||
+        previews?.peekabooRequests(requestScope.threadId)?.get(native.request.runId) !==
+          native.request ||
+        !(yield* native.isCurrent))
+    )
+      return yield* failure("forbidden");
     // A thread scope never reaches a project handler, and a project scope never names a thread.
     if (operation.scope !== (requestScope.type === "project" ? "project" : "thread"))
       return yield* failure("invalid-scope");
@@ -987,6 +1003,10 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
       activation.scope.state._tag !== "Closed" &&
       activations.get(request.pluginId) === activation &&
       principal.sessionId === sessionId &&
+      (!native ||
+        request.operationId === "peekaboo_stop" ||
+        previews?.peekabooRequests(native.request.threadId)?.get(native.request.runId) ===
+          native.request) &&
       principal.scopes.includes(AuthOrchestrationReadScope) &&
       (!descendant || descendant.current());
     const storageReader =
@@ -1254,6 +1274,10 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
                 generation: activation.generation,
                 scope,
                 operationId: request.requestId,
+                ...(native && {
+                  peekaboo: native,
+                  stopping: request.operationId === "peekaboo_stop",
+                }),
                 delivery,
               });
         const unavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
@@ -1506,7 +1530,17 @@ export const makeFeatureDispatch = Effect.fn("FeatureRuntime.makeDispatch")(func
     // Closing the host interrupts its forked calls. Report that as unavailable, while an
     // interrupted caller still propagates its own interruption through acquireUseRelease.
     return yield* Effect.acquireUseRelease(
-      Effect.forkIn(execute, activation.scope),
+      Effect.forkIn(
+        native && request.operationId !== "peekaboo_stop"
+          ? Effect.raceFirst(
+              execute,
+              Deferred.await(native.request.cancelled).pipe(
+                Effect.andThen(Effect.fail(failure("cancelled"))),
+              ),
+            )
+          : execute,
+        activation.scope,
+      ),
       (fiber) =>
         Fiber.await(fiber).pipe(
           Effect.flatMap((exit) =>

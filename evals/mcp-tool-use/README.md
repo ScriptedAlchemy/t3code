@@ -485,3 +485,9 @@ suite on each evaluated model before merging, as required by the eval guide.
 pnpm mcp-tool-use --model gpt-6.1-sol --cases mcp-tool-use/cases/native-computer-use.ndjson --case native-cua-calculator --dry-run
 pnpm mcp-tool-use --model gpt-6.1-sol --cases mcp-tool-use/cases/native-computer-use.ndjson --case native-cua-calculator --samples 1 --out runs/native-cua-smoke
 ```
+
+## Installed Peekaboo cases
+
+`cases/peekaboo.ndjson` selects the companion in the Codex instructions and adds the real feature tool descriptions and schemas to the tool catalog. A synthetic `node_repl` remains available to catch fallback. The cases cover selecting a named window, denied capture, a Retina click with uncertain delivery, and ordinary Git work. They use synthetic tool responses and do not exercise native input or image recognition.
+
+Run the offline prompt check from `evals/` with `node mcp-tool-use/run.ts --model gpt-6.3-astra --cases mcp-tool-use/cases/peekaboo.ndjson --dry-run`. Run `vp test run evals/mcp-tool-use/run.test.ts` from the repository root to check the catalog and graders. For a paired model baseline, set `setup.nativeComputerUseContext` to `false` in a copy of the cases. This keeps the same tools and omits the provider instruction.

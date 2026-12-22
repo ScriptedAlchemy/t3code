@@ -64,6 +64,11 @@ on:
       - apps/server/src/orchestration-v2/EffectOutbox.ts
       - apps/server/scripts/check-feature-index-runtime.ts
       - apps/server/src/processRunner*
+      - apps/server/scripts/check-peekaboo-companion.ts
+      - apps/server/src/mcp/McpInvocationContext.ts
+      - apps/server/src/mcp/McpSessionRegistry.ts
+      - apps/server/src/orchestration-v2/ProviderSessionManager.ts
+      - apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
@@ -154,6 +159,7 @@ on:
       - packages/plugin-memory-plan/**
       - apps/server/src/project/knowledge/ProjectKnowledge*.ts
       - apps/server/src/project/knowledge/recall*.ts
+      - packages/plugin-peekaboo/**
       - packages/plugin-tla-ts/**
       - packages/plugin-tracedecay-search/**
       - examples/plugin-thread-context/**
@@ -216,19 +222,19 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/evals... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-memory-plan... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-tla-ts... --filter=@t3tools/plugin-tracedecay-search... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/evals... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-memory-plan... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-peekaboo... --filter=@t3tools/plugin-tla-ts... --filter=@t3tools/plugin-tracedecay-search... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
 
       - name: Check the affected packages
         run: >-
           vp exec effect-tsgo vp check --no-fmt
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
-          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-memory-plan packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context examples/plugin-browser-action packages/contracts
+          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-peekaboo packages/plugin-memory-plan packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context examples/plugin-browser-action packages/contracts
           evals/mcp-tool-use
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts scripts/lib/featureTransactionSmokeEvidence.ts
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-memory-plan --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-memory-plan --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-peekaboo --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
 
       - name: Run automatic recall through the built Node container
         env:
@@ -250,6 +256,16 @@ jobs:
           cases=mcp-tool-use/cases/federated-features.ndjson
           node mcp-tool-use/run.ts --cases "$cases" --dry-run > /dev/null
           node mcp-tool-use/run.ts --cases "$cases" --model gpt-6.3-astra --dry-run > /dev/null
+
+      - name: Verify the installed Peekaboo companion with an isolated CLI fixture
+        run: node apps/server/scripts/check-peekaboo-companion.ts
+
+      - name: Package Peekaboo for the feature companion installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peekaboo-darwin-${{ github.sha }}
+          path: packages/plugin-peekaboo/dist/
+          if-no-files-found: error
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
@@ -287,7 +303,7 @@ jobs:
         run: vp test run --config ../../vite.config.ts --dir . --maxWorkers=1
 
       - name: Test the feature plugin workers
-        run: vp test run packages/plugin-tracedecay-search/src/worker.test.ts packages/plugin-tla-ts/src/worker.test.ts
+        run: vp test run packages/plugin-peekaboo/src/peekaboo.test.ts packages/plugin-tracedecay-search/src/worker.test.ts packages/plugin-tla-ts/src/worker.test.ts
 
       - name: Test server catalog, hydration, installation, and usage
         working-directory: apps/server

@@ -44,6 +44,10 @@ import { SourceControlRateLimitPausedError } from "../../packages/source-control
 import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
+import { describeFeatureTools } from "../../apps/server/src/mcp/toolkits/features/toolkit.ts";
+import { compileFeatureTools } from "../../apps/server/src/plugins/FeatureToolDispatch.ts";
+import { featureHostCompatibility } from "../../packages/plugin-api/src/featureSharing.ts";
+import * as Peekaboo from "../../packages/plugin-peekaboo/src/release.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import * as Contracts from "@t3tools/contracts";
 import {
@@ -287,7 +291,7 @@ const McpToolUseExpect = Schema.Struct({
   /** No call may match any entry. */
   callsMustNot: Schema.optional(Schema.Array(McpToolUseCallWithAlternatives)),
   notCalls: Schema.optional(Schema.Array(Schema.String)),
-  /** First calls of these tools happen in this order. */
+  /** First calls happen in this order. Repeat a name to require its next call. */
   order: Schema.optional(Schema.Array(Schema.String)),
   /**
    * One `args`-style value per new top-level thread the agent asks for, by `t3_thread_launch` or a
@@ -426,7 +430,7 @@ export const McpToolUseCase = Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
-    nativeComputerUse: Schema.optional(Schema.Literals(["available", "unavailable"])),
+    nativeComputerUse: Schema.optional(Schema.Literals(["available", "unavailable", "peekaboo"])),
     nativeComputerUseContext: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
@@ -610,9 +614,24 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   MessageToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
+const peekabooBindings = compileFeatureTools(
+  { ...featureHostCompatibility, ...Peekaboo.release },
+  "eval",
+  new Map(
+    [Peekaboo.apps, Peekaboo.windows, Peekaboo.observe, Peekaboo.stop].map((op) => [
+      op.localId,
+      op,
+    ]),
+  ),
+  undefined,
+  () => true,
+);
+const peekabooTools: ReadonlyArray<Tool.Any> = Object.values(
+  describeFeatureTools(peekabooBindings).toolkit.tools,
+);
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
-  t3SourceTools.map((tool) => [
+  [...t3SourceTools, ...peekabooTools].map((tool) => [
     tool.name,
     Schema.decodeUnknownOption(
       Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
@@ -1168,8 +1187,11 @@ export const makeSample = (testCase: McpToolUseCase, initialBase: Base): Sample 
         ? { status: native, skillPath: NATIVE_COMPUTER_USE_SKILL_PATH }
         : { status: native },
     );
+    const companion = native === "peekaboo" ? peekabooTools.map(advertisedTool) : [];
     base = {
       ...base,
+      t3: [...base.t3, ...companion],
+      deferred: [...base.deferred, ...companion],
       nativeTools: [...base.nativeTools, tool],
       codex: {
         ...base.codex,
@@ -3061,8 +3083,16 @@ export const gradeSample = (
   for (const tool of expect.notCalls ?? [])
     add(`notCalls ${tool}`, !attempted.some((call) => call.tool === tool));
   if (expect.order !== undefined) {
-    const firsts = expect.order.map((tool) => calls.findIndex((call) => call.tool === tool));
-    const inOrder = firsts.every((at, i) => at > (firsts[i - 1] ?? -1));
+    const positions = new Map<string, number>();
+    let previous = -1;
+    const inOrder = expect.order.every((tool) => {
+      const from = positions.get(tool) ?? -1;
+      const index = calls.findIndex((call, i) => i > from && call.tool === tool);
+      if (index <= previous) return false;
+      positions.set(tool, index);
+      previous = index;
+      return true;
+    });
     add(`order ${expect.order.join(" > ")}`, inOrder);
   }
   for (const [t, n] of Object.entries(expect.minCalls ?? {}))

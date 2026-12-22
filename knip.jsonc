@@ -66,6 +66,7 @@
         "scripts/check-thread-continuation-runtime.ts",
         "scripts/cli.ts",
         "scripts/check-feature-preview-runtime.ts",
+        "scripts/check-peekaboo-companion.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/replay-project-memory.ts",
@@ -263,6 +264,9 @@
       "includeEntryExports": true,
       "entry": ["src/client.tsx!"],
       "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
+    "packages/plugin-peekaboo": {
+      "entry": ["src/server.ts!"],
     },
     "packages/plugin-tla-ts": {
       "entry": ["src/{server,worker}.ts!"],

@@ -47,6 +47,7 @@ const workspaceFiles = [
   "packages/plugin-memory-plan/package.json",
   "packages/plugin-pr-lens/package.json",
   "packages/plugin-tracedecay-search/package.json",
+  "packages/plugin-peekaboo/package.json",
   "packages/plugin-tla-ts/package.json",
   "packages/pr-review-plugin-api/package.json",
   "examples/plugin-browser-action/package.json",
