@@ -671,20 +671,42 @@ export const layer = Layer.effect(
             (event.payload.status === "running" || event.payload.status === "completed")
               ? event.payload
               : undefined;
+          const rolledBack =
+            event.type === "run.updated" && event.payload.status === "rolled_back"
+              ? event.payload
+              : undefined;
           const providerThreadId = provider?.id ?? compaction?.providerThreadId;
-          if (providerThreadId === undefined || providerThreadId === null) continue;
-          const threadId = provider?.appThreadId ?? compaction?.threadId;
-          if (threadId == null) continue;
+          const threadId = provider?.appThreadId ?? compaction?.threadId ?? rolledBack?.threadId;
+          // A rewind can keep the native thread and session. Only a run told something in the
+          // current epoch starts another, so repeats and multi-turn rewinds advance it once.
+          const affected =
+            rolledBack !== undefined
+              ? sql`EXISTS (SELECT 1 FROM plugin_context_deliveries d
+                  WHERE d.environment_id = s.environment_id AND d.project_id = s.project_id
+                    AND d.thread_id = s.thread_id AND d.native_session_id = s.session_id
+                    AND d.continuity_epoch = s.continuity_epoch
+                    AND json_extract(d.request_json, '$.runId') = ${rolledBack.id})`
+              : providerThreadId == null
+                ? undefined
+                : sql`s.provider_thread_id = ${providerThreadId}`;
+          if (threadId == null || affected === undefined) continue;
           const sessions = yield* sql<NativeSessionRow>`
             SELECT s.* FROM plugin_context_native_sessions s
             JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id AND t.project_id = s.project_id
             JOIN projection_projects p ON p.project_id = t.project_id
-            WHERE s.thread_id = ${threadId} AND s.provider_thread_id = ${providerThreadId}
+            WHERE s.thread_id = ${threadId} AND ${affected}
               AND t.deleted_at IS NULL AND p.deleted_at IS NULL AND s.core_sequence < ${sequence}
               AND NOT EXISTS (SELECT 1 FROM plugin_context_erased_threads WHERE thread_id = s.thread_id)`;
           for (const previous of sessions) {
-            let reason: "identified" | "replaced" | "compacted" | "closed" | undefined;
-            if (compaction !== undefined) {
+            let reason:
+              | "identified"
+              | "replaced"
+              | "compacted"
+              | "closed"
+              | "rolled-back"
+              | undefined;
+            if (rolledBack !== undefined) reason = "rolled-back";
+            else if (compaction !== undefined) {
               if (previous.status === "closed") continue;
               // A delayed completion belongs to the original native session. A replayed start
               // must not transfer it to a replacement or to a new project after a move.
@@ -692,7 +714,7 @@ export const layer = Layer.effect(
                 "compaction-start",
                 previous.environment_id,
                 threadId,
-                providerThreadId,
+                previous.provider_thread_id,
                 compaction.id,
               );
               const owner = stableId(start, previous.session_id, String(previous.continuity_epoch));
