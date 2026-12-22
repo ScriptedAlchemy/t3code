@@ -11,16 +11,21 @@ const TITLE_SELECTOR = `label=${JSON.stringify(TITLE)}`;
 export const IOS_LAUNCH_READ_TIMEOUT = "IOS_LAUNCH_READ_TIMEOUT";
 const MAX_READ_MILLIS = 20_000;
 
-const decodeOpenAlert = Schema.decodeUnknownEffect(
+const decodeAlert = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
       data: Schema.Struct({
-        message: Schema.Literal(TITLE),
-        items: Schema.Array(Schema.Literals(["Cancel", "Open"])),
+        message: Schema.String,
+        items: Schema.Array(Schema.String),
       }),
     }),
   ),
 );
+
+const unexpectedAlert = (title: string | undefined) =>
+  new DeviceError({
+    message: `An unexpected iOS alert blocks the requested T3 Code Dev launch: "${title ?? ""}".`,
+  });
 
 /** A read that `runOnce` killed, or XCTest gave up on, while the launching app was busy. */
 const readTimedOut = (error: DeviceError) =>
@@ -37,7 +42,7 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
 
   const deadline = (yield* Clock.currentTimeMillis) + 60_000;
   const timeoutError = () =>
-    observations.length === 0 && openRef === undefined
+    observations.length === 0 && !alertRead
       ? new DeviceError({
           message: "No iOS screen read completed within 60 seconds; nothing was pressed.",
           nativeCode: IOS_LAUNCH_READ_TIMEOUT,
@@ -50,14 +55,24 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
   );
   const observations: Array<ReadonlyArray<AxNode>> = [];
   let openRef: string | undefined;
+  let alertRead = false;
   // iOS can ask over the home screen before the app runs. There is no app tree to snapshot
   // then, so only the alert command sees the question.
   const acceptWithoutApp = Effect.fn("device.acceptIosOpenPromptWithoutApp")(function* () {
     const alert = yield* device
       .runOnce(["alert", "get", "--json"], Math.min(yield* remaining, MAX_READ_MILLIS))
-      .pipe(Effect.flatMap(decodeOpenAlert), Effect.option);
-    if (alert._tag === "None" || [...alert.value.data.items].sort().join() !== "Cancel,Open")
-      return;
+      .pipe(Effect.flatMap(decodeAlert), Effect.option);
+    if (alert._tag === "None") return;
+    alertRead = true;
+    const { message, items } = alert.value.data;
+    // While the prompt is still appearing, agent-device can miss a button, or answer "Alert" when
+    // it finds no title. Look again then. Nothing dismisses any other alert, so it is a failure.
+    if (
+      (message !== TITLE && message !== "Alert") ||
+      items.some((item, index) => !["Cancel", "Open"].includes(item) || items.indexOf(item) < index)
+    )
+      return yield* unexpectedAlert(message);
+    if (message !== TITLE || items.length !== 2) return;
     openRef = "alert";
     // As with the press below, this mutation is never retried. Later reads must find the app.
     yield* device.runOnce(["alert", "accept"], yield* remaining);
@@ -85,9 +100,7 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
         alert.enabled !== true ||
         alert.index === undefined
       )
-        return yield* new DeviceError({
-          message: "An unexpected iOS alert blocks the requested T3 Code Dev launch.",
-        });
+        return yield* unexpectedAlert(alerts.find(({ label }) => label !== TITLE)?.label ?? TITLE);
       if (openRef !== undefined)
         return yield* new DeviceError({
           message: "The accepted iOS launch alert reappeared; Open will not be replayed.",

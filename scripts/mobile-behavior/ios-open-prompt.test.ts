@@ -190,18 +190,6 @@ it.effect.each([
     name: "buttons that are not a list",
     alert: openAlert({ message: "Open in “T3 Code Dev”?", items: 2 }),
   },
-  {
-    name: "no Cancel button",
-    alert: openAlert({ message: "Open in “T3 Code Dev”?", items: ["Open"] }),
-  },
-  {
-    name: "an extra button",
-    alert: openAlert({ message: "Open in “T3 Code Dev”?", items: ["Cancel", "Open", "Always"] }),
-  },
-  {
-    name: "another app's alert",
-    alert: openAlert({ message: "Open in “Other”?", items: ["Cancel", "Open"] }),
-  },
 ])("does not accept $name while the app is not running", ({ alert }) =>
   Effect.gen(function* () {
     const device = homeScreen({ alert });
@@ -212,6 +200,103 @@ it.effect.each([
     yield* TestClock.adjust("60 seconds");
     expect(yield* Fiber.join(accepting)).toMatchObject({ nativeCode: IOS_LAUNCH_READ_TIMEOUT });
     expect(new Set(device.actions)).toEqual(new Set(["alert get --json"]));
+  }),
+);
+
+/** The home screen answers `alerts` in turn, one per read, then the app runs. */
+const alertsThenApp = (alerts: ReadonlyArray<unknown>) => {
+  const actions: string[] = [];
+  let answered = 0;
+  return {
+    actions,
+    snapshotOnce: () =>
+      answered < alerts.length
+        ? Effect.fail(new DeviceError({ message: "snapshot failed: APP_NOT_RUNNING" }))
+        : Effect.succeed<AxNode[]>([{ label: "Federated notes", enabled: true, hittable: true }]),
+    runOnce: (args: ReadonlyArray<string>) =>
+      Effect.sync(() => {
+        actions.push(args.join(" "));
+        return args[1] === "get" ? openAlert(alerts[answered++]) : "";
+      }),
+  };
+};
+
+it.effect.each([
+  { message: "Allow “T3 Code Dev” to find devices on local networks?", items: ["Deny", "Allow"] },
+  { message: "Open in “Other”?", items: ["Cancel", "Open"] },
+  { message: "Open in “T3 Code Dev”?", items: ["Cancel", "Open", "Always"] },
+  { message: "Open in “T3 Code Dev”?", items: ["Open", "Open"] },
+  { message: "Alert", items: ["OK"] },
+])("fails naming the alert $message $items seen once before the app runs", (alert) =>
+  Effect.gen(function* () {
+    const device = alertsThenApp([alert]);
+    // Without `flip`, a check that passes would not say what it returned.
+    const result = yield* acceptIosLinkPrompt(device, launch).pipe(
+      Effect.match({ onSuccess: ({ decision }) => decision, onFailure: (error) => error.message }),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(result)).toContain(`unexpected iOS alert`);
+    expect(yield* Fiber.join(result)).toContain(`"${alert.message}"`);
+    expect(device.actions).toEqual(["alert get --json"]);
+  }),
+);
+
+it.effect("accepts the prompt once it has finished appearing before the app runs", () =>
+  Effect.gen(function* () {
+    const items = ["Cancel", "Open"];
+    const device = alertsThenApp([
+      { message: "Alert", items },
+      { message: "Open in “T3 Code Dev”?", items: ["Cancel"] },
+      { message: "Open in “T3 Code Dev”?", items },
+    ]);
+    const accepting = yield* acceptIosLinkPrompt(device, launch).pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(accepting)).toMatchObject({ decision: "accepted" });
+    expect(device.actions.filter((action) => action === "alert accept")).toHaveLength(1);
+  }),
+);
+
+it.effect("counts an unfinished prompt as read, so a link gets no second window", () =>
+  Effect.gen(function* () {
+    const device = homeScreen({
+      alert: openAlert({ message: "Open in “T3 Code Dev”?", items: ["Open"] }),
+    });
+    const following = yield* acceptIosLinkPrompt(device, launch).pipe(
+      Effect.flip,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* TestClock.adjust("60 seconds");
+    expect(following.pollUnsafe()).toBeDefined();
+    const error = yield* Fiber.join(following);
+    expect(error.message).toContain("was not ready within 60 seconds");
+    expect(error.nativeCode).toBeUndefined();
+    expect(new Set(device.actions)).toEqual(new Set(["alert get --json"]));
+  }),
+);
+
+it.effect("does not press Open again when the accepted prompt reappears", () =>
+  Effect.gen(function* () {
+    const device = yield* fixture();
+    let reads = 0;
+    const accepting = yield* acceptIosLinkPrompt(
+      {
+        ...device,
+        snapshotOnce: () => {
+          device.state.alertVisible = ++reads <= 2;
+          return device.nodes;
+        },
+      },
+      launch,
+    ).pipe(
+      Effect.match({ onSuccess: ({ decision }) => decision, onFailure: (error) => error.message }),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(accepting)).toContain("reappeared; Open will not be replayed");
+    expect(device.state.openPresses).toBe(1);
   }),
 );
 
