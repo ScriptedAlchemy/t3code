@@ -487,12 +487,18 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
-it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
+it("a rejected send leaves the timeline and tells panels nothing, unlike an accepted one", async () => {
   const thread = threadWithHistory("rejected-send", 1);
+  let hold = true;
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    holdCommand: (command) => command.type === "message.dispatch",
+    holdCommand: (command) => hold && command.type === "message.dispatch",
   });
+  const actions = vi.fn((event: Event) => "detail" in event && event.detail);
+  document.addEventListener("t3:operator-action", actions);
+  using _actions = {
+    [Symbol.dispose]: () => document.removeEventListener("t3:operator-action", actions),
+  };
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -521,6 +527,12 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
   expect(editor.element().textContent).toContain("Next draft");
+
+  expect(actions).not.toHaveBeenCalled();
+  hold = false;
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(actions).toHaveReturnedWith({ kind: "sent" }));
+  expect(actions).toHaveBeenCalledOnce();
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
