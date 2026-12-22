@@ -31,6 +31,7 @@ import {
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
   FeatureDomainReadError,
   FeatureInvocation,
@@ -147,6 +148,26 @@ class FeatureActivationError extends Schema.TaggedError<FeatureActivationError>(
   "FeatureActivationError",
   { cause: Schema.Defect() },
 ) {}
+const isFeatureActivationError = Schema.is(FeatureActivationError);
+const isProjectWorkersError = Schema.is(ProjectWorkers.ProjectWorkersError);
+const isResourceError = Schema.is(FeatureResourceError);
+
+/** Only host-owned codes. A plugin's own error can carry private details. */
+function unavailableReason(cause: Cause.Cause<unknown>): string {
+  const pending: unknown[] = cause.reasons.flatMap((reason) =>
+    Cause.isFailReason(reason) ? [reason.error] : [],
+  );
+  for (const error of pending) {
+    if (Cause.isTimeoutError(error)) return "startup-timeout";
+    if (isResourceError(error)) return `worker-resource-${error.code}`;
+    if (isFeatureActivationError(error)) pending.push(error.cause);
+    else if (isProjectWorkersError(error)) {
+      if (error.cause === undefined) return `project-workers-${error.reason}`;
+      pending.push(error.cause);
+    }
+  }
+  return "activation-failed";
+}
 
 class FeatureHandlerError extends Schema.TaggedError<FeatureHandlerError>()("FeatureHandlerError", {
   cause: Schema.Defect(),
@@ -392,6 +413,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   // Plan only from definitions that loaded and match their release. A provider that cannot
   // load is not a candidate, so it neither satisfies nor makes a dependency ambiguous.
   const notifications: Array<Effect.Effect<void>> = [];
+  const loadFailures = new Map<string, string>();
   const definitions = new Map<
     string,
     {
@@ -440,6 +462,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
     if (Exit.isSuccess(loaded)) definitions.set(release.pluginId, loaded.value);
     else if (Cause.hasInterrupts(loaded.cause)) return yield* Effect.failCause(loaded.cause);
+    else loadFailures.set(release.pluginId, unavailableReason(loaded.cause));
   }
   const plan = planFeatureDependencies(
     admitted.plugins.map(({ release }) => release),
@@ -499,7 +522,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const definition = definitions.get(release.pluginId);
     if (definition === undefined) {
       catalog.push(Object.freeze({ ...advertised, available: false }));
-      yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
+      yield* Effect.logWarning("Feature plugin is unavailable", {
+        pluginId: release.pluginId,
+        reason: loadFailures.get(release.pluginId),
+      });
       continue;
     }
     const { plugin, resources } = definition;
@@ -740,7 +766,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       }
       if (Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause);
       catalog.push(Object.freeze({ ...advertised, available: false }));
-      yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
+      yield* Effect.logWarning("Feature plugin is unavailable", {
+        pluginId: release.pluginId,
+        reason: unavailableReason(result.cause),
+      });
     }
   }
 
