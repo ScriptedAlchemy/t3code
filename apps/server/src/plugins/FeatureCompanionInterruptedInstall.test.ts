@@ -161,6 +161,35 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           }).pipe(Effect.scoped),
       );
 
+      it.effect("completes when an abandoned stage cannot be removed or its folder is a link", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const profile = yield* scratch();
+          const companion = yield* writeCompanion(source, { hosted: true });
+          const service = yield* installer(profile.stateDir);
+          yield* service.enable(source, companion.pin);
+
+          // Its files cannot be unlinked from a read-only directory.
+          const stuck = path.join(profile.installed, ".install-stuck", "files");
+          yield* fs.makeDirectory(stuck, { recursive: true });
+          yield* fs.writeFileString(path.join(stuck, "held"), "");
+          yield* Effect.acquireRelease(fs.chmod(stuck, 0o500), () =>
+            fs.chmod(stuck, 0o700).pipe(Effect.ignore),
+          );
+          yield* service.disable(companion.pluginId);
+          expect((yield* service.status())?.plugins.map(({ enabled }) => enabled)).toEqual([false]);
+          yield* fs.chmod(stuck, 0o700);
+
+          const elsewhere = path.join(yield* fs.makeTempDirectoryScoped(), "installed");
+          yield* fs.rename(profile.installed, elsewhere);
+          yield* fs.symlink(elsewhere, profile.installed);
+          yield* service.disable(companion.pluginId);
+          expect(yield* leftovers(elsewhere, [".install-"])).toEqual([".install-stuck"]);
+        }).pipe(Effect.scoped),
+      );
+
       it.effect("reports a damaged cached companion and repairs it from its source", () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
