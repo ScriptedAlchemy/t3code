@@ -474,6 +474,7 @@ jobs:
         run: |
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-defaults.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
