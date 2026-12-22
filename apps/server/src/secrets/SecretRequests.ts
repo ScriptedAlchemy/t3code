@@ -317,8 +317,8 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.onError(() =>
             removeAnswered(input.threadId, item).pipe(
-              // The field can end just after the card was recorded as saved.
-              Effect.andThen(item.browserUse === undefined ? Effect.void : close("revoked")),
+              // The approval can end just after the card was recorded as saved.
+              Effect.andThen(close("revoked")),
             ),
           ),
         );
@@ -727,6 +727,7 @@ const make = Effect.gen(function* () {
     }).pipe(consumeLock.withPermits(1));
   });
 
+  let starting = true;
   const sweepExpired = Effect.gen(function* () {
     if (store.directory === undefined) return;
     const now = yield* Clock.currentTimeMillis;
@@ -740,6 +741,9 @@ const make = Effect.gen(function* () {
       const decoded = Option.flatMap(stored, (bytes) =>
         decodeStored(new TextDecoder().decode(bytes)),
       );
+      // Approvals live in memory, so none outlives the server that granted it.
+      if (starting && Option.isSome(decoded) && typeof decoded.value.approvalId === "string")
+        yield* closeCard(decoded.value)("revoked");
       if (Option.isSome(decoded) && now - decoded.value.savedAt <= SECRET_REF_TTL_MS) continue;
       // Keep the nonsecret marker while its file exists: otherwise an expired approval
       // could fall through to the legacy typed-file retry path after a restart.
@@ -779,6 +783,7 @@ const make = Effect.gen(function* () {
   );
   const sweep = Effect.andThen(sweepExpiredFiles, sweepExpired);
   yield* sweep;
+  starting = false;
   yield* sweep.pipe(
     Effect.delay("1 hour"),
     Effect.repeat(Schedule.spaced("1 hour")),

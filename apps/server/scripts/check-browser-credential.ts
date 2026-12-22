@@ -77,8 +77,36 @@ const refusedPages: ReadonlyArray<readonly [string, string]> = [
   ["covered field", login(field, '<div style="position:fixed;inset:0;background:#fff">Ad</div>')],
 ];
 
+/** A copy in another namespace, placed first, is what `getAttribute` returns. */
+const shadowed = (id: string, name: string, value: string) =>
+  login(
+    `${field}<button id="other" formaction="/one">Other</button>`,
+    `<script>{ const node = document.getElementById('${id}'); node.removeAttribute('${name}');
+      node.setAttributeNS('urn:copy', '${name}', '${value}');
+      node.setAttributeNS(null, '${name}', '${value}'); }</script>`,
+  );
 /** Changes after the card was shown. Each must end the approval before the value is read. */
-const endingChanges: ReadonlyArray<readonly [string, string]> = [
+const endingChanges: ReadonlyArray<readonly [string, string, string?]> = [
+  [
+    "button destination behind a namespaced copy",
+    "other.setAttributeNS(null, 'formaction', '/two')",
+    shadowed("other", "formaction", "/one"),
+  ],
+  [
+    "form destination behind a namespaced copy",
+    "login.setAttributeNS(null, 'action', '/two')",
+    shadowed("login", "action", "/login"),
+  ],
+  [
+    "field name behind a namespaced copy",
+    "password.setAttributeNS(null, 'name', 'other')",
+    shadowed("password", "name", "password"),
+  ],
+  [
+    "field type behind a namespaced copy",
+    "password.setAttributeNS(null, 'type', 'text')",
+    shadowed("password", "type", "password"),
+  ],
   ["node replacement", "password.outerHTML = password.outerHTML"],
   ["same-origin reload", "location.reload()"],
   ["same-document navigation", "history.pushState({}, '', '/different')"],
@@ -313,8 +341,8 @@ const proof = Effect.gen(function* () {
     NodeAssert.equal((yield* capture.pipe(Effect.flip)).reason, "unsupported", name);
   }
 
-  for (const [name, change] of endingChanges) {
-    const binding = yield* prepare(login());
+  for (const [name, change, body = login()] of endingChanges) {
+    const binding = yield* prepare(body);
     const before: { reads: number; nativeFills: number } = { reads, nativeFills };
     yield* native(() => page.evaluate(`{ ${change} }`));
     // The card closes on this signal, before anyone tries to fill.

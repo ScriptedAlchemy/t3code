@@ -34,6 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -581,8 +582,11 @@ it.effect.each([
         });
       yield* record("pending");
       const approved = yield* Deferred.make<string>();
-      yield* service.approve(input, (id) =>
-        record("saved").pipe(Effect.andThen(Deferred.succeed(approved, id)), Effect.asVoid),
+      const lapsed = yield* Deferred.make<"expired" | "revoked">();
+      yield* service.approve(
+        input,
+        (id) => record("saved").pipe(Effect.andThen(Deferred.succeed(approved, id)), Effect.asVoid),
+        (end) => Deferred.succeed(lapsed, end).pipe(Effect.asVoid),
       );
       const approvalId = yield* Deferred.await(approved);
       const deliver = service.deliver(
@@ -623,6 +627,13 @@ it.effect.each([
           commandId: CommandId.make("live-secret:stop"),
           threadId,
         });
+      }
+      // Nobody has to try an idle approval for its card to stop saying saved.
+      if (idle) {
+        const end = yield* TestClock.withLive(
+          Deferred.await(lapsed).pipe(Effect.timeoutOption("10 seconds")),
+        );
+        assert.equal(Option.getOrUndefined(end), "revoked");
       }
       const refused = yield* (live === undefined ? deliver : Fiber.join(live)).pipe(Effect.flip);
       assert.instanceOf(refused, SecretRequestError);
@@ -1050,5 +1061,29 @@ it.effect.each([
         assert.equal(yield* deliver(approvalId), "delivered");
       }),
     options,
+  ),
+);
+
+it.effect("a delivery whose approval no longer exists reports that it ended", () =>
+  withBroker(({ service }) =>
+    Effect.gen(function* () {
+      const ends: Array<string> = [];
+      const refused = yield* service
+        .deliver(
+          {
+            approvalId: "granted-before-a-restart",
+            ref,
+            projectId,
+            delivery: "secretRef",
+            caller,
+            destination,
+            onEnd: (end) => Effect.sync(() => void ends.push(end)),
+          },
+          () => Effect.die("An approval that does not exist reached the sink"),
+        )
+        .pipe(Effect.flip);
+      assert.equal(refused.reason, "ref_unavailable");
+      assert.deepEqual(ends, ["revoked"]);
+    }),
   ),
 );

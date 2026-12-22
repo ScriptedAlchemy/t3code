@@ -134,11 +134,13 @@ const bindField = `function (notifyName) {
   };
   const initial = read();
   if (initial === null) return null;
-  const attribute = (node, name) => Element.prototype.getAttribute.call(node, name);
-  const initialName = attribute(field, 'name');
+  // Not getAttribute: it can return a namespaced copy, which would hide a change to the real one.
+  const attribute = (node, namespace, name) => Element.prototype.getAttributeNS.call(node, namespace, name);
+  const initialName = attribute(field, null, 'name');
   // React rewrites its field's name and type on every render: it blanks the name, then restores it.
-  const changesNothing = (record) => record.oldValue === attribute(record.target, record.attributeName) ||
-    (record.target === field && record.attributeName === 'name' && attribute(field, 'name') === initialName);
+  const changesNothing = (record) => record.oldValue === attribute(record.target, record.attributeNamespace, record.attributeName) ||
+    (record.target === field && record.attributeName === 'name' &&
+      attribute(field, record.attributeNamespace, 'name') === initialName);
   const isBase = (node) => node.nodeType === 1 &&
     (node.nodeName === 'BASE' || Element.prototype.querySelector.call(node, 'base') !== null);
   const submitsHere = (node) => hasOwnAction(node) && buttonGet(node, 'form') === initial.form;

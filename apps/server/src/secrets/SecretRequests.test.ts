@@ -1441,3 +1441,51 @@ it.effect.each([
     { browserUse },
   ),
 );
+
+it.effect.each([{ browser: false }, { browser: true }])(
+  "an unused approval's card stops saying saved when time runs out or the server restarts ($browser)",
+  ({ browser }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-restart-" });
+      const stored = new Map<string, Uint8Array>();
+      const target = browser ? { browserUse } : {};
+      yield* withService(
+        ({ service, dispatched }) =>
+          Effect.gen(function* () {
+            yield* service.answer(
+              {
+                threadId,
+                turnItemId,
+                answer: browser
+                  ? { type: "save", secret: "synthetic-browser-password" }
+                  : {
+                      type: "reference",
+                      reference: { provider: vault, reference: "fake://github/token" },
+                    },
+              },
+              principal,
+            );
+            assert.include(dispatched.at(-1) as object, { secretStatus: "saved" });
+            yield* TestClock.adjust("2 minutes");
+            assert.include(dispatched.at(-1) as object, {
+              secretStatus: "cancelled",
+              secretEnd: "expired",
+            });
+          }),
+        { stored, ...target },
+      );
+      for (const name of stored.keys())
+        if (name !== "secret-request-salt")
+          yield* fs.writeFileString(path.join(directory, `${name}.bin`), "");
+      const closed = yield* withService(({ dispatched }) => Effect.succeed([...dispatched]), {
+        stored,
+        directory,
+        initialStatus: "saved",
+        ...target,
+      });
+      assert.lengthOf(closed, 1);
+      assert.include(closed[0] as object, { secretStatus: "cancelled", secretEnd: "revoked" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
