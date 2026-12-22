@@ -1155,11 +1155,8 @@ it("tells a plugin about changed choices, not about an equal model list", async 
   const before = getSnapshot();
   const changed = vi.fn();
   using _subscription = { [Symbol.dispose]: subscribe(changed) };
-  // A thread update rebuilds the model list with the same models, a moment later.
-  await act(async () => {
-    publishFakeThreads([{ ...thread, title: "Renamed" }]);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  });
+  // The update that renames the thread also rebuilds the model list, with the same models.
+  await act(() => publishFakeThreads([{ ...thread, title: "Renamed" }]));
   await expect
     .element(page.getByRole("textbox", { name: "Message Renamed", exact: true }))
     .toBeVisible();
