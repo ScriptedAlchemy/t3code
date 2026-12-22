@@ -30,6 +30,8 @@ describe("UI commands", () => {
       },
       replaceText: () => {},
       requestSubmit: () => {},
+      requestInteractionMode: () => {},
+      requestModelSelection: () => {},
     });
     let retained: UiCommandInvocation | undefined;
     const command = {

@@ -154,6 +154,7 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
   type DraftId,
   composerFileNeedsReattach,
   composerDraftHasNonPromptContent,

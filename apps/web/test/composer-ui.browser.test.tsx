@@ -147,7 +147,13 @@ it("contains a suspended contribution and resumes it against the retained compos
       modelSelection: null,
       availableModels: [],
     },
-    { appendText: () => false, replaceText: () => false, requestSubmit: () => false },
+    {
+      appendText: () => false,
+      replaceText: () => false,
+      requestSubmit: () => false,
+      requestInteractionMode: () => false,
+      requestModelSelection: () => false,
+    },
   );
   using _resources = {
     [Symbol.dispose]: () => {
@@ -1011,6 +1017,11 @@ it("refuses a plugin's mode and model choices the user could not make here", asy
   await act(() => publishFakeThreads([withRequest(thread, "user_input", "Which path?"), other]));
   await expect.element(page.getByText("Which path?")).toBeVisible();
   refusesBoth();
+  // The question has its own controller, which has to refuse too.
+  const answering = await plugin.controller(thread.id);
+  expect(answering.actions).not.toBe(actions);
+  expect(answering.actions.requestInteractionMode("plan")).toBe(false);
+  expect(answering.actions.requestModelSelection(pluginModel)).toBe(false);
   await act(() => publishFakeThreads([thread, other]));
   await expect.element(page.getByText("Which path?")).not.toBeInTheDocument();
 

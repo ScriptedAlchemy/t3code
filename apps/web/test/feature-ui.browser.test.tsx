@@ -95,6 +95,8 @@ it("keeps a pending context read when only composer submission status changes", 
       },
       replaceText: () => false,
       requestSubmit: () => false,
+      requestInteractionMode: () => false,
+      requestModelSelection: () => false,
     },
   );
   using _owner = { [Symbol.dispose]: () => owner.dispose() };

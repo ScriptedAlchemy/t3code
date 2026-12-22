@@ -36,6 +36,7 @@ it("revokes a removed composer contribution without revoking the host or active 
   });
   const submit = vi.fn(() => true);
   const edit = vi.fn((_text: string) => true);
+  const choose = vi.fn(() => true);
   const owner = createComposerController(
     {
       environmentId: "lease-environment",
@@ -53,7 +54,13 @@ it("revokes a removed composer contribution without revoking the host or active 
       modelSelection: null,
       availableModels: [],
     },
-    { appendText: edit, replaceText: edit, requestSubmit: submit },
+    {
+      appendText: edit,
+      replaceText: edit,
+      requestSubmit: submit,
+      requestInteractionMode: choose,
+      requestModelSelection: choose,
+    },
   );
   using _resources = {
     [Symbol.dispose]: () => {
@@ -145,6 +152,10 @@ it("revokes a removed composer contribution without revoking the host or active 
   expect(fromCleanup).toHaveReturnedWith(false);
   expect(first.requestSubmit()).toBe(false);
   expect(first.replaceText("stale")).toBe(false);
+  expect(first.requestInteractionMode("plan")).toBe(false);
+  expect(first.requestModelSelection({ instanceId: "codex", model: "gpt-5.5" })).toBe(false);
+  expect(choose).not.toHaveBeenCalled();
+  expect(activeSibling.requestInteractionMode("plan")).toBe(true);
   expect(activeSibling.appendText("still mounted")).toBe(true);
   await screen.getByRole("button", { name: "Primary" }).click();
   const next = captured.get("Primary")!;
@@ -206,7 +217,13 @@ it("gives the host ActionButton the host controller and plugin children their ow
       modelSelection: null,
       availableModels: [],
     },
-    { appendText: () => true, replaceText: () => true, requestSubmit: submit },
+    {
+      appendText: () => true,
+      replaceText: () => true,
+      requestSubmit: submit,
+      requestInteractionMode: () => true,
+      requestModelSelection: () => true,
+    },
   );
   using _resources = {
     [Symbol.dispose]: () => {

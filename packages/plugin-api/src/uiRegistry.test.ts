@@ -537,6 +537,8 @@ describe("retained composer controller", () => {
         text = next;
       },
       requestSubmit: () => true,
+      requestInteractionMode: () => true,
+      requestModelSelection: () => true,
     });
     const firstSnapshot = owner.controller.getSnapshot();
     let changes = 0;
