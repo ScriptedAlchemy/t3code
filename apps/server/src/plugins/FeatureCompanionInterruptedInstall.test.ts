@@ -52,16 +52,37 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             // A crash during a later copy and during the activation write leaves these behind.
             const torn = path.join(profile.installed, ".install-interrupted");
             yield* fs.makeDirectory(path.join(torn, "files"), { recursive: true });
-            yield* fs.writeFileString(path.join(torn, "inventory.json"), '{"format":');
+            yield* fs.writeFileString(path.join(torn, "inventory.json"), '{"format":', {
+              mode: 0o444,
+            });
+            const tornLock = path.join(profile.locks, ".lock-interrupted");
+            yield* fs.makeDirectory(tornLock);
+            const tornRepair = path.join(profile.root, ".repair-interrupted");
+            yield* fs.makeDirectory(path.join(tornRepair, "installed"), { recursive: true });
             const tornWrite = path.join(profile.root, "t3-write-interrupted");
             yield* fs.makeDirectory(tornWrite);
             yield* fs.writeFileString(path.join(tornWrite, "contents.tmp"), '{"format":1,"act');
             yield* fs.remove(source, { recursive: true });
 
+            const outside = yield* fs.makeTempDirectoryScoped();
+            yield* fs.writeFileString(path.join(outside, "keep"), "");
+            yield* fs.symlink(outside, path.join(profile.installed, ".install-linked"));
+            yield* fs.makeDirectory(path.join(profile.installed, ".damaged-earlier"));
+            yield* fs.makeDirectory(path.join(profile.installed, "unrelated"));
+
             // A restarted host reopens the same profile.
             const restarted = yield* installer(profile.stateDir);
             expect(yield* restarted.status()).toBeUndefined();
             expect(yield* fs.exists(profile.activation)).toBe(false);
+
+            // Without the activation lock, a stage may belong to a live install.
+            const heldLock = profile.activation + ".selection-lock";
+            yield* fs.makeDirectory(path.join(heldLock, "unknown-owner"), { recursive: true });
+            yield* restarted.enable(source, companion.pin).pipe(Effect.flip);
+            for (const stage of [torn, tornLock, tornRepair]) {
+              expect(yield* fs.exists(stage)).toBe(true);
+            }
+            yield* fs.remove(heldLock, { recursive: true });
 
             const enabled = yield* restarted.enable(source, companion.pin);
             expect(enabled).toMatchObject({
@@ -77,9 +98,17 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
               active: { format: 2, lockSha256: companion.pin, enabled: true },
             });
             expect(yield* (yield* installer(profile.stateDir)).status()).toEqual(enabled);
-            expect(yield* fs.readDirectory(profile.installed)).toEqual(
-              expect.arrayContaining([companion.inventorySha256]),
+            expect((yield* fs.readDirectory(profile.installed)).sort()).toEqual(
+              [
+                ".damaged-earlier",
+                ".install-linked",
+                companion.inventorySha256,
+                "unrelated",
+              ].sort(),
             );
+            expect(yield* fs.readDirectory(outside)).toEqual(["keep"]);
+            expect(yield* leftovers(profile.locks, [".lock-"])).toEqual([]);
+            expect(yield* leftovers(profile.root, [".repair-"])).toEqual([]);
           }).pipe(Effect.scoped),
       );
 
