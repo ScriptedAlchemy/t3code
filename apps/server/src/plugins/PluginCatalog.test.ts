@@ -1,0 +1,168 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import { FetchHttpClient } from "effect/http";
+
+import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
+import * as PluginCatalog from "./PluginCatalog.ts";
+import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
+import { onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
+
+const official = "https://official.example.test/registry.json";
+const community = "https://community.example.test/registry.json";
+
+const listing = (
+  companion: { pluginId: string; releaseId: string; pin: string },
+  path: string,
+) => ({
+  pluginId: companion.pluginId,
+  kind: "feature",
+  title: companion.pluginId,
+  description: "Fixture.",
+  publisher: "Fixture",
+  releaseId: companion.releaseId,
+  hostApiVersion: featureHostCompatibility.hostApiVersion,
+  effectVersion: featureHostCompatibility.effectVersion,
+  platforms: ["darwin-arm64"],
+  url: `${path}/federation-artifacts.json`,
+  sha256: companion.pin,
+});
+
+const setup = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stateDir = yield* fs.makeTempDirectoryScoped();
+  const site = yield* fs.makeTempDirectoryScoped();
+  const registries = new Map<string, unknown>();
+  const files = new Map<string, Uint8Array<ArrayBuffer>>();
+  const fetch: typeof globalThis.fetch = (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (registries.has(url)) return Promise.resolve(Response.json(registries.get(url)));
+    const bytes = files.get(new URL(url).pathname);
+    return Promise.resolve(new Response(bytes ?? null, { status: bytes ? 200 : 404 }));
+  };
+  const publishFiles = Effect.gen(function* () {
+    for (const name of yield* fs.readDirectory(site, { recursive: true })) {
+      const file = path.join(site, name);
+      if ((yield* fs.stat(file)).type !== "File") continue;
+      files.set("/" + name.replaceAll(path.sep, "/"), new Uint8Array(yield* fs.readFile(file)));
+    }
+  });
+  const publish = (url: string, plugins: ReadonlyArray<unknown>) =>
+    registries.set(url, { format: 1, name: new URL(url).hostname, plugins });
+  const service = yield* PluginCatalog.PluginCatalog.pipe(
+    Effect.provide(
+      PluginCatalog.layer(stateDir).pipe(
+        Layer.provide(
+          Layer.merge(
+            ProviderPluginInstaller.layer(stateDir),
+            FeaturePluginInstaller.layer(stateDir),
+          ),
+        ),
+      ),
+    ),
+    Effect.provideService(HostProcess.Environment, { T3CODE_PLUGIN_REGISTRY_URL: official }),
+    onCompanionHost,
+  );
+  const online = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+  return {
+    site,
+    registries,
+    publish,
+    publishFiles,
+    activation: fs.readFileString(path.join(stateDir, "feature-artifacts", "activation.json")),
+    installed: path.join(stateDir, "feature-artifacts", "installed"),
+    list: (refresh = false) => online(service.list({ refresh })),
+    change: (input: Parameters<typeof service.change>[0]) => online(service.change(input)),
+  };
+});
+
+it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalog", (it) => {
+  it.effect("updates a plugin only from its own registry and only with the listed files", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { site, registries, publish, publishFiles, activation, list, change } = yield* setup;
+      const first = yield* writeCompanion(path.join(site, "v1"), { hosted: true });
+      const second = yield* writeCompanion(path.join(site, "v2"), {
+        hosted: true,
+        releaseId: "companion-v2",
+      });
+      yield* publishFiles;
+      const { pluginId } = first;
+      publish(official, [listing(first, "v1")]);
+      publish(community, [listing(second, "v2")]);
+      const added = yield* change({ action: "addRegistry", url: community });
+      const communityId = added.registries.find(({ url }) => url === community)!.id;
+      expect(added.plugins.map(({ installed }) => installed)).toEqual([undefined, undefined]);
+      const row = (result: typeof added, registryId?: string) =>
+        result.plugins.find((plugin) => plugin.registryId === registryId);
+
+      const installed = yield* change({ action: "install", registryId: "official", pluginId });
+      expect(row(installed, "official")).toMatchObject({
+        update: "none",
+        installed: { digest: first.pin },
+      });
+      expect(row(installed, communityId)).toMatchObject({ update: "none" });
+      const before = yield* activation;
+      const refuse = Effect.fnUntraced(function* (registryId: string, problem: string) {
+        const error = yield* change({ action: "install", registryId, pluginId }).pipe(Effect.flip);
+        expect(error.message).toContain(problem);
+        expect(yield* activation).toBe(before);
+      });
+      yield* refuse(communityId, "was installed from official.example.test");
+
+      publish(official, [{ ...listing(first, "v1"), sha256: "0".repeat(64) }]);
+      expect(row(yield* list(true), "official")?.update).toBe("digest-changed");
+      yield* refuse("official", "SHA-256 differs");
+      publish(official, [{ ...listing(first, "v2"), sha256: second.pin }]);
+      yield* list(true);
+      yield* refuse("official", "but the download is");
+      publish(official, [{ ...listing(second, "v2"), platforms: ["linux-x64"] }]);
+      yield* list(true);
+      yield* refuse("official", "only runs on Linux x64");
+
+      registries.clear();
+      const offline = yield* list(true);
+      expect(offline.registries.map(({ problem }) => problem === undefined)).toEqual([
+        false,
+        false,
+      ]);
+      expect(row(offline, "official")?.installed).toMatchObject({ enabled: true });
+      const off = yield* change({ action: "setRegistryEnabled", id: "official", enabled: false });
+      expect(row(off)?.installed).toMatchObject({ enabled: true, source: { detached: true } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("installs a plugin while another installed one cannot run", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { site, publish, publishFiles, installed, change } = yield* setup;
+      const broken = yield* writeCompanion(path.join(site, "a"), { hosted: true });
+      const other = yield* writeCompanion(path.join(site, "b"), {
+        hosted: true,
+        pluginId: "example/other",
+      });
+      yield* publishFiles;
+      publish(official, [listing(broken, "a"), listing(other, "b")]);
+      yield* change({ action: "install", registryId: "official", pluginId: broken.pluginId });
+      yield* fs.remove(path.join(installed, broken.inventorySha256), { recursive: true });
+      const { plugins } = yield* change({
+        action: "install",
+        registryId: "official",
+        pluginId: other.pluginId,
+      });
+      expect(plugins.map(({ installed }) => installed?.unavailable === undefined)).toEqual([
+        false,
+        true,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+});

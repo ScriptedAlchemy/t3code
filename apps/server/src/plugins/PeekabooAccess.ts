@@ -30,6 +30,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import type * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
+import type { BeforeChange } from "./PluginCatalog.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID, peekabooSelection } from "./Peekaboo.ts";
 
 /** One user's consent on one execution Mac. Every change issues a new id. */
@@ -417,6 +418,23 @@ export const manage = Effect.fn("PeekabooAccess.manage")(function* (
     os,
   } satisfies PeekabooAccessStatus;
 });
+
+/** The same rule as `manageCompanions`, for changes that come through the plugin catalog. */
+export const beforePluginChange =
+  (services: {
+    readonly access: PeekabooAccess["Service"];
+    readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endPlugin">;
+  }): BeforeChange =>
+  (change, apply) => {
+    const revoke = services.access
+      .disableCompanion(services.previews.endPlugin(PEEKABOO_PLUGIN_ID))
+      .pipe(Effect.mapError(({ message }) => new ProviderInstallationError({ problem: message })));
+    if (change.action === "rollback") return apply(revoke).pipe(Effect.uninterruptible);
+    return (change.action === "disable" || change.action === "uninstall") &&
+      change.pluginId === PEEKABOO_PLUGIN_ID
+      ? revoke.pipe(Effect.andThen(apply()), Effect.uninterruptible)
+      : apply();
+  };
 
 /** Selection changes take effect on restart, but the old native runtime must stop now. */
 export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(function* (
