@@ -864,7 +864,11 @@ function checkoutService(
     const provided = Layer.provide(
       CodeIntelligence.layerWith(serviceOptions),
       Layer.mergeAll(
-        Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeedSome(project) }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          get: () => Effect.succeedSome(project),
+          findActiveByWorkspaceRoot: (path) =>
+            path === root ? Effect.succeedSome(project) : Effect.succeedNone,
+        }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThread: (requestedThreadId) =>
             worktree !== undefined && requestedThreadId === worktree.threadId
@@ -1283,6 +1287,36 @@ it.effect("keeps plugin queries on the selected thread checkout and drafts on th
         });
       }
       assert.isFalse(NodeFS.existsSync(indexRoot(worktree)));
+    }),
+  ),
+);
+
+it.effect("keeps only project indexes current for agent runs with a thread code plugin", () =>
+  withFixture(({ root, worktree }) =>
+    Effect.gen(function* () {
+      const { refresh, refreshForActiveAgent, refreshIfIndexed } = yield* checkoutService(
+        root,
+        () => ["src/defs.ts"],
+        { repository: true, worktree: { threadId: worktreeThreadId, path: worktree } },
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_THREAD_CODE_PLUGIN: "example/code",
+        }),
+      );
+
+      // An automatic build would publish first, leaving the explicit refresh nothing to do.
+      yield* editDefinition(worktree, "first");
+      yield* refreshForActiveAgent(worktreeThreadId);
+      assert.deepEqual(yield* refresh(worktreeThreadId), { _tag: "Published", generation: 1 });
+      yield* editDefinition(worktree, "changed");
+      yield* refreshIfIndexed(worktree);
+      assert.deepEqual(yield* refresh(worktreeThreadId), { _tag: "Published", generation: 2 });
+
+      yield* refreshForActiveAgent();
+      assert.deepEqual(yield* refresh(), { _tag: "Unchanged" });
+      yield* editDefinition(root, "changed");
+      yield* refreshIfIndexed(root);
+      assert.deepEqual(yield* refresh(), { _tag: "Unchanged" });
     }),
   ),
 );

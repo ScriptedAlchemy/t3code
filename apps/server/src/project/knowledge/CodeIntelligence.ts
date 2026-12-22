@@ -162,8 +162,8 @@ export class CodeIntelligence extends Context.Service<
      */
     readonly ensureProjectIndexed: (projectId: ProjectId) => Effect.Effect<void>;
     /**
-     * Keeps a checkout indexed while an agent works in it. Indexes a worktree that has none and
-     * refreshes one that does, without waiting for either.
+     * Keeps a checkout indexed while an agent works in it. With a thread code plugin selected,
+     * only project roots need a built-in index for drafts.
      */
     readonly refreshForActiveAgent: (target: ProjectCodeIndexTarget) => Effect.Effect<void>;
     /**
@@ -470,6 +470,7 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
   const vcs = yield* VcsDriver.VcsDriver;
   const settings = yield* ServerSettings.ServerSettingsService;
   const config = yield* ServerConfig.ServerConfig;
+  const threadCodePluginId = yield* ServerConfig.threadCodePluginId;
   const builds = yield* Semaphore.make(MAX_CONCURRENT_BUILDS);
   const indexRootOf = (checkoutPath: string) => indexRootFor(config.codeIndexDir, checkoutPath);
   const launch: AnalysisLaunch = {
@@ -886,20 +887,40 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
     Effect.scoped,
   );
 
+  const refreshForRun = Effect.fn("CodeIntelligence.refreshForRun")(function* (
+    checkoutPath: string,
+    phase: "start" | "finish",
+  ) {
+    const published = yield* Effect.sync(() => {
+      try {
+        return readPublishedGeneration(indexRootOf(checkoutPath));
+      } catch {
+        return null;
+      }
+    });
+    if (published === null && phase === "finish") return;
+    if (threadCodePluginId !== undefined) {
+      // A thread's worktree can also be a separate project's root, where drafts still search.
+      const project = yield* projects
+        .findActiveByWorkspaceRoot(checkoutPath)
+        .pipe(Effect.orElseSucceed(Option.none));
+      if (Option.isNone(project)) return;
+    }
+    if (published === null) {
+      const isRepository = yield* vcs
+        .isInsideWorkTree(checkoutPath)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!isRepository) return;
+    }
+    yield* requestBuild(checkoutPath);
+  });
+
   const refreshIfIndexed: CodeIntelligence["Service"]["refreshIfIndexed"] = Effect.fn(
     "CodeIntelligence.refreshIfIndexed",
   )(function* (cwd) {
     if (!(yield* autoIndexEnabled)) return;
     const checkoutPath = yield* workspacePaths.normalizeWorkspaceRoot(cwd).pipe(Effect.option);
-    if (Option.isNone(checkoutPath)) return;
-    const published = yield* Effect.sync(() => {
-      try {
-        return readPublishedGeneration(indexRootOf(checkoutPath.value));
-      } catch {
-        return null;
-      }
-    });
-    if (published !== null) yield* requestBuild(checkoutPath.value);
+    if (Option.isSome(checkoutPath)) yield* refreshForRun(checkoutPath.value, "finish");
   });
 
   const ensureProjectIndexed: CodeIntelligence["Service"]["ensureProjectIndexed"] = Effect.fn(
@@ -932,23 +953,7 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
   )(function* (target) {
     if (!(yield* autoIndexEnabled)) return;
     const checkoutPath = yield* resolveCheckout(target).pipe(Effect.option);
-    if (Option.isNone(checkoutPath)) return;
-    const published = yield* Effect.sync(() => {
-      try {
-        return readPublishedGeneration(indexRootOf(checkoutPath.value));
-      } catch {
-        return null;
-      }
-    });
-    if (published !== null) {
-      yield* requestBuild(checkoutPath.value);
-      return;
-    }
-    // A worktree always indexes for its agent; a folder outside any repository does not.
-    const isRepository = yield* vcs
-      .isInsideWorkTree(checkoutPath.value)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (isRepository) yield* requestBuild(checkoutPath.value);
+    if (Option.isSome(checkoutPath)) yield* refreshForRun(checkoutPath.value, "start");
   });
 
   const removeCheckoutIndex: CodeIntelligence["Service"]["removeCheckoutIndex"] = Effect.fn(
