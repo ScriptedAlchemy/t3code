@@ -41,6 +41,7 @@ import {
   ServerSettingsWirePatch,
   SparseServerSettings,
   decodeSparseServerSettings,
+  SettingsFileFault,
 } from "./settings.ts";
 import { SecretProviderDescriptor } from "./secretProvider.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
@@ -58,11 +59,33 @@ const KeybindingsInvalidEntryIssue = Schema.Struct({
   index: Schema.Number,
 });
 
+/** The server runs on default settings because it cannot accept settings.json. */
+export const SettingsRejectedIssue = Schema.Struct({
+  kind: Schema.Literal("settings.rejected"),
+  ...SettingsFileFault.fields,
+  /** When the server first saw this fault, in epoch ms, so a client can hide one episode. */
+  since: Schema.Number,
+  /** Sent only to sessions that may change settings. */
+  path: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type SettingsRejectedIssue = typeof SettingsRejectedIssue.Type;
+
 export const ServerConfigIssue = Schema.Union([
   KeybindingsMalformedConfigIssue,
   KeybindingsInvalidEntryIssue,
+  SettingsRejectedIssue,
 ]);
 export type ServerConfigIssue = typeof ServerConfigIssue.Type;
+
+/** Replaces one file's issues; an update about one file says nothing about the other. */
+export const replaceServerConfigIssues = (
+  issues: ReadonlyArray<ServerConfigIssue>,
+  file: "keybindings" | "settings",
+  next: ReadonlyArray<ServerConfigIssue>,
+): ReadonlyArray<ServerConfigIssue> => [
+  ...issues.filter((issue) => !issue.kind.startsWith(`${file}.`)),
+  ...next,
+];
 
 const ServerConfigIssues = ForwardCompatibleArray(ServerConfigIssue);
 
@@ -1393,6 +1416,8 @@ export type ServerConfigProviderStatusDeltasPayload =
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettingsFullWire,
+  /** Every settings file issue, sent only when they changed. Older servers never send it. */
+  issues: Schema.optionalKey(ServerConfigIssues),
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 

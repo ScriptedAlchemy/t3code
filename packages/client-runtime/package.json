@@ -203,6 +203,10 @@
       "types": "./src/connectDeviceNotices.ts",
       "default": "./src/connectDeviceNotices.ts"
     },
+    "./settings-file-notice": {
+      "types": "./src/settingsFileNotice.ts",
+      "default": "./src/settingsFileNotice.ts"
+    },
     "./host-pressure-dismissals": {
       "types": "./src/hostPressureDismissals.ts",
       "default": "./src/hostPressureDismissals.ts"

@@ -16838,6 +16838,28 @@
   "093313bf5d058a1a": ["Inloggad som ", ["account"], " med EXPO_TOKEN på servern."],
   "3c13e8661fe5ee4c": ["Inloggad som ", ["account"], " med serverns eas login."],
   "5f6aaaac8ca19fe2": "Ange en giltig hemlighetsreferens.",
+  "4b2d18a03a38f7fd": [["machine"], " använder standardinställningar"],
+  "6f0730c4161a1a4f": [
+    "T3 Code kunde inte läsa ",
+    ["file"],
+    ". Kontrollera på ",
+    ["machine"],
+    " att filen går att öppna. Tills dess kan du inte spara inställningar. T3 Code har inte ändrat filen."
+  ],
+  "a18348be4ab2c6de": [
+    ["file"],
+    " avvisades eftersom det inte är ett giltigt JSON-objekt. Rätta filen på ",
+    ["machine"],
+    ". Tills dess kan du inte spara inställningar. T3 Code har inte ändrat filen."
+  ],
+  "494a6e7240dd6602": [
+    ["file"],
+    " avvisades eftersom ",
+    ["setting"],
+    " inte är giltig. Rätta inställningen på ",
+    ["machine"],
+    ". Tills dess kan du inte spara inställningar. T3 Code har inte ändrat filen."
+  ],
   "3b5d8e9f36218fc6": "Antalet inaktiva minuter måste vara mindre än sessionsminuterna.",
   "3ef6796d2484c64f": "Ge värden en etikett och gränser inom de visade intervallen.",
   "8b85290a208e569e": "Lägg till Expo-värd",

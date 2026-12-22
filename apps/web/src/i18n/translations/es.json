@@ -16915,6 +16915,30 @@
   "093313bf5d058a1a": ["Sesión iniciada como ", ["account"], " con EXPO_TOKEN en el servidor."],
   "3c13e8661fe5ee4c": ["Sesión iniciada como ", ["account"], " con el eas login del servidor."],
   "5f6aaaac8ca19fe2": "Introduce una referencia de secreto válida.",
+  "4b2d18a03a38f7fd": [["machine"], " usa la configuración predeterminada"],
+  "6f0730c4161a1a4f": [
+    "T3 Code no pudo leer ",
+    ["file"],
+    ". En ",
+    ["machine"],
+    ", comprueba que el archivo se pueda abrir. Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "a18348be4ab2c6de": [
+    "Se rechazó ",
+    ["file"],
+    " porque no es un objeto JSON válido. Corrige el archivo en ",
+    ["machine"],
+    ". Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "494a6e7240dd6602": [
+    "Se rechazó ",
+    ["file"],
+    " porque ",
+    ["setting"],
+    " no es válido. Corrige ese ajuste en ",
+    ["machine"],
+    ". Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
   "3b5d8e9f36218fc6": "Los minutos de inactividad deben ser menos que los minutos de sesión.",
   "3ef6796d2484c64f": "Ponle una etiqueta al host y límites dentro de los rangos indicados.",
   "8b85290a208e569e": "Añadir host de Expo",

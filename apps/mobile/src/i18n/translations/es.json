@@ -4997,6 +4997,30 @@
     "."
   ],
   "5f6aaaac8ca19fe2": "Introduce una referencia de secreto válida.",
+  "4b2d18a03a38f7fd": [["machine"], " usa la configuración predeterminada"],
+  "6f0730c4161a1a4f": [
+    "T3 Code no pudo leer ",
+    ["file"],
+    ". En ",
+    ["machine"],
+    ", comprueba que el archivo se pueda abrir. Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "a18348be4ab2c6de": [
+    "Se rechazó ",
+    ["file"],
+    " porque no es un objeto JSON válido. Corrige el archivo en ",
+    ["machine"],
+    ". Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "494a6e7240dd6602": [
+    "Se rechazó ",
+    ["file"],
+    " porque ",
+    ["setting"],
+    " no es válido. Corrige ese ajuste en ",
+    ["machine"],
+    ". Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
   "6e0ac92f285866e9": ["No disponible en este servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],

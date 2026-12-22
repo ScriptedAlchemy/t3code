@@ -2300,6 +2300,25 @@ export const ServerSettingsOperation = Schema.Literals([
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
 
+/** Why a settings file was rejected. It never holds a value or a key the user chose. */
+export const SettingsFileFault = Schema.Struct({
+  reason: Schema.Literals(["unreadable", "not-an-object", "invalid-setting"]),
+  /** Dot path of the setting at fault, with each key the user chose shown as `*`. */
+  setting: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type SettingsFileFault = typeof SettingsFileFault.Type;
+
+const settingsFileFaultMessage = ({ reason, setting }: SettingsFileFault) => {
+  if (reason === "unreadable") {
+    return "T3 Code could not read settings.json, so it cannot save settings. On the computer running T3 Code, check that the file can be opened, then try again.";
+  }
+  const [fault, fix] =
+    reason === "not-an-object"
+      ? ["it is not a valid JSON object", "fix the file"]
+      : [`${setting ?? "a setting"} is not valid`, "correct that setting"];
+  return `settings.json was rejected because ${fault}, so T3 Code cannot save settings. On the computer running T3 Code, ${fix}, then try again. Running "t3 doctor" there shows where the file is.`;
+};
+
 /** Why a provider the administrator's policy leaves out cannot be used. */
 export const disallowedProviderMessage = (organization: string | undefined, label: string) =>
   `${organization === undefined ? "Your organization" : `${organization}'s`} policy does not allow the ${label} provider.`;
@@ -2316,10 +2335,13 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
     managedBy: Schema.optional(Schema.String),
     /** For `use-disallowed-provider`: the provider's name as users know it. */
     providerLabel: Schema.optional(Schema.String),
+    /** For `read-file`: why a save was refused to protect the file. */
+    fault: Schema.optional(SettingsFileFault),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
+    if (this.fault !== undefined) return settingsFileFaultMessage(this.fault);
     if (this.operation === "write-thread-policy-default") {
       return "Changing thread policy defaults requires orchestration:operate permission.";
     }

@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import * as Fiber from "effect/Fiber";
 import {
   BUILT_IN_PROVIDER_PLUGIN_ID,
@@ -27,6 +28,7 @@ import {
   ServerSettingsError,
   ServerSettings,
   ServerSettingsPatch,
+  type SettingsFileFault,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
   makeProviderSettingsSchema,
@@ -40,6 +42,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -60,6 +63,7 @@ import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
+const encodeSettingsErrorJson = Schema.encodeSync(Schema.toCodecJson(ServerSettingsError));
 // Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
 const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
   Schema.Record(
@@ -1101,7 +1105,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       assert.equal(error.operation, "read-file");
       assert.equal(error.settingsPath, config.settingsPath);
-      assert.instanceOf(error.cause, Error);
+      assert.deepEqual(error.fault, { reason: "not-an-object" });
       assert.equal(yield* fs.readFileString(config.settingsPath), raw);
     }).pipe(Effect.provide(layerServerSettings())),
   );
@@ -2771,39 +2775,96 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect.each([
-    { label: "malformed JSON", broken: '{"defaultAutoPull": tru' },
-    { label: "invalid retention", broken: '{"usageHistoryRetentionDays": 0}' },
-  ])("leaves settings.json with $label untouched and disables destructive defaults", ({ broken }) =>
-    Effect.gen(function* () {
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const sql = yield* SqlClient.SqlClient;
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      yield* sql`
-        INSERT INTO projection_projects (
-          project_id, title, workspace_root, auto_pull, scripts_json, created_at, updated_at
-        )
-        VALUES (
-          ${"project-broken"}, ${"Project"}, ${"/tmp/project-broken"}, ${1}, ${"[]"},
-          ${"2026-08-25T00:00:00.000Z"}, ${"2026-08-25T00:00:00.000Z"}
-        )
-      `;
-      yield* fileSystem.writeFileString(serverConfig.settingsPath, broken);
+  it.effect.each<{
+    readonly label: string;
+    /** Null puts a folder at the path, which no user can read as a file. */
+    readonly broken: string | null;
+    readonly fault: SettingsFileFault;
+  }>([
+    {
+      label: "malformed JSON",
+      broken: '{"defaultAutoPull": sk-live-fixture',
+      fault: { reason: "not-an-object" },
+    },
+    {
+      label: "invalid retention",
+      broken: '{"defaultAutoPull": true, "usageHistoryRetentionDays": 0}',
+      fault: { reason: "invalid-setting", setting: "usageHistoryRetentionDays" },
+    },
+    {
+      label: "a secret as a value",
+      broken: '{"responseStreamingMode": "sk-live-fixture"}',
+      fault: { reason: "invalid-setting", setting: "responseStreamingMode" },
+    },
+    {
+      label: "a secret as a key",
+      broken: '{"providerInstances": {"sk-live-fixture": {"driver": "codex", "environment": 1}}}',
+      fault: { reason: "invalid-setting", setting: "providerInstances.*.environment" },
+    },
+    { label: "unreadable contents", broken: null, fault: { reason: "unreadable" } },
+  ])(
+    "leaves settings.json with $label untouched, says why and disables destructive defaults",
+    ({ broken, fault }) => {
+      const logs: Array<string> = [];
+      const logger = Logger.make(({ message, cause }) => {
+        logs.push(NodeUtil.inspect([message, cause], { depth: null }));
+      });
+      return Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const sql = yield* SqlClient.SqlClient;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        yield* sql`
+          INSERT INTO projection_projects (
+            project_id, title, workspace_root, auto_pull, scripts_json, created_at, updated_at
+          )
+          VALUES (
+            ${"project-broken"}, ${"Project"}, ${"/tmp/project-broken"}, ${1}, ${"[]"},
+            ${"2026-08-25T00:00:00.000Z"}, ${"2026-08-25T00:00:00.000Z"}
+          )
+        `;
+        yield* broken === null
+          ? fileSystem.makeDirectory(settingsPath)
+          : fileSystem.writeFileString(settingsPath, broken);
 
-      const settings = yield* serverSettings.getSettings;
-      assert.isFalse(settings.projectSettingsFolded);
-      assert.isFalse(settings.continueThreadsAfterServerUpdate);
-      assert.equal(settings.usageHistoryRetentionDays, "unlimited");
-      assert.isTrue(settings.requireConnectDeviceApproval);
-      assert.isFalse(settings.enablePreviewTunnel);
-      assert.isFalse(settings.enableAgentBrowserAccess);
-      assert.isFalse(settings.promptSuggestionsEnabled);
-      assert.equal(settings.defaultRuntimeMode, "approval-required");
-      assert.deepEqual(settings.projectSettingsOverrides, {});
+        const settings = yield* serverSettings.getSettings;
+        assert.isFalse(settings.defaultAutoPull);
+        assert.isFalse(settings.projectSettingsFolded);
+        assert.isFalse(settings.continueThreadsAfterServerUpdate);
+        assert.equal(settings.usageHistoryRetentionDays, "unlimited");
+        assert.isTrue(settings.requireConnectDeviceApproval);
+        assert.isFalse(settings.enablePreviewTunnel);
+        assert.isFalse(settings.enableAgentBrowserAccess);
+        assert.isFalse(settings.promptSuggestionsEnabled);
+        assert.equal(settings.defaultRuntimeMode, "approval-required");
+        assert.deepEqual(settings.projectSettingsOverrides, {});
 
-      assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
-    }).pipe(Effect.provide(layerServerSettings())),
+        const issue = yield* serverSettings.getFileIssue;
+        assert.deepEqual(issue, {
+          kind: "settings.rejected",
+          ...fault,
+          since: issue?.since ?? Number.NaN,
+          path: settingsPath,
+        });
+
+        yield* TestClock.adjust("1 minute");
+        const refused = yield* Effect.flip(
+          serverSettings.updateSettings({ defaultAutoPull: true }),
+        );
+        assert.deepEqual(refused.fault, fault);
+        // The refused save read the file again: the same fault is still the same episode.
+        assert.equal((yield* serverSettings.getFileIssue)?.since, issue?.since);
+        const told = [encodeSettingsErrorJson(refused), refused.message, issue, logs];
+        assert.notInclude(NodeUtil.inspect(told, { depth: null }), "sk-live-fixture");
+
+        if (broken === null) yield* fileSystem.remove(settingsPath, { recursive: true });
+        else assert.equal(yield* fileSystem.readFileString(settingsPath), broken);
+
+        yield* fileSystem.writeFileString(settingsPath, "{}");
+        yield* serverSettings.updateSettings({ defaultAutoPull: true });
+        assert.isUndefined(yield* serverSettings.getFileIssue);
+      }).pipe(Effect.provide(Layer.merge(layerServerSettings(), Logger.layer([logger]))));
+    },
   );
 });
 

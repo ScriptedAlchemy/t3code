@@ -5020,6 +5020,28 @@
     "."
   ],
   "5f6aaaac8ca19fe2": "Saisissez une référence de secret valide.",
+  "4b2d18a03a38f7fd": [["machine"], " utilise les paramètres par défaut"],
+  "6f0730c4161a1a4f": [
+    "T3 Code n’a pas pu lire ",
+    ["file"],
+    ". Sur ",
+    ["machine"],
+    ", vérifiez que le fichier peut être ouvert. D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
+  ],
+  "a18348be4ab2c6de": [
+    ["file"],
+    " a été rejeté, car ce n’est pas un objet JSON valide. Corrigez le fichier sur ",
+    ["machine"],
+    ". D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
+  ],
+  "494a6e7240dd6602": [
+    ["file"],
+    " a été rejeté, car ",
+    ["setting"],
+    " n’est pas valide. Corrigez ce paramètre sur ",
+    ["machine"],
+    ". D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
+  ],
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
   "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],

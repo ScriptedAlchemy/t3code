@@ -5145,6 +5145,30 @@
     "."
   ],
   "5f6aaaac8ca19fe2": "Podaj poprawną referencję sekretu.",
+  "4b2d18a03a38f7fd": [["machine"], " używa ustawień domyślnych"],
+  "6f0730c4161a1a4f": [
+    "T3 Code nie może odczytać pliku ",
+    ["file"],
+    ". Na ",
+    ["machine"],
+    " sprawdź, czy plik da się otworzyć. Do tego czasu nie możesz zapisywać ustawień. T3 Code nie zmienił pliku."
+  ],
+  "a18348be4ab2c6de": [
+    "Plik ",
+    ["file"],
+    " został odrzucony, ponieważ nie jest prawidłowym obiektem JSON. Popraw plik na ",
+    ["machine"],
+    ". Do tego czasu nie możesz zapisywać ustawień. T3 Code nie zmienił pliku."
+  ],
+  "494a6e7240dd6602": [
+    "Plik ",
+    ["file"],
+    " został odrzucony, ponieważ ",
+    ["setting"],
+    " ma nieprawidłową wartość. Popraw to ustawienie na ",
+    ["machine"],
+    ". Do tego czasu nie możesz zapisywać ustawień. T3 Code nie zmienił pliku."
+  ],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],

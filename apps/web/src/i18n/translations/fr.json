@@ -17008,6 +17008,28 @@
   "093313bf5d058a1a": ["Connecté en tant que ", ["account"], " avec EXPO_TOKEN sur le serveur."],
   "3c13e8661fe5ee4c": ["Connecté en tant que ", ["account"], " avec le eas login du serveur."],
   "5f6aaaac8ca19fe2": "Saisissez une référence de secret valide.",
+  "4b2d18a03a38f7fd": [["machine"], " utilise les paramètres par défaut"],
+  "6f0730c4161a1a4f": [
+    "T3 Code n’a pas pu lire ",
+    ["file"],
+    ". Sur ",
+    ["machine"],
+    ", vérifiez que le fichier peut être ouvert. D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
+  ],
+  "a18348be4ab2c6de": [
+    ["file"],
+    " a été rejeté, car ce n’est pas un objet JSON valide. Corrigez le fichier sur ",
+    ["machine"],
+    ". D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
+  ],
+  "494a6e7240dd6602": [
+    ["file"],
+    " a été rejeté, car ",
+    ["setting"],
+    " n’est pas valide. Corrigez ce paramètre sur ",
+    ["machine"],
+    ". D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
+  ],
   "3b5d8e9f36218fc6": "Les minutes d’inactivité doivent être inférieures aux minutes de session.",
   "3ef6796d2484c64f": "Donnez à l’hôte un libellé et des limites dans les plages indiquées.",
   "8b85290a208e569e": "Ajouter un hôte Expo",
