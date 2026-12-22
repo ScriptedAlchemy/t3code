@@ -242,7 +242,9 @@
     "examples/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
-        "src/{client,client-state-v1,policyRecoveryServer,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}!",
+        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}!",
+        "src/conversationServer.ts!",
+        "src/policyRecoveryServer.ts!",
         "src/threadPolicyServer.ts!",
         "src/threadRoutingServer*.ts!",
         "src/threadContinuationServer.ts!",
@@ -251,9 +253,11 @@
         "resources/index.mjs!",
       ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,policyRecoveryServer,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}": [
+        "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}": [
           "exports",
         ],
+        "src/conversationServer.ts": ["exports"],
+        "src/policyRecoveryServer.ts": ["exports"],
         "src/threadPolicyServer.ts": ["exports"],
         "src/threadRoutingServer*.ts": ["exports"],
         "src/threadContinuationServer.ts": ["exports"],

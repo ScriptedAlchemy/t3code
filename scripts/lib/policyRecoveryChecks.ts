@@ -1,13 +1,14 @@
 import * as NodeAssert from "node:assert/strict";
 
-import type {
-  NodeId,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
+import {
+  MessageId,
   RunId,
   ThreadId,
-  ThreadPolicyApproval,
-  ThreadPolicyState,
+  type NodeId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type ThreadPolicyApproval,
+  type ThreadPolicyState,
 } from "@t3tools/contracts";
 import {
   policyRecoveryDomain,
@@ -79,21 +80,23 @@ const decodeProviderInput = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
       phase: Schema.Literals(["start", "steer"]),
-      threadId: Schema.String,
-      runId: Schema.String,
+      threadId: ThreadId,
+      runId: RunId,
       providerTurnId: Schema.String,
-      messageId: Schema.String,
+      messageId: MessageId,
       messageText: Schema.String,
     }),
   ),
 );
 
 /** The inputs the provider reported receiving, in transcript order. */
-export const providerStarts = (projection: OrchestrationV2ThreadProjection) =>
+export const providerInputs = (projection: OrchestrationV2ThreadProjection) =>
   projection.messages
     .filter((message) => message.role === "assistant" && message.text.startsWith(evidencePrefix))
-    .map((message) => decodeProviderInput(message.text.slice(evidencePrefix.length)))
-    .filter((input) => input.phase === "start");
+    .map((message) => decodeProviderInput(message.text.slice(evidencePrefix.length)));
+
+export const providerStarts = (projection: OrchestrationV2ThreadProjection) =>
+  providerInputs(projection).filter((input) => input.phase === "start");
 
 export const completionNotices = (projection: OrchestrationV2ThreadProjection) =>
   projection.visibleTurnItems.flatMap(({ item }) =>
