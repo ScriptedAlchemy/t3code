@@ -117,9 +117,10 @@ export function useComposerSelection(input: ComposerSelectionInput) {
 
   const handleInteractionModeChange = (
     mode: ProviderInteractionMode,
-    options?: { focusComposer?: boolean },
+    // `planModeAvailable` is for a provider picked since the last render.
+    options?: { focusComposer?: boolean; planModeAvailable?: boolean },
   ) => {
-    if (mode === "plan" && !interactionModeEnabled) return;
+    if (mode === "plan" && !(options?.planModeAvailable ?? interactionModeEnabled)) return;
     // Compares the stored choice too: two changes in one tick both see the last render's mode.
     const storedMode = useComposerDraftStore
       .getState()

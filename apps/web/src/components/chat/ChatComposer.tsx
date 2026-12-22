@@ -419,7 +419,9 @@ import {
   useComposerSendHeld,
   usePreparingComposerImages,
   useSubmitAfterPreparingImages,
+  isComposerSendHeld,
 } from "./preparingComposerImages";
+import { draftSendState } from "./chatViewSend";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
@@ -688,7 +690,7 @@ export interface ChatComposerProps {
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   handleInteractionModeChange: (
     mode: ProviderInteractionMode,
-    options?: { focusComposer?: boolean },
+    options?: { focusComposer?: boolean; planModeAvailable?: boolean },
   ) => void;
 
   focusComposer: () => void;
@@ -4161,26 +4163,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return submitComposer() === true;
   };
   const submitComposerExtensionDraftStable = useStableCallback(submitComposerExtensionDraft);
-  // A held send stops when its settings change, and only the user may stop it.
+  // Read when asked: a send starts, or starts waiting for its images, before the next render. A
+  // waiting send stops when its settings change, and only the user may stop it.
+  const composerSendPending = () =>
+    isSendBusy ||
+    draftSendState(scopedThreadKey(routeThreadRef)).sendInFlight.current ||
+    isComposerSendHeld(composerDraftTargetKey);
   const acceptsComposerExtensionChoice = (origin: ComposerExtensionOrigin) =>
     origin.environmentId === environmentId &&
     origin.draftKey === attachmentTargetKey &&
     canOperateThread &&
     pendingUserInputs.length === 0 &&
     activePendingProgress === null &&
-    !composerSendHeld &&
+    !composerSendPending() &&
     readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const composerExtensionPlanModeAvailable = () => {
+    const pickedInstanceId = getComposerDraft(composerDraftTarget)?.activeProvider ?? null;
+    if (pickedInstanceId === (composerDraft?.activeProvider ?? null)) return planModeUiEnabled;
+    // A provider picked since the last render, so the rendered one no longer decides.
+    return resolveComposerInteractionMode({
+      planModeEnabled: settings.planModeEnabled,
+      provider: providerInstanceEntries.find((entry) => entry.instanceId === pickedInstanceId)
+        ?.snapshot,
+      interactionMode: requestedInteractionMode,
+    }).enabled;
+  };
   const chooseComposerExtensionMode = (
     origin: ComposerExtensionOrigin,
     mode: ProviderInteractionMode,
   ) => {
+    const planModeAvailable = composerExtensionPlanModeAvailable();
     if (
       !acceptsComposerExtensionChoice(origin) ||
-      !(mode === "default" || (mode === "plan" && planModeUiEnabled))
+      !(mode === "default" || (mode === "plan" && planModeAvailable))
     ) {
       return false;
     }
-    handleInteractionModeChange(mode, { focusComposer: false });
+    handleInteractionModeChange(mode, { focusComposer: false, planModeAvailable });
     return true;
   };
   const chooseComposerExtensionModeStable = useStableCallback(chooseComposerExtensionMode);

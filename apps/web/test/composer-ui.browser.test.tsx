@@ -41,13 +41,22 @@ import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { AppRoot } from "~/AppRoot";
 // Transform the real composer before the test's timeout starts.
 import "~/components/ChatView";
-import { draftFanoutSelectionsAtom } from "~/components/chat/chatViewSend";
+import { draftFanoutSelectionsAtom, draftSendState } from "~/components/chat/chatViewSend";
 import { ComposerControl } from "~/components/chat/ComposerControl";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImages,
+} from "~/components/chat/preparingComposerImages";
 import { installUiComposition } from "~/federation/uiComposition";
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
-import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerTargetKey,
+  DraftId,
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readThreadShell } from "~/state/entities";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
@@ -955,6 +964,210 @@ it.each(["thread", "draft", "multiple models"] as const)(
     expect(launches.map((launch) => launch.interactionMode)).toEqual(models.map(() => "plan"));
   },
 );
+
+/** Opens a composer on gpt-5.4 in chat mode, with a plugin's controller for it. */
+async function openChoiceComposer(
+  name: string,
+  destination: "thread" | "draft",
+  providers: ReadonlyArray<unknown> = [CODEX_PROVIDER],
+) {
+  await using stack = new AsyncDisposableStack();
+  const plugin = stack.use(installChoicePlugin());
+  const thread = threadWithHistory(name, 1);
+  const isDraft = destination === "draft";
+  stack.use(
+    installFakeEnvironment(isDraft ? [] : [thread], {
+      acceptCommands: true,
+      providers,
+      holdCommand: ({ type }) => type === "message.dispatch",
+    }),
+  );
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  const launched = Promise.withResolvers<void>();
+  stack.use(
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (input) => {
+      launches.push(input);
+      return Effect.as(
+        Effect.promise(() => launched.promise),
+        {
+          threadId: thread.id,
+          sequence: 1,
+          resumed: false,
+        },
+      );
+    }),
+  );
+  __setClientSettingsForTests(planMode);
+  const draftId = DraftId.make(thread.id);
+  const target = isDraft ? draftId : scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const store = useComposerDraftStore.getState();
+  if (isDraft) {
+    store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: thread.id,
+      branch: "main",
+      envMode: "local",
+      environmentSelection: "manual",
+      workspaceExplicit: true,
+    });
+    store.setModelSelection(draftId, { ...pluginModel, model: "gpt-5.4" });
+  }
+  store.setPrompt(target, "Do the work");
+  const router = getRouter(
+    createMemoryHistory({
+      initialEntries: [isDraft ? `/draft/${draftId}` : `/${ENVIRONMENT_ID}/${thread.id}`],
+    }),
+  );
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  const { actions, getSnapshot, subscribe } = await plugin.controller();
+  await vi.waitFor(() =>
+    expect(getSnapshot()).toMatchObject({
+      canSubmit: true,
+      interactionMode: "default",
+      modelSelection: { model: "gpt-5.4" },
+    }),
+  );
+  const cleanup = stack.move();
+  return {
+    actions,
+    getSnapshot,
+    subscribe,
+    launches,
+    acceptLaunch: launched.resolve,
+    target,
+    thread,
+    [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
+  };
+}
+
+it("keeps a message waiting for its image when a plugin then chooses a mode or model", async () => {
+  await using composer = await openChoiceComposer("plugin-choice-waiting", "thread");
+  const { actions, target } = composer;
+  const key = composerTargetKey(target);
+  const refusesBoth = () => {
+    expect(actions.requestInteractionMode("plan")).toBe(false);
+    expect(actions.requestModelSelection(pluginModel)).toBe(false);
+  };
+  await act(() =>
+    addPreparingComposerImages(key, [
+      { id: "slow", name: "slow.png", file: new File(["image"], "slow.png"), hidden: false },
+    ]),
+  );
+  await act(() => {
+    expect(actions.requestSubmit()).toBe(true);
+    // The composer has not rendered the waiting message yet.
+    refusesBoth();
+  });
+  expect(composer.getSnapshot().canSubmit).toBe(false);
+  refusesBoth();
+  expect(dispatches()).toHaveLength(0);
+
+  await act(() => removePreparingComposerImages(key, new Set(["slow"])));
+  await vi.waitFor(() => expect(dispatches()).toHaveLength(1));
+  expect(dispatches()[0]).toMatchObject({ modelSelection: { model: "gpt-5.4" } });
+  expect(dispatchedCommands().map(({ type }) => type)).not.toContain("thread.interaction-mode.set");
+});
+
+it.each(["thread", "draft"] as const)(
+  "refuses a plugin's choices while a message is being sent (%s)",
+  async (destination) => {
+    await using composer = await openChoiceComposer(
+      `plugin-choice-busy-${destination}`,
+      destination,
+    );
+    const { actions, launches, target, thread } = composer;
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const refusesBoth = () => {
+      expect(actions.requestInteractionMode("plan")).toBe(false);
+      expect(actions.requestModelSelection(pluginModel)).toBe(false);
+    };
+    await act(() => {
+      expect(actions.requestSubmit()).toBe(true);
+      refusesBoth();
+    });
+    await vi.waitFor(() =>
+      expect(destination === "draft" ? launches : dispatches()).toHaveLength(1),
+    );
+    refusesBoth();
+    if (destination === "draft") {
+      // The server has the message, but the picker stays disabled until its thread arrives.
+      await act(() => composer.acceptLaunch());
+      await vi.waitFor(() =>
+        expect(draftSendState(scopedThreadKey(threadRef)).sendInFlight.current).toBe(false),
+      );
+      expect(document.querySelector("[data-chat-provider-model-picker]")).toHaveProperty(
+        "disabled",
+        true,
+      );
+      refusesBoth();
+    }
+    const draft = useComposerDraftStore.getState().getComposerDraft(target);
+    expect(draft?.interactionMode ?? "default").toBe("default");
+    expect(draft?.modelSelectionByProvider[pluginModel.instanceId]?.model ?? "gpt-5.4").toBe(
+      "gpt-5.4",
+    );
+  },
+);
+
+it("checks plan mode against the provider a plugin just chose", async () => {
+  const claude = { instanceId: "claudeAgent", model: "claude-opus-4-6" };
+  await using composer = await openChoiceComposer("plugin-choice-plan-support", "draft", [
+    CODEX_PROVIDER,
+    { ...CLAUDE_PROVIDER, showInteractionModeToggle: false },
+  ]);
+  const { actions, getSnapshot } = composer;
+  await act(() => {
+    expect(actions.requestModelSelection(claude)).toBe(true);
+    expect(actions.requestInteractionMode("plan")).toBe(false);
+  });
+  expect(getSnapshot()).toMatchObject({ modelSelection: claude, interactionMode: "default" });
+  await act(() => expect(actions.requestModelSelection(pluginModel)).toBe(true));
+  // The refused choice does not come back with a provider that supports it.
+  expect(getSnapshot()).toMatchObject({ modelSelection: pluginModel, interactionMode: "default" });
+
+  await act(() => expect(actions.requestModelSelection(claude)).toBe(true));
+  await act(() => {
+    expect(actions.requestModelSelection(pluginModel)).toBe(true);
+    expect(actions.requestInteractionMode("plan")).toBe(true);
+  });
+  expect(getSnapshot()).toMatchObject({ modelSelection: pluginModel, interactionMode: "plan" });
+});
+
+it("leaves focus alone when a plugin chooses a mode and model", async () => {
+  await using composer = await openChoiceComposer("plugin-choice-focus", "thread");
+  const { actions, getSnapshot } = composer;
+  const outside = document.body.appendChild(document.createElement("input"));
+  using _outside = { [Symbol.dispose]: () => outside.remove() };
+  outside.focus();
+  await act(() => {
+    expect(actions.requestInteractionMode("plan")).toBe(true);
+    expect(actions.requestModelSelection(pluginModel)).toBe(true);
+  });
+  expect(getSnapshot()).toMatchObject({ modelSelection: pluginModel, interactionMode: "plan" });
+  // The composer moves focus in a later frame.
+  await act(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve))));
+  expect(document.activeElement).toBe(outside);
+});
+
+it("tells a plugin about changed choices, not about an equal model list", async () => {
+  await using composer = await openChoiceComposer("plugin-choice-quiet", "thread");
+  const { actions, getSnapshot, subscribe, thread } = composer;
+  const before = getSnapshot();
+  const changed = vi.fn();
+  using _subscription = { [Symbol.dispose]: subscribe(changed) };
+  // A thread update rebuilds the model list with the same models, a moment later.
+  await act(async () => {
+    publishFakeThreads([{ ...thread, title: "Renamed" }]);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  });
+  await expect
+    .element(page.getByRole("textbox", { name: "Message Renamed", exact: true }))
+    .toBeVisible();
+  expect(changed).not.toHaveBeenCalled();
+  expect(getSnapshot()).toBe(before);
+  await act(() => expect(actions.requestInteractionMode("plan")).toBe(true));
+  expect(changed).toHaveBeenCalledOnce();
+});
 
 it("refuses a plugin's mode and model choices the user could not make here", async () => {
   using plugin = installChoicePlugin();

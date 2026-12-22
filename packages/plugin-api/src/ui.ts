@@ -164,6 +164,7 @@ export interface ComposerActions {
   readonly replaceText: (text: string) => boolean | void;
   /** Refused until the snapshot shows every mode and model choice already accepted. */
   readonly requestSubmit: () => boolean | void;
+  /** Both choices are refused while a message waits to send or is being sent. */
   readonly requestInteractionMode: (mode: ProviderInteractionMode) => boolean | void;
   readonly requestModelSelection: (choice: ComposerModelChoice) => boolean | void;
 }
