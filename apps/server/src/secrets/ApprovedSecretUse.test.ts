@@ -51,7 +51,11 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { planProjectCommand } from "../orchestration-v2/ProjectCommands.ts";
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { layerGrantor, layerWithThreadState } from "../../testkit/SecretApprovalHarness.ts";
+import {
+  layerAgentSession,
+  layerGrantor,
+  layerWithThreadState,
+} from "../../testkit/SecretApprovalHarness.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
@@ -65,7 +69,9 @@ const instanceId = ProviderInstanceId.make("codex");
 const vault = SecretProviderId.make("vault");
 const kind = SecretProviderKind.make("test_vault");
 const ref = SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef");
-const caller = { threadId, providerInstanceId: instanceId, providerSessionId: "provider-session" };
+// An agent's tool calls carry its MCP credential, never the orchestrator's session id.
+const providerSessionId = "orchestrator-provider-session";
+const caller = { threadId, providerInstanceId: instanceId, providerSessionId: "mcp-credential" };
 const browserUse: BrowserCredentialBinding = {
   version: 1,
   useId: "browser-use",
@@ -259,6 +265,7 @@ const withBroker = <A, E, R>(
       ).pipe(Layer.provide(NodeCrypto.layer)),
       settings,
       catalogLayer,
+      layerAgentSession({ providerSessionId, threadId, credential: caller.providerSessionId }),
       layerGrantor(principal, {
         isActive: () => state.activeSession,
         invalidated: Deferred.await(revoked),
@@ -281,7 +288,7 @@ const withBroker = <A, E, R>(
                   {
                     id: "provider-thread",
                     providerInstanceId: instanceId,
-                    providerSessionId: caller.providerSessionId,
+                    providerSessionId,
                     status: "active",
                   },
                 ],
@@ -584,7 +591,8 @@ it.effect.each([
           ref,
           projectId,
           delivery: "secretRef",
-          caller: { ...caller, providerSessionId: providerThread.providerSessionId },
+          // What the harness's credential registry issues for this thread.
+          caller: { ...caller, providerSessionId: `mcp-test:${threadId}` },
           destination,
         },
         () => Effect.die("A revoked approval reached the sink"),
@@ -1000,4 +1008,47 @@ it.effect.each(["expired", "revoked"] as const)(
         }),
       { browserUse, typedValue: "synthetic-browser-password" },
     ),
+);
+
+it.effect.each([
+  { name: "a vault reference", options: {} },
+  {
+    name: "a typed browser value",
+    options: { browserUse, typedValue: "synthetic-browser-password" },
+  },
+])("only the agent that asked can use $name", ({ options }) =>
+  withBroker(
+    ({ service, approve, deliver, state }) =>
+      Effect.gen(function* () {
+        const approvalId = yield* approve;
+        for (const other of [
+          // Another thread's agent, then other sessions that claim this thread.
+          { ...caller, threadId: ThreadId.make("other-thread"), providerSessionId: "other-agent" },
+          { ...caller, threadId: ThreadId.make("other-thread") },
+          { ...caller, providerSessionId: "other-agent" },
+          { ...caller, providerSessionId },
+        ]) {
+          const denied = yield* service
+            .deliver(
+              {
+                approvalId,
+                ref,
+                projectId,
+                delivery: "secretRef",
+                caller: other,
+                destination:
+                  options.browserUse === undefined
+                    ? destination
+                    : { kind: "browser-field", binding: options.browserUse },
+              },
+              () => Effect.die("Another agent received the value"),
+            )
+            .pipe(Effect.flip);
+          assert.equal(denied.reason, "ref_unavailable");
+        }
+        assert.equal(state.reads, 0);
+        assert.equal(yield* deliver(approvalId), "delivered");
+      }),
+    options,
+  ),
 );

@@ -228,7 +228,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus" | "secretEnd" | "browserUse">,
+  item: Pick<SecretRequestItem, "secretStatus" | "secretEnd" | "fillUncertain" | "browserUse">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: M = mSource,
 ): SecretRequestDisplay {
@@ -254,7 +254,14 @@ export function secretRequestDisplay(
     case "cancelled":
       switch (item.secretEnd) {
         case "used":
-          return { kind: "ended", end: "used", label: resolve(msg("Used by the agent")) };
+          return {
+            kind: "ended",
+            end: "used",
+            label:
+              item.fillUncertain === true
+                ? resolve(msg("Sent to the website, but it may not have been accepted"))
+                : resolve(msg("Used by the agent")),
+          };
         case "expired":
           return {
             kind: "ended",

@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { CDPSession } from "playwright-core";
 
+import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import type { CapturedCredentialTarget } from "./BrowserCredentialTargets.ts";
 
 type NativeIdentity = Omit<
@@ -30,14 +31,20 @@ const Metadata = Schema.Struct({
 });
 const decodeRawMetadata = Schema.decodeUnknownSync(Metadata);
 
+const FIELD_NAME_LENGTH = 256;
 /** The page picks this name, so it must not add lines to a card or reverse the text around it. */
-const cardFieldName = (raw: string, fallback: string) =>
-  raw
+const cardFieldName = (raw: string, fallback: string) => {
+  const name = raw
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
-    // Invisible formatting, such as bidi controls. Joiners stay: some scripts need them.
-    .replace(/(?![\u200c\u200d])\p{Cf}/gu, "")
+    // Invisible formatting, such as bidi controls, and halves of a character. Joiners stay: some
+    // scripts need them.
+    .replace(/(?![\u200c\u200d])[\p{Cf}\p{Cs}]/gu, "")
     .replace(/\s+/gu, " ")
-    .trim() || fallback;
+    .trim();
+  // Fillers and the braille blank count as letters or symbols but draw nothing.
+  const visible = name.replace(/[\p{Default_Ignorable_Code_Point}\p{M}\s\u2800]/gu, "") !== "";
+  return (visible && graphemePrefix(name, FIELD_NAME_LENGTH).trim()) || fallback;
+};
 
 const decodeMetadata = (value: unknown) => {
   const metadata = decodeRawMetadata(value);
@@ -120,13 +127,18 @@ const bindField = `function (notifyName) {
     const action = new URL(form === null ? location.href : formGet(form, 'action'), location.href);
     if (!sameSite(action, url) || !buttonsStayHere(form, url) || !canBeSeen()) return null;
     const attr = (name) => Element.prototype.getAttribute.call(field, name);
-    const fieldName = (attr('aria-label') || attr('name') || attr('id') || type).trim().slice(0, 256);
+    const fieldName = (attr('aria-label') || attr('name') || attr('id') || type).trim().slice(0, 1024);
     if (!fieldName) return null;
     return { origin: url.origin, formActionOrigin: action.origin, fieldType: type, fieldName,
       url: url.href, action: action.href, form };
   };
   const initial = read();
   if (initial === null) return null;
+  const attribute = (node, name) => Element.prototype.getAttribute.call(node, name);
+  const initialName = attribute(field, 'name');
+  // React rewrites its field's name and type on every render: it blanks the name, then restores it.
+  const changesNothing = (record) => record.oldValue === attribute(record.target, record.attributeName) ||
+    (record.target === field && record.attributeName === 'name' && attribute(field, 'name') === initialName);
   const isBase = (node) => node.nodeType === 1 &&
     (node.nodeName === 'BASE' || Element.prototype.querySelector.call(node, 'base') !== null);
   const submitsHere = (node) => hasOwnAction(node) && buttonGet(node, 'form') === initial.form;
@@ -135,6 +147,7 @@ const bindField = `function (notifyName) {
   const mutations = (records) => {
     for (const record of records) {
       if (record.type === 'attributes') {
+        if (changesNothing(record)) continue;
         if (record.target === field || record.target === initial.form || record.target.nodeName === 'BASE' ||
             (record.attributeName === 'disabled' && contains(record.target, field)) ||
             (initial.form !== null && isButton(record.target) && buttonGet(record.target, 'form') === initial.form &&
@@ -149,7 +162,7 @@ const bindField = `function (notifyName) {
     }
   };
   observer = new MutationObserver(mutations);
-  observer.observe(document, { subtree: true, childList: true, attributes: true,
+  observer.observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true,
     attributeFilter: ['action', 'formaction', 'form', 'id', 'name', 'type', 'disabled', 'readonly', 'aria-label', 'href'] });
   const inspect = () => {
     mutations(observer.takeRecords());
@@ -415,7 +428,7 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
     validate,
     awaitInvalidation: Effect.promise(() => invalidated),
     close,
-    fill: (value, approvalValid) =>
+    fill: (value, approvalValid, onSend) =>
       Effect.tryPromise({
         try: (signal) =>
           input.enqueue(async () => {
@@ -426,6 +439,7 @@ export const capture = Effect.fn("ServerBrowserCredentialTarget.capture")(functi
             guard(signal);
             if (epoch !== native.generation) throw stale();
             used = true;
+            onSend();
             try {
               const result = await bounded(
                 cdp.send("Runtime.callFunctionOn", {

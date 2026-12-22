@@ -44,7 +44,11 @@ import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.t
 import * as Catalog from "./SecretProviderCatalog.ts";
 import * as Settings from "../serverSettings.ts";
 import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
-import { layerGrantor, layerWithThreadState } from "../../testkit/SecretApprovalHarness.ts";
+import {
+  layerAgentSession,
+  layerGrantor,
+  layerWithThreadState,
+} from "../../testkit/SecretApprovalHarness.ts";
 
 const threadId = ThreadId.make("thread-orchestrator");
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
@@ -184,6 +188,11 @@ const withService = <A, E>(
         descriptors: [],
         isAvailable: (kind) => kind === FAKE_KIND,
       }),
+      layerAgentSession({
+        providerSessionId: "orchestrator-provider-session",
+        threadId: requestThreadId,
+        credential: caller.providerSessionId,
+      }),
       layerGrantor(principal, { isActive: () => options.grantorActive?.() ?? true }),
       Layer.succeed(
         ServerSecretStore.ServerSecretStore,
@@ -250,7 +259,7 @@ const withService = <A, E>(
                 {
                   id: "provider-thread",
                   providerInstanceId: agentInstanceId,
-                  providerSessionId: caller.providerSessionId,
+                  providerSessionId: "orchestrator-provider-session",
                   status: "active",
                 },
               ],
@@ -325,7 +334,7 @@ const consumeApproved = (
   {
     browserUse,
     ...input
-  }: Parameters<SecretRequests.SecretRequests["Service"]["consume"]>[0] & {
+  }: Omit<SecretRequests.ConsumptionInput, "destination"> & {
     readonly browserUse?: BrowserCredentialBinding;
   },
 ) =>
@@ -1397,4 +1406,38 @@ it.effect("a browser card closes with its field and tells the person what happen
       { browserUse, field: approved },
     );
   }),
+);
+
+it.effect.each([
+  { outcome: "filled", card: { secretEnd: "used" } },
+  { outcome: "uncertain", card: { secretEnd: "used", fillUncertain: true } },
+  { outcome: "refused", card: { secretEnd: "revoked" } },
+] as const)("a browser card says how its fill ended: $outcome", ({ outcome, card }) =>
+  withService(
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.answer(
+          {
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "synthetic-browser-password" },
+          },
+          principal,
+        );
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        yield* consumeApproved(service, {
+          ref,
+          projectId,
+          caller,
+          browserUse,
+          outcome: () => outcome,
+        });
+        const { secretEnd, fillUncertain } = dispatched.at(-1) as {
+          readonly secretEnd?: string;
+          readonly fillUncertain?: boolean;
+        };
+        assert.deepEqual({ secretEnd, fillUncertain }, { fillUncertain: undefined, ...card });
+      }),
+    { browserUse },
+  ),
 );

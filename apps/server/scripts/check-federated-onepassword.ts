@@ -50,6 +50,7 @@ import { acquireSecretFixtureArtifacts } from "../../../examples/secret-provider
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as ServerConfig from "../src/config.ts";
+import * as ProviderSessions from "../src/orchestration-v2/ProviderSessionManager.ts";
 import * as Threads from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
@@ -267,7 +268,7 @@ const assertApprovalBinding = Effect.fn("OnePasswordProof.approval")(function* (
                 providerThreads: [
                   {
                     id: "provider-thread",
-                    providerSessionId: caller.providerSessionId,
+                    providerSessionId: "orchestrator-provider-session",
                     providerInstanceId: instanceId,
                     status: "active",
                   },
@@ -285,6 +286,18 @@ const assertApprovalBinding = Effect.fn("OnePasswordProof.approval")(function* (
                   },
                 ],
               }) as never,
+          ),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ProviderSessions.ProviderSessionManagerV2)({
+        // The agent presents its MCP credential, never the orchestrator's session id.
+        mcpCredentialFor: (session) =>
+          Effect.succeed(
+            session.threadId === threadId &&
+              session.providerSessionId === "orchestrator-provider-session"
+              ? caller.providerSessionId
+              : undefined,
           ),
       }),
     ),

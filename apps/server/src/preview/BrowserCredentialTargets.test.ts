@@ -63,9 +63,10 @@ const setup = Effect.gen(function* () {
         close: Effect.sync(() => {
           state.closes++;
         }),
-        fill: (_value, approvalValid) =>
+        fill: (_value, approvalValid, onSend) =>
           Effect.gen(function* () {
             yield* approvalValid;
+            onSend();
             state.fills++;
             yield* Deferred.succeed(entered, undefined);
             if (state.blockNativeReply) yield* Deferred.await(release);
@@ -203,7 +204,7 @@ it.effect("a page that reacts to its filled value does not undo the fill", () =>
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("lost reply after native dispatch is uncertain and never sends the value again", () =>
+it.effect("a page that moves on with the value leaves the fill uncertain, never stale", () =>
   Effect.gen(function* () {
     const { targets, binding, fill, state, entered, invalidate } = yield* setup;
     yield* targets.bindRequest(caller, binding.useId, "card");
@@ -211,7 +212,11 @@ it.effect("lost reply after native dispatch is uncertain and never sends the val
     const first = yield* fill.pipe(Effect.forkChild);
     yield* Deferred.await(entered);
     yield* invalidate;
-    yield* Fiber.join(first).pipe(Effect.flip);
+    assert.deepEqual(yield* Fiber.join(first), {
+      useId: binding.useId,
+      outcome: "uncertain",
+      replayed: false,
+    });
     assert.deepEqual(yield* fill, { useId: binding.useId, outcome: "uncertain", replayed: true });
     assert.equal(state.fills, 1);
     assert.equal(state.reads, 1);
@@ -229,5 +234,28 @@ it.effect("expired or cancelled captures never read credentials", () =>
     assert.equal((yield* fill).outcome, "refused");
     assert.equal(state.reads, 0);
     assert.equal(state.fills, 0);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("an approval that ends after the value was sent still reports what happened", () =>
+  Effect.gen(function* () {
+    const { targets, binding, state } = yield* setup;
+    yield* targets.bindRequest(caller, binding.useId, "card");
+    const seen: Array<string> = [];
+    const receipt = yield* targets.fill(
+      // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- This fills a browser credential field.
+      caller,
+      { useId: binding.useId, secretRef },
+      (_binding, sink, outcome) =>
+        Effect.gen(function* () {
+          seen.push(outcome());
+          yield* sink("synthetic-password", Effect.void);
+          seen.push(outcome());
+          return yield* new BrowserCredentialError({ reason: "unavailable" });
+        }),
+    );
+    assert.equal(receipt.outcome, "filled");
+    assert.deepEqual(seen, ["refused", "filled"]);
+    assert.equal(state.fills, 1);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

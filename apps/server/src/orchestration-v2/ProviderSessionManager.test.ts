@@ -3158,7 +3158,18 @@ it.effect(
 
         assert.isFalse(yield* captured!.hasPendingWake!);
 
+        const presented = resolved?.thread.providerSessionId;
+        assert.notEqual(presented, providerSessionId);
+        assert.equal(yield* manager.mcpCredentialFor({ providerSessionId, threadId }), presented);
+        assert.isUndefined(
+          yield* manager.mcpCredentialFor({
+            providerSessionId,
+            threadId: ThreadId.make("another-thread"),
+          }),
+        );
+
         yield* manager.close(providerSessionId);
+        assert.isUndefined(yield* manager.mcpCredentialFor({ providerSessionId, threadId }));
         assert.isUndefined(yield* mcpSessions.read(threadId));
         assert.isUndefined(yield* registry.resolve(token!));
       });

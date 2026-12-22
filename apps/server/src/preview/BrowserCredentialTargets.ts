@@ -31,9 +31,11 @@ export interface CapturedCredentialTarget {
   >;
   readonly validate: Effect.Effect<void, BrowserCredentialError>;
   readonly awaitInvalidation: Effect.Effect<void>;
+  /** Calls `onSend` immediately before the value leaves for the page, and fails only before that. */
   readonly fill: (
     value: string,
     validate: Effect.Effect<void, BrowserCredentialError>,
+    onSend: () => void,
   ) => Effect.Effect<BrowserCredentialReceipt["outcome"], BrowserCredentialError>;
   readonly close: Effect.Effect<void>;
 }
@@ -81,7 +83,11 @@ export class BrowserCredentialTargets extends Context.Service<
     readonly fill: <E, R>(
       caller: BrowserCredentialCaller,
       input: { readonly useId: string; readonly secretRef: SecretRef },
-      consume: (binding: BrowserCredentialBinding, sink: Sink) => Effect.Effect<void, E, R>,
+      consume: (
+        binding: BrowserCredentialBinding,
+        sink: Sink,
+        outcome: () => BrowserCredentialReceipt["outcome"],
+      ) => Effect.Effect<void, E, R>,
     ) => Effect.Effect<BrowserCredentialReceipt, E | BrowserCredentialError, R>;
   }
 >()("t3/preview/BrowserCredentialTargets") {}
@@ -101,8 +107,6 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
     readonly expiresAt: number;
     requestId?: string;
     phase: "prepared" | "claimed" | "settled";
-    /** The page has the value, so its own reaction no longer matters to this approval. */
-    delivered?: boolean;
     secretRef?: SecretRef;
     receipt?: BrowserCredentialReceipt;
   }
@@ -116,7 +120,6 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
     left.thread.subagent === right.thread.subagent;
 
   const validate = Effect.fn("BrowserCredentialTargets.validate")(function* (capture: Capture) {
-    if (capture.delivered === true) return;
     if (!open || adapters.get(capture.adapter.id) !== capture.adapter) return yield* unavailable();
     if ((yield* Clock.currentTimeMillis) >= capture.expiresAt)
       return yield* new BrowserCredentialError({ reason: "expired" });
@@ -304,47 +307,46 @@ export const make = Effect.fn("BrowserCredentialTargets.make")(function* (
         capture.phase = "claimed";
         capture.secretRef = input.secretRef;
         let attempted = false;
+        let sent = false;
         let outcome: BrowserCredentialReceipt["outcome"] = "refused";
         const operation = Effect.gen(function* () {
           yield* validate(capture);
-          yield* consume(capture.binding, (value, approvalValid) =>
-            Effect.gen(function* () {
+          const sink: Sink = Effect.fn("BrowserCredentialTargets.send")(
+            function* (value, approvalValid) {
               if (attempted) return yield* new BrowserCredentialError({ reason: "already_used" });
               yield* approvalValid;
               yield* validate(capture);
               if (attempted || capture.phase !== "claimed")
                 return yield* new BrowserCredentialError({ reason: "already_used" });
               attempted = true;
-              outcome = "uncertain";
               outcome = yield* capture.target.fill(
                 value,
                 approvalValid.pipe(Effect.andThen(validate(capture))),
+                () => {
+                  sent = true;
+                  outcome = "uncertain";
+                },
               );
-              capture.delivered = true;
-            }),
+            },
           );
-          return {
-            useId: input.useId,
-            outcome,
-            replayed: false,
-          } satisfies BrowserCredentialReceipt;
+          yield* consume(capture.binding, sink, () => outcome);
         }).pipe(
           Effect.raceFirst(
             capture.target.awaitInvalidation.pipe(
-              Effect.andThen(
-                Effect.suspend(() =>
-                  capture.delivered === true
-                    ? Effect.never
-                    : Effect.fail(new BrowserCredentialError({ reason: "stale" })),
-                ),
-              ),
+              Effect.andThen(Effect.fail(new BrowserCredentialError({ reason: "stale" }))),
             ),
           ),
         );
+        const receipt = () =>
+          ({ useId: input.useId, outcome, replayed: false }) satisfies BrowserCredentialReceipt;
         return yield* restore(operation).pipe(
+          // Once the value was sent, any error, even a page that moved on, would make the agent ask
+          // for it again. What is known of the outcome is the answer.
+          Effect.catch((error) => (sent ? Effect.void : Effect.fail(error))),
+          Effect.map(receipt),
           Effect.ensuring(
             Effect.gen(function* () {
-              capture.receipt = { useId: input.useId, outcome, replayed: false };
+              capture.receipt = receipt();
               capture.phase = "settled";
               yield* capture.target.close;
             }),

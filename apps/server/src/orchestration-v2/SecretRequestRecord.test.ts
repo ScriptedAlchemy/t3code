@@ -549,6 +549,7 @@ it.effect("closes a saved card once with its reason and keeps that reason", () =
         browserUse,
         secretStatus,
         ...(secretEnd === undefined ? {} : { secretEnd }),
+        ...(secretEnd === "used" ? { fillUncertain: true } : {}),
       });
 
     yield* record("secret-request-record:open-saved", "saved");
@@ -566,6 +567,7 @@ it.effect("closes a saved card once with its reason and keeps that reason", () =
     const ended = yield* readCard(cardId);
     assert.equal(ended?.secretStatus, "cancelled");
     assert.equal(ended?.secretEnd, "used");
+    assert.isTrue(ended?.fillUncertain);
 
     // A later close cannot change the reason the user was first shown.
     yield* record("secret-request-record:ended-again", "cancelled", "revoked");

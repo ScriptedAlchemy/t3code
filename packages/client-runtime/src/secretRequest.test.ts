@@ -244,6 +244,12 @@ describe("browser fill cards", () => {
       expect(
         secretRequestDisplay({ ...item, secretStatus: "cancelled", secretEnd }, "local"),
       ).toMatchObject({ kind: "ended", label });
+    expect(
+      secretRequestDisplay(
+        { ...item, secretStatus: "cancelled", secretEnd: "used", fillUncertain: true },
+        "local",
+      ),
+    ).toMatchObject({ label: "Sent to the website, but it may not have been accepted" });
     expect(secretRequestSaveLabel({})).toBe("Save securely");
     expect(secretRequestBrowserTarget({})).toEqual([]);
   });

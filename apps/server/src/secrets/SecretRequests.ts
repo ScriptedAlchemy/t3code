@@ -106,6 +106,7 @@ export interface ConsumptionInput {
   readonly caller?: McpThreadCaller | undefined;
   /** Where the value is written; the approval is bound to it and the sink is handed it. */
   readonly destination: SecretDestination;
+  readonly outcome?: ApprovedSecretUse.DeliveryInput["outcome"];
 }
 
 export class SecretRequests extends Context.Service<
@@ -383,7 +384,7 @@ const make = Effect.gen(function* () {
    */
   const closeCard =
     (card: { readonly threadId?: ThreadId; readonly turnItemId?: string }) =>
-    (end: "used" | "expired" | "revoked") =>
+    (end: ApprovedSecretUse.SecretUseEnd) =>
       Effect.gen(function* () {
         if (card.threadId === undefined || card.turnItemId === undefined) return;
         const turnItemId = TurnItemId.make(card.turnItemId);
@@ -417,7 +418,10 @@ const make = Effect.gen(function* () {
             ...(item.fields === undefined ? {} : { fields: item.fields }),
             ...(item.browserUse === undefined ? {} : { browserUse: item.browserUse }),
             secretStatus: "cancelled",
-            secretEnd: end,
+            // Clients that predate `fillUncertain` still read the card, and say the value was used.
+            ...(end === "uncertain"
+              ? { secretEnd: "used" as const, fillUncertain: true }
+              : { secretEnd: end }),
           })
           .pipe(
             Effect.asVoid,
@@ -530,6 +534,7 @@ const make = Effect.gen(function* () {
                     caller: input.caller,
                     destination: input.destination,
                     onEnd: closeCard(saved),
+                    outcome: input.outcome,
                   },
                   (value, validate, destination) => {
                     claimed.set(input.ref, { value, destination });

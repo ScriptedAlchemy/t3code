@@ -13294,6 +13294,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.browserUse === undefined ? {} : { browserUse: command.browserUse }),
             secretStatus: command.secretStatus,
             ...(command.secretEnd === undefined ? {} : { secretEnd: command.secretEnd }),
+            ...(command.fillUncertain === undefined
+              ? {}
+              : { fillUncertain: command.fillUncertain }),
           };
       if (
         !unchanged &&

@@ -251,7 +251,7 @@ const handlers = {
         run.providerInstanceId !== scope.thread.providerInstanceId
       )
         return yield* new BrowserCredentialError({ reason: "active_run_required" });
-      return yield* targets.value.fill(scope, input, (binding, sink) =>
+      return yield* targets.value.fill(scope, input, (binding, sink, outcome) =>
         secrets.value
           .withConsumed(
             [
@@ -260,6 +260,7 @@ const handlers = {
                 projectId: records.thread.projectId,
                 caller: scope.thread,
                 destination: { kind: "browser-field", binding },
+                outcome,
               },
             ],
             (values, validate) =>

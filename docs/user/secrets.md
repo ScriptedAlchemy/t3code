@@ -44,6 +44,10 @@ and **Approve fill** fills it once without submitting the form. The website's ow
 value as soon as it is filled and may act on it. The agent can read it back from the page too, and a
 filled text or email field can then appear in the conversation through the agent's page snapshots.
 
+Some websites send their form in the page address. If the agent submits one of those, the value becomes
+part of that address, and T3 Code can save it in the conversation and in its logs, like any page the
+agent visits. Use a password you can change if you are not sure how the website signs in.
+
 You have about two minutes to answer. If the page changes, you take control of the browser, or the
 time runs out, the card closes and the agent has to ask again. This works in the browser T3 Code runs
 on the server, not in tabs the desktop app draws.

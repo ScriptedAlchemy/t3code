@@ -4,6 +4,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   SecretRequestError,
   type BrowserCredentialBinding,
+  type BrowserCredentialReceipt,
   type OrchestrationV2TurnItem,
   type OrchestrationV2StoredEvent,
   type ProjectId,
@@ -32,6 +33,7 @@ import type { AuthenticatedSession } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
 import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
@@ -47,6 +49,9 @@ const unreadable = () => new SecretRequestError({ reason: "reference_unreadable"
 const stopped = () => new SecretRequestError({ reason: "agent_stopped" });
 const fieldEnded = () => new SecretRequestError({ reason: "browser_field_ended" });
 
+/** `uncertain`: the value was sent to the page, but nobody saw whether it was accepted. */
+export type SecretUseEnd = "used" | "uncertain" | "expired" | "revoked";
+
 type RequestItem = Extract<OrchestrationV2TurnItem, { readonly type: "secret_request" }>;
 
 interface ApprovalInput {
@@ -59,7 +64,7 @@ interface ApprovalInput {
   readonly principal: AuthenticatedSession;
 }
 
-interface DeliveryInput {
+export interface DeliveryInput {
   readonly approvalId: string;
   readonly ref: SecretRef;
   readonly projectId: ProjectId;
@@ -67,7 +72,9 @@ interface DeliveryInput {
   readonly caller: McpThreadCaller | undefined;
   readonly destination: SecretDestination;
   /** Told how the delivery ended, so the card can say when a fresh request is needed. */
-  readonly onEnd?: ((end: "used" | "expired" | "revoked") => Effect.Effect<void>) | undefined;
+  readonly onEnd?: ((end: SecretUseEnd) => Effect.Effect<void>) | undefined;
+  /** What a browser fill really did; without it, a sink that succeeded used the value. */
+  readonly outcome?: (() => BrowserCredentialReceipt["outcome"]) | undefined;
 }
 
 export class ApprovedSecretUse extends Context.Service<
@@ -114,6 +121,7 @@ const make = Effect.gen(function* () {
   const settings = yield* Settings.ServerSettingsService;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const sessions = yield* SessionStore.SessionStore;
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const browserTargets = yield* Effect.serviceOption(
     BrowserCredentialTargets.BrowserCredentialTargets,
   );
@@ -596,7 +604,12 @@ const make = Effect.gen(function* () {
         caller === undefined ||
         caller.threadId !== grant.input.threadId ||
         caller.providerInstanceId !== grant.request.providerInstanceId ||
-        caller.providerSessionId !== grant.request.providerSessionId ||
+        // The caller presents its MCP credential, so compare it with the one its session was issued.
+        caller.providerSessionId !==
+          (yield* providerSessions.mcpCredentialFor({
+            providerSessionId: grant.request.providerSessionId,
+            threadId: grant.input.threadId,
+          })) ||
         !isDestination(destination) ||
         (destination.kind === "secret-file"
           ? input.delivery !== "file" ||
@@ -642,9 +655,12 @@ const make = Effect.gen(function* () {
             error._tag === "SecretRequestError" &&
             "reason" in error &&
             error.reason === "ref_expired";
+          const outcome = input.outcome?.() ?? (Exit.isSuccess(exit) ? "filled" : "refused");
           return input.onEnd(
-            Exit.isSuccess(exit)
-              ? "used"
+            outcome !== "refused"
+              ? outcome === "filled"
+                ? "used"
+                : "uncertain"
               : Option.isSome(failure) && expired(failure.value)
                 ? "expired"
                 : "revoked",

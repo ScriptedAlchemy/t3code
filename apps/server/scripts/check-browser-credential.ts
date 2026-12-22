@@ -82,6 +82,7 @@ const endingChanges: ReadonlyArray<readonly [string, string]> = [
   ["node replacement", "password.outerHTML = password.outerHTML"],
   ["same-origin reload", "location.reload()"],
   ["same-document navigation", "history.pushState({}, '', '/different')"],
+  ["field name change", "password.name = 'other'"],
   ["form destination change", "login.action = 'https://other.example.test/login'"],
   [
     "form destination changed and reverted",
@@ -111,6 +112,37 @@ const filledPages: ReadonlyArray<readonly [string, string, string]> = [
     "another form's button",
     login(field, `<form><button ${elsewhere}>Search</button></form>`),
     "document.querySelector('form:not(#login) button').formAction = 'https://third.example.test'",
+  ],
+  [
+    "attributes written again unchanged",
+    login(),
+    "password.name = 'password'; password.type = 'password'; login.setAttribute('action', '/login')",
+  ],
+  ["name blanked and restored", login(), "password.name = ''; password.name = 'password'"],
+];
+
+/** What a page may do with the value the moment it arrives. The agent must not ask for it again. */
+const reactions: ReadonlyArray<readonly [string, string]> = [
+  ["same-document navigation", "history.pushState({}, '', '/step2')"],
+  ["hash change", "location.hash = 'step2'"],
+  ["full navigation", "location.href = '/step2'"],
+];
+
+/** Names that would leave the card's field line blank or broken. */
+const fieldNames: ReadonlyArray<readonly [string, string, string]> = [
+  ["joiners only", "&#x200d;&#x200c;", "password"],
+  ["Hangul filler", "&#x3164;", "password"],
+  ["braille blank", "&#x2800;", "password"],
+  [
+    "half an emoji after hidden characters",
+    "&#x202e;".repeat(1000) + "a".repeat(23) + "&#x1f600;",
+    "a".repeat(23),
+  ],
+  ["emoji at the cut", "a".repeat(255) + "&#x1f600;", "a".repeat(255)],
+  [
+    "joined emoji at the cut",
+    "a".repeat(250) + "&#x1f468;&#x200d;&#x1f469;&#x200d;&#x1f467;",
+    "a".repeat(250),
   ],
 ];
 
@@ -259,9 +291,12 @@ const proof = Effect.gen(function* () {
   NodeAssert.equal(nativeFills, 1);
 
   const framework = yield* prepare(reactPage());
+  // React writes the field's name and type again on every render, here before the fill.
+  yield* native(() => page.evaluate("rerender()"));
+  yield* native(() => page.locator("#go", { hasText: "1" }).waitFor());
   NodeAssert.equal((yield* fill(framework.useId)).outcome, "filled");
   yield* native(() => page.evaluate("rerender()"));
-  yield* native(() => page.locator("#go", { hasText: "1" }).click());
+  yield* native(() => page.locator("#go", { hasText: "2" }).click());
   NodeAssert.equal(yield* native(() => page.evaluate("submitted")), "synthetic-password");
   NodeAssert.equal(yield* value, "synthetic-password");
 
@@ -297,6 +332,21 @@ const proof = Effect.gen(function* () {
       yield* native(() => page.waitForLoadState("networkidle"));
     }
     NodeAssert.equal((yield* fill(binding.useId)).outcome, "filled", name);
+  }
+
+  for (const [name, reaction] of reactions) {
+    const binding = yield* prepare(
+      login(field, `<script>password.addEventListener('input', () => { ${reaction} })</script>`),
+    );
+    const before: number = nativeFills;
+    NodeAssert.equal((yield* fill(binding.useId)).outcome, "uncertain", name);
+    NodeAssert.equal((yield* fill(binding.useId)).outcome, "uncertain", name);
+    NodeAssert.equal(nativeFills, before + 1, name);
+  }
+
+  for (const [name, label, expected] of fieldNames) {
+    const binding = yield* prepare(login(field.replace(">", ` aria-label="${label}">`)));
+    NodeAssert.equal(binding.fieldName, expected, name);
   }
 
   const named = yield* prepare(
@@ -355,7 +405,7 @@ const proof = Effect.gen(function* () {
     "unsupported",
   );
   yield* Console.log(
-    `Browser credential proof passed: exact field, React form, no submit, no replay; ${refusedPages.length} pages refused, ${endingChanges.length} changes ended the approval, ${filledPages.length} harmless pages filled.`,
+    `Browser credential proof passed: exact field, React form, no submit, no replay; ${refusedPages.length} pages refused, ${endingChanges.length} changes ended the approval, ${filledPages.length} harmless pages filled, ${reactions.length} page reactions left uncertain.`,
   );
 }).pipe(
   Effect.scoped,
