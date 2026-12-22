@@ -14,10 +14,12 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -121,6 +123,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     continue;
   }
   const frame = JSON.parse(line);
+  if (frame.input === "hang") continue;
   const value = {
     projectId: envelope.project.projectId,
     workspaceRoot: envelope.project.workspaceRoot,
@@ -207,6 +210,7 @@ const setup = Effect.gen(function* () {
   const declaration: FeatureProjectWorkerDeclaration = {
     localId: "project",
     version: 1,
+    restart: { attempts: 1, delayMs: 100 },
     resources: [
       {
         localId: "engine",
@@ -228,9 +232,13 @@ const setup = Effect.gen(function* () {
     [projectA, yield* Deferred.make<void>()],
     [projectB, yield* Deferred.make<void>()],
   ]);
+  const started = yield* Queue.unbounded<string>();
+  const exits = yield* Queue.unbounded<void>();
   const run = Effect.gen(function* () {
     const { project } = yield* FeatureProjectWorker;
-    return yield* Effect.never.pipe(
+    yield* Queue.offer(started, project.projectId);
+    const ended = project.projectId === projectA ? Queue.take(exits) : Effect.never;
+    return yield* ended.pipe(
       Effect.onInterrupt(() => Deferred.succeed(stopped.get(project.projectId)!, undefined)),
     );
   });
@@ -260,7 +268,7 @@ const setup = Effect.gen(function* () {
     query(projectId, worktreePath, "project", "engine", input, repositoryRoot).pipe(
       Effect.flatMap(decodeReply),
     );
-  return { tmp, rootA, rootB, query, ask, registration, launches, stopped };
+  return { tmp, rootA, rootB, query, ask, registration, launches, stopped, started, exits };
 });
 
 it.live("each project's query reaches only that project's own worker process", () =>
@@ -330,6 +338,29 @@ it.live("interleaved concurrent queries for two projects never cross", () =>
     assert.strictEqual(pids.get(projectA)!.size, 1);
     assert.strictEqual(pids.get(projectB)!.size, 1);
     assert.notStrictEqual(pidA, pidB);
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("a restarted worker fails its pending query and serves the next from a new process", () =>
+  Effect.gen(function* () {
+    const { ask, registration, started, exits } = yield* setup;
+    yield* Queue.takeN(started, 2);
+    const before = yield* ask(projectA, null, "before");
+    const pending = yield* ask(projectA, null, "hang").pipe(
+      Effect.flip,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Queue.offer(exits, undefined);
+    const failure = yield* Fiber.join(pending);
+    assert.instanceOf(failure, ProjectWorkers.ProjectWorkersError);
+    assert.strictEqual(failure.reason, "unavailable");
+
+    assert.strictEqual(yield* Queue.take(started), projectA);
+    const after = yield* ask(projectA, null, "after");
+    assert.deepInclude(after, { projectId: projectA, input: "after" });
+    assert.notStrictEqual(after.pid, before.pid);
+    assert.throws(() => process.kill(before.pid, 0), /ESRCH/);
     yield* Scope.close(registration, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
