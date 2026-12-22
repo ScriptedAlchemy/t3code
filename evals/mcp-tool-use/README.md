@@ -24,16 +24,16 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 
 ## Federated feature tools
 
-Set `setup.features` to `["tla-ts"]` to add the [TLA-ts results tool](../../packages/plugin-tla-ts/src/operation.ts) to one case. Omit the field to keep the usual catalog. The five cases use this shipped tool in place of the scoring example from [the original proposal](https://github.com/ScriptedAlchemy/t3code/pull/202).
+Set `setup.features` to `["tla-ts"]` to add the [TLA-ts results tool](../../packages/plugin-tla-ts/src/operation.ts) to one case. Use `["project-note"]` for the [transaction example's](../../examples/plugin-thread-context/src/transactionMetadata.ts) read and command tools. Omit the field to keep the usual catalog. The first five cases use the TLA-ts tool in place of the scoring example from [the original proposal](https://github.com/ScriptedAlchemy/t3code/pull/202).
 
-Run both checks from `evals/`. Each prints five requests and makes no model calls.
+Run both checks from `evals/`. Each prints nine requests and makes no model calls.
 
 ```sh
 node mcp-tool-use/run.ts --cases mcp-tool-use/cases/federated-features.ndjson --dry-run
 node mcp-tool-use/run.ts --cases mcp-tool-use/cases/federated-features.ndjson --model gpt-6.3-astra --dry-run
 ```
 
-The harness builds Claude’s deferred tools and Codex’s code-mode catalog with the host’s tool name, description, and codecs. The cases ask for a counterexample, distinguish an inconclusive check from a tool error, and limit retries. Two arithmetic controls cover the tool installed and absent. Dry runs validate the catalogs and synthetic results. Measuring tool choice requires a separate live evaluation.
+The harness builds Claude’s deferred tools and Codex’s code-mode catalog with the host’s tool name, description, and codecs. The cases ask for a counterexample, distinguish an inconclusive check from a tool error, and limit retries. Two arithmetic controls cover the tool installed and absent. The four `FEATURE-COMMAND` cases ask the model to read the revision before saving a note, reuse the command ID after a lost reply, report a read-only refusal, and leave the tools alone for arithmetic. Dry runs validate the catalogs and synthetic results. Measuring tool choice requires a separate live evaluation.
 
 ## Add a case
 
