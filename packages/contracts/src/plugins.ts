@@ -12,6 +12,8 @@ const Identifier = Schema.String.check(
 export const PLUGIN_OPERATION_MAX_BYTES = 65_536;
 export const PLUGIN_OPERATION_MAX_DEADLINE_MS = 30_000;
 export const PLUGIN_OPERATION_DEFAULT_DEADLINE_MS = 10_000;
+/** How long one plugin may take to start, on the server or in a client. Waiting for its dependencies is not counted. */
+export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
 export const PluginOperationJson = Schema.Json.check(
   Schema.makeFilter(
