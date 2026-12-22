@@ -6139,6 +6139,7 @@
   "c1301f048c3acc87": "O ambiente de destino não está disponível neste dispositivo.",
   "6e4e458bf87aab2f": "Volte ao provedor e tente novamente.",
   "6201064c845571c1": "Reconecte-se ao ambiente e tente novamente.",
+  "d09aef94cbe78986": "Sessões de prévia",
   "973ddef4f49f2163": "Dispositivo",
   "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
   "bbcaa620cee86923": [
@@ -9658,6 +9659,31 @@
   "c073826b4a985c97": "Nenhum comando correspondente.",
   "4d6e99a8f2d89906": "Abrir configurações do provedor",
   "4a2910e1cc245da8": "Nenhum provedor disponível",
+  "f1b4cc4ce9a2542b": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque não foi possível carregar a versão do plugin dela."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque os serviços dela dependem uns dos outros em um ciclo."
+  ],
+  "af830cb34848a8a6": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque mais de um plugin fornece um serviço de que ela precisa."
+  ],
+  "67476a8c4fcb9602": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque nenhum plugin carregado fornece um serviço de que ela precisa."
+  ],
+  "6b78c3df344af36a": [
+    "A extensão ",
+    ["plugin"],
+    " não está disponível porque um plugin que fornece um serviço de que ela precisa não está disponível."
+  ],
   "bfe31dadc9126bc6": "A API da área de transferência não está disponível ao copiar o ID da thread de feedback do Codex.",
   "d76cb55304e8b30c": "Falha ao copiar o ID da thread de feedback do Codex para a área de transferência.",
   "868c5460ca1ae356": "Não foi possível copiar o ID da thread",
@@ -21707,6 +21733,19 @@
   "c5efc735d7b2cb13": "Este endereço não pode ser aberto",
   "9a314783c8663efd": "Esta prévia mudou. Tente novamente",
   "e6fc03b77af2e41f": "Ação do navegador indisponível",
+  "1e0fe338f70056cc": "Sessão encerrada",
+  "8ee720af9d54a762": "Prévia indisponível",
+  "cc03a401c62a30d2": "Visualização pausada",
+  "38aed8e11b52c517": "Acesso à prévia negado",
+  "77a2cf7dae18e600": "Não foi possível capturar a prévia",
+  "8e24e6c7d9263a57": "Prévia desconectada",
+  "be1756310e5d94c4": "Desconectado: última imagem conhecida",
+  "15a6159cfaa28817": "Não foi possível exibir a prévia",
+  "a2f37a9a5a32ee82": "Observação atual",
+  "27d221f9cc8ca0d5": "Prévia do plugin",
+  "a375dcd0b23c850d": "Prévia",
+  "a5d3e1e1888e1fc4": "Retomar visualização",
+  "523142d8b9fdb449": "Pausar visualização",
   "c44f94c59e5d5430": [
     [
       "count",
@@ -22784,6 +22823,10 @@
   "44d2da5f43eb82da": "Voltar à lista de execuções",
   "653d4c0672c71cf7": "Cancelar execução",
   "d7d74ac6a9f96f6a": "Parar",
+  "0325345a208bc875": "Ativa",
+  "ca3f3e4437b1c0cb": "Sessões de prévia",
+  "c9d43345aaf6bf75": "Nenhuma sessão de prévia nesta conversa.",
+  "00513a3b28638818": "Ver",
   "3ef72248aecef948": ["levou ", ["duration"]],
   "4de86ef104523c56": [["duration"], " até agora"],
   "21e5f768537773a1": "O que a execução tocou",

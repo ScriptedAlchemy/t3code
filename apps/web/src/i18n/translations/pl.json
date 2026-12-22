@@ -6853,6 +6853,7 @@
   "c1301f048c3acc87": "Środowisko, dla którego było przeznaczone, nie jest dostępne na tym urządzeniu.",
   "6e4e458bf87aab2f": "Wróć do dostawcy i spróbuj ponownie.",
   "6201064c845571c1": "Połącz się ponownie ze środowiskiem i spróbuj ponownie.",
+  "d09aef94cbe78986": "Sesje podglądu",
   "973ddef4f49f2163": "Urządzenie",
   "8d7d4c2cb1e435e6": ["Ponawianie dostawcy (", ["progress"], ")"],
   "bbcaa620cee86923": [
@@ -10608,6 +10609,31 @@
   "c073826b4a985c97": "Brak pasującego polecenia.",
   "4d6e99a8f2d89906": "Otwórz ustawienia dostawcy",
   "4a2910e1cc245da8": "Brak dostępnego dostawcy",
+  "f1b4cc4ce9a2542b": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ nie udało się wczytać wydania jego wtyczki."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ jego usługi zależą od siebie nawzajem cyklicznie."
+  ],
+  "af830cb34848a8a6": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ więcej niż jedna wtyczka udostępnia potrzebną mu usługę."
+  ],
+  "67476a8c4fcb9602": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ żadna wczytana wtyczka nie udostępnia potrzebnej mu usługi."
+  ],
+  "6b78c3df344af36a": [
+    "Rozszerzenie ",
+    ["plugin"],
+    " jest niedostępne, ponieważ wtyczka udostępniająca potrzebną mu usługę jest niedostępna."
+  ],
   "bfe31dadc9126bc6": "Clipboard API jest niedostępne podczas kopiowania identyfikatora wątku opinii Codex.",
   "d76cb55304e8b30c": "Nie udało się skopiować identyfikatora wątku opinii Codex do schowka.",
   "868c5460ca1ae356": "Nie udało się skopiować identyfikatora wątku",
@@ -23291,6 +23317,19 @@
   "c5efc735d7b2cb13": "Tego adresu nie można otworzyć",
   "9a314783c8663efd": "Podgląd się zmienił. Spróbuj ponownie",
   "e6fc03b77af2e41f": "Działanie przeglądarki niedostępne",
+  "1e0fe338f70056cc": "Sesja zakończona",
+  "8ee720af9d54a762": "Podgląd niedostępny",
+  "cc03a401c62a30d2": "Wyświetlanie wstrzymane",
+  "38aed8e11b52c517": "Brak dostępu do podglądu",
+  "77a2cf7dae18e600": "Nie można przechwycić podglądu",
+  "8e24e6c7d9263a57": "Podgląd rozłączony",
+  "be1756310e5d94c4": "Rozłączono: ostatni znany obraz",
+  "15a6159cfaa28817": "Nie można wyświetlić podglądu",
+  "a2f37a9a5a32ee82": "Bieżący obraz",
+  "27d221f9cc8ca0d5": "Podgląd wtyczki",
+  "a375dcd0b23c850d": "Podgląd",
+  "a5d3e1e1888e1fc4": "Wznów wyświetlanie",
+  "523142d8b9fdb449": "Wstrzymaj wyświetlanie",
   "c44f94c59e5d5430": [
     [
       "count",
@@ -24438,6 +24477,10 @@
   "44d2da5f43eb82da": "Powrót do listy uruchomień",
   "653d4c0672c71cf7": "Anuluj uruchomienie",
   "d7d74ac6a9f96f6a": "Zatrzymaj",
+  "0325345a208bc875": "Aktywna",
+  "ca3f3e4437b1c0cb": "Sesje podglądu",
+  "c9d43345aaf6bf75": "W tym wątku nie ma sesji podglądu.",
+  "00513a3b28638818": "Wyświetl",
   "3ef72248aecef948": ["trwało ", ["duration"]],
   "4de86ef104523c56": [["duration"], " do tej pory"],
   "21e5f768537773a1": "Czego dotknęło uruchomienie",

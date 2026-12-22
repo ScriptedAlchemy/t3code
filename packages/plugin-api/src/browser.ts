@@ -53,6 +53,16 @@ export interface BrowserActions {
   readonly reload: () => Promise<BrowserActionResult>;
 }
 
+interface HostBrowserActions {
+  readonly navigate: (
+    absoluteHttpUrl: string,
+    signal?: AbortSignal,
+  ) => Promise<BrowserActionResult>;
+  readonly reload: (signal?: AbortSignal) => Promise<BrowserActionResult>;
+}
+
+const hostBrowserActions = new WeakMap<BrowserController, HostBrowserActions>();
+
 export interface BrowserController {
   readonly getSnapshot: () => BrowserSnapshot;
   readonly subscribe: (listener: () => void) => () => void;
@@ -88,7 +98,10 @@ function sameTarget(a: BrowserTarget, b: BrowserTarget) {
   );
 }
 
-export function createBrowserController(initialSnapshot: BrowserSnapshot, actions: BrowserActions) {
+export function createBrowserController(
+  initialSnapshot: BrowserSnapshot,
+  actions: HostBrowserActions,
+) {
   let published = freezeSnapshot(initialSnapshot);
   let snapshot = published;
   let active = true;
@@ -108,6 +121,11 @@ export function createBrowserController(initialSnapshot: BrowserSnapshot, action
       return failed;
     }
   };
+  const dispatch: HostBrowserActions = Object.freeze({
+    navigate: (url: string, signal?: AbortSignal) =>
+      invoke(snapshot.canNavigate, () => actions.navigate(url, signal)),
+    reload: (signal?: AbortSignal) => invoke(snapshot.canReload, () => actions.reload(signal)),
+  });
   const controller: BrowserController = Object.freeze({
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => {
@@ -116,11 +134,9 @@ export function createBrowserController(initialSnapshot: BrowserSnapshot, action
         listeners.delete(listener);
       };
     },
-    actions: Object.freeze({
-      navigate: (url: string) => invoke(snapshot.canNavigate, () => actions.navigate(url)),
-      reload: () => invoke(snapshot.canReload, actions.reload),
-    }),
+    actions: dispatch,
   });
+  hostBrowserActions.set(controller, dispatch);
   return Object.freeze({
     controller,
     publish: (next: BrowserSnapshot) => {
@@ -174,6 +190,19 @@ export function scopeBrowserController(
   entry: RegisteredBrowserComponent,
 ): BrowserController {
   const current = () => isCurrentBrowserContribution(registry, entry.id, entry.instanceId);
+  const dispatch: HostBrowserActions = hostBrowserActions.get(controller) ?? controller.actions;
+  const invoke = async (action: (signal: AbortSignal) => Promise<BrowserActionResult>) => {
+    if (!current()) return inactive;
+    const lifetime = new AbortController();
+    const unsubscribe = registry.subscribe(() => {
+      if (!current()) lifetime.abort();
+    });
+    try {
+      return await action(lifetime.signal);
+    } finally {
+      unsubscribe();
+    }
+  };
   let source = controller.getSnapshot();
   let enabled = current();
   let snapshot = enabled ? source : inactiveSnapshot(source);
@@ -197,9 +226,8 @@ export function scopeBrowserController(
       };
     },
     actions: Object.freeze({
-      navigate: (url: string) =>
-        current() ? controller.actions.navigate(url) : Promise.resolve(inactive),
-      reload: () => (current() ? controller.actions.reload() : Promise.resolve(inactive)),
+      navigate: (url: string) => invoke((signal) => dispatch.navigate(url, signal)),
+      reload: () => invoke((signal) => dispatch.reload(signal)),
     }),
   });
 }
@@ -231,6 +259,10 @@ export function observeBrowserTarget(
     unwatch();
     observerCounts.set(controller, (observerCounts.get(controller) ?? 1) - 1);
   };
+  const settle = () => {
+    delivering = false;
+    if (active && controller.getSnapshot() !== previous) schedule();
+  };
   const deliver = () => {
     scheduled = false;
     if (!active) return;
@@ -246,17 +278,14 @@ export function observeBrowserTarget(
     )
       return;
     previous = next;
+    // Set before the call so a change the listener itself causes waits for this delivery.
+    delivering = true;
     try {
       const result = listener(
         Object.freeze({ renderer, control, loading, canNavigate, canReload }),
       );
-      if (result !== undefined) {
-        delivering = true;
-        void result.then(() => {
-          delivering = false;
-          if (active && controller.getSnapshot() !== previous) schedule();
-        }, stop);
-      }
+      if (result === undefined) settle();
+      else void result.then(settle, stop);
     } catch {
       stop();
     }
@@ -271,30 +300,92 @@ export function observeBrowserTarget(
   return stop;
 }
 
+function matchesRequestedAddress(displayUrl: string, navigationUrl: string) {
+  try {
+    const requested = new URL(navigationUrl);
+    return (
+      (requested.protocol === "http:" || requested.protocol === "https:") &&
+      displayUrl === requested.href
+    );
+  } catch {
+    return false;
+  }
+}
+
+function describesCurrentPreview(
+  previous: BrowserSnapshot,
+  next: BrowserSnapshot,
+  navigationUrl: string | undefined,
+) {
+  const startsNativeLoad =
+    navigationUrl !== undefined && next.renderer === "native" && !previous.loading && next.loading;
+  const startsRequestedLoad =
+    startsNativeLoad && matchesRequestedAddress(next.displayUrl, navigationUrl);
+  return (
+    next.disabledReason !== "inactive" &&
+    next.renderer === previous.renderer &&
+    next.disabledReason === previous.disabledReason &&
+    next.canNavigate === previous.canNavigate &&
+    (next.canReload === previous.canReload || (next.canReload && startsRequestedLoad)) &&
+    (!startsNativeLoad || next.displayUrl === previous.displayUrl || startsRequestedLoad) &&
+    (next.control === previous.control || (next.control !== "agent" && next.control !== "other"))
+  );
+}
+
 /**
  * Lets the host show the result of every toolbar action itself, so no plugin has to.
  * The plugin still receives its exact result; a thrown action is reported as a failure
- * and still rejects for the plugin.
+ * and still rejects for the plugin. The host hears a result only if the contribution's
+ * preview kept describing the action from dispatch to settlement.
  */
 export function reportBrowserActions(
-  actions: BrowserActions,
+  controller: BrowserController,
   onResult: (result: BrowserActionResult, contributionId: string) => void,
   contributionId: string,
 ): BrowserActions {
-  const report = async <A extends BrowserActionResult>(run: () => Promise<A>) => {
+  const report = async <A extends BrowserActionResult>(
+    run: () => Promise<A>,
+    navigationUrl?: string,
+  ) => {
+    let previous: BrowserSnapshot | null = controller.getSnapshot();
+    let streamLoadingChanged = false;
+    const check = () => {
+      if (previous === null) return;
+      const next = controller.getSnapshot();
+      if (previous.renderer === "streamed" && previous.loading !== next.loading) {
+        streamLoadingChanged = true;
+      }
+      previous = describesCurrentPreview(previous, next, navigationUrl) ? next : null;
+    };
+    const unwatch = controller.subscribe(check);
+    const publish = (result: BrowserActionResult) => {
+      unwatch();
+      check();
+      // A streamed action that refused control never sent its operation, so the load was independent.
+      if (
+        previous !== null &&
+        !(
+          streamLoadingChanged &&
+          result.status === "refused" &&
+          result.reason === "not-controlling"
+        )
+      ) {
+        onResult(result, contributionId);
+      }
+    };
     let result: A;
     try {
       result = await run();
     } catch (error) {
-      onResult({ status: "failed" }, contributionId);
+      publish(failed);
       throw error;
     }
-    onResult(result, contributionId);
+    publish(result);
     return result;
   };
   return Object.freeze({
-    navigate: (url: string) => report(() => actions.navigate(url)),
-    reload: () => report(() => actions.reload()),
+    navigate: (url: string) => report(() => controller.actions.navigate(url), url),
+    reload: () => report(() => controller.actions.reload()),
   });
 }
 
@@ -379,7 +470,7 @@ function BrowserContribution(props: {
         ? controller
         : Object.freeze({
             ...controller,
-            actions: reportBrowserActions(controller.actions, onResult, entry.id),
+            actions: reportBrowserActions(controller, onResult, entry.id),
           }),
     [controller, onResult, entry.id],
   );

@@ -1183,6 +1183,8 @@ export const ServerConfig = Schema.Struct({
   providers: ServerProviders,
   providerPlugins: Schema.optionalKey(Schema.Array(ServerProviderPlugin)),
   featurePlugins: Schema.optionalKey(ForwardCompatibleArray(ServerFeaturePlugin)),
+  /** Present when this server hosts scoped plugin preview sessions the caller may read. */
+  pluginPreviews: Schema.optionalKey(Schema.Boolean),
   availableEditors: ForwardCompatibleArray(EditorId),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */

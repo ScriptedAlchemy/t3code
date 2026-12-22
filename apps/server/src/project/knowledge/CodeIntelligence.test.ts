@@ -923,6 +923,7 @@ function checkoutService(
       hasCheckoutIndex: (checkoutPath: string) => intelligence.hasCheckoutIndex(checkoutPath),
       removeOrphanedIndexes: (isKnown: (checkoutPath: string) => boolean) =>
         intelligence.removeOrphanedIndexes(isKnown),
+      query: intelligence.query,
       run: (query: Query, selectedThreadId?: ThreadId) =>
         intelligence.query({
           projectId,
@@ -1248,6 +1249,40 @@ it.effect("starts a project's first index when a client watches it, and only its
       // Nor for an agent: a build its request started would leave this one nothing to publish.
       yield* plainFolder.refreshForActiveAgent();
       assert.deepEqual(yield* plainFolder.refresh(), { _tag: "Published", generation: 1 });
+    }),
+  ),
+);
+
+it.effect("keeps plugin queries on the selected thread checkout and drafts on the project", () =>
+  withFixture(({ root, worktree }) =>
+    Effect.gen(function* () {
+      const { query, indexRoot } = yield* checkoutService(root, () => [], {
+        worktree: { threadId: worktreeThreadId, path: worktree },
+      });
+      const draft = yield* query({ projectId, query: { operation: "freshness" } }, () =>
+        Effect.die("A draft has no thread to authorize"),
+      );
+      assert.equal(draft.checkoutPath, root);
+      const input = {
+        projectId,
+        threadId: worktreeThreadId,
+        query: { operation: "symbols", name: "workOnly" },
+      } as const;
+      const answer = { ...draft, operation: input.query.operation, checkoutPath: worktree };
+      assert.deepEqual(yield* query(input, () => Effect.succeed(answer)), answer);
+
+      for (const invalid of [
+        { ...answer, checkoutPath: root },
+        { ...answer, operation: "status" },
+        { ...answer, nodes: null },
+      ]) {
+        const error = yield* Effect.flip(query(input, () => Effect.succeed(invalid)));
+        assert.deepInclude(error, {
+          _tag: "CodeIntelligenceInspectionFailed",
+          reason: "invalid-result",
+        });
+      }
+      assert.isFalse(NodeFS.existsSync(indexRoot(worktree)));
     }),
   ),
 );

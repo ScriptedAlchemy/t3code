@@ -15222,5 +15222,34 @@
   "b43ed152123f19ae": "Switch to plan mode",
   "ecba6274d5774fc3": "Switch to default mode",
   "de4e2650162e7a36": "Signed in on",
-  "2a756276fa9be701": "Une connexion, un quota : ces instances partagent cette limite."
+  "2a756276fa9be701": "Une connexion, un quota : ces instances partagent cette limite.",
+  "12a13afce1d1dffe": "Arrêter",
+  "137f33e57951d96e": "Aucune session d’aperçu dans ce fil.",
+  "15a6159cfaa28817": "Impossible d’afficher l’aperçu",
+  "1e0fe338f70056cc": "Session terminée",
+  "38aed8e11b52c517": "Accès à l’aperçu refusé",
+  "8e24e6c7d9263a57": "Aperçu déconnecté",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Voir l’aperçu",
+        "other": ["Voir ", ["count"], " aperçus"]
+      }
+    ]
+  ],
+  "a2f37a9a5a32ee82": "Observation actuelle",
+  "a6ac50c39421b909": "Fermer les sessions d’aperçu",
+  "bcb4cd48faa6cf1a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Un aperçu partagé",
+        "other": [["count"], " aperçus partagés"]
+      }
+    ]
+  ],
+  "d4c04d023c4ba0cf": "Sessions d’aperçu"
 }

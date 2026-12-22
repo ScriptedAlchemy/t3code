@@ -4,6 +4,7 @@ import {
   RunId,
   ThreadPolicyApproval,
   ThreadPolicyBinding,
+  ThreadPolicyContinuationLineage,
   sameThreadPolicy,
   isBuiltinChatPolicy,
   threadPolicyOf,
@@ -12,7 +13,6 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   type ThreadId,
-  type ThreadPolicyContinuationLineage,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import {
@@ -53,13 +53,17 @@ export interface ContinuationClaim extends ContinuationObservation {
   readonly expiresAt: string;
 }
 
+const receiptLimit = Schema.optionalKey(ThreadPolicyContinuationLineage.fields.maxContinuations);
+
 const ContinuationReadyReceiptSchema = Schema.Struct({
+  maxContinuations: receiptLimit,
   outcome: Schema.Literals(["complete", "continue", "refused"]),
   commandId: CommandId,
   resultSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   followupRunId: Schema.optionalKey(RunId),
 });
 const ContinuationApprovalReceiptSchema = Schema.Struct({
+  maxContinuations: receiptLimit,
   outcome: Schema.Literal("approval"),
   commandId: CommandId,
   resultSequence: ContinuationReadyReceiptSchema.fields.resultSequence,
@@ -159,7 +163,11 @@ export class ThreadPolicyContinuationStore extends Context.Service<
     ) => Effect.Effect<boolean, ContinuationStoreError>;
     readonly transferApproval: (
       claim: ContinuationClaim,
-      input: { readonly proposalId: string; readonly resultSequence: number },
+      input: {
+        readonly proposalId: string;
+        readonly resultSequence: number;
+        readonly maxContinuations?: number;
+      },
     ) => Effect.Effect<boolean, ContinuationStoreError>;
     readonly checkApproval: (
       input: ContinuationApprovalIdentity,
@@ -231,6 +239,24 @@ function boundedResult(text: string): string {
     if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end--;
   }
   return text.slice(0, end);
+}
+
+function continuationLimit(record: ContinuationRecord, activeLimit: number | undefined) {
+  const captured = record.observation.lineage.maxContinuations;
+  return Math.min(captured, record.receipt?.maxContinuations ?? captured, activeLimit ?? captured);
+}
+
+function nextLineage(
+  prior: ContinuationRecord,
+  activeLimit: number | undefined,
+): ThreadPolicyContinuationLineage {
+  const lineage = prior.observation.lineage;
+  const depth = Math.min(lineage.depth + 1, lineage.maxContinuations);
+  return {
+    ...lineage,
+    depth,
+    maxContinuations: Math.max(depth, continuationLimit(prior, activeLimit)),
+  };
 }
 
 const make = Effect.gen(function* () {
@@ -449,13 +475,10 @@ const make = Effect.gen(function* () {
                   maxContinuations:
                     continuation!.type === "plugin" ? continuation!.maxContinuations : 1,
                 }
-              : {
-                  ...prior.observation.lineage,
-                  depth: Math.min(
-                    prior.observation.lineage.depth + 1,
-                    prior.observation.lineage.maxContinuations,
-                  ),
-                };
+              : nextLineage(
+                  prior,
+                  continuation?.type === "plugin" ? continuation.maxContinuations : undefined,
+                );
           triggers.push({ stored, run, binding: prior?.binding ?? binding, lineage, cancelled });
         }
         return triggers;
@@ -674,7 +697,11 @@ const make = Effect.gen(function* () {
           receipt.commandId !== claim.commandId ||
           (receipt.outcome === "continue") !== (receipt.followupRunId !== undefined) ||
           (receipt.outcome === "continue" &&
-            (claim.observation.lineage.depth >= claim.observation.lineage.maxContinuations ||
+            (claim.observation.lineage.depth >=
+              Math.min(
+                claim.observation.lineage.maxContinuations,
+                receipt.maxContinuations ?? claim.observation.lineage.maxContinuations,
+              ) ||
               receipt.followupRunId === claim.observation.runId))
         )
           return yield* new ContinuationStoreError({
@@ -697,10 +724,9 @@ const make = Effect.gen(function* () {
       function* (claim, input) {
         const commandId = claim.commandId;
         const json = yield* encodeReceipt({
+          ...input,
           outcome: "approval",
           commandId,
-          proposalId: input.proposalId,
-          resultSequence: input.resultSequence,
         }).pipe(
           Effect.mapError(
             (cause) =>
@@ -741,7 +767,18 @@ const make = Effect.gen(function* () {
     completeApproval: Effect.fn("ThreadPolicyContinuationStore.completeApproval")(
       function* (input, receipt) {
         const request = yield* copyApprovalIdentity(input, "complete-approval");
-        const json = yield* encodeReceipt(receipt).pipe(
+        const record = yield* readOne(
+          yield* sql<ObservationRow>`
+            SELECT candidate.* FROM plugin_thread_policy_observations AS candidate
+            WHERE ${approvalFence(request)}
+          `,
+        );
+        if (record === null) return false;
+        const maxContinuations = continuationLimit(record, receipt.maxContinuations);
+        const json = yield* encodeReceipt({
+          ...receipt,
+          ...(receipt.outcome === "continue" ? { maxContinuations } : {}),
+        }).pipe(
           Effect.mapError(
             (cause) =>
               new ContinuationStoreError({
@@ -761,16 +798,9 @@ const make = Effect.gen(function* () {
             operation: "complete-approval",
             reason: "invalid-input",
           });
-        const record = yield* readOne(
-          yield* sql<ObservationRow>`
-            SELECT candidate.* FROM plugin_thread_policy_observations AS candidate
-            WHERE ${approvalFence(request)}
-          `,
-        );
-        if (record === null) return false;
         if (
           captured.outcome === "continue" &&
-          (record.observation.lineage.depth >= record.observation.lineage.maxContinuations ||
+          (record.observation.lineage.depth >= maxContinuations ||
             captured.followupRunId === record.observation.runId)
         )
           return yield* new ContinuationStoreError({

@@ -985,7 +985,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasT3Mcp?: boolean;
-    readonly computerUse?: CodexComputerUseAvailability;
+    readonly computerUse?: CodexComputerUseAvailability | { readonly status: "peekaboo" };
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
@@ -2628,7 +2628,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
-            if (adapterOptions.enableComputerUse) {
+            if (
+              adapterOptions.enableComputerUse &&
+              !(yield* readMcpSession(input.threadId))?.peekaboo
+            ) {
               yield* configureProviderComputerUse(
                 (resolvedRuntime?.config ?? adapterOptions.settings).homePath ||
                   environment.CODEX_HOME,
@@ -9144,17 +9147,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const computerUse =
-              adapterOptions.enableComputerUse === true &&
-              (yield* HostProcess.Platform) === "darwin"
-                ? mcpSession?.tools?.disabledSkills.some(isCodexComputerUseSkillName) ||
-                  mcpSession?.tools?.servers.some((server) => server.name === "node_repl")
-                  ? ({ status: "unavailable" } as const)
-                  : yield* resolveCodexComputerUse({ cwd: turnInput.runtimePolicy.cwd }).pipe(
-                      Effect.provideService(CodexClient.CodexAppServerClient, client),
-                      Effect.provideService(FileSystem.FileSystem, fileSystem),
-                      Effect.provideService(Path.Path, pathService),
-                    )
-                : undefined;
+              mcpSession?.peekaboo && adapterOptions.enableComputerUse === true
+                ? mcpSession.peekaboo === "installed" &&
+                  !mcpSession.tools?.disabledSkills.some(isCodexComputerUseSkillName)
+                  ? ({ status: "peekaboo" } as const)
+                  : ({ status: "unavailable" } as const)
+                : adapterOptions.enableComputerUse === true &&
+                    (yield* HostProcess.Platform) === "darwin"
+                  ? mcpSession?.tools?.disabledSkills.some(isCodexComputerUseSkillName) ||
+                    mcpSession?.tools?.servers.some((server) => server.name === "node_repl")
+                    ? ({ status: "unavailable" } as const)
+                    : yield* resolveCodexComputerUse({ cwd: turnInput.runtimePolicy.cwd }).pipe(
+                        Effect.provideService(CodexClient.CodexAppServerClient, client),
+                        Effect.provideService(FileSystem.FileSystem, fileSystem),
+                        Effect.provideService(Path.Path, pathService),
+                      )
+                  : undefined;
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
             const config = yield* client
               .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })

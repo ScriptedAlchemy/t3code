@@ -32,6 +32,7 @@ interface PreviewExtensionRoutes {
     readonly reload: () => boolean;
     readonly withControl: PreviewStreamClient["withControl"];
   } | null;
+  readonly deniesNavigation: (url: string) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
   readonly onNavigate: (url: string) => void;
 }
@@ -76,7 +77,7 @@ export function createPreviewExtensionActions(
     status: "refused",
     reason,
   });
-  const blocked = (state: PreviewExtensionState, reload: boolean, signal: AbortSignal) => {
+  const blocked = (state: PreviewExtensionState, url: string | null, signal: AbortSignal) => {
     if (signal.aborted) return "inactive";
     if (
       state.binding?.key !== binding.key ||
@@ -84,9 +85,10 @@ export function createPreviewExtensionActions(
       state.binding.connection !== binding.connection
     )
       return "stale-target";
-    return (
-      previewExtensionDisabledReason(state) ?? (reload && !state.hasPage ? "unavailable" : null)
-    );
+    const reason = previewExtensionDisabledReason(state);
+    if (reason !== null) return reason;
+    if (url === null) return state.hasPage ? null : "unavailable";
+    return routes.deniesNavigation(url) ? "navigation-policy" : null;
   };
   const dispatch = async (
     input: { readonly type: "navigate"; readonly url: string } | { readonly type: "reload" },
@@ -95,7 +97,7 @@ export function createPreviewExtensionActions(
     const url = input.type === "navigate" ? absoluteHttpUrl(input.url) : null;
     if (input.type === "navigate" && url === null) return refused("invalid-url");
     const state = readState();
-    const reason = blocked(state, url === null, signal);
+    const reason = blocked(state, url, signal);
     if (reason !== null) return refused(reason);
     try {
       if (state.renderer === "streamed") {
@@ -105,7 +107,7 @@ export function createPreviewExtensionActions(
         let refusal: BrowserActionRefusal = "not-controlling";
         const revalidate = () => {
           if (pending.signal.aborted) return;
-          const reason = blocked(readState(), url === null, signal);
+          const reason = blocked(readState(), url, signal);
           if (reason !== null || routes.streamed() !== stream) {
             refusal = reason ?? "stale-target";
             pending.abort();

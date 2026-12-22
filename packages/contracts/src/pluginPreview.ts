@@ -86,9 +86,26 @@ export const PluginPreviewClickInput = Schema.Struct({
 });
 export type PluginPreviewClickInput = typeof PluginPreviewClickInput.Type;
 
+export const NativePreviewFailure = Schema.Literals([
+  "unsupported-host",
+  "peekaboo-not-installed",
+  "peekaboo-incompatible",
+  "peekaboo-bridge-unavailable",
+  "input-unconfirmed",
+  "screen-recording-denied",
+  "accessibility-denied",
+  "event-synthesizing-denied",
+  "window-lost",
+  "window-changed",
+  "invalid-image",
+  "invalid-point",
+  "stale-observation",
+]);
+
 export class PluginPreviewError extends Schema.TaggedError<PluginPreviewError>()(
   "PluginPreviewError",
   {
+    reason: Schema.optionalKey(NativePreviewFailure),
     code: Schema.Literals([
       "unavailable",
       "invalid-input",

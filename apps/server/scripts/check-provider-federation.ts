@@ -290,6 +290,13 @@ const checkInstallation = Effect.fn("checkProviderFederation.installation")(func
       () => NodeAssert.equal(broken._tag, "Failure"),
       "A corrupt activation must not silently load defaults.",
     );
+    const preserved = yield* installer
+      .install(second.store, second.lockSha256, { keepRemotes: true })
+      .pipe(Effect.result);
+    yield* assert(
+      () => NodeAssert.equal(preserved._tag, "Failure"),
+      "Keeping remotes must refuse to replace an unreadable selection.",
+    );
     const recovered = yield* installer.install(second.store);
     yield* assert(
       () => NodeAssert.equal(recovered.lockSha256, second.lockSha256),
@@ -321,7 +328,14 @@ const checkRemoteInstallation = Effect.fn("checkProviderFederation.remoteInstall
         yield* restartInstalled(baseDir, "fixture-v1", "disabled", providerUrl);
         return providerUrl;
       }).pipe(Effect.scoped);
-      const restored = yield* installer.rollback();
+      const restored = yield* installer.enable("t3/reference-provider");
+      yield* installer.enable("t3/reference-provider");
+      const disabled = yield* installer.rollback();
+      yield* assert(
+        () => NodeAssert.equal(disabled.plugins[0]?.enabled, false),
+        "Re-enabling a provider twice must preserve the disabled selection for rollback.",
+      );
+      yield* installer.rollback();
       const active = yield* installer.status();
       yield* assert(() => {
         NodeAssert.deepStrictEqual(active, restored);

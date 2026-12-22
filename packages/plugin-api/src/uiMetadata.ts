@@ -1,5 +1,7 @@
 import * as Schema from "effect/Schema";
 
+import { FeatureProvidedService, FeatureServiceDependency } from "./featureServices.ts";
+
 import { Identifier, LocalId, PluginId } from "./identifier.ts";
 import { ProviderPluginRelease } from "./release.ts";
 
@@ -226,14 +228,24 @@ export const UiPluginRelease = Schema.Struct({
   releaseId: Identifier,
   hostApiVersion: Identifier,
   reactVersion: Identifier,
-  contributions: Schema.NonEmptyArray(UiContributionDeclaration),
+  contributions: Schema.Array(UiContributionDeclaration),
   artifacts: Schema.Struct({ web: ProviderPluginRelease.fields.artifacts.fields.web }),
+  /** Web-target services only. A release needs a contribution or a service. */
+  providedServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureProvidedService).check(Schema.isMaxLength(32)),
+  ),
+  requiredServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureServiceDependency).check(Schema.isMaxLength(32)),
+  ),
+  optionalServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureServiceDependency).check(Schema.isMaxLength(32)),
+  ),
 });
 export type UiPluginRelease = typeof UiPluginRelease.Type;
 
 export const BrowserUiPluginRelease = Schema.Struct({
   ...UiPluginRelease.fields,
-  contributions: Schema.NonEmptyArray(BrowserUiContributionDeclaration),
+  contributions: Schema.Array(BrowserUiContributionDeclaration),
 });
 export type BrowserUiPluginRelease = typeof BrowserUiPluginRelease.Type;
 
@@ -295,6 +307,15 @@ function validateSelection<Selection extends BrowserUiPluginSelection>(
     if (plugins.has(release.pluginId))
       throw new Error(`UI plugin '${release.pluginId}' has more than one selected release.`);
     plugins.add(release.pluginId);
+    const services = [
+      ...(release.providedServices ?? []),
+      ...(release.requiredServices ?? []),
+      ...(release.optionalServices ?? []),
+    ];
+    if (release.contributions.length === 0 && services.length === 0)
+      throw new Error(`UI plugin '${release.pluginId}' declares no contribution or service.`);
+    if (services.some(({ token }) => token.target !== "web"))
+      throw new Error(`UI plugin '${release.pluginId}' declares a service for another target.`);
     const localIds = new Set<string>();
     for (const contribution of release.contributions) {
       if (localIds.has(contribution.localId))

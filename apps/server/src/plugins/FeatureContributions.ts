@@ -19,6 +19,7 @@ import { ContextRegistry, type ContextRegistrationInput } from "./ContextRegistr
 import { DomainCommit } from "./DomainCommit.ts";
 import { DomainRegistry } from "./DomainRegistry.ts";
 import { FeatureCheckoutIdentity } from "./FeatureCheckoutIdentity.ts";
+import type { BoundTaskResources } from "./FeatureTaskResources.ts";
 import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
 import { FinalizationContributions } from "./FinalizationContributions.ts";
@@ -31,6 +32,7 @@ interface Contributions {
   readonly generation: string;
   readonly services: FeatureServices["Service"];
   readonly projectStorage: ProjectStorageBinding;
+  readonly resources?: BoundTaskResources;
   readonly queryWorker: QueryProjectWorker | undefined;
   readonly bindEvidence: ContextRegistrationInput["evidence"];
   readonly isCurrent: () => boolean;
@@ -119,6 +121,7 @@ export const registerFeatureContributions = Effect.fn("FeatureRuntime.registerCo
           releaseId,
           generation,
           domain,
+          ...(input.resources && { resources: input.resources }),
           projectStorage,
           getQueryWorker: () => input.queryWorker,
           isAdmitted: isCurrent,

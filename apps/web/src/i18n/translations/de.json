@@ -6194,6 +6194,7 @@
   "c1301f048c3acc87": "Die Umgebung, für die sie bestimmt war, ist auf diesem Gerät nicht verfügbar.",
   "6e4e458bf87aab2f": "Kehre zum Anbieter zurück und versuche es erneut.",
   "6201064c845571c1": "Verbinde dich erneut mit der Umgebung und versuche es noch einmal.",
+  "d09aef94cbe78986": "Vorschausitzungen",
   "973ddef4f49f2163": "Gerät",
   "8d7d4c2cb1e435e6": ["Anbieter wird erneut versucht (", ["progress"], ")"],
   "bbcaa620cee86923": [
@@ -9704,6 +9705,31 @@
   "c073826b4a985c97": "Kein passender Befehl.",
   "4d6e99a8f2d89906": "Anbietereinstellungen öffnen",
   "4a2910e1cc245da8": "Kein Anbieter verfügbar",
+  "f1b4cc4ce9a2542b": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil das Release ihres Plugins nicht geladen werden konnte."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil ihre Dienste zyklisch voneinander abhängen."
+  ],
+  "af830cb34848a8a6": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil mehr als ein Plugin einen Dienst bereitstellt, den sie benötigt."
+  ],
+  "67476a8c4fcb9602": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil kein geladenes Plugin einen Dienst bereitstellt, den sie benötigt."
+  ],
+  "6b78c3df344af36a": [
+    "Die Erweiterung ",
+    ["plugin"],
+    " ist nicht verfügbar, weil ein Plugin, das einen von ihr benötigten Dienst bereitstellt, nicht verfügbar ist."
+  ],
   "bfe31dadc9126bc6": "Die Zwischenablage-API ist beim Kopieren der Codex-Feedback-Thread-ID nicht verfügbar.",
   "d76cb55304e8b30c": "Die Codex-Feedback-Thread-ID konnte nicht in die Zwischenablage kopiert werden.",
   "868c5460ca1ae356": "Thread-ID konnte nicht kopiert werden",
@@ -21763,6 +21789,19 @@
   "c5efc735d7b2cb13": "Diese Adresse kann nicht geöffnet werden",
   "9a314783c8663efd": "Diese Vorschau hat sich geändert. Versuche es erneut",
   "e6fc03b77af2e41f": "Browseraktion nicht verfügbar",
+  "1e0fe338f70056cc": "Sitzung beendet",
+  "8ee720af9d54a762": "Vorschau nicht verfügbar",
+  "cc03a401c62a30d2": "Anzeige pausiert",
+  "38aed8e11b52c517": "Zugriff auf die Vorschau verweigert",
+  "77a2cf7dae18e600": "Vorschau konnte nicht erfasst werden",
+  "8e24e6c7d9263a57": "Verbindung zur Vorschau unterbrochen",
+  "be1756310e5d94c4": "Verbindung unterbrochen: letztes bekanntes Bild",
+  "15a6159cfaa28817": "Vorschau kann nicht angezeigt werden",
+  "a2f37a9a5a32ee82": "Aktuelle Aufnahme",
+  "27d221f9cc8ca0d5": "Plugin-Vorschau",
+  "a375dcd0b23c850d": "Vorschau",
+  "a5d3e1e1888e1fc4": "Anzeige fortsetzen",
+  "523142d8b9fdb449": "Anzeige pausieren",
   "c44f94c59e5d5430": [
     [
       "count",
@@ -22840,6 +22879,10 @@
   "44d2da5f43eb82da": "Zurück zur Liste der Ausführungen",
   "653d4c0672c71cf7": "Ausführung abbrechen",
   "d7d74ac6a9f96f6a": "Stoppen",
+  "0325345a208bc875": "Aktiv",
+  "ca3f3e4437b1c0cb": "Vorschausitzungen",
+  "c9d43345aaf6bf75": "Keine Vorschausitzungen in diesem Thread.",
+  "00513a3b28638818": "Anzeigen",
   "3ef72248aecef948": ["dauerte ", ["duration"]],
   "4de86ef104523c56": ["bisher ", ["duration"]],
   "21e5f768537773a1": "Was die Ausführung berührt hat",

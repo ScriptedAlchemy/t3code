@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -235,6 +236,74 @@ describe("thread policy recovery", () => {
       expect(second.sent).toEqual([]);
       expect(second.registry.get(pending)).toEqual(first.sent[0]);
       expect(yield* second.store.update((stored) => stored)).toEqual(first.sent);
+    }),
+  );
+
+  it.effect("keeps a lost reset after a forbidden retry until its rejection is confirmed", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const first = yield* makeHarness({
+        storage,
+        send: () => Effect.fail(new ThreadPolicyOperationError({ code: "unavailable" })),
+      });
+      yield* Effect.flip(first.recovery.recover.run(first.registry, input()));
+      const next = yield* makeHarness({
+        storage,
+        randomSeed: 20,
+        send: () => Effect.fail(new ThreadPolicyOperationError({ code: "forbidden" })),
+      });
+      yield* Effect.flip(next.recovery.recover.run(next.registry, input(2)));
+      expect(next.sent).toEqual(first.sent);
+      expect(yield* next.store.update((stored) => stored)).toEqual(first.sent);
+      const confirmed = yield* makeHarness({
+        storage,
+        lookup: (request) => Effect.succeed({ status: "rejected", commandId: request.commandId }),
+      });
+      yield* confirmed.recovery.settleOnReconnect.run(confirmed.registry, {
+        environmentId: ENVIRONMENT_ID,
+      });
+      expect(confirmed.sent).toEqual([]);
+      expect(yield* confirmed.store.update((stored) => stored)).toEqual([]);
+    }),
+  );
+
+  it.effect.each(["send", "reconnect"] as const)(
+    "ignores a mismatched reset receipt on %s",
+    (phase) =>
+      Effect.gen(function* () {
+        const wrongId = (request: ThreadPolicyRebindRequest) =>
+          Effect.succeed({ ...committed(request), commandId: CommandId.make("other") });
+        const h = yield* makeHarness({
+          send:
+            phase === "send"
+              ? wrongId
+              : () => Effect.fail(new ThreadPolicyOperationError({ code: "unavailable" })),
+          lookup: wrongId,
+        });
+        const result = yield* Effect.exit(h.recovery.recover.run(h.registry, input()));
+        expect(Exit.isFailure(result)).toBe(true);
+        expect(yield* h.store.update((stored) => stored)).toEqual(h.sent);
+        yield* h.recovery.settleOnReconnect.run(h.registry, { environmentId: ENVIRONMENT_ID });
+        expect(h.lookedUp).toEqual(h.sent);
+        expect(yield* h.store.update((stored) => stored)).toEqual(h.sent);
+      }),
+  );
+
+  it.effect("never resends a persisted reset from another project", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        send: () => Effect.fail(new ThreadPolicyOperationError({ code: "unavailable" })),
+      });
+      yield* Effect.flip(h.recovery.recover.run(h.registry, input()));
+      const rejected = yield* Effect.flip(
+        h.recovery.recover.run(h.registry, {
+          ...input(),
+          projectId: ProjectId.make("another"),
+        }),
+      );
+      expect(rejected).toMatchObject({ code: "invalid-scope" });
+      expect(h.sent).toHaveLength(1);
+      expect(yield* h.store.update((stored) => stored)).toEqual(h.sent);
     }),
   );
 

@@ -6166,6 +6166,7 @@
   "c1301f048c3acc87": "L’environnement auquel elle était destinée n’est pas disponible sur cet appareil.",
   "6e4e458bf87aab2f": "Revenez chez le fournisseur et réessayez.",
   "6201064c845571c1": "Reconnectez-vous à l’environnement et réessayez.",
+  "d09aef94cbe78986": "Sessions d’aperçu",
   "973ddef4f49f2163": "Appareil",
   "8d7d4c2cb1e435e6": ["Nouvelle tentative auprès du fournisseur (", ["progress"], ")"],
   "bbcaa620cee86923": [
@@ -9680,6 +9681,31 @@
   "c073826b4a985c97": "Aucune commande correspondante.",
   "4d6e99a8f2d89906": "Ouvrir les paramètres des fournisseurs",
   "4a2910e1cc245da8": "Aucun fournisseur disponible",
+  "f1b4cc4ce9a2542b": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car la version de son module n’a pas pu être chargée."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car ses services dépendent les uns des autres en boucle."
+  ],
+  "af830cb34848a8a6": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car plusieurs modules fournissent un service dont elle a besoin."
+  ],
+  "67476a8c4fcb9602": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car aucun module chargé ne fournit un service dont elle a besoin."
+  ],
+  "6b78c3df344af36a": [
+    "L’extension ",
+    ["plugin"],
+    " n’est pas disponible, car un module qui fournit un service dont elle a besoin n’est pas disponible."
+  ],
   "bfe31dadc9126bc6": "L’API Presse-papiers n’est pas disponible pour copier l’ID du fil de feedback Codex.",
   "d76cb55304e8b30c": "Impossible de copier l’ID du fil de feedback Codex dans le presse-papiers.",
   "868c5460ca1ae356": "Impossible de copier l’ID du fil",
@@ -21805,6 +21831,19 @@
   "c5efc735d7b2cb13": "Cette adresse ne peut pas être ouverte",
   "9a314783c8663efd": "Cet aperçu a changé. Réessayez",
   "e6fc03b77af2e41f": "Action du navigateur indisponible",
+  "1e0fe338f70056cc": "Session terminée",
+  "8ee720af9d54a762": "Aperçu indisponible",
+  "cc03a401c62a30d2": "Affichage en pause",
+  "38aed8e11b52c517": "Accès à l’aperçu refusé",
+  "77a2cf7dae18e600": "Impossible de capturer l’aperçu",
+  "8e24e6c7d9263a57": "Aperçu déconnecté",
+  "be1756310e5d94c4": "Déconnecté: dernière image connue",
+  "15a6159cfaa28817": "Impossible d’afficher l’aperçu",
+  "a2f37a9a5a32ee82": "Observation actuelle",
+  "27d221f9cc8ca0d5": "Aperçu du plugin",
+  "a375dcd0b23c850d": "Aperçu",
+  "a5d3e1e1888e1fc4": "Reprendre l’affichage",
+  "523142d8b9fdb449": "Mettre l’affichage en pause",
   "c44f94c59e5d5430": [
     [
       "count",
@@ -22885,6 +22924,10 @@
   "44d2da5f43eb82da": "Retour à la liste des exécutions",
   "653d4c0672c71cf7": "Annuler l’exécution",
   "d7d74ac6a9f96f6a": "Arrêter",
+  "0325345a208bc875": "Active",
+  "ca3f3e4437b1c0cb": "Sessions d’aperçu",
+  "c9d43345aaf6bf75": "Aucune session d’aperçu dans cette conversation.",
+  "00513a3b28638818": "Voir",
   "3ef72248aecef948": ["a duré ", ["duration"]],
   "4de86ef104523c56": [["duration"], " jusqu’ici"],
   "21e5f768537773a1": "Ce que l’exécution a touché",

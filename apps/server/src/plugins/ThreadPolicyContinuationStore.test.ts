@@ -22,6 +22,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -309,5 +310,136 @@ it.effect("fences expired claims and refunds an attempt when activation disappea
       receipt,
     });
     expect(yield* store.listReady()).toEqual([]);
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect(
+  "commits source evidence atomically and keeps one immutable observation across terminal updates",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* Store.ThreadPolicyContinuationStore;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const before = yield* eventStore.latestSequence({ threadId });
+      yield* sql`CREATE TRIGGER reject_observation BEFORE INSERT ON plugin_thread_policy_observations
+        BEGIN SELECT RAISE(ABORT, 'fixture observation persistence failure'); END`;
+      const failure = yield* commitEvents([runEvent()]).pipe(Effect.flip);
+      expect(failure._tag).toBe("EventSinkWriteError");
+      expect(yield* eventStore.latestSequence({ threadId })).toBe(before);
+      expect(yield* store.findByRun(threadId, run().id)).toBeNull();
+      yield* sql`DROP TRIGGER reject_observation`;
+      const committed = yield* commitEvents([runEvent()]);
+      const original = yield* store.findByRun(threadId, run().id);
+      expect(original).toMatchObject({
+        status: "pending",
+        attemptCount: 0,
+        binding,
+        observation: {
+          sourceEventId: committed[0]!.event.id,
+          sourceSequence: committed[0]!.sequence,
+          checkpointId: null,
+          lineage: { depth: 0, maxContinuations: 2, originRunId: run().id },
+        },
+      });
+      yield* commitEvents([runEvent(1, "completed", ":late-checkpoint")]);
+      expect(yield* store.findByRun(threadId, run().id)).toEqual(original);
+    }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect(
+  "records Stop without an observation and blocks late completion while permitting a new user run",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const store = yield* Store.ThreadPolicyContinuationStore;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.withTransaction(store.cancelThread(threadId, "stopped"));
+      yield* commitEvents([runEvent()]);
+      expect(yield* store.findByRun(threadId, run().id)).toMatchObject({
+        status: "cancelled",
+        attemptCount: 0,
+      });
+      expect(yield* store.listReady()).toEqual([]);
+      yield* commitEvents([runEvent(2, "running")]);
+      yield* commitEvents([runEvent(2)]);
+      const fresh = yield* claimFirst();
+      expect(fresh.observation.runId).toBe(run(2).id);
+      yield* sql.withTransaction(store.cancelThread(threadId, "stopped"));
+      expect(
+        yield* store.complete(fresh, {
+          outcome: "complete",
+          commandId: fresh.commandId,
+          resultSequence: fresh.observation.sourceSequence,
+        }),
+      ).toBe(false);
+      expect(yield* store.get(fresh.observation.observationId)).toMatchObject({
+        status: "cancelled",
+        lastReason: "stopped",
+      });
+    }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect.each(["changed terminal", "newer run", "retracted queue"] as const)(
+  "rechecks the leased source after a %s",
+  (change) =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* commitEvents([runEvent()]);
+      const store = yield* Store.ThreadPolicyContinuationStore;
+      const claim = yield* claimFirst();
+      if (change === "changed terminal") {
+        yield* commitEvents([runEvent(1, "failed", ":later")]);
+      } else if (change === "newer run") {
+        yield* commitEvents([runEvent(2, "running")]);
+      } else {
+        yield* commitEvents([
+          {
+            ...runEvent(2, "running"),
+            payload: { ...run(2, "cancelled"), startedAt: null },
+            type: "run.created",
+          },
+        ]);
+      }
+      yield* store.reconcile;
+      expect(yield* store.isClaimCurrent(claim)).toBe(change === "retracted queue");
+      expect((yield* store.get(claim.observation.observationId))?.status).toBe(
+        change === "retracted queue" ? "running" : "cancelled",
+      );
+    }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("resumes a pre-limit receipt without raising the chain ceiling", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* commitEvents([runEvent()]);
+    const store = yield* Store.ThreadPolicyContinuationStore;
+    const claim = yield* claimFirst();
+    expect(
+      yield* store.complete(claim, {
+        outcome: "continue",
+        commandId: claim.commandId,
+        resultSequence: claim.observation.sourceSequence,
+        followupRunId: run(2).id,
+      }),
+    ).toBe(true);
+    yield* commitEvents([runEvent(2, "running")]);
+    const kind = release.threadKinds![0]!;
+    if (kind.continuation.type !== "plugin") return yield* Effect.die("Expected a plugin");
+    yield* store.install({
+      ...release,
+      threadKinds: [
+        {
+          ...kind,
+          continuation: { ...kind.continuation, maxContinuations: 32 },
+        },
+      ],
+    });
+    yield* commitEvents([runEvent(2)]);
+    expect((yield* claimFirst()).observation.lineage).toMatchObject({
+      originRunId: run().id,
+      depth: 1,
+      maxContinuations: 2,
+    });
   }).pipe(Effect.provide(testLayer())),
 );

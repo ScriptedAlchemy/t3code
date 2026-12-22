@@ -1,6 +1,6 @@
 import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
 import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
-import type { FeatureResources } from "@t3tools/plugin-api/feature-resources";
+import type { BoundTaskResources } from "./FeatureTaskResources.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,7 +14,7 @@ export interface PinnedDomainRegistration {
   readonly generation: string;
   readonly domain: FeatureDomainImplementation;
   readonly scope: Scope.Scope;
-  readonly resources?: FeatureResources["Service"];
+  readonly resources?: BoundTaskResources;
   readonly projectStorage?: ProjectStorageBinding;
   readonly getQueryWorker?: () => QueryProjectWorker | undefined;
   readonly isCurrent: () => boolean;
@@ -38,7 +38,7 @@ export class DomainRegistry extends Context.Service<
       readonly releaseId: string;
       readonly generation: string;
       readonly domain: FeatureDomainImplementation;
-      readonly resources?: FeatureResources["Service"];
+      readonly resources?: BoundTaskResources;
       readonly projectStorage?: ProjectStorageBinding;
       readonly getQueryWorker?: () => QueryProjectWorker | undefined;
       readonly isAdmitted?: () => boolean;
