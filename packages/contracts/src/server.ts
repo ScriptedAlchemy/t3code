@@ -1651,6 +1651,8 @@ export const FeatureCompanionManagementInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("status") }),
   Schema.Struct({ action: Schema.Literal("enable"), manifestSha256: FeatureCompanionPin }),
   Schema.Struct({ action: Schema.Literal("disable"), pluginId: FeaturePluginId }),
+  /** Send only to hosts whose status says canUninstall. */
+  Schema.Struct({ action: Schema.Literal("uninstall"), pluginId: FeaturePluginId }),
   Schema.Struct({ action: Schema.Literal("rollback") }),
 ]);
 export type FeatureCompanionManagementInput = typeof FeatureCompanionManagementInput.Type;
@@ -1669,6 +1671,8 @@ export const FeatureCompanionManagementResult = Schema.Struct({
     }),
   ),
   canRollback: Schema.Boolean,
+  /** Absent from hosts that can only disable a companion. */
+  canUninstall: Schema.optionalKey(Schema.Literal(true)),
   overridden: Schema.Boolean,
 });
 export type FeatureCompanionManagementResult = typeof FeatureCompanionManagementResult.Type;

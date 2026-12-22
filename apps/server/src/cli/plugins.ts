@@ -308,6 +308,18 @@ const featureDisable = Command.make("disable", {
   ),
 );
 
+const featureUninstall = Command.make("uninstall", {
+  pluginId: Argument.String("plugin-id").pipe(Argument.withDescription("Feature plugin ID.")),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Remove a feature plugin and its files. Rollback cannot restore it. Its saved data stays. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.uninstall(pluginId)),
+  ),
+);
+
 const featureEditor = Command.make("editor", {
   id: Argument.String("contribution-id").pipe(
     Argument.withDescription("Installed editor ID (plugin-id/local-id) or default."),
@@ -337,6 +349,7 @@ const feature = Command.make("feature").pipe(
     featureInstall,
     featureStatus,
     featureDisable,
+    featureUninstall,
     featureEditor,
     featureRollback,
   ]),

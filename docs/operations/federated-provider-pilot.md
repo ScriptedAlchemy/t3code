@@ -368,7 +368,7 @@ Open a saved thread and choose **Insert thread context**. The project and thread
 
 To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. To add or update the verified companion, run `t3 plugins feature enable <directory> --manifest-sha256 <digest>` with the same digest. Other installed features stay selected. The host refuses unsupported capabilities before loading any code from the release.
 
-To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host.
+To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host, and disable or uninstall the ones it has installed.
 
 ```json
 [
@@ -386,6 +386,7 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 - `t3 plugins feature install <directory> --lock-sha256 <digest>` replaces the entire feature selection.
 - `t3 plugins feature status` shows the saved selection and whether a previous one exists.
 - `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
+- `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Removing the last feature also clears the rollback selection.
 - `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.

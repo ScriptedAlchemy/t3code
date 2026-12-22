@@ -17069,9 +17069,16 @@
   "fef2638aa5e797f4": "Show full error",
   "81f4297940e2e3fa": "Could not read feature companions.",
   "ffc76c9049e315ab": "Could not change feature companions.",
+  "3597eb24bddf2376": [
+    "Uninstall ",
+    ["pluginId"],
+    " from ",
+    ["environmentLabel"],
+    "? Its files are deleted and rollback cannot restore it. Saved feature data stays."
+  ],
   "73c2ae7a56f0cb77": "Feature companions",
   "f035cb826ddb9cae": "Host releases",
-  "ea1f9aef834ede55": "Enable, disable, or roll back verified companions on this environment.",
+  "98ce1a5adaeaf401": "Enable, disable, uninstall, or roll back verified companions on this environment.",
   "de0d06f057459f58": "Manage companions",
   "ea92a5fc43bd4333": "Feature companions",
   "701aa1b1d2d4a0d4": [
@@ -17085,6 +17092,7 @@
   "df0b13d74a5eae90": "Enable",
   "298ff7a5cf4e2568": "Unavailable",
   "1c1ddbbd4567f2ab": "Disabled",
+  "cc0e82d6578ff61e": "Uninstall",
   "ee01c9f48207db74": "The host overrides its saved feature selection.",
   "a4ada5b9652d6b6c": [
     "Saved. Restart T3 Code on ",
