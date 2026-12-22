@@ -3389,6 +3389,21 @@ it.effect("a stopped child is not woken by a grandchild that finishes before cle
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a parent's Stop ends its child's feature previews", () => {
+  const stopped: Array<ThreadId> = [];
+  const layerHooks = Layer.succeed(EventSink.FeatureCommitHooks, {
+    stopThread: (threadId) => Effect.sync(() => void stopped.push(threadId)),
+  });
+  return Effect.gen(function* () {
+    const parentThreadId = ThreadId.make("thread:child-previews");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "child");
+    yield* stopParent(parentThreadId);
+    assert.deepEqual(stopped, [parentThreadId, childThreadId]);
+  }).pipe(Effect.provide(layerTest.pipe(Layer.provide(layerHooks))));
+});
+
 it.effect("a stopped child does not continue after a restart that beats cleanup", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

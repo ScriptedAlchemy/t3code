@@ -2714,6 +2714,8 @@ const layerBase: Layer.Layer<
                 input.commandType === "thread.delete")
             ) {
               yield* stopThread(input.threadId, input.commandType === "thread.delete");
+              for (const child of input.settledChildren ?? [])
+                if (child.stopped) yield* stopThread(child.threadId, false);
               for (const { event } of result.storedEvents) {
                 if (event.type === "thread.deleted" && event.threadId !== input.threadId)
                   yield* stopThread(event.threadId, true);
