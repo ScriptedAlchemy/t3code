@@ -2681,6 +2681,37 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect.each(["refuses", "accepts, then its reply is lost"] as const)(
+    "says whether a steer can be sent again when OpenCode %s it",
+    (outcome) =>
+      Effect.gen(function* () {
+        const promptIds: Array<string> = [];
+        const { thread, push } = yield* openHarness({
+          suffix: `steer-verdict-${outcome.length}`,
+          session: {
+            status: async () => ok({ root: { type: "busy" } }),
+            promptAsync: async (i: { messageID: string }) => {
+              promptIds.push(i.messageID);
+              if (promptIds.length === 1) return ok(true);
+              throw new Error("steer failed", {
+                cause: outcome === "refuses" ? { status: 503 } : { code: "ECONNRESET" },
+              });
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("hello");
+        yield* push(ev.user(promptIds[0]!, "root", DateTime.toEpochMillis(yield* DateTime.now)));
+        yield* turn.awaitStarted();
+        const error = yield* turn.steer("also cover README").pipe(Effect.flip);
+        if (outcome === "refuses") assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+        else
+          assert.deepInclude(error, {
+            _tag: "ProviderAdapterSteerRunError",
+            deliveryUnknown: true,
+          });
+      }),
+  );
+
   it.effect.each(["preparing", "submitted"] as const)("stops a pending prompt (%s)", (stage) =>
     Effect.gen(function* () {
       const [promptStarted, abortCalled] = [gate<void>(), gate<void>()];

@@ -10971,7 +10971,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           context: ActiveClaudeTurnContext,
           messageId: MessageId,
           status: "pending" | "completed" | "cancelled",
-          detail: { readonly atPromptStart?: true; readonly unconfirmed?: true } = {},
+          detail: Pick<
+            Extract<ProviderAdapter.ProviderAdapterEvent, { type: "steer.updated" }>,
+            "atPromptStart" | "unconfirmed" | "deliveryUnknown"
+          > = {},
         ) =>
           emitProviderEvent({
             type: "steer.updated",
@@ -11211,8 +11214,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             yield* emitSteerStatus(
               input.context,
               messageId,
-              input.status === "completed" ? "completed" : "cancelled",
-              input.status === "completed" ? { unconfirmed: true } : {},
+              input.status === "interrupted" || input.status === "cancelled"
+                ? "cancelled"
+                : "completed",
+              // A live Claude may still run a steer after a failed turn, so it is not sent again.
+              input.status === "completed"
+                ? { unconfirmed: true }
+                : input.status === "failed"
+                  ? { deliveryUnknown: true }
+                  : {},
             );
           }
           if (input.context.compaction?.status === "running") {
@@ -16730,10 +16740,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ).pipe(
               Effect.onError(() =>
                 currentTurn.pendingSteers.delete(steerUuid)
-                  ? emitSteerStatus(currentTurn, messageId, "completed", { unconfirmed: true })
+                  ? emitSteerStatus(
+                      currentTurn,
+                      messageId,
+                      "completed",
+                      offerCommitted ? { deliveryUnknown: true } : { unconfirmed: true },
+                    )
                   : Effect.void,
               ),
-              Effect.mapError((cause) => (offerCommitted ? cause : declined)),
+              Effect.mapError((cause) =>
+                offerCommitted
+                  ? new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver: CLAUDE_PROVIDER,
+                      providerThreadId: turnInput.providerThread.id,
+                      providerTurnId: turnInput.providerTurnId,
+                      deliveryUnknown: true,
+                      cause,
+                    })
+                  : declined,
+              ),
             );
             yield* scheduleSteerBackgroundMoves(currentTurn, existing);
           },

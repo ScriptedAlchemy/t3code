@@ -699,6 +699,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const pendingCompactResponses: Array<{
         readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
         readonly kind: "turn_start" | "steer";
+        readonly messageId?: MessageId;
       }> = [];
       // Pi rejects every prompt while it compacts, including compaction an
       // extension starts after the turn settled. Hold prompts until it ends.
@@ -748,7 +749,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         turn: ActivePiTurn,
         messageId: MessageId,
         status: "pending" | "completed" | "cancelled",
-        atPromptStart = false,
+        detail: { readonly atPromptStart?: true; readonly deliveryUnknown?: true } = {},
       ) =>
         emit({
           type: "steer.updated",
@@ -757,7 +758,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           runId: turn.turnInput.runId,
           messageId,
           status,
-          ...(atPromptStart ? { atPromptStart: true } : {}),
+          ...detail,
         });
 
       const updateProviderSession =
@@ -2242,11 +2243,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         yield* cancelPendingPrompts(completedAt);
         // Stop or process exit drops Pi's queue, so an unread steer was lost; otherwise Pi read it before settling.
         for (const messageId of turn.unreadSteers.splice(0)) {
-          yield* emitSteerStatus(
-            turn,
-            messageId,
-            interrupted || closed ? "cancelled" : "completed",
-          );
+          // One lost to an exit stays pending, so the orchestrator sends it as the next turn.
+          if (closed && !interrupted) continue;
+          yield* emitSteerStatus(turn, messageId, interrupted ? "cancelled" : "completed");
+        }
+        // Pi never got a held steer, and may have one it did not answer.
+        for (const { providerTurnId, kind, messageId } of heldPrompts) {
+          if (providerTurnId === turn.providerTurn.id && kind === "steer" && messageId)
+            yield* emitSteerStatus(turn, messageId, "pending");
+        }
+        for (const { providerTurnId, kind, messageId } of pendingPromptResponses) {
+          if (providerTurnId === turn.providerTurn.id && kind === "steer" && messageId)
+            yield* emitSteerStatus(turn, messageId, "completed", { deliveryUnknown: true });
         }
         const treeRefs =
           turn.stopTreeRefs !== undefined ? turn.stopTreeRefs : yield* captureTurnTreeRefs();
@@ -2537,7 +2545,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
             if (turn !== null && readSteer !== undefined) {
-              yield* emitSteerStatus(turn, readSteer, "completed", true);
+              yield* emitSteerStatus(turn, readSteer, "completed", { atPromptStart: true });
             }
             return;
           }
@@ -2841,6 +2849,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 yield* Effect.logWarning("Pi rejected a compact steer.", {
                   errorLength: recordString(event, "error")?.length,
                 });
+                // Pi reports a refused and a failed compaction alike, so it is not run again.
+                if (pendingCompact.messageId !== undefined)
+                  yield* emitSteerStatus(compactTurn, pendingCompact.messageId, "completed", {
+                    deliveryUnknown: true,
+                  });
                 if (
                   compactTurn.settleWhenIdle ||
                   (compactTurn.promptMayBeCommandOnly && !compactTurn.sawAgentActivity)
@@ -2936,6 +2949,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               yield* Effect.logWarning("Pi rejected a steer message.", {
                 errorLength: recordString(event, "error")?.length,
               });
+              // Left pending, the orchestrator sends it as the next turn.
+              if (pendingPrompt?.messageId !== undefined && responseTurn !== null)
+                yield* emitSteerStatus(responseTurn, pendingPrompt.messageId, "pending");
               if (consumedInputIsIdleCandidate && responseTurn !== null)
                 yield* scheduleSettleProbe(responseTurn, responseTurn.settleWhenIdle);
               return;
@@ -4429,6 +4445,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   pendingCompactResponses.push({
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
+                    messageId: steerInput.message.messageId,
                   });
                 } else if (payload !== null) {
                   yield* sendPrompt({
@@ -4456,6 +4473,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       driver: PI_PROVIDER,
                       providerThreadId: steerInput.providerThread.id,
                       providerTurnId: steerInput.providerTurnId,
+                      // A failed write may still have reached Pi.
+                      ...(cause._tag === "PiRpcError" && cause.operation === "write"
+                        ? { deliveryUnknown: true }
+                        : {}),
                       cause,
                     }),
               ),

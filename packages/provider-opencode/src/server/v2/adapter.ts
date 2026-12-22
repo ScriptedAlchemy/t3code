@@ -5967,9 +5967,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }
                   yield* endIfSettled(state, turn);
                 }
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: OPENCODE_PROVIDER,
-                  detail: `OpenCode turn ${steerInput.providerTurnId} is not active`,
+                // An earlier attempt that may be admitted is cancelled before the next turn's prompt.
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: steerInput.providerThread.id,
+                  providerTurnId: steerInput.providerTurnId,
                 });
               }
               // OpenCode can deliver before session.prompt returns.

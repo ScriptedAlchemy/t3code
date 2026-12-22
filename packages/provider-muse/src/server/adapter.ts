@@ -209,6 +209,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const agentScope = yield* AgentScope;
 
+  // An internal error can follow an accepted steer; Muse's other error replies refuse it.
+  const isMuseRefusal = (cause: { readonly _tag: string; readonly payload?: unknown }) =>
+    cause._tag === "ProviderAdapterProtocolError" &&
+    cause.payload instanceof MspError &&
+    cause.payload.kind !== "internal";
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
       driver: MUSE_PROVIDER,
@@ -2304,30 +2309,46 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         steerTurn: Effect.fn("MuseAdapter.steerTurn")(
           function* (args) {
             const turn = active;
+            const target = {
+              driver: MUSE_PROVIDER,
+              providerThreadId: args.providerThread.id,
+              providerTurnId: args.providerTurnId,
+            };
             if (
               !turn ||
               turn.providerTurn.id !== args.providerTurnId ||
               !validateThread(args.providerThread) ||
               turn.compact
             )
-              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                driver: MUSE_PROVIDER,
-                providerThreadId: args.providerThread.id,
-                providerTurnId: args.providerTurnId,
-              });
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
             const parts = yield* prompt(args.message);
-            const result = yield* request("turn/steer", {
+            yield* request("turn/steer", {
               expectedTurnId: turn.nativeId,
               input: parts,
-            }).pipe(Effect.flatMap((value) => decode(MuseTurnStartResult, value)));
-            if (result.turnId !== turn.nativeId)
-              return yield* protocolError("Muse steering targeted a different turn");
+            }).pipe(
+              Effect.flatMap((value) => decode(MuseTurnStartResult, value)),
+              Effect.filterOrFail(
+                (result) => result.turnId === turn.nativeId,
+                () => protocolError("Muse steering targeted a different turn"),
+              ),
+              // Only Muse's own error reply proves that it did not take the steer.
+              Effect.mapError((cause) =>
+                isMuseRefusal(cause)
+                  ? new ProviderAdapter.ProviderAdapterSteerDeclinedError(target)
+                  : new ProviderAdapter.ProviderAdapterSteerRunError({
+                      ...target,
+                      deliveryUnknown: true,
+                      cause,
+                    }),
+              ),
+            );
           },
           (effect, args) =>
             effect.pipe(
               commands.withPermits(1),
               Effect.mapError((cause) =>
-                cause._tag === "ProviderAdapterSteerDeclinedError"
+                cause._tag === "ProviderAdapterSteerDeclinedError" ||
+                cause._tag === "ProviderAdapterSteerRunError"
                   ? cause
                   : new ProviderAdapter.ProviderAdapterSteerRunError({
                       driver: MUSE_PROVIDER,

@@ -835,6 +835,33 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect.each(["refuses", "accepts, then its reply is lost"] as const)(
+    "says whether a steer can be sent again when Muse %s it",
+    (outcome) =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { thread } = yield* openMuse(fake);
+        const { turn } = yield* startTurn(thread, fake);
+        fake.queueResponse(
+          "turn/steer",
+          outcome === "refuses"
+            ? new MspError({
+                code: -32030,
+                message: "The turn already ended",
+                data: { kind: "commandRejected" },
+              })
+            : new Error("The connection closed"),
+        );
+        const error = yield* turn.steer("Focus on the parser").pipe(Effect.flip);
+        if (outcome === "refuses") assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+        else
+          assert.deepInclude(error, {
+            _tag: "ProviderAdapterSteerRunError",
+            deliveryUnknown: true,
+          });
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("resumes the requested native session and reads the same session snapshot", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();

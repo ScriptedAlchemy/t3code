@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  EventId,
   ThreadPolicyRefusal,
   ThreadPolicyOperationError,
   type ThreadPolicyApproval,
@@ -69,6 +70,7 @@ import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { unconfirmedSteerNotice } from "./unconfirmedSteer.ts";
 import type * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
@@ -164,9 +166,20 @@ type EffectCancellation = Omit<
     { readonly effectTypes: ReadonlyArray<string> }
   >,
   "threadId"
->;
+> & {
+  /** Runs steers that were never attempted next, and reports the others, instead of dropping them. */
+  readonly settleSteers?: true;
+};
 
 export interface EventSinkV2Shape {
+  /**
+   * Cancels a thread's unsettled steers after their server process ended. One that was never
+   * attempted runs next; one that may have arrived is reported instead.
+   */
+  readonly settleSteersAfterProcessLoss: (input: {
+    readonly threadId: ThreadId;
+    readonly reason: string;
+  }) => Effect.Effect<number, EventSinkV2Error>;
   readonly commitFeatureCommand: (
     input: DomainPlanner.CompiledDomainPlan,
   ) => Effect.Effect<
@@ -1158,6 +1171,105 @@ const layerBase: Layer.Layer<
         ? Effect.succeed([])
         : effectOutbox.cancelUnsettled({ threadId, ...cancellation });
 
+    // Reads and cancels in one transaction, so no worker can attempt a steer in between.
+    const lostSteerEvents = Effect.fnUntraced(function* (threadId: ThreadId, processLost: boolean) {
+      const steers = yield* effectOutbox.listUnsettledSteers({
+        threadId,
+        exceptPolicyWaits: processLost,
+      });
+      const events: Array<OrchestrationV2DomainEvent> = [];
+      const now = yield* DateTime.now;
+      for (const effect of steers) {
+        if (effect.request.type !== "provider-turn.steer") continue;
+        const item = yield* projectionStore.getTurnItem({
+          threadId,
+          itemId: idAllocator.derive.userTurnItem({ messageId: effect.request.messageId }),
+        });
+        // Wakes are user-visible notifications, which are offered again until the agent reads them.
+        if (item?.type !== "user_message" || item.runId === null) continue;
+        // Left pending, a steer that Stop reached is dropped with Stop's own notice, not sent again.
+        const reportable =
+          effect.attemptCount > 0 &&
+          !(yield* projectionStore.hasRunInterruptRequest(threadId, item.runId));
+        if (item.status === "pending") {
+          // The run's end sends it. A lost process cannot say whether an attempt had arrived.
+          if (!reportable || !processLost) continue;
+        } else if (
+          item.status !== "completed" ||
+          // Only a confirmed read completes a steer after it started.
+          (item.completedAt !== null &&
+            item.startedAt !== null &&
+            DateTime.isGreaterThan(item.completedAt, item.startedAt))
+        ) {
+          continue;
+        }
+        const run = yield* projectionStore.getRun(threadId, item.runId);
+        if (run === undefined || run === null) continue;
+        const event = (id: string, payload: OrchestrationV2TurnItem) =>
+          ({
+            id: EventId.make(`event:lost-steer:${id}:${effect.id}`),
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload,
+          }) satisfies OrchestrationV2DomainEvent;
+        if (!reportable || item.status === "pending") {
+          events.push(
+            event("item", {
+              ...item,
+              ...(reportable
+                ? { status: "completed", completedAt: item.startedAt }
+                : { status: "pending", completedAt: null }),
+              updatedAt: now,
+            }),
+          );
+        }
+        if (reportable) {
+          events.push(
+            event(
+              "notice",
+              unconfirmedSteerNotice({
+                ...item,
+                providerThreadId: effect.request.providerThreadId,
+                providerTurnId: effect.request.providerTurnId,
+                now,
+              }),
+            ),
+          );
+        }
+      }
+      return events;
+    });
+
+    const settleSteersAfterProcessLoss = Effect.fn(
+      "orchestrationV2.EventSink.settleSteersAfterProcessLoss",
+    )(function* (input: Parameters<EventSinkV2Shape["settleSteersAfterProcessLoss"]>[0]) {
+      const { cancelledEffectIds } = yield* commitThenPublish(
+        [input.threadId],
+        Effect.gen(function* () {
+          const events = yield* normalizeEvents(yield* lostSteerEvents(input.threadId, true));
+          const storedEvents = events.length === 0 ? [] : yield* eventStore.append({ events });
+          const outcomes = yield* applyStoredEvents(storedEvents);
+          const cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
+            threadId: input.threadId,
+            effectTypes: ["provider-turn.steer"],
+            reason: input.reason,
+            preservePolicyAdmission: true,
+          });
+          return { storedEvents, outcomes, cancelledEffectIds };
+        }),
+        ({ storedEvents, outcomes, cancelledEffectIds }) =>
+          effectOutbox
+            .signalCancellations(cancelledEffectIds)
+            .pipe(Effect.andThen(publishStoredEvents(storedEvents, outcomes))),
+        "background",
+      );
+      return cancelledEffectIds.length;
+    });
+
     const writeIfRunCurrentEffect = Effect.fn("orchestrationV2.EventSink.writeIfRunCurrent")(
       function* (input: Parameters<EventSinkV2Shape["writeIfRunCurrent"]>[0]) {
         yield* Effect.annotateCurrentSpan({
@@ -1239,10 +1351,18 @@ const layerBase: Layer.Layer<
               });
             }
 
+            // Read before the run's own events settle its items.
+            const lostSteers =
+              input.cancelUnsettledEffects?.settleSteers === true
+                ? yield* lostSteerEvents(input.threadId, false)
+                : [];
             const normalized = yield* normalizeEvents(
-              input.guardPendingRequestCancellations === true
-                ? yield* guardRequestCancellations(input.events)
-                : input.events,
+              [
+                ...(input.guardPendingRequestCancellations === true
+                  ? yield* guardRequestCancellations(input.events)
+                  : input.events),
+                ...lostSteers,
+              ],
               undefined,
               input.keepStoredContextUsage,
             );
@@ -3284,6 +3404,10 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
+      settleSteersAfterProcessLoss: (input) =>
+        settleSteersAfterProcessLoss(input).pipe(
+          Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
+        ),
       commitFeatureCommand,
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,

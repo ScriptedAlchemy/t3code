@@ -2179,6 +2179,8 @@ interface ActiveAcpTurn {
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** Per-turn steer boundary classifier supplied by `flavor.promptSteerBoundary`. */
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
+  /** Natively steered messages the agent queued but has not read, by the agent's steer id. */
+  readonly unreadSteers: Map<string, MessageId>;
   /** Prompt-steers deferred until the agent finishes its prior reply and starts answering them. */
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
   /**
@@ -9620,6 +9622,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const injectedSteerId = flavor.steering?.injectedSteerId?.(rawNotification);
               if (injectedSteerId !== undefined) {
                 yield* Deferred.succeed(steerInjection(injectedSteerId), undefined);
+                const context = yield* Ref.get(activeTurn);
+                const readMessageId = context?.unreadSteers.get(injectedSteerId);
+                if (context && readMessageId !== undefined) {
+                  context.unreadSteers.delete(injectedSteerId);
+                  steerInjections.delete(injectedSteerId);
+                  yield* emitSteerStatus(context, readMessageId, "completed", true);
+                }
               }
               yield* markPromptStarted(rawNotification);
               const embedded = embeddedTerminalIdsFromSessionUpdate(rawNotification);
@@ -12888,6 +12897,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               inactivityOutcomeCheck: undefined,
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
+              unreadSteers: new Map(),
               pendingPromptSteers: [],
               completedPreSteerStep: null,
             };
@@ -13830,12 +13840,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     : appContextEntries.map(formatAcpAppContextEntry).join("\n");
               const appContextSequence =
                 appContextEntries.length === 0 ? 0 : ++context.appContextSequence;
-              const steerId = yield* steering.send(
-                runtime,
-                context.nativeThreadId,
-                steerText,
-                images,
-              );
+              const steerId = yield* steering
+                .send(runtime, context.nativeThreadId, steerText, images)
+                .pipe(
+                  // Only the agent's own error reply proves that it did not take the steer.
+                  Effect.mapError((cause) => {
+                    const target = {
+                      driver,
+                      providerThreadId: turnInput.providerThread.id,
+                      providerTurnId: turnInput.providerTurnId,
+                    };
+                    return cause._tag === "AcpRequestError"
+                      ? new ProviderAdapter.ProviderAdapterSteerDeclinedError(target)
+                      : new ProviderAdapter.ProviderAdapterSteerRunError({
+                          ...target,
+                          deliveryUnknown: true,
+                          cause,
+                        });
+                  }),
+                );
               let steerConfirmed = true;
               if (steerId !== undefined) {
                 const injected = steerInjection(steerId);
@@ -13846,16 +13869,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Deferred.await(injected).pipe(Effect.as("injected" as const)),
                   Deferred.await(context.promptWireSettled).pipe(Effect.as("settled" as const)),
                 ).pipe(Effect.timeoutOption(STEER_DELIVERY_BOUND));
-                steerInjections.delete(steerId);
                 if (Option.contains(outcome, "settled") && !(yield* Deferred.isDone(injected))) {
+                  steerInjections.delete(steerId);
                   return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                     driver,
                     providerThreadId: turnInput.providerThread.id,
                     providerTurnId: turnInput.providerTurnId,
                   });
                 }
-                // A steer still unread at the bound may yet be dropped, so its notes stay unsent.
+                // A steer still unread at the bound may yet be dropped, so its notes stay unsent and
+                // it stays pending: the orchestrator sends it if the turn ends without reading it.
                 steerConfirmed = yield* Deferred.isDone(injected);
+                if (steerConfirmed) {
+                  steerInjections.delete(steerId);
+                } else {
+                  context.unreadSteers.set(steerId, turnInput.message.messageId);
+                  yield* emitSteerStatus(context, turnInput.message.messageId, "pending");
+                }
               }
               if (
                 steerConfirmed &&
@@ -13880,6 +13910,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               effect.pipe(
                 Effect.mapError((cause) =>
                   cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerRunError" ||
                   cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({

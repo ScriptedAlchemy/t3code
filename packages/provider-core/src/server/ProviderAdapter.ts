@@ -183,6 +183,8 @@ export const ProviderAdapterEvent = Schema.Union([
     atPromptStart: Schema.optional(Schema.Literal(true)),
     /** `completed` only because the steer stopped waiting here; nothing shows that the agent read it. */
     unconfirmed: Schema.optional(Schema.Literal(true)),
+    /** The session failed before it answered. The host tells the user instead of sending it again. */
+    deliveryUnknown: Schema.optional(Schema.Literal(true)),
   }),
   // Start before the root terminal; clear only after the final covered projection.
   // Consumer lifetime cannot depend on a producer probe that runs ahead of its queue.
@@ -470,6 +472,12 @@ export class ProviderAdapterSteerRunError extends Schema.TaggedError<ProviderAda
     driver: ProviderDriverKind,
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
+    /**
+     * The provider may have taken the steer, and sending it again would repeat it. The host then
+     * tells the user instead of retrying. Leave unset only when nothing was sent or the provider
+     * deduplicates a retry: the host retries such a steer, then runs it as the next turn.
+     */
+    deliveryUnknown: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {

@@ -4052,7 +4052,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           const res = yield* Fiber.join(steer);
           assert.isTrue(Exit.isFailure(res));
           if (Exit.isFailure(res))
-            assert.deepInclude(Cause.squash(res.cause), { _tag: "ProviderAdapterProtocolError" });
+            assert.deepInclude(Cause.squash(res.cause), {
+              _tag: "ProviderAdapterSteerDeclinedError",
+            });
         }
         yield* turn.awaitTerminal();
         gate.release("interrupt-reply");

@@ -5119,6 +5119,21 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   turn.admissionUncertain = true;
                   return acceptAdmission;
                 }),
+                // Each attempt has its own message id, so OpenCode would run a retry again.
+                Effect.mapError((cause) => {
+                  const target = {
+                    driver: OPENCODE_PROVIDER,
+                    providerThreadId: steerInput.providerThread.id,
+                    providerTurnId: steerInput.providerTurnId,
+                  };
+                  return isOpenCodePromptRejected(cause)
+                    ? new ProviderAdapter.ProviderAdapterSteerDeclinedError(target)
+                    : new ProviderAdapter.ProviderAdapterSteerRunError({
+                        ...target,
+                        deliveryUnknown: true,
+                        cause,
+                      });
+                }),
                 Effect.ensuring(
                   Effect.all([
                     Deferred.succeed(admissionSettled, undefined).pipe(Effect.ignore),
@@ -5135,7 +5150,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             (effect, steerInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerDeclinedError"
+                  cause._tag === "ProviderAdapterSteerDeclinedError" ||
+                  cause._tag === "ProviderAdapterSteerRunError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver: OPENCODE_PROVIDER,

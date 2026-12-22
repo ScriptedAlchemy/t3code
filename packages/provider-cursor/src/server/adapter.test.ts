@@ -1822,6 +1822,7 @@ describe("CursorAdapter", () => {
         const steered: Array<string> = [];
         let cancelled = 0;
         let outcome: "complete_delivered" | "revert_to_followup" = "complete_delivered";
+        let steerFails = false;
         const finished = yield* Deferred.make<ReturnType<typeof cursorRunResult>>();
 
         const { workspace, harness, thread } = yield* openCursorHarness({
@@ -1840,9 +1841,16 @@ describe("CursorAdapter", () => {
                 ),
               ),
               steer: (text) =>
-                Effect.sync(() => {
+                Effect.suspend(() => {
                   steered.push(text);
-                  return outcome;
+                  return steerFails
+                    ? Effect.fail(
+                        new CursorAgentSdk.CursorAgentSdkRunnerError({
+                          method: "run.steer",
+                          cause: "The reply was lost.",
+                        }),
+                      )
+                    : Effect.succeed(outcome);
                 }),
             }),
         });
@@ -1878,6 +1886,12 @@ describe("CursorAdapter", () => {
           Cause.squash(declined.cause),
           ProviderAdapter.ProviderAdapterSteerDeclinedError,
         );
+
+        steerFails = true;
+        assert.deepInclude(yield* turn.steer("Lost reply.").pipe(Effect.flip), {
+          _tag: "ProviderAdapterSteerRunError",
+          deliveryUnknown: true,
+        });
 
         yield* turn.interrupt();
         assert.equal(cancelled, 1);

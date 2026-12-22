@@ -153,10 +153,12 @@ function layerProjectionStore(
   getProviderControlContext: ProjectionStore.ProjectionStoreV2["Service"]["getProviderControlContext"],
   thread?: OrchestrationV2ThreadProjection["thread"],
   resolveBinding?: ProjectionStore.ProjectionStoreV2["Service"]["getThreadPolicyBinding"],
+  runs?: ReadonlyArray<OrchestrationV2Run>,
 ) {
   return Layer.mock(ProjectionStore.ProjectionStoreV2)({
     getProviderControlContext,
     ...(resolveBinding && { getThreadPolicyBinding: resolveBinding }),
+    ...(runs && { getThreadRecords: () => Effect.succeed({ runs } as never) }),
     getThread: () =>
       thread === undefined ? Effect.die("unused getThread") : Effect.succeed(thread),
     getThreadProjection: () => Effect.die("control effects must not load transcript"),
@@ -987,12 +989,8 @@ it.effect.each([
             receipts[0] = { ...legacyReceipt, nativeThreadId: null };
           }
           const retried = yield* control.steer(input).pipe(Effect.result);
-          if (uncertain) {
-            assert.equal(retried._tag, "Failure");
-            if (retried._tag === "Failure") assert.notEqual(retried.failure.turnCompleted, true);
-          } else {
-            assert.equal(retried._tag, "Success");
-          }
+          // An uncertain steer settles with a notice, so nothing sends it again.
+          assert.equal(retried._tag, "Success");
           assert.lengthOf(received, 1);
           return;
         }
@@ -1018,7 +1016,7 @@ it.effect.each([
           );
         } else if (mode === "uncertain") {
           assert.equal(first._tag, "Failure");
-          assert.equal((yield* control.steer(input).pipe(Effect.result))._tag, "Failure");
+          assert.equal((yield* control.steer(input).pipe(Effect.result))._tag, "Success");
           assert.lengthOf(received, 1);
           assert.equal(receipts[0]?.status, "uncertain");
         } else {
@@ -1132,6 +1130,125 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
     ]);
+  }),
+);
+
+it.effect.each([
+  { sent: "a user's message", wake: {}, reported: true },
+  {
+    sent: "a notification",
+    wake: {
+      notification: { source: { kind: "monitor" }, outcome: "updated", summary: "Build finished" },
+    },
+    reported: false,
+  },
+  {
+    sent: "a child result",
+    wake: {
+      delegatedCompletion: { parentRunId: "run:parent", generation: 1, taskIds: ["task:child"] },
+    },
+    reported: false,
+  },
+])("a steer with unknown delivery is retried only for a wake: $sent", ({ wake, reported }) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:steer-unknown");
+    const sessionId = ProviderSessionId.make("provider-session:steer-unknown");
+    const providerTurnId = ProviderTurnId.make("provider-turn:steer-unknown");
+    const attemptId = RunAttemptId.make("run-attempt:steer-unknown");
+    const messageId = MessageId.make("message:steer-unknown");
+    const providerThread = {
+      id: ProviderThreadId.make("provider-thread:steer-unknown"),
+      driver,
+      providerInstanceId,
+      providerSessionId: sessionId,
+    } as OrchestrationV2ProviderThread;
+    const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
+    const notices: Array<string | null> = [];
+    const runtime = {
+      instanceId: providerInstanceId,
+      driver,
+      providerSessionId: sessionId,
+      steerTurn: () =>
+        Effect.fail(
+          new ProviderAdapter.ProviderAdapterSteerRunError({
+            driver,
+            providerThreadId: providerThread.id,
+            providerTurnId,
+            deliveryUnknown: true,
+          }),
+        ),
+    } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
+    const layerControl = ProviderTurnControlService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerProjectionStore(
+            () =>
+              Effect.succeed({
+                providerThread,
+                providerTurn: projection.providerTurns[0],
+                attempt: projection.attempts[0],
+                message: {
+                  id: messageId,
+                  text: "Also check the tests.",
+                  attachments: [],
+                  createdBy: "user",
+                  creationSource: "web",
+                  ...wake,
+                } as unknown as NonNullable<
+                  ProjectionStore.ProjectionProviderControlContext["message"]
+                >,
+                run: {
+                  id: RunId.make("run:steer-unknown"),
+                  status: "running",
+                  activeAttemptId: attemptId,
+                  rootNodeId: null,
+                  providerInstanceId,
+                } as OrchestrationV2Run,
+              }),
+            projection.thread,
+            undefined,
+            // A child result is steered only while its parent run still has this delivery open.
+            [
+              {
+                id: RunId.make("run:parent"),
+                delegatedCompletion: {
+                  disposition: "open",
+                  delivery: { messageId, generation: 1, taskIds: ["task:child"] },
+                },
+              } as unknown as OrchestrationV2Run,
+            ],
+          ),
+          layerSessions(sessionId, runtime),
+          Layer.mock(EventSink.EventSinkV2)({
+            write: ({ events }) =>
+              Effect.sync(() => {
+                for (const event of events)
+                  if (event.type === "turn-item.updated") notices.push(event.payload.title);
+                return [];
+              }),
+          }),
+          Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
+          ServerSettings.layerTest(),
+          disabledLayer,
+          Layer.mock(McpAppModelContext.McpAppModelContext)({
+            forThread: () => Effect.succeed([]),
+          }),
+        ),
+      ),
+    );
+    const steered = yield* ProviderTurnControlService.ProviderTurnControlServiceV2.use((control) =>
+      control.steer({
+        threadId,
+        providerSessionId: sessionId,
+        providerThreadId: providerThread.id,
+        providerTurnId,
+        messageId,
+      }),
+    ).pipe(Effect.result, Effect.provide(layerControl));
+    // The outbox retries a steer that fails, so a reported one must succeed.
+    assert.equal(steered._tag, reported ? "Success" : "Failure");
+    assert.deepEqual(notices, reported ? ["Steer delivery not confirmed"] : []);
   }),
 );
 

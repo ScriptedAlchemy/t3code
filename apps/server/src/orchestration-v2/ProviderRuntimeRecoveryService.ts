@@ -64,6 +64,9 @@ const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 
 const MAX_RESENDS = 3;
 
+const cancelledDetail = (trigger: "startup" | "shutdown") =>
+  `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
+
 export interface ProviderRuntimeRecoverySummary {
   readonly terminalizedRuns: number;
   readonly stoppedSessions: number;
@@ -365,7 +368,7 @@ export const make = Effect.gen(function* () {
           item.type === "subagent" && isAppOwnedDelegation(item) ? [item.subagentId] : [],
         ),
       ]);
-      const detail = `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
+      const detail = cancelledDetail(trigger);
       const commandId = CommandId.make(
         `command:runtime-reconcile:${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
       );
@@ -1209,6 +1212,27 @@ export const make = Effect.gen(function* () {
     let stoppedSessions = 0;
     let closedRequests = 0;
     let retiredEffects = 0;
+    // Before anything below cancels them, and also for threads whose run already ended.
+    retiredEffects += yield* outbox.listUnsettledSteers({ exceptPolicyWaits: true }).pipe(
+      Effect.flatMap((steers) =>
+        Effect.forEach(new Set(steers.map((steer) => steer.threadId)), (threadId) =>
+          eventSink
+            .settleSteersAfterProcessLoss({ threadId, reason: cancelledDetail(trigger) })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to settle steers after process loss", {
+                  threadId,
+                  cause,
+                }).pipe(Effect.as(0)),
+              ),
+            ),
+        ),
+      ),
+      Effect.map((counts) => counts.reduce((total, count) => total + count, 0)),
+      Effect.mapError(
+        (cause) => new ProviderRuntimeRecoveryError({ operation: "reconcile", cause }),
+      ),
+    );
     const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
     const stoppedThisPass = new Map<string, RecoverySession>();
     const grouped = trigger === "shutdown" && threadIds.length > 1;

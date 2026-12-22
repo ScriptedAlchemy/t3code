@@ -1,0 +1,179 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  MessageId,
+  type ModelSelection,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
+
+const threadId = ThreadId.make("steer-restart");
+const modelSelection: ModelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: "gpt-5.4",
+};
+
+const send = (id: string, dispatchMode: "start_immediately" | "steer_active") =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const active = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(id),
+      threadId,
+      messageId: MessageId.make(`message:${id}`),
+      text: id,
+      attachments: [],
+      dispatchMode:
+        dispatchMode === "steer_active"
+          ? { type: dispatchMode, targetRunId: active!.id }
+          : { type: dispatchMode },
+      createdBy: "user",
+      creationSource: "web",
+    });
+  });
+
+it.live.each(["before", "during"] as const)(
+  "a server restart %s a steer's delivery neither loses nor repeats it",
+  (when) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const database = SqlitePersistence.layerFromPath(
+        `${yield* fileSystem.makeTempDirectoryScoped()}/state.sqlite`,
+      ).pipe(Layer.provide(NodeServices.layer), Layer.orDie);
+      const started: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
+      const steering = yield* Deferred.make<void>();
+      const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: (input) => Effect.sync(() => void started.push(input)),
+        onSteer: () => Deferred.succeed(steering, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      /** Each call is a server of its own on the same database. */
+      const server = <A, E>(
+        use: Effect.Effect<
+          A,
+          E,
+          Layer.Success<ReturnType<typeof ProviderReplayHarness.layerWithRegistry>>
+        >,
+      ) =>
+        use.pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry({ name: "steer-restart" }, provider.layer, {
+              databaseLayer: database,
+              runEffectWorker: false,
+            }),
+          ),
+        );
+
+      yield* server(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create"),
+            threadId,
+            projectId: ProjectId.make("steer-restart"),
+            title: "Steer restart",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const running = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* send("first", "start_immediately");
+          yield* worker.drain();
+          yield* Fiber.join(running);
+          yield* send("steer", "steer_active");
+          if (when === "during") {
+            const delivery = yield* worker.drain().pipe(Effect.forkChild);
+            yield* Deferred.await(steering);
+            yield* Fiber.interrupt(delivery);
+          }
+        }),
+      );
+
+      yield* server(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+          yield* recovery.recover;
+          yield* orchestrator.recoverDelegatedTasks;
+          yield* orchestrator.resumeQueuedRuns;
+          yield* worker.drain();
+          assert.isEmpty(yield* outbox.listUnsettledSteerEffectIds(threadId));
+
+          const read = orchestrator.getThreadProjection(threadId).pipe(
+            Effect.map(({ runs, turnItems }) => ({
+              runs: runs.map((run) => [run.userMessageId, run.status]),
+              notices: turnItems.filter(
+                (item) =>
+                  item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+              ).length,
+            })),
+          );
+          const cut = ["message:first", "cancelled"];
+          // The restart holds the queue, as it does for every queued message, until the next send.
+          const recovered =
+            when === "before"
+              ? { runs: [cut, ["message:steer", "queued"]], notices: 0 }
+              : { runs: [cut], notices: 1 };
+          assert.deepEqual(yield* read, recovered);
+          // A second restart has nothing left to send or report.
+          yield* recovery.recover;
+          yield* orchestrator.recoverDelegatedTasks;
+          yield* worker.drain();
+          assert.deepEqual(yield* read, recovered);
+
+          const nextEnded = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) => event.type === "run.updated" && event.payload.status === "completed",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* send("next", "start_immediately");
+          yield* worker.drain();
+          yield* provider.finish(started.at(-1)!.runId, "completed");
+          yield* Fiber.join(nextEnded);
+          yield* worker.drain();
+          yield* orchestrator.resumeQueuedRuns;
+          yield* worker.drain();
+          assert.deepEqual(
+            started.map((input) => String(input.message.messageId)),
+            ["message:first", "message:next", ...(when === "before" ? ["message:steer"] : [])],
+          );
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

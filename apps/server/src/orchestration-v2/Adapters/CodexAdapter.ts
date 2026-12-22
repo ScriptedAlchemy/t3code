@@ -2419,6 +2419,13 @@ export interface CodexAdapterOptions {
   readonly watchCommandStops?: PortScanner.PortDiscovery["Service"]["watchAgentCommandStops"];
 }
 
+/**
+ * Only an error reply proves Codex did not take a request. A success reply that does not decode
+ * fails with the same tag.
+ */
+const isCodexRefusal = (cause: CodexErrors.CodexAppServerError) =>
+  cause._tag === "CodexAppServerRequestError" && cause.operation !== "decode-payload";
+
 export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   adapterOptions: CodexAdapterOptions,
 ) {
@@ -2650,19 +2657,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
         let retired = false;
-        const retireAppServer = (cause: unknown) =>
-          Effect.suspend(() => {
-            retired = true;
-            return Queue.fail(
-              events,
-              new ProviderAdapter.ProviderAdapterEventStreamError({
-                driver: CODEX_PROVIDER,
-                providerSessionId: input.providerSessionId,
-                processExited: Predicate.isTagged(cause, "CodexAppServerProcessExitedError"),
-                cause,
-              }),
-            );
-          });
+        /** Steers Codex has not answered, while the turn that could take them is still open. */
+        const unansweredSteers = new Map<string, CodexSteerUpdate>();
+        const retireAppServer = Effect.fn("CodexAdapter.retireAppServer")(function* (
+          cause: unknown,
+        ) {
+          retired = true;
+          // Codex may have these. Nothing can follow the failure below, and the host sends a
+          // steer still pending when the run ends again.
+          for (const steer of unansweredSteers.values()) {
+            yield* Queue.offer(events, { ...steer, status: "completed", deliveryUnknown: true });
+          }
+          return yield* Queue.fail(
+            events,
+            new ProviderAdapter.ProviderAdapterEventStreamError({
+              driver: CODEX_PROVIDER,
+              providerSessionId: input.providerSessionId,
+              processExited: Predicate.isTagged(cause, "CodexAppServerProcessExitedError"),
+              cause,
+            }),
+          );
+        });
         const rejectIfRetired = Effect.suspend(() =>
           retired ? Effect.fail(new CodexAppServerRetiredError()) : Effect.void,
         );
@@ -8226,6 +8241,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
                 input.context.latestProviderFailure ??= input.stalledRetry.failure;
               }
+              input.context.steersClosed = true;
+              for (const id of input.context.pendingSteers?.keys() ?? []) {
+                unansweredSteers.delete(id);
+              }
               input.context.fileChangeKindsByItem.clear();
               const providerRetry = yield* Ref.modify(providerRetries, (current) => {
                 const retry = current.get(input.context.providerTurnId);
@@ -10347,6 +10366,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 status: "pending",
               } satisfies CodexSteerUpdate;
               pendingSteers.set(clientUserMessageId, pendingSteer);
+              // The turn can end while the steer is prepared.
+              if (!activeTurn.steersClosed) {
+                unansweredSteers.set(clientUserMessageId, pendingSteer);
+              }
+              let endedUnread = false;
               yield* emitProviderEvent(pendingSteer);
               yield* client
                 .request("turn/steer", {
@@ -10362,20 +10386,39 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
-                  // A steer Codex did not take is not waiting to be read; the caller handles the failure.
-                  Effect.onError(() =>
-                    pendingSteers.delete(clientUserMessageId)
+                  // A steer Codex did not take is not waiting to be read; the caller handles the
+                  // failure. One its turn ended without reading stays pending, so the host sends it.
+                  Effect.onError((cause) => {
+                    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
+                    endedUnread =
+                      pendingSteers.has(clientUserMessageId) &&
+                      !unansweredSteers.has(clientUserMessageId);
+                    return !endedUnread && pendingSteers.delete(clientUserMessageId)
                       ? emitProviderEvent({
                           ...pendingSteer,
                           status: "completed",
-                          unconfirmed: true,
+                          // The caller reports this too, unless the failed run cancels it first.
+                          ...(failure !== undefined && !isCodexRefusal(failure)
+                            ? { deliveryUnknown: true }
+                            : { unconfirmed: true }),
                         })
-                      : Effect.void,
-                  ),
-                  // An error reply is Codex refusing the steer; a lost reply proves nothing.
-                  Effect.mapError((cause) =>
-                    cause._tag === "CodexAppServerRequestError" ? declined : cause,
-                  ),
+                      : Effect.void;
+                  }),
+                  Effect.ensuring(Effect.sync(() => unansweredSteers.delete(clientUserMessageId))),
+                  Effect.mapError((cause) => {
+                    const target = {
+                      driver: CODEX_PROVIDER,
+                      providerThreadId: turnInput.providerThread.id,
+                      providerTurnId: turnInput.providerTurnId,
+                    };
+                    return endedUnread || isCodexRefusal(cause)
+                      ? declined
+                      : new ProviderAdapter.ProviderAdapterSteerRunError({
+                          ...target,
+                          deliveryUnknown: true,
+                          cause,
+                        });
+                  }),
                 );
               if (unsentNotes.length > 0) {
                 yield* Ref.update(additionalContextByThread, (current) => {
@@ -10396,6 +10439,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterSteerRunError" ||
                   cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({

@@ -1239,6 +1239,7 @@ export const layer: Layer.Layer<
                   cancelUnsettledEffects: {
                     effectTypes: ["provider-turn.steer"],
                     reason: `Run ${input.run.id} failed during steer delivery.`,
+                    settleSteers: true,
                   },
                 }
               : {}),
