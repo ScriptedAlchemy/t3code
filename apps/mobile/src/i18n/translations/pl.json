@@ -3619,6 +3619,7 @@
   "d541200967925ba0": "Nie uruchomiono",
   "9ce481a7fc9fd402": "Uruchom kolejną powłokę dla tego wątku",
   "22aa380db6f12f31": "Zapisz bezpiecznie",
+  "985c46316bd863b9": "Zatwierdź wypełnienie",
   "3dc0cbed875782b8": "Wartość",
   "334d39ccc4da3883": "Enter values securely",
   "60bdf5a1798475b3": "Enter securely",
@@ -5132,16 +5133,23 @@
     ["number"],
     " wymaga ścieżki pod body, headers lub query oraz wartości."
   ],
+  "87d318b2e20006b7": "Trafia do witryny",
   "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
   "ae5217891f33d8de": "Dostęp agenta 24 h",
   "e2e8254c030c566c": "Ukryte przed agentem",
+  "49b211568dc2cce6": "Wypełnia to pole jeden raz i nie wysyła formularza. Potem witryna i agent mogą odczytać wartość.",
   "8e204ff0a93b163a": "Poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
   "a378af4be3c2c500": "Poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
+  "72c6b7436463f88a": "Witryna",
+  "c5b4a12203e1c253": "Pole",
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",
+  "a731337cdb37db50": "Zatwierdzono jednorazowe wypełnienie w przeglądarce",
   "00a4005ffdca4a10": "Użyte przez agenta",
   "529c1788b5185f6f": "Wygasło. Poproś ponownie",
+  "5481e7b1e73f1dc7": "Minął czas na to wypełnienie w przeglądarce. Agent może poprosić ponownie",
   "a21e711d7c0fed69": "Odwołano. Poproś ponownie",
+  "d8b429358eefa095": "Strona lub prośba się zmieniła. Agent może poprosić ponownie",
   "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
   "5fb4815acc6947ae": "Konto",
   "8da03f673567b074": [
@@ -5177,6 +5185,7 @@
     ["machine"],
     ". Do tego czasu nie możesz zapisywać ustawień. T3 Code nie zmienił pliku."
   ],
+  "a8e62e8f4041ba11": "Strona się zmieniła lub minął czas, więc nic nie wypełniono. Agent może poprosić ponownie.",
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],
@@ -16425,5 +16434,6 @@
       }
     ]
   ],
-  "d4c04d023c4ba0cf": "Sesje podglądu"
+  "d4c04d023c4ba0cf": "Sesje podglądu",
+  "00ea67059da272e6": "Wysłano do witryny, ale mogło nie zostać przyjęte"
 }

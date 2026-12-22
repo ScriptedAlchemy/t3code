@@ -503,16 +503,25 @@
     ["number"],
     " wymaga ścieżki w sekcji body, headers lub query oraz wartości."
   ],
+  "87d318b2e20006b7": "Trafia do witryny",
   "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
   "ae5217891f33d8de": "Dostęp agenta 24 h",
   "e2e8254c030c566c": "Ukryte przed agentem",
+  "49b211568dc2cce6": "Wypełnia to pole jeden raz i nie wysyła formularza. Potem witryna i agent mogą odczytać wartość.",
   "8e204ff0a93b163a": "Przechowywane poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
   "a378af4be3c2c500": "Przechowywane poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
+  "72c6b7436463f88a": "Witryna",
+  "c5b4a12203e1c253": "Pole",
+  "22aa380db6f12f31": "Zapisz bezpiecznie",
+  "985c46316bd863b9": "Zatwierdź wypełnienie",
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i zachowane w prywatności",
+  "a731337cdb37db50": "Zatwierdzono jednorazowe wypełnienie w przeglądarce",
   "00a4005ffdca4a10": "Użyte przez agenta",
   "529c1788b5185f6f": "Wygasło. Poproś ponownie",
+  "5481e7b1e73f1dc7": "Minął czas na to wypełnienie w przeglądarce. Agent może poprosić ponownie",
   "a21e711d7c0fed69": "Odwołano. Poproś ponownie",
+  "d8b429358eefa095": "Strona lub prośba się zmieniła. Agent może poprosić ponownie",
   "383ec0d25615ca90": ["Użyj odwołania 1Password, na przykład ", ["example"], "."],
   "5fb4815acc6947ae": "Konto",
   "8da03f673567b074": [
@@ -11452,7 +11461,6 @@
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
   "c9036646186708d6": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać zgłoszenia.",
   "d11234c744676a1e": ["Pokaż ", ["label"]],
-  "993dcd04611f9571": "Zapisz bezpiecznie",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
   "a64b88f40d61fcbb": "To trwale wyczyści jego historię rozmowy.",
   "a35ead4a249eb413": "Nie udało się usunąć czatu bocznego",
@@ -18405,6 +18413,7 @@
     ["machine"],
     ". Do tego czasu nie możesz zapisywać ustawień. T3 Code nie zmienił pliku."
   ],
+  "a8e62e8f4041ba11": "Strona się zmieniła lub minął czas, więc nic nie wypełniono. Agent może poprosić ponownie.",
   "3b5d8e9f36218fc6": "Minuty bezczynności muszą być mniejsze niż minuty sesji.",
   "3ef6796d2484c64f": "Nadaj hostowi etykietę i limity w pokazanych zakresach.",
   "8b85290a208e569e": "Dodaj host Expo",
@@ -26935,5 +26944,6 @@
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "One login, one quota: these instances share this limit.",
   "a2c460d09df7da77": "Układ przeglądu",
-  "558a5467eef0a94e": "Instrukcje dla wtyczek, które o nie proszą (opcjonalnie)"
+  "558a5467eef0a94e": "Instrukcje dla wtyczek, które o nie proszą (opcjonalnie)",
+  "00ea67059da272e6": "Wysłano do witryny, ale mogło nie zostać przyjęte"
 }

@@ -3495,6 +3495,7 @@
   "d541200967925ba0": "Não iniciado",
   "9ce481a7fc9fd402": "Iniciar outro shell para esta thread",
   "22aa380db6f12f31": "Salvar com segurança",
+  "985c46316bd863b9": "Aprovar preenchimento",
   "3dc0cbed875782b8": "Valor",
   "334d39ccc4da3883": "Inserir valores com segurança",
   "60bdf5a1798475b3": "Inserir com segurança",
@@ -4978,16 +4979,23 @@
     ["number"],
     " precisa de um caminho em body, headers ou query e de um valor."
   ],
+  "87d318b2e20006b7": "Enviado ao site",
   "56bee13ecd65205d": "Armazenado com segurança, nunca mostrado ao agente",
   "ae5217891f33d8de": "Acesso do agente 24 h",
   "e2e8254c030c566c": "Oculto para o agente",
+  "49b211568dc2cce6": "Preenche este campo uma vez e não envia o formulário. Depois disso, o site e o agente podem ler o valor.",
   "8e204ff0a93b163a": "Fora do chat, em um arquivo privado que os comandos deste agente podem ler por 24 horas",
   "a378af4be3c2c500": "Fora do chat, em arquivos privados que os comandos deste agente podem ler por 24 horas",
+  "72c6b7436463f88a": "Site",
+  "c5b4a12203e1c253": "Campo",
   "a5d0450a81e31cfa": "Cole o segredo",
   "5b9acf8a434c232e": "Salvo com segurança e mantido privado",
+  "a731337cdb37db50": "Aprovado para um único preenchimento no navegador",
   "00a4005ffdca4a10": "Usado pelo agente",
   "529c1788b5185f6f": "Expirado. Peça novamente",
+  "5481e7b1e73f1dc7": "O tempo para este preenchimento no navegador acabou. O agente pode pedir novamente",
   "a21e711d7c0fed69": "Revogado. Peça novamente",
+  "d8b429358eefa095": "A página ou a solicitação mudou. O agente pode pedir novamente",
   "383ec0d25615ca90": ["Use uma referência do 1Password como ", ["example"], "."],
   "5fb4815acc6947ae": "Conta",
   "8da03f673567b074": [
@@ -5021,6 +5029,7 @@
     ["machine"],
     ". Até lá, não é possível salvar configurações. O T3 Code não alterou o arquivo."
   ],
+  "a8e62e8f4041ba11": "A página mudou ou o tempo acabou, então nada foi preenchido. O agente pode pedir novamente.",
   "6e0ac92f285866e9": ["Indisponível neste servidor: ", ["hint"]],
   "a033a865a7861bfe": ["Autenticado como ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Autenticado como ", ["account"]],
@@ -15273,5 +15282,6 @@
       }
     ]
   ],
-  "d4c04d023c4ba0cf": "Sessões de prévia"
+  "d4c04d023c4ba0cf": "Sessões de prévia",
+  "00ea67059da272e6": "Enviado ao site, mas pode não ter sido aceito"
 }

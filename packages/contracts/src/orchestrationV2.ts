@@ -1,3 +1,4 @@
+import { BrowserCredentialBinding } from "./browserCredential.ts";
 import { ConversationSummaryId } from "./conversationSummaries.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
@@ -2139,8 +2140,11 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  browserUse: Schema.optional(BrowserCredentialBinding),
   secretStatus: OrchestrationV2SecretRequestStatus,
   secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
+  /** The value was sent to a web page, but it is unknown whether the page kept it. */
+  fillUncertain: Schema.optionalKey(Schema.Boolean),
 } as const;
 
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
@@ -4445,8 +4449,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     placeholder: Schema.optional(Schema.String),
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+    browserUse: Schema.optional(BrowserCredentialBinding),
     secretStatus: OrchestrationV2SecretRequestStatus,
     secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
+    fillUncertain: Schema.optionalKey(Schema.Boolean),
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({

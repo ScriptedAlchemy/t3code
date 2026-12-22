@@ -3472,6 +3472,7 @@
   "d541200967925ba0": "Nicht gestartet",
   "9ce481a7fc9fd402": "Weitere Shell für diesen Thread starten",
   "22aa380db6f12f31": "Sicher speichern",
+  "985c46316bd863b9": "Ausfüllen genehmigen",
   "3dc0cbed875782b8": "Wert",
   "334d39ccc4da3883": "Werte sicher eingeben",
   "60bdf5a1798475b3": "Sicher eingeben",
@@ -4966,16 +4967,23 @@
     ["number"],
     " braucht einen Pfad unter body, headers oder query und einen Wert."
   ],
+  "87d318b2e20006b7": "Geht an die Website",
   "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
   "ae5217891f33d8de": "24 Std. Agentenzugriff",
   "e2e8254c030c566c": "Vor Agent verborgen",
+  "49b211568dc2cce6": "Füllt dieses Feld einmal aus und sendet das Formular nicht ab. Danach können die Website und der Agent den Wert lesen.",
   "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
+  "72c6b7436463f88a": "Website",
+  "c5b4a12203e1c253": "Feld",
   "a5d0450a81e31cfa": "Geheimnis einfügen",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
+  "a731337cdb37db50": "Für einmaliges Ausfüllen im Browser genehmigt",
   "00a4005ffdca4a10": "Vom Agenten verwendet",
   "529c1788b5185f6f": "Abgelaufen. Bitte erneut anfragen",
+  "5481e7b1e73f1dc7": "Die Zeit für dieses Ausfüllen im Browser ist abgelaufen. Der Agent kann erneut fragen",
   "a21e711d7c0fed69": "Widerrufen. Bitte erneut anfragen",
+  "d8b429358eefa095": "Die Seite oder die Anfrage hat sich geändert. Der Agent kann erneut fragen",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
   "5fb4815acc6947ae": "Konto",
   "8da03f673567b074": [
@@ -5009,6 +5017,7 @@
     ["machine"],
     ". Bis dahin kannst du keine Einstellungen speichern. T3 Code hat die Datei nicht geändert."
   ],
+  "a8e62e8f4041ba11": "Die Seite hat sich geändert oder die Zeit ist abgelaufen, daher wurde nichts ausgefüllt. Der Agent kann erneut fragen.",
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
   "a033a865a7861bfe": ["Authentifiziert als ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifiziert als ", ["account"]],
@@ -15331,5 +15340,6 @@
       }
     ]
   ],
-  "d4c04d023c4ba0cf": "Vorschau-Sitzungen"
+  "d4c04d023c4ba0cf": "Vorschau-Sitzungen",
+  "00ea67059da272e6": "An die Website gesendet, aber möglicherweise nicht übernommen"
 }

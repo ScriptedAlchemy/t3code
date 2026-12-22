@@ -373,7 +373,8 @@ function ensureProviderInstanceMutationAllowed(
 }
 
 interface SecretUseSelection {
-  readonly secretProviderId: SecretProviderId;
+  /** Absent when the value was typed, so only the requester and project can invalidate it. */
+  readonly secretProviderId?: SecretProviderId;
   readonly providerInstanceId: ProviderInstanceId;
   readonly projectId: ProjectId;
 }
@@ -444,7 +445,9 @@ const makeSecretUseRevisions = () => {
     },
     revision(selection: SecretUseSelection) {
       return [
-        providers.get(selection.secretProviderId)?.revision ?? 0,
+        selection.secretProviderId === undefined
+          ? 0
+          : (providers.get(selection.secretProviderId)?.revision ?? 0),
         requesters.get(selection.providerInstanceId)?.revision ?? 0,
         projects.get(selection.projectId)?.revision ?? 0,
       ].join(":");

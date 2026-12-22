@@ -694,10 +694,20 @@ When rules are active, the server bypasses service workers for the tab and denie
 
 If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
 
-Browser credential fill and submit are outside the pilot on both the native and streamed paths.
-A browser credential pilot needs a synthetic vault and checks on both execution hosts for changes
-to the target or control during approval, one-use delivery, lost replies, separate submission,
-and redacted observations.
+Agents can ask for one approved fill in the server-owned browser. `preview_prepare_credential`
+captures the field, `request_secret` shows the user the website and field the browser host observed,
+and `preview_fill_credential` writes the value once without submitting. The page gets one `input`
+event and may react to it. Tabs drawn by the desktop app
+refuse the capture. Browser snapshots are not redacted, so an agent can read a filled text or email
+field back, and can read any field through a script. Submitting stays an ordinary browser action with
+no separate approval.
+
+Check it against a synthetic page in Chromium:
+
+```sh
+node apps/server/scripts/check-browser-credential.ts
+```
+
 See the [browser and secret provider boundary](../internals/01_architecture.md#browser-and-secret-provider-extensions).
 
 ## Secret provider plugins
@@ -765,7 +775,7 @@ data. To check the unlock prompt too, lock the 1Password app first and note whet
 approve. A pass alone does not show that a prompt appeared.
 
 The fixture and 1Password checks cover read-only vault drivers. The approved-delivery broker
-currently supports MCP servers, scheduled tasks, and private files. Keep writable credentials in
+currently supports MCP servers, scheduled tasks, private files, and one captured browser field. Keep writable credentials in
 the current store. External vault writes and rotation would require an explicit provider
 capability and separate verification.
 LastPass and Chrome extension compatibility are outside the pilot. Verify compatibility against

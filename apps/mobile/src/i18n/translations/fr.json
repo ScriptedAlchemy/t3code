@@ -3514,6 +3514,7 @@
   "d541200967925ba0": "Non démarré",
   "9ce481a7fc9fd402": "Démarrer un autre shell pour ce fil",
   "22aa380db6f12f31": "Enregistrer de façon sécurisée",
+  "985c46316bd863b9": "Approuver le remplissage",
   "3dc0cbed875782b8": "Valeur",
   "334d39ccc4da3883": "Saisir les valeurs de façon sécurisée",
   "60bdf5a1798475b3": "Saisir de façon sécurisée",
@@ -5007,16 +5008,23 @@
     ["number"],
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
+  "87d318b2e20006b7": "Envoyé au site web",
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
   "ae5217891f33d8de": "Accès agent 24 h",
   "e2e8254c030c566c": "Masqué pour l’agent",
+  "49b211568dc2cce6": "Remplit ce champ une seule fois, sans envoyer le formulaire. Ensuite, le site web et l'agent peuvent lire la valeur.",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
+  "72c6b7436463f88a": "Site web",
+  "c5b4a12203e1c253": "Champ",
   "a5d0450a81e31cfa": "Collez le secret",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
+  "a731337cdb37db50": "Approuvé pour un seul remplissage dans le navigateur",
   "00a4005ffdca4a10": "Utilisé par l'agent",
   "529c1788b5185f6f": "Expiré. Demandez-en un nouveau",
+  "5481e7b1e73f1dc7": "Le délai de ce remplissage dans le navigateur est écoulé. L'agent peut refaire une demande",
   "a21e711d7c0fed69": "Révoqué. Demandez-en un nouveau",
+  "d8b429358eefa095": "La page ou la demande a changé. L'agent peut refaire une demande",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
   "5fb4815acc6947ae": "Compte",
   "8da03f673567b074": [
@@ -5050,6 +5058,7 @@
     ["machine"],
     ". D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
   ],
+  "a8e62e8f4041ba11": "La page a changé ou le délai est écoulé, donc rien n'a été rempli. L'agent peut refaire une demande.",
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
   "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],
@@ -15356,5 +15365,6 @@
       }
     ]
   ],
-  "d4c04d023c4ba0cf": "Sessions d’aperçu"
+  "d4c04d023c4ba0cf": "Sessions d’aperçu",
+  "00ea67059da272e6": "Envoyé au site web, mais peut-être pas accepté"
 }

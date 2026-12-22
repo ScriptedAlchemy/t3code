@@ -486,16 +486,25 @@
     ["number"],
     " necesita una ruta dentro de body, headers o query, y un valor."
   ],
+  "87d318b2e20006b7": "Se envía al sitio web",
   "56bee13ecd65205d": "Guardado de forma segura, nunca se muestra al agente",
   "ae5217891f33d8de": "Acceso del agente 24 h",
   "e2e8254c030c566c": "Oculto para el agente",
+  "49b211568dc2cce6": "Rellena este campo una vez y no envía el formulario. Después, el sitio web y el agente pueden leer el valor.",
   "8e204ff0a93b163a": "Fuera del chat, en un archivo privado que los comandos de este agente pueden leer durante 24 horas",
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
+  "72c6b7436463f88a": "Sitio web",
+  "c5b4a12203e1c253": "Campo",
+  "22aa380db6f12f31": "Guardar de forma segura",
+  "985c46316bd863b9": "Aprobar relleno",
   "a5d0450a81e31cfa": "Pega el secreto",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
+  "a731337cdb37db50": "Aprobado para rellenar una vez en el navegador",
   "00a4005ffdca4a10": "Usado por el agente",
   "529c1788b5185f6f": "Caducado. Vuelve a pedirlo",
+  "5481e7b1e73f1dc7": "Se acabó el tiempo para rellenar este campo en el navegador. El agente puede volver a pedirlo",
   "a21e711d7c0fed69": "Revocado. Vuelve a pedirlo",
+  "d8b429358eefa095": "La página o la solicitud ha cambiado. El agente puede volver a pedirlo",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
   "5fb4815acc6947ae": "Cuenta",
   "8da03f673567b074": [
@@ -10418,7 +10427,6 @@
   "9d4dd7d1d3c2c1bf": "Issues no disponibles",
   "c9036646186708d6": "Actualiza el servidor de T3 Code de este entorno para explorar issues.",
   "d11234c744676a1e": ["Mostrar ", ["label"]],
-  "993dcd04611f9571": "Guardar de forma segura",
   "c4e024a0269050de": ["¿Eliminar el chat lateral \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "Esto borra de forma permanente su historial de conversación.",
   "a35ead4a249eb413": "No se pudo eliminar el chat lateral",
@@ -16972,6 +16980,7 @@
     ["machine"],
     ". Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
   ],
+  "a8e62e8f4041ba11": "La página ha cambiado o se acabó el tiempo, así que no se ha rellenado nada. El agente puede volver a pedirlo.",
   "3b5d8e9f36218fc6": "Los minutos de inactividad deben ser menos que los minutos de sesión.",
   "3ef6796d2484c64f": "Ponle una etiqueta al host y límites dentro de los rangos indicados.",
   "8b85290a208e569e": "Añadir host de Expo",
@@ -25234,5 +25243,6 @@
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "Un inicio de sesión, una cuota: estas instancias comparten este límite.",
   "a2c460d09df7da77": "Diseño de la revisión",
-  "558a5467eef0a94e": "Instrucciones para los plugins que las soliciten (opcional)"
+  "558a5467eef0a94e": "Instrucciones para los plugins que las soliciten (opcional)",
+  "00ea67059da272e6": "Enviado al sitio web, pero puede que no se haya aceptado"
 }
