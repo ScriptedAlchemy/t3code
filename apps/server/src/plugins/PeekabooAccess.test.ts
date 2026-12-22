@@ -260,10 +260,9 @@ it.layer(layer)("Peekaboo access", (it) => {
             {
               ...services,
               installer: {
-                manageCompanions: (input) =>
-                  Effect.succeed(
-                    input.action === "status" ? enabled : { ...enabled, companions: [] },
-                  ),
+                // The installer revokes before it saves a selection without Peekaboo.
+                manageCompanions: (_input, revoke) =>
+                  (revoke ?? Effect.void).pipe(Effect.as({ ...enabled, companions: [] })),
               },
             },
           );
@@ -272,6 +271,31 @@ it.layer(layer)("Peekaboo access", (it) => {
           yield* Effect.flip(access.enable(host, Effect.void));
           expect((yield* boot(baseDir)).current()).toBeUndefined();
         }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["uninstall", "revoke"] as const)(
+    "%s deletes a grant that this start did not recognise",
+    (action) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const first = yield* boot(baseDir);
+        yield* first.enable((yield* first.executionHost)!, Effect.void);
+        const access = yield* boot(baseDir, { uuid: "00000000-0000-4000-8000-000000000000" });
+        expect(access.current()).toBeUndefined();
+        const result = { companions: [], releases: [], canRollback: false, overridden: false };
+        yield* action === "revoke"
+          ? access.revoke(Effect.void)
+          : PeekabooAccess.manageCompanions(
+              { action, pluginId: PEEKABOO_PLUGIN_ID },
+              {
+                access,
+                previews: { endPlugin: () => Effect.void },
+                installer: { manageCompanions: () => Effect.succeed(result) },
+              },
+            );
+        expect((yield* boot(baseDir)).current()).toBeUndefined();
       }).pipe(Effect.scoped),
   );
 

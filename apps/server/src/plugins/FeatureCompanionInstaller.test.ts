@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import { packFeaturePlugin } from "../../../../scripts/pack-feature-plugin.ts";
 import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
+import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 
 const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -989,6 +990,54 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect((yield* files).locks).not.toContain(second.pin + ".json");
           expect((yield* service.rollback().pipe(Effect.flip)).message).toMatch(/No previous/);
           expect((yield* service.enable(source, second.pin)).plugins[0]?.enabled).toBe(true);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect.each(["uninstall", "rollback"] as const)(
+      "revokes saved Peekaboo access before %s removes the companion",
+      (operation) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const access = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+          let fault: "access" | "activation" | undefined;
+          const broken = (target: string) =>
+            fault && target.includes(fault) ? "/missing/x" : target;
+          const service = yield* installer(stateDir).pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              remove: (target, options) =>
+                broken(target) === target ? fs.remove(target, options) : fs.remove("/missing/x"),
+              rename: (from, to) => fs.rename(from, broken(to)),
+            }),
+          );
+          const other = yield* fs.makeTempDirectoryScoped();
+          const source = yield* fs.makeTempDirectoryScoped();
+          yield* service.enable(other, (yield* writeCompanion(other, { hosted: true })).pin);
+          const { pin } = yield* writeCompanion(source, {
+            hosted: true,
+            pluginId: PEEKABOO_PLUGIN_ID,
+          });
+          yield* fs.writeFileString(access, "saved");
+          yield* service.enable(source, pin);
+          expect(yield* fs.exists(access)).toBe(true);
+          const installed = service
+            .status()
+            .pipe(Effect.map((saved) => saved?.plugins.map(({ release }) => release.pluginId)));
+          const change =
+            operation === "uninstall" ? service.uninstall(PEEKABOO_PLUGIN_ID) : service.rollback();
+
+          fault = "access";
+          yield* change.pipe(Effect.flip);
+          expect(yield* installed).toContain(PEEKABOO_PLUGIN_ID);
+          fault = "activation";
+          yield* change.pipe(Effect.flip);
+          expect(yield* installed).toContain(PEEKABOO_PLUGIN_ID);
+          expect(yield* fs.exists(access)).toBe(false);
+          fault = undefined;
+          yield* change;
+          expect(yield* installed).toEqual(["example/companion"]);
         }).pipe(Effect.scoped),
     );
 

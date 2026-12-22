@@ -47,6 +47,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
 import { readRemoteCompanionFile } from "./remoteFeatureCompanion.ts";
 
@@ -176,8 +177,10 @@ export class FeaturePluginInstaller extends Context.Service<
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly add: (source: string, pin: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
+    /** `revokePeekaboo` replaces deleting the saved access when a rollback drops Peekaboo. */
     readonly manageCompanions: (
       input: FeatureCompanionManagementInput,
+      revokePeekaboo?: Effect.Effect<void, ProviderInstallationError>,
     ) => Effect.Effect<FeatureCompanionManagementResult, ProviderInstallationError>;
     readonly selectEditor: (
       id: string | undefined,
@@ -275,6 +278,35 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     yield* makePluginArtifactStore("feature", root, encodeFeatureActivation);
   const inspect = (pointer: unknown) =>
     verifyFeatureInstallation(root, pointer).pipe(Effect.map(checkDependencies));
+
+  const forgetPeekabooAccess = Effect.gen(function* () {
+    const file = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+    yield* fs.remove(file, { force: true });
+    yield* fs.remove(file + ".pending", { force: true });
+  }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ProviderInstallationError({
+          problem: "Could not remove saved Peekaboo access. The feature selection is unchanged.",
+          cause,
+        }),
+    ),
+  );
+  // Access goes first. A crash or failed write may leave Peekaboo without access, never the reverse.
+  const select = Effect.fn("FeaturePluginInstaller.select")(function* (
+    next: Verified | undefined,
+    pointer: FeatureInstallPointer | undefined,
+    previous: unknown,
+    revokePeekaboo: Effect.Effect<void, ProviderInstallationError> = forgetPeekabooAccess,
+  ) {
+    const status = next && describe(next, false);
+    const keepsPeekaboo =
+      status?.plugins.some(
+        ({ enabled, release }) => enabled && release.pluginId === PEEKABOO_PLUGIN_ID,
+      ) && !status.unavailable.some(({ pluginId }) => pluginId === PEEKABOO_PLUGIN_ID);
+    if (!keepsPeekaboo) yield* revokePeekaboo;
+    yield* pointer ? activate(pointer, previous) : deactivate;
+  });
 
   const stageFeature = Effect.fn("FeaturePluginInstaller.stageFeature")(function* <Release, E, R>(
     activation: Activation,
@@ -436,7 +468,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         installed.entries,
         installed.installation.selection.selectedEditor,
       );
-      yield* activate(selected, previous);
+      yield* select(installed, selected, previous);
     }
     return describe(installed, previous !== undefined);
   });
@@ -546,7 +578,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         const disabled = yield* inspect(
           selectionPointer(entries, pluginId && pluginId !== owner ? editor : undefined),
         );
-        yield* activate(disabled.pointer, current.pointer);
+        yield* select(disabled, disabled.pointer, current.pointer);
         return describe(disabled, true);
       }),
     );
@@ -599,7 +631,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           restorable !== undefined &&
           canonicalizeJson(active) !== canonicalizeJson(restorable);
         const remaining = active && (yield* inspect(active));
-        yield* active ? activate(active, canRollback ? restorable : undefined) : deactivate;
+        yield* select(remaining, active, canRollback ? restorable : undefined);
         for (const [pin, inventorySha256] of removed) {
           // The selection no longer names these files, so a failed delete only leaves them behind.
           yield* discard(pin, inventorySha256).pipe(
@@ -642,7 +674,9 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     );
   }, Effect.provide(context));
 
-  const rollback = Effect.fn("FeaturePluginInstaller.rollback")(function* () {
+  const rollback = Effect.fn("FeaturePluginInstaller.rollback")(function* (
+    revokePeekaboo: Effect.Effect<void, ProviderInstallationError> | undefined,
+  ) {
     return yield* exclusive(
       "roll back",
       Effect.gen(function* () {
@@ -656,7 +690,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         const current =
           previous.dependencyFailures.length > 0 ? yield* inspect(activation.active) : undefined;
         yield* requireActivatable(previous, current);
-        yield* activate(previous.pointer, activation.active);
+        yield* select(previous, previous.pointer, activation.active, revokePeekaboo);
         return describe(previous, true);
       }),
     );
@@ -664,6 +698,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
 
   const manageCompanions = Effect.fn("FeaturePluginInstaller.manageCompanions")(function* (
     input: FeatureCompanionManagementInput,
+    revokePeekaboo?: Effect.Effect<void, ProviderInstallationError>,
   ) {
     if (overridden && input.action !== "status") {
       return yield* new ProviderInstallationError({
@@ -692,7 +727,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         saved = yield* uninstall({ pluginId: input.pluginId, companionOnly: true });
         break;
       case "rollback":
-        saved = yield* rollback();
+        saved = yield* rollback(revokePeekaboo);
         break;
       case "status":
         saved = yield* status();
@@ -734,7 +769,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       uninstall({ pluginId }),
     ),
     selectEditor,
-    rollback,
+    rollback: Effect.fn("FeaturePluginInstaller.rollbackSelection")(() => rollback(undefined)),
     manageCompanions,
   });
 });

@@ -9,19 +9,14 @@ export interface OwnedCommandOptions {
 }
 
 // Only this process holds the other end of the shell's stdin, and the system closes it however the
-// process dies. The guard then kills the command, which a timer in the dead process cannot do.
+// process dies. The killer then stops the command, which a timer in the dead process cannot do. It
+// starts first and the command replaces the shell, so the command never runs without it.
 const guard = `
 [ -e "$1" ] || exit 127
 exec 3<&0 </dev/null
-"$@" 3<&- &
-command=$!
-( read -r _ <&3; kill -9 "$command" ) >/dev/null 2>&1 &
-guard=$!
+( read -r _ <&3; kill -9 $$ ) >/dev/null 2>&1 &
 exec 3<&-
-wait "$command"
-status=$?
-kill -9 "$guard" 2>/dev/null
-exit "$status"
+exec "$@"
 `;
 
 /**
