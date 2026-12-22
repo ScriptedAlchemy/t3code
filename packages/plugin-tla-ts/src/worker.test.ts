@@ -64,41 +64,55 @@ const session = Effect.gen(function* () {
   };
 });
 
-// Each rule this repository's models guard, with the shortest trace once its switch is off.
+// Each rule this repository's models guard, with the shortest trace once its switches are off.
 const guards = [
   {
     model: "delegated-stop.tla.ts",
-    off: "CLEANUP_ACTS_PAST_LATER_WORK",
+    off: ["CLEANUP_ACTS_PAST_LATER_WORK"],
     property: "stopReachesSource",
     steps: ["commitStop", "sendLaterWork", "runCleanup"],
   },
   {
     model: "delegated-stop.tla.ts",
-    off: "CLEANUP_INTERRUPTS_SOURCE",
+    off: ["CLEANUP_INTERRUPTS_SOURCE"],
     property: "stopReachesSource",
     steps: ["commitStop", "sendLaterWork", "runCleanup"],
   },
   {
     model: "delegated-stop.tla.ts",
-    off: "STOP_MARKS_REMOTE_SOURCE",
+    off: ["CLEANUP_MARKS_SETTLED_SOURCE"],
+    property: "stoppedSourceCannotDelegate",
+    steps: [
+      "commitStop",
+      "sendLaterWork",
+      "completeSource",
+      "reportBackgroundWork",
+      "holdLaterWork",
+      "runCleanup",
+      "delegateLocally",
+    ],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["STOP_MARKS_REMOTE_SOURCE", "CLEANUP_MARKS_SETTLED_SOURCE"],
     property: "stoppedSourceCannotDelegate",
     steps: ["commitStop", "sendLaterWork", "completeSource", "runCleanup", "followUpRemotely"],
   },
   {
     model: "delegated-stop.tla.ts",
-    off: "CLEANUP_REQUIRES_SCOPE",
+    off: ["CLEANUP_REQUIRES_SCOPE"],
     property: "laterWorkIsUntouched",
     steps: ["commitStop", "sendLaterWork", "runCleanup"],
   },
   {
     model: "summary-opt-out.tla.ts",
-    off: "CHECKS_BEFORE_CALL",
+    off: ["CHECKS_BEFORE_CALL"],
     property: "callsOnlyWhileOn",
     steps: ["startPass", "setSummaries", "callModel"],
   },
   {
     model: "summary-opt-out.tla.ts",
-    off: "CHECKS_BEFORE_SAVE",
+    off: ["CHECKS_BEFORE_SAVE"],
     property: "savesOnlyWhileOn",
     steps: ["startPass", "callModel", "setSummaries", "receiveReply", "saveSummary"],
   },
@@ -251,13 +265,13 @@ it.layer(layer)("TLA-ts worker", (it) => {
         const { write, check } = yield* session;
         for (const { model, off, property, steps } of guards) {
           const source = yield* fs.readFileString(path.join(root, "tla", model));
-          const mutant = source.replace(
-            `const ${off}: boolean = true;`,
-            `const ${off}: boolean = false;`,
-          );
-          expect(mutant, off).not.toBe(source);
+          const mutant = off.reduce((text, rule) => {
+            const on = `const ${rule}: boolean = true;`;
+            expect(text).toContain(on);
+            return text.replace(on, `const ${rule}: boolean = false;`);
+          }, source);
           yield* write("mutant.tla.ts", mutant);
-          expect((yield* check).models, off).toEqual([
+          expect((yield* check).models, off.join()).toEqual([
             expect.objectContaining({ status: "violation", property, steps }),
           ]);
         }

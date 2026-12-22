@@ -6,14 +6,20 @@
 const CLEANUP_ACTS_PAST_LATER_WORK: boolean = true;
 // Same function: the source run gets a provider interrupt, not only a Stop marker.
 const CLEANUP_INTERRUPTS_SOURCE: boolean = true;
-// EventSink.captureDelegatedStopScope: a source run with a remote task is marked at commit.
+// Same function: a finished source run is marked too, even before it owns background work.
+const CLEANUP_MARKS_SETTLED_SOURCE: boolean = true;
+// EventSink.captureDelegatedStopScope: a source run with a remote task is marked at commit. Here the
+// rule above closes the same race, so the check fails only with both off.
 const STOP_MARKS_REMOTE_SOURCE: boolean = true;
 // EffectWorker "delegated-tasks.stop": a legacy effect with no captured scope does nothing.
 const CLEANUP_REQUIRES_SCOPE: boolean = true;
 
 let hasRemoteTask = false;
 let source: "running" | "interrupted" | "completed" = "running";
-let later: "none" | "queued" | "running" | "held" | "interrupted" = "none";
+// A finished source's native subagent, which can still delegate and can hold the queue.
+let backgroundPending = false;
+let later: "none" | "queued" | "running" | "heldByStop" | "heldByBackground" | "interrupted" =
+  "none";
 let stop: "none" | "pending" | "done" = "none";
 let scoped = false;
 let sourceMarked = false;
@@ -43,6 +49,14 @@ export function completeSource() {
   interruptPending = false;
 }
 
+export function reportBackgroundWork() {
+  if (source !== "running") backgroundPending = true;
+}
+
+export function holdLaterWork() {
+  if (later === "queued" && backgroundPending) later = "heldByBackground";
+}
+
 export function deliverInterrupt() {
   if (!interruptPending) return;
   source = "interrupted";
@@ -55,7 +69,7 @@ function stopThread() {
     later = "interrupted";
     return;
   }
-  if (later === "queued") later = "held";
+  if (later === "queued") later = "heldByStop";
   sourceMarked = true;
   if (source === "running") interruptPending = true;
 }
@@ -71,9 +85,10 @@ export function runCleanup() {
     stopThread();
     return;
   }
-  if (!CLEANUP_ACTS_PAST_LATER_WORK || source !== "running") return;
+  if (!CLEANUP_ACTS_PAST_LATER_WORK) return;
+  if (source === "running") interruptPending = CLEANUP_INTERRUPTS_SOURCE;
+  else if (!CLEANUP_MARKS_SETTLED_SOURCE) return;
   sourceMarked = true;
-  if (CLEANUP_INTERRUPTS_SOURCE) interruptPending = true;
 }
 
 // EventSink admission: a pending scoped Stop or a Stop marker refuses the source run's delegation.
@@ -82,8 +97,11 @@ function delegate() {
   if (scoped && !refused) delegatedAfterStop = true;
 }
 
+// Orchestrator.dispatchDelegatedTaskRequest: a finished run needs pending background work and must
+// be the thread's latest run that is not held.
 export function delegateLocally() {
-  if (source === "running") delegate();
+  const isLatest = later === "none" || later === "heldByStop" || later === "heldByBackground";
+  if (source === "running" || (backgroundPending && isLatest)) delegate();
 }
 
 export function followUpRemotely() {
@@ -98,6 +116,7 @@ export function stopReachesSource() {
   return !scoped || stop !== "done" || source !== "running" || interruptPending;
 }
 
+// Background work may hold later work; Stop may not.
 export function laterWorkIsUntouched() {
-  return later !== "held" && later !== "interrupted";
+  return later !== "heldByStop" && later !== "interrupted";
 }
