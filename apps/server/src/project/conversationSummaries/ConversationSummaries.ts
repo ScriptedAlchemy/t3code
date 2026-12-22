@@ -97,6 +97,7 @@ const FRESH_TAIL_MESSAGES = 6;
 // Bounds the cost of opting in on a long thread; later passes continue where this one stopped.
 // Leaves and roll-ups share it.
 const MAX_SUMMARIES_PER_PASS = 3;
+const SUMMARIES_OFF_REASON = "Conversation summaries are off for this project.";
 // One empty or invalid reply can be a cold start. The second is the chunk, and retrying it
 // again only rehashes the thread.
 const CHUNK_FAILURES_BEFORE_SKIP = 2;
@@ -1308,7 +1309,7 @@ const make = Effect.gen(function* () {
         projectId,
       ).settings;
       if (!settings.enableConversationSummaries)
-        return yield* finish("skipped", "Conversation summaries are off for this project.", 0, 0);
+        return yield* finish("skipped", SUMMARIES_OFF_REASON, 0, 0);
       passModelKey = encodeModelSelection(settings.textGenerationModelSelection);
       const project = yield* projects.get(projectId);
       if (Option.isNone(project) || project.value.deletedAt !== null)
@@ -1408,6 +1409,15 @@ const make = Effect.gen(function* () {
       rebuild();
       let generated = 0;
 
+      // Read again around each model call, so opting out mid-pass stops spending and saving.
+      const turnedOff = serverSettings.getSettings.pipe(
+        Effect.map(
+          (current) =>
+            !resolveProjectSettings(current, projectId).settings.enableConversationSummaries,
+        ),
+      );
+      const off = { ok: false as const, off: true as const };
+
       const publish = Effect.fnUntraced(function* (input: {
         readonly messages: ReadonlyArray<{
           readonly role: "user" | "assistant" | "tool" | "summary" | "agent" | "system";
@@ -1425,6 +1435,7 @@ const make = Effect.gen(function* () {
           refs.set(ref, conversationSummarySourceKey(input.sources[index]!));
           return { ref, ...message };
         });
+        if (yield* turnedOff) return off;
         const reply = yield* textGeneration
           .generateConversationSummary({
             cwd,
@@ -1491,6 +1502,7 @@ const make = Effect.gen(function* () {
           modelSelection: settings.textGenerationModelSelection,
           createdAt: DateTime.formatIso(yield* DateTime.now),
         };
+        if (yield* turnedOff) return off;
         // This private publication token is excluded by the public summary codec and id digest.
         const published = yield* sql<{ readonly revision: string }>`
           INSERT INTO conversation_summaries (
@@ -1672,6 +1684,7 @@ const make = Effect.gen(function* () {
         readonly generatedBefore: number;
       }> = [];
       let stoppedBy: string | undefined;
+      let stoppedByOptOut = false;
       let attempts = 0;
       while (generated < MAX_SUMMARIES_PER_PASS && attempts < MAX_SUMMARIES_PER_PASS) {
         const work = selectWork(blocked);
@@ -1681,6 +1694,10 @@ const make = Effect.gen(function* () {
         const published =
           work.kind === "leaf" ? yield* summarizeLeaf(work.chunk) : yield* condense(work.group);
         if (!published.ok) {
+          if ("off" in published) {
+            stoppedByOptOut = true;
+            break;
+          }
           failed.push({
             raw: work.key,
             reason: published.reason,
@@ -1712,6 +1729,13 @@ const make = Effect.gen(function* () {
         charges.push(failure);
         charge(failure);
       }
+      if (stoppedByOptOut)
+        return yield* finish(
+          generated > 0 ? "ran" : "skipped",
+          SUMMARIES_OFF_REASON,
+          generated,
+          waiting(),
+        );
       if (stoppedBy !== undefined)
         return yield* finish("failed", stoppedBy.slice(0, 300), generated, waiting()).pipe(
           Effect.andThen(

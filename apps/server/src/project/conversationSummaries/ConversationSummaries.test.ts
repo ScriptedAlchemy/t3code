@@ -1396,6 +1396,59 @@ it.effect("turning summaries back on during a pass still retries skipped stretch
   }).pipe(Effect.provide(makeLayer(model.generate, optedIn)));
 });
 
+it.effect.each([
+  { during: "generation", call: 1 },
+  { during: "a failed reply", call: 2 },
+  { during: "source validation", call: 2 },
+] as const)(
+  "turning summaries off during $during of summary $call saves and generates nothing more",
+  ({ during, call }) => {
+    let turnOff: Effect.Effect<void> | undefined;
+    const turnOffDuring = (stage: typeof during) =>
+      Effect.suspend(() => {
+        if (stage !== during || model.calls.length !== call || turnOff === undefined)
+          return Effect.void;
+        const once = turnOff;
+        turnOff = undefined;
+        return once;
+      });
+    const model = scripted((input) =>
+      Effect.gen(function* () {
+        const failing = during === "a failed reply" && model.calls.length === call;
+        yield* turnOffDuring(failing ? "a failed reply" : "generation");
+        if (failing) return yield* failingStretch("empty");
+        return { statements: [{ text: "Summarized.", citations: [input.messages[0]!.ref] }] };
+      }),
+    );
+    return Effect.gen(function* () {
+      yield* seedThread(5 * 24 + 6);
+      const settings = yield* ServerSettings.ServerSettingsService;
+      turnOff = settings
+        .updateSettings({
+          projectSettingsOverrides: { [projectId]: { enableConversationSummaries: false } },
+        })
+        .pipe(Effect.orDie, Effect.asVoid);
+      const pass = yield* summarize;
+      const saved = yield* list;
+      assert.equal(model.calls.length, call);
+      assert.equal(saved.summaries.length, call - 1);
+      assert.isTrue(saved.summaries.every((entry) => entry.state === "available"));
+      assert.isFalse(pass.hasMore);
+      assert.deepInclude(saved.lastPass, {
+        result: call === 1 ? "skipped" : "ran",
+        reason: "Conversation summaries are off for this project.",
+        generated: call - 1,
+      });
+
+      yield* settings.updateSettings(optedIn);
+      yield* summarize;
+      assert.equal((yield* list).summaries.length, call - 1 + 3);
+    }).pipe(
+      Effect.provide(makeLayer(model.generate, optedIn, () => turnOffDuring("source validation"))),
+    );
+  },
+);
+
 it.effect(
   "covers every range of a long source and offers it only after all ranges are summarized",
   () => {
