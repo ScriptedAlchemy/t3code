@@ -20,15 +20,22 @@ type Service = PluginCatalog.PluginCatalog["Service"];
 const userError = (userMessage: string, cause?: unknown) =>
   new CliError.UserError({ cause, userMessage });
 
-const withCatalog = Effect.fn("plugins.withCatalog")(function* <A, E, R>(
+export const resolveStateDir = Effect.fn("plugins.resolveStateDir")(function* (
   configuredBaseDir: Option.Option<string>,
-  use: (catalog: Service) => Effect.Effect<A, E | ProviderInstallationError, R>,
 ) {
   const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
   const baseDir = yield* resolveBaseDir(
     Option.getOrUndefined(Option.orElse(configuredBaseDir, () => envHome)),
   );
   const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+  return stateDir;
+});
+
+const withCatalog = Effect.fn("plugins.withCatalog")(function* <A, E, R>(
+  configuredBaseDir: Option.Option<string>,
+  use: (catalog: Service) => Effect.Effect<A, E | ProviderInstallationError, R>,
+) {
+  const stateDir = yield* resolveStateDir(configuredBaseDir);
   return yield* Effect.flatMap(PluginCatalog.PluginCatalog, use).pipe(
     Effect.provide(
       PluginCatalog.layer(stateDir).pipe(

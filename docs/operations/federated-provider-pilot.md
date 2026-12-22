@@ -71,7 +71,7 @@ These commands publish the [fixture](../../examples/provider-fixture) from the r
 ```sh
 vp run --filter @t3tools/provider-fixture build:federation
 mkdir -p /tmp/registry/fixture
-node scripts/pack-provider-plugin.ts examples/provider-fixture/dist/federation /tmp/registry/fixture/v1 > /tmp/registry/sha256
+t3 plugins pack examples/provider-fixture/dist/federation /tmp/registry/fixture/v1 | sed -n 's/^SHA-256 //p' > /tmp/registry/sha256
 cat > /tmp/registry/registry.json <<JSON
 {
   "format": 1,
@@ -104,7 +104,7 @@ t3 plugins get t3/reference-provider
 ```
 
 - `url` names the release's lock, relative to the registry. `sha256` is the SHA-256 of that file. The lock pins every other file, which must stay beside it.
-- To add a feature, pack it with `scripts/pack-feature-plugin.ts` and set `kind` to `feature`. For a companion, use its `federation-artifacts.json` as the `url`.
+- To add a feature, set `kind` to `feature`. If its package has a `federation-artifacts.json`, use that file as the `url`.
 - Give each release a new `releaseId` and a new directory. If the digest of a published `releaseId` changes, T3 Code warns people who installed it instead of offering an update.
 - `hostApiVersion` and `effectVersion` must match the host. T3 Code lists a plugin it cannot run, with the reason.
 
