@@ -45,12 +45,14 @@ export function checkoutPathKey(checkoutPath: string): string {
 
 /** Generation directories present in the index root, whatever their state. */
 export function listGenerations(indexRoot: string): number[] {
-  let names: string[];
   try {
-    names = NodeFS.readdirSync(indexRoot);
+    return generationsIn(NodeFS.readdirSync(indexRoot));
   } catch {
     return [];
   }
+}
+
+export function generationsIn(names: ReadonlyArray<string>): number[] {
   return names.flatMap((name) => {
     const generation = generationOf(name);
     return generation === null ? [] : [generation];

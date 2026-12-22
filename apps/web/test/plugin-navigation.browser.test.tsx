@@ -62,7 +62,7 @@ import {
   threadWithHistory,
   type FakeThread,
 } from "./fakeEnvironment";
-import { act, render } from "./render";
+import { act, render, stubGlobal } from "./render";
 import { FILE_LINK_REVEAL_ATTRIBUTE } from "~/components/files/fileSurfaceChrome";
 
 function pending(id: string): OrchestrationV2RuntimeRequest {
@@ -540,6 +540,18 @@ it("focuses only the exact owner across windows and returns to the same search r
   using _window = vi.spyOn(window, "open").mockReturnValue(frame.contentWindow);
   await act(() => openThreadPopout(target, () => import("~/components/threadPopoutChat")));
   const current = presented.mock.lastCall![0].actions!.openRuntimeRequest;
+  {
+    const revealed = Promise.withResolvers<void>();
+    using _bridge = stubGlobal("desktopBridge", { revealThreadPopout: revealed.resolve });
+    const replaced = current(destination);
+    await revealed.promise;
+    await expect(current({ ...destination, requestId: "gone" })).resolves.toEqual({
+      status: "refused",
+      reason: "unavailable",
+    });
+    await expect(replaced).resolves.toEqual({ status: "refused", reason: "inactive" });
+    expect(frame.contentDocument?.activeElement?.closest("[data-runtime-request-id]")).toBeNull();
+  }
   await expect(current(destination)).resolves.toEqual({ status: "completed", returnFocus: false });
   expect(frame.contentDocument?.activeElement?.getAttribute("data-runtime-request-id")).toBe(
     destination.requestId,

@@ -1,12 +1,17 @@
 import {
+  MAX_METADATA_BYTES,
   ProviderInstallationError,
+  featureInventoryName,
   isProviderInstallationError,
+  readPluginFile,
 } from "@t3tools/plugin-api/installation";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { writeArtifactFiles } from "./artifactFiles.ts";
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 
 interface Distribution<Release> {
@@ -17,7 +22,7 @@ interface Distribution<Release> {
     readonly digest: string;
     readonly inventoryBytes: Uint8Array;
     readonly files: ReadonlyMap<string, Uint8Array>;
-    readonly modes?: ReadonlyMap<string, number>;
+    readonly modes: ReadonlyMap<string, number>;
   }>;
 }
 
@@ -89,14 +94,39 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
       release: Release,
       digest: string,
     ) => Effect.Effect<unknown, E, R>,
+    damagedFeaturePin?: string,
   ) {
     const installedDir = path.join(root, "installed");
     const locksDir = path.join(root, "locks");
     yield* ensureDirectory(installedDir);
     yield* ensureDirectory(locksDir);
 
+    const pin = distribution.pointer.lockSha256;
+    const lockPath = path.join(locksDir, pin + ".json");
+    const repair = kind === "feature" && damagedFeaturePin === pin;
+    if (repair) {
+      const lock = yield* readPluginFile(lockPath, MAX_METADATA_BYTES);
+      const digest = yield* Digest.Digest;
+      if (
+        (yield* digest.digestHex(Digest.sha256, lock)) !== pin ||
+        Buffer.compare(lock, distribution.lockBytes) !== 0
+      ) {
+        return yield* new ProviderInstallationError({
+          problem: "Feature lock changed during repair.",
+        });
+      }
+    }
     for (const artifact of distribution.artifacts) {
-      const destination = path.join(installedDir, artifact.digest);
+      const name =
+        kind === "feature"
+          ? yield* featureInventoryName(
+              installedDir,
+              artifact.digest,
+              pin,
+              damagedFeaturePin !== undefined && !repair,
+            )
+          : artifact.digest;
+      const destination = path.join(installedDir, name);
       const exists = yield* fs.exists(destination);
       if (
         exists &&
@@ -114,11 +144,7 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
           yield* fs.writeFile(path.join(stage, "inventory.json"), artifact.inventoryBytes, {
             mode: 0o444,
           });
-          for (const [relative, bytes] of artifact.files) {
-            const file = path.join(stage, "files", relative);
-            yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-            yield* fs.writeFile(file, bytes, { mode: artifact.modes?.get(relative) ?? 0o444 });
-          }
+          yield* writeArtifactFiles(path.join(stage, "files"), artifact.files, artifact.modes);
           yield* verifyArtifact(stage, artifact.release, artifact.digest);
           if (exists) {
             const quarantine = yield* fs.makeTempDirectory({
@@ -132,7 +158,7 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
       );
     }
 
-    const lockPath = path.join(locksDir, `${distribution.pointer.lockSha256}.json`);
+    if (repair) return;
     yield* Effect.scoped(
       Effect.gen(function* () {
         const stage = yield* fs.makeTempDirectoryScoped({

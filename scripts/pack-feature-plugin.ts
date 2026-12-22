@@ -188,6 +188,7 @@ export const packFeaturePlugin = Effect.fn("PackFeaturePlugin.pack")(function* (
           const destination = path.join(install, "files", filename);
           yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
           yield* fs.writeFile(destination, files.get(filename)!, writeOptions);
+          yield* fs.chmod(destination, writeOptions.mode);
         }
         yield* fs.writeFile(path.join(install, "inventory.json"), inventory, writeOptions);
         yield* verifyFeatureArtifact(install, release, inventorySha256);

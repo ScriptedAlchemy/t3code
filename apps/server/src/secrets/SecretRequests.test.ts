@@ -106,6 +106,8 @@ const withService = <A, E>(
     readonly closedFirst?: boolean;
     readonly failedRecords?: number;
     readonly vault?: ReturnType<typeof fakeVault>;
+    readonly fileSystem?: FileSystem.FileSystem;
+    readonly grantorActive?: () => boolean;
     readonly stored?: Map<string, Uint8Array>;
     readonly initialStatus?: "pending" | "saved";
     readonly afterCreate?: Effect.Effect<void>;
@@ -121,7 +123,9 @@ const withService = <A, E>(
     const vaultProvider = options.vault ?? fakeVault();
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
-      NodeServices.layer,
+      options.fileSystem === undefined
+        ? NodeServices.layer
+        : Layer.merge(NodeServices.layer, Layer.succeed(FileSystem.FileSystem, options.fileSystem)),
       ThreadCommandExecutor.layer,
       Settings.layerTest({
         secretProviders: { [vault]: { kind: FAKE_KIND, label: "Vault", config: {} } },
@@ -132,7 +136,7 @@ const withService = <A, E>(
         descriptors: [],
         isAvailable: (kind) => kind === FAKE_KIND,
       }),
-      layerGrantor(principal),
+      layerGrantor(principal, { isActive: () => options.grantorActive?.() ?? true }),
       Layer.succeed(
         ServerSecretStore.ServerSecretStore,
         ServerSecretStore.ServerSecretStore.of({
@@ -560,6 +564,116 @@ it.effect("a reference-derived file cannot replay its approval, including after 
       { directory, delivery: "file", stored, initialStatus: "saved" },
     );
     assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a private file is never published if consent ends during staging", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "approved-secret-file-" });
+    let active = true;
+    let writes = 0;
+    let publications = 0;
+    const fileSystem: FileSystem.FileSystem = {
+      ...fs,
+      writeFile: (target, bytes, options) =>
+        fs.writeFile(target, bytes, options).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              writes++;
+              active = false;
+            }),
+          ),
+        ),
+      rename: (from, to) =>
+        fs.rename(from, to).pipe(Effect.tap(() => Effect.sync(() => publications++))),
+    };
+    const vaultProvider = fakeVault();
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.answer(
+            {
+              threadId,
+              turnItemId,
+              answer: {
+                type: "reference",
+                reference: { provider: vault, reference: "fake://github/token" },
+              },
+            },
+            principal,
+          );
+          const deliver = service.saveToFile({
+            threadId,
+            turnItemId,
+            caller,
+            destination: fileDestination(threadId, turnItemId),
+          });
+          assert.equal((yield* deliver.pipe(Effect.flip)).reason, "ref_unavailable");
+          assert.equal(writes, 1);
+          assert.equal(publications, 0);
+          assert.deepEqual(yield* fs.readDirectory(path.join(directory, "files")), []);
+
+          active = true;
+          assert.equal((yield* deliver.pipe(Effect.flip)).reason, "ref_unavailable");
+          assert.equal(vaultProvider.state.reads, 1);
+        }),
+      {
+        directory,
+        delivery: "file",
+        fileSystem,
+        grantorActive: () => active,
+        vault: vaultProvider,
+      },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("expiry cleans up an in-flight private file write after native I/O settles", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "approved-secret-file-" });
+    const pendingWrite = yield* Deferred.make<Effect.Effect<void, PlatformError.PlatformError>>();
+    const writeFinished = yield* Deferred.make<void, PlatformError.PlatformError>();
+    const fileSystem: FileSystem.FileSystem = {
+      ...fs,
+      writeFile: (target, bytes, options) =>
+        Deferred.succeed(pendingWrite, fs.writeFile(target, bytes, options)).pipe(
+          Effect.andThen(Deferred.await(writeFinished)),
+        ),
+    };
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          yield* service.answer(
+            {
+              threadId,
+              turnItemId,
+              answer: {
+                type: "reference",
+                reference: { provider: vault, reference: "fake://github/token" },
+              },
+            },
+            principal,
+          );
+          const deliver = service.saveToFile({
+            threadId,
+            turnItemId,
+            caller,
+            destination: fileDestination(threadId, turnItemId),
+          });
+          const delivery = yield* deliver.pipe(Effect.forkChild);
+          const write = yield* Deferred.await(pendingWrite);
+          yield* TestClock.adjust("2 minutes");
+          yield* Deferred.complete(writeFinished, write);
+          assert.equal((yield* Fiber.join(delivery).pipe(Effect.flip)).reason, "ref_expired");
+          assert.deepEqual(yield* fs.readDirectory(path.join(directory, "files")), []);
+          assert.equal((yield* deliver.pipe(Effect.flip)).reason, "ref_unavailable");
+        }),
+      { directory, delivery: "file", fileSystem },
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
