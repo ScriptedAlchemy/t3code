@@ -160,6 +160,15 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
       : [event.threadId],
   );
 
+/** Runs whose pending steers T3 still sends: the run ended without them, or is itself their turn. */
+const SENDS_PENDING_STEERS: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+  "queued",
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
+
 type EffectCancellation = Omit<
   Extract<
     Parameters<EffectOutbox.EffectOutboxV2Shape["cancelUnsettled"]>[0],
@@ -1171,12 +1180,28 @@ const layerBase: Layer.Layer<
         ? Effect.succeed([])
         : effectOutbox.cancelUnsettled({ threadId, ...cancellation });
 
+    /** Delivered steers that no agent has reported reading. */
+    const acceptedUnreadSteers = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message"],
+        turnItemStatuses: ["pending"],
+      });
+      const steers = yield* Effect.forEach(turnItems, (item) =>
+        item.type === "user_message"
+          ? effectOutbox.firstSteer(threadId, item.messageId)
+          : Effect.succeedNone,
+      );
+      return steers.flatMap((steer) =>
+        Option.isSome(steer) && steer.value.status === "succeeded" ? [steer.value] : [],
+      );
+    });
+
     // Reads and cancels in one transaction, so no worker can attempt a steer in between.
     const lostSteerEvents = Effect.fnUntraced(function* (threadId: ThreadId, processLost: boolean) {
-      const steers = yield* effectOutbox.listUnsettledSteers({
-        threadId,
-        exceptPolicyWaits: processLost,
-      });
+      const steers = [
+        ...(yield* effectOutbox.listUnsettledSteers({ threadId, exceptPolicyWaits: processLost })),
+        ...(processLost ? yield* acceptedUnreadSteers(threadId) : []),
+      ];
       const events: Array<OrchestrationV2DomainEvent> = [];
       const now = yield* DateTime.now;
       for (const effect of steers) {
@@ -1191,9 +1216,12 @@ const layerBase: Layer.Layer<
         const reportable =
           effect.attemptCount > 0 &&
           !(yield* projectionStore.hasRunInterruptRequest(threadId, item.runId));
+        const run = yield* projectionStore.getRun(threadId, item.runId);
+        if (run === undefined) continue;
         if (item.status === "pending") {
-          // The run's end sends it. A lost process cannot say whether an attempt had arrived.
-          if (!reportable || !processLost) continue;
+          // Its run's end sends it. A run that the lost process still had open cannot say whether
+          // the agent read the steer just before.
+          if (!reportable || !processLost || SENDS_PENDING_STEERS.has(run.status)) continue;
         } else if (
           item.status !== "completed" ||
           // Only a confirmed read completes a steer after it started.
@@ -1203,8 +1231,6 @@ const layerBase: Layer.Layer<
         ) {
           continue;
         }
-        const run = yield* projectionStore.getRun(threadId, item.runId);
-        if (run === undefined || run === null) continue;
         const event = (id: string, payload: OrchestrationV2TurnItem) =>
           ({
             id: EventId.make(`event:lost-steer:${id}:${effect.id}`),

@@ -1212,10 +1212,13 @@ export const make = Effect.gen(function* () {
     let stoppedSessions = 0;
     let closedRequests = 0;
     let retiredEffects = 0;
-    // Before anything below cancels them, and also for threads whose run already ended.
-    retiredEffects += yield* outbox.listUnsettledSteers({ exceptPolicyWaits: true }).pipe(
-      Effect.flatMap((steers) =>
-        Effect.forEach(new Set(steers.map((steer) => steer.threadId)), (threadId) =>
+    // Before anything below ends their runs or cancels them.
+    retiredEffects += yield* Effect.all([
+      outbox.listUnsettledSteers({ exceptPolicyWaits: true }),
+      projections.getRecoveryThreadIds("open-steers"),
+    ]).pipe(
+      Effect.flatMap(([steers, open]) =>
+        Effect.forEach(new Set([...steers.map((steer) => steer.threadId), ...open]), (threadId) =>
           eventSink
             .settleSteersAfterProcessLoss({ threadId, reason: cancelledDetail(trigger) })
             .pipe(

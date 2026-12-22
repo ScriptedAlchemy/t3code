@@ -24,6 +24,8 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
     readonly onSteer?: (
       input: ProviderAdapter.ProviderAdapterSteerInput,
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+    /** The agent takes steers, but nothing reports that it read them. */
+    readonly leavesSteersUnread?: boolean;
     readonly beforeExact?: Effect.Effect<void>;
     readonly beforeGeneric?: Effect.Effect<void>;
     readonly failExact?: boolean;
@@ -190,7 +192,11 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
               ? Effect.die("The fixture must not steer another execution.")
               : reportSteer(input, "pending").pipe(
                   Effect.andThen(options.onSteer(input)),
-                  Effect.andThen(reportSteer(input, "completed")),
+                  Effect.andThen(
+                    options.leavesSteersUnread === true
+                      ? Effect.void
+                      : reportSteer(input, "completed"),
+                  ),
                 ),
           interruptTurn: (input) =>
             Effect.gen(function* () {
