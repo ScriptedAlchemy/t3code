@@ -837,7 +837,13 @@ function installChoicePlugin() {
   });
   const uninstall = installUiComposition(registry);
   return {
-    controller: () => vi.waitUntil(() => current),
+    /** The controller for `threadId`, or whichever is mounted. */
+    controller: (threadId?: ThreadId) =>
+      vi.waitUntil(() =>
+        threadId === undefined || current?.getSnapshot().threadId === threadId
+          ? current
+          : undefined,
+      ),
     unregister,
     [Symbol.dispose]: uninstall,
   };
@@ -865,6 +871,10 @@ it.each(["thread", "draft", "multiple models"] as const)(
       launches.push(input);
       return Effect.never;
     });
+    // A multi-model send first checks the project's worktree setup commands.
+    using _layout = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+      Effect.succeed({ commands: [] }),
+    );
     __setClientSettingsForTests(planMode);
     const draftId = DraftId.make(thread.id);
     const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -952,13 +962,19 @@ it("refuses a plugin's mode and model choices the user could not make here", asy
     providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
     permissions,
   });
-  __setClientSettingsForTests(planMode);
+  __setClientSettingsForTests({ ...planMode, planModeEnabled: false });
   const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${other.id}`] }),
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
-  const { actions, getSnapshot } = await plugin.controller();
+  const withoutPlanMode = await plugin.controller(other.id);
+  await vi.waitFor(() => expect(withoutPlanMode.getSnapshot().availableModels).toHaveLength(2));
+  expect(withoutPlanMode.actions.requestInteractionMode("plan")).toBe(false);
+
+  __setClientSettingsForTests(planMode);
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
+  const { actions, getSnapshot } = await plugin.controller(thread.id);
   await vi.waitFor(() =>
     expect(getSnapshot().availableModels.map(({ model }) => model)).toEqual(["gpt-5.4", "gpt-5.5"]),
   );
@@ -975,10 +991,6 @@ it("refuses a plugin's mode and model choices the user could not make here", asy
     actions.requestModelSelection({ instanceId: "claudeAgent", model: "claude-opus-4-6" }),
   ).toBe(false);
   expect(actions.requestInteractionMode("other" as never)).toBe(false);
-
-  await act(() => __setClientSettingsForTests({ ...planMode, planModeEnabled: false }));
-  expect(actions.requestInteractionMode("plan")).toBe(false);
-  await act(() => __setClientSettingsForTests(planMode));
 
   const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
   const refreshScopes = async (next: ReadonlyArray<AuthEnvironmentScope>) => {
@@ -1007,10 +1019,7 @@ it("refuses a plugin's mode and model choices the user could not make here", asy
   refusesBoth();
   expect(draftOf(other)?.interactionMode ?? null).toBeNull();
 
-  const next = await vi.waitUntil(async () => {
-    const controller = await plugin.controller();
-    return controller.actions === actions ? undefined : controller;
-  });
+  const next = await plugin.controller(other.id);
   await act(() => expect(next.actions.requestInteractionMode("plan")).toBe(true));
   expect(draftOf(other)?.interactionMode).toBe("plan");
   // Both requests still see plan mode on screen, so the last one has to win.
