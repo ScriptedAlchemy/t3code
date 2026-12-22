@@ -1188,6 +1188,107 @@ it.effect.each(["before", "after"] as const)(
 );
 
 it.effect.each([
+  { failed: "before Stop", retried: "before cleanup" },
+  { failed: "after Stop", retried: "before cleanup" },
+  { failed: "after Stop", retried: "after cleanup" },
+] as const)(
+  "a workspace retry survives its parent's Stop (failed $failed, retried $retried)",
+  ({ failed, retried }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const parentThreadId = ThreadId.make("thread:stop-workspace-retry");
+      yield* createWatchingThread(parentThreadId, 1);
+      yield* send(parentThreadId, "parent", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "ordinary child");
+      const first = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:stop-workspace-retry:first"),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: first.id,
+        occurredAt: now,
+        payload: { ...first, status: "completed", startedAt: now, completedAt: now },
+      });
+      const messageId = MessageId.make("message:stop-workspace-retry");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("prepare:stop-workspace-retry"),
+        threadId: childThreadId,
+        messageId,
+        text: "work in a worktree",
+        attachments: [],
+        dispatchMode: {
+          type: "defer_start",
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const prepared = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+        (run) => run.userMessageId === messageId,
+      )!;
+      const target = { threadId: childThreadId, runId: prepared.id };
+      const fail = orchestrator.dispatch({
+        ...target,
+        type: "prepared-run.fail",
+        commandId: CommandId.make("fail:stop-workspace-retry"),
+        failure: {
+          class: "validation_error",
+          message: "no worktree",
+          code: null,
+          retryable: false,
+        },
+      });
+      const retry = orchestrator.dispatch({
+        ...target,
+        type: "prepared-run.retry",
+        commandId: CommandId.make("retry:stop-workspace-retry"),
+      });
+      const commandId = CommandId.make("stop:workspace-retry");
+      const stop = orchestrator.dispatch({
+        type: "thread.stop",
+        threadId: parentThreadId,
+        commandId,
+      });
+      const effectId = `effect:${commandId}:delegated-tasks.stop`;
+      const cleanUp = Effect.gen(function* () {
+        yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id != ${effectId}`;
+        yield* sql`
+          UPDATE orchestration_v2_effect_outbox
+          SET status = 'pending', completed_at = NULL
+          WHERE effect_id = ${effectId}
+        `;
+        yield* worker.drain();
+        assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
+      });
+
+      yield* send(childThreadId, "queued behind it", "queue_after_active");
+      if (failed === "before Stop") yield* fail;
+      yield* stop;
+      if (failed === "after Stop") yield* fail;
+      if (retried === "after cleanup") yield* cleanUp;
+      yield* retry;
+      yield* cleanUp;
+      assert.equal((yield* projections.getRun(childThreadId, prepared.id))?.status, "preparing");
+
+      yield* orchestrator.dispatch({
+        ...target,
+        type: "prepared-run.release",
+        commandId: CommandId.make("release:stop-workspace-retry"),
+      });
+      const released = (yield* projections.getRun(childThreadId, prepared.id))!;
+      assert.equal(released.status, "starting");
+      yield* delegateFrom(released, "task from the retried run");
+      assert.lengthOf((yield* orchestrator.getThreadProjection(childThreadId)).subagents, 1);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
   { completed: false, stopDelegatedTasks: true },
   { completed: true, stopDelegatedTasks: true },
   { completed: false, stopDelegatedTasks: false },
