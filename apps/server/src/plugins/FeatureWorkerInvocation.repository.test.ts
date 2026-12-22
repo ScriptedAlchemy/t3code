@@ -188,6 +188,14 @@ const fixture = Effect.gen(function* () {
         yield* fs.rename(path.join(root, ".git"), store);
         yield* fs.writeFileString(path.join(root, ".git"), `gitdir: ${store}\n`);
       }).pipe(Effect.orDie),
+    /** Points the folder at the store that `separate` left behind for another one. */
+    pointAtStoreOf: (root: string, other: string) =>
+      fs
+        .writeFileString(
+          path.join(root, ".git"),
+          `gitdir: ${path.join(tmp, "store-" + path.basename(other))}\n`,
+        )
+        .pipe(Effect.orDie),
     workspaceRoot,
     recordForeignTask: (root: string) =>
       taskFolders.put({
@@ -517,6 +525,7 @@ it.live("says a project's or thread's own folder is unproven, and nothing more",
   Effect.gen(function* () {
     const {
       separate,
+      pointAtStoreOf,
       trackedRoot,
       workspaceRoot,
       zeroThreadRoot,
@@ -610,11 +619,12 @@ it.live("says a project's or thread's own folder is unproven, and nothing more",
       );
       assertUnavailable(yield* Effect.flip(denied(workerId, resourceId, request, id)));
     }
-    // The thread's folder is in another project's task folder.
+    // The reason is for the thread's own folder, not for one in another project's task folder.
+    yield* pointAtStoreOf(worktreeRoot, trackedRoot);
+    const linked = makeQuery(worker, worktreeRoot);
+    expect(yield* Effect.flip(linked(workerId, resourceId, request))).toMatchObject(unprovenWorker);
     yield* recordForeignTask(worktreeRoot);
-    assertUnavailable(
-      yield* Effect.flip(makeQuery(worker, worktreeRoot)(workerId, resourceId, request)),
-    );
+    assertUnavailable(yield* Effect.flip(linked(workerId, resourceId, request)));
     expect(worker).not.toHaveBeenCalled();
   }).pipe(Effect.provide(testLayer)),
 );
