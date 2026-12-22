@@ -586,8 +586,11 @@ describe("project settings scope", () => {
 
     const alert = page.getByRole("alert").filter({ hasText: "/work/moved" });
     await expect.element(alert).toBeVisible();
-    await expect.element(alert).toHaveTextContent("git worktree repair");
-    await expect.element(alert).toHaveTextContent("core.worktree");
+    await expect
+      .element(alert)
+      .toHaveTextContent(
+        "Plugins cannot read /work/moved. Its .git points to a repository that does not name this folder. If you moved a worktree, run git worktree repair in the folder. If its Git directory is stored elsewhere, set core.worktree to the folder.",
+      );
   });
 
   it("reaches each checkout on one environment and returns to all of them", async () => {

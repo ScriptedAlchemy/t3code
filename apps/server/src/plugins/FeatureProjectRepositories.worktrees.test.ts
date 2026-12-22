@@ -827,6 +827,9 @@ it.live("calls a folder unproven only when its check finished and said no", () =
 
     const project = yield* makeProject(root, [separate, corrupt]);
     yield* makeProject(at("misnamed"), [], otherProjectId);
+    // Nothing is shown before a plugin was refused.
+    expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([]);
+    yield* repositories.projectRepositories(project);
     yield* threadReads(primaryProjectId, root, at("moved"));
     expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([separate, at("moved")]);
     expect(yield* repositories.refusedFolders(otherProjectId)).toEqual([]);
