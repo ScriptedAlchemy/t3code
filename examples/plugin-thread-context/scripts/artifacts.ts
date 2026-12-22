@@ -18,6 +18,7 @@ const artifactDirectories = {
   node: "../dist/federation/node",
   "thread-policy-node": "../dist/thread-policy/node",
   "thread-routing-node": "../dist/federation/thread-routing-node",
+  "thread-continuation-node": "../dist/thread-continuation/node",
 };
 
 const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (

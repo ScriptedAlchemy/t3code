@@ -1966,6 +1966,7 @@ const layerBase: Layer.Layer<
             }
             resolvingApproval = record;
           }
+          let continuationLimit: { readonly maxContinuations: number } | undefined;
           const proposal = input.approvalProposal;
           if (proposal !== undefined) {
             if (
@@ -2036,6 +2037,14 @@ const layerBase: Layer.Layer<
                     ))
               )
                 return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+              if (
+                payload.continuation.decision.type === "continue" &&
+                owner.continuation.declaration.maxContinuations <
+                  claim.observation.lineage.maxContinuations
+              )
+                continuationLimit = {
+                  maxContinuations: owner.continuation.declaration.maxContinuations,
+                };
               if (!(yield* continuations.isClaimCurrent(claim)))
                 return yield* new ThreadPolicyRefusal({
                   threadId: input.threadId,
@@ -2150,6 +2159,13 @@ const layerBase: Layer.Layer<
                 threadId: input.threadId,
                 reason: "stale-decision",
               });
+            if (
+              continuationSource.outcome === "continue" &&
+              owner.continuation.declaration.maxContinuations < lineage.maxContinuations
+            )
+              continuationLimit = {
+                maxContinuations: owner.continuation.declaration.maxContinuations,
+              };
             const readSet = continuation?.readSet;
             if (readSet !== undefined) {
               if (
@@ -2516,6 +2532,7 @@ const layerBase: Layer.Layer<
             proposal?.continuationClaim !== undefined &&
             (continuations === undefined ||
               !(yield* continuations.transferApproval(proposal.continuationClaim, {
+                ...continuationLimit,
                 proposalId: proposal.record.id,
                 resultSequence: sequence,
               })))
@@ -2528,6 +2545,7 @@ const layerBase: Layer.Layer<
             approvedContinuation !== undefined &&
             (continuations === undefined ||
               !(yield* continuations.completeApproval(approvedContinuation.identity, {
+                ...continuationLimit,
                 outcome: approvedContinuation.outcome,
                 commandId: approvedContinuation.identity.commandId,
                 resultSequence: sequence,
@@ -2544,6 +2562,7 @@ const layerBase: Layer.Layer<
             continuation !== undefined &&
             continuations !== undefined &&
             !(yield* continuations.complete(continuation.claim, {
+              ...continuationLimit,
               outcome: continuation.outcome,
               commandId: input.commandId,
               resultSequence: sequence,

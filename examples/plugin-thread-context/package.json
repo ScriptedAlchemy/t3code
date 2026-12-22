@@ -23,6 +23,10 @@
       "types": "./src/threadRoutingMetadata.ts",
       "import": "./src/threadRoutingMetadata.ts"
     },
+    "./thread-continuation-metadata": {
+      "types": "./src/threadContinuationMetadata.ts",
+      "import": "./src/threadContinuationMetadata.ts"
+    },
     "./operation": {
       "types": "./src/operation.ts",
       "import": "./src/operation.ts"
@@ -51,6 +55,7 @@
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
     "build:preview": "rslib build --config rslib.preview-node.config.ts",
     "build:thread-routing": "rslib build --config rslib.thread-routing-node.config.ts",
+    "build:thread-continuation": "rslib build --config rslib.thread-continuation-node.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

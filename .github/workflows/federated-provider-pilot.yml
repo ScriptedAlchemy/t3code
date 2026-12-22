@@ -52,6 +52,10 @@ on:
       - apps/server/scripts/check-thread-routing-runtime.ts
       - apps/server/src/orchestration-v2/ThreadRouting.integration.test.ts
       - apps/server/src/orchestration-v2/EventSink.ts
+      - apps/server/scripts/check-thread-continuation-runtime.ts
+      - apps/server/src/orchestration-v2/ThreadContinuation.integration.test.ts
+      - apps/server/src/orchestration-v2/ThreadPolicyContinuationWorker.ts
+      - apps/server/src/orchestration-v2/runtimeLayer.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -219,6 +223,13 @@ jobs:
 
       - name: Test plugin release compatibility and ownership
         run: vp run --filter @t3tools/plugin-api test
+
+      - name: Verify durable thread continuations across SQLite restarts
+        run: |
+          vp run --filter @t3tools/plugin-thread-context build:thread-continuation
+          node apps/server/scripts/check-thread-continuation-runtime.ts
+          cd apps/server
+          vp test run --maxWorkers=1 src/plugins/ThreadPolicyContinuationStore.test.ts src/orchestration-v2/ThreadContinuation.integration.test.ts
 
       - name: Test the 1Password CLI driver and reference validation
         working-directory: packages/secret-provider-onepassword
