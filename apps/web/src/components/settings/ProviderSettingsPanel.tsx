@@ -110,7 +110,7 @@ import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
-import { ProviderPluginsDialog } from "./ProviderPluginsDialog";
+import { PluginsLink } from "./PluginsLink";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
@@ -635,10 +635,6 @@ export function EnvironmentProviderSettings({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.projectProviderInstanceOverrides === true,
   );
-  const supportsProviderPlugins = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.providerPluginManagement === true,
-  );
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -1111,13 +1107,6 @@ export function EnvironmentProviderSettings({
                 <T>Add provider</T>
               </Button>
             ) : null}
-            {supportsProviderPlugins && !readOnly && projectIds.length === 0 ? (
-              <ProviderPluginsDialog
-                key={environmentId}
-                environmentId={environmentId}
-                environmentLabel={environmentLabel}
-              />
-            ) : null}
           </>
         }
         headerAction={
@@ -1203,6 +1192,10 @@ export function EnvironmentProviderSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
+
+      <PluginsLink environmentId={environmentId}>
+        <T>Plugins can add more providers and connections.</T>
+      </PluginsLink>
 
       <UsageProviderSettings
         key={environmentId}

@@ -1,0 +1,180 @@
+import type { PluginCatalogEntry, PluginKind } from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react";
+import { useState, type ReactNode } from "react";
+
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
+import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
+import type { usePluginCatalog } from "./pluginCatalog";
+
+interface Confirmation {
+  readonly title: string;
+  readonly description: ReactNode;
+  readonly confirm: string;
+  readonly destructive?: boolean;
+  readonly run: () => Promise<unknown>;
+}
+
+/** The plugin changes both pages offer, each behind the confirmation it needs. */
+export function usePluginActions(
+  api: ReturnType<typeof usePluginCatalog>,
+  environmentLabel: string,
+  onInstalled?: (pluginId: string) => void,
+) {
+  const gt = useGT();
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [open, setOpen] = useState(false);
+  const ask = (next: Confirmation) => {
+    setConfirmation(next);
+    setOpen(true);
+  };
+  const run = async (...args: Parameters<typeof api.change>) => {
+    const result = await api.change(...args);
+    if (!result.ok) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not change plugins`,
+        description: result.message,
+      });
+    }
+    return result.ok;
+  };
+  const sourceName = (plugin: PluginCatalogEntry) =>
+    api.catalog?.registries.find(({ id }) => id === plugin.registryId)?.name ?? null;
+  const fetchRelease = async (plugin: PluginCatalogEntry) => {
+    if (!plugin.registryId) return false;
+    const { registryId, pluginId } = plugin;
+    return run({ action: "install", registryId, pluginId }, `install:${pluginId}`);
+  };
+  /** The accounts a provider plugin takes down with it. */
+  const affected = (plugin: PluginCatalogEntry, rest: ReactNode) =>
+    plugin.usedBy.length === 0 ? (
+      rest
+    ) : (
+      <>
+        <T>These accounts will stop working. Their settings are kept.</T>
+        <ul className="my-2 list-disc ps-5 text-foreground">
+          {plugin.usedBy.map(({ instanceId, name }) => (
+            <li key={instanceId}>{name}</li>
+          ))}
+        </ul>
+        {rest}
+      </>
+    );
+
+  const install = (plugin: PluginCatalogEntry) => {
+    const source = sourceName(plugin);
+    ask({
+      title: gt`Install ${{ plugin: plugin.title }}?`,
+      description: (
+        <T>
+          Published by <Var>{plugin.publisher ?? plugin.pluginId}</Var>. Source: <Var>{source}</Var>
+          . The plugin runs with full access to <Var>{environmentLabel}</Var>.
+        </T>
+      ),
+      confirm: gt({ context: "verb, installs a plugin" })`Install`,
+      run: async () => {
+        if (await fetchRelease(plugin)) onInstalled?.(plugin.pluginId);
+      },
+    });
+  };
+  const update = (plugin: PluginCatalogEntry) => {
+    if (plugin.update !== "digest-changed") {
+      void fetchRelease(plugin);
+      return;
+    }
+    ask({
+      title: gt`Replace ${{ plugin: plugin.title }}?`,
+      description: (
+        <T>
+          <Var>{sourceName(plugin)}</Var> changed the files of a release you already installed.
+          Publishers normally release a new version instead. Continue only if you know why they
+          changed.
+        </T>
+      ),
+      confirm: gt`Replace files`,
+      destructive: true,
+      run: () => fetchRelease(plugin),
+    });
+  };
+  const enable = (plugin: PluginCatalogEntry) =>
+    void run({ action: "enable", pluginId: plugin.pluginId });
+  const disable = (plugin: PluginCatalogEntry) => {
+    const { pluginId } = plugin;
+    if (plugin.usedBy.length === 0) {
+      void run({ action: "disable", pluginId });
+      return;
+    }
+    ask({
+      title: gt`Disable ${{ plugin: plugin.title }}?`,
+      description: affected(plugin, null),
+      confirm: gt`Disable`,
+      run: () => run({ action: "disable", pluginId }),
+    });
+  };
+  const uninstall = (plugin: PluginCatalogEntry) => {
+    const { pluginId } = plugin;
+    ask({
+      title: gt`Uninstall ${{ plugin: plugin.title }}?`,
+      description: affected(
+        plugin,
+        <T>
+          This deletes the plugin from <Var>{environmentLabel}</Var>. Rolling back can't restore it.
+        </T>,
+      ),
+      confirm: gt`Uninstall`,
+      destructive: true,
+      run: () => run({ action: "uninstall", pluginId }),
+    });
+  };
+  const rollback = (kind: PluginKind) =>
+    ask({
+      title: kind === "provider" ? gt`Roll back provider plugins?` : gt`Roll back app plugins?`,
+      description: (
+        <T>
+          This undoes the last change on <Var>{environmentLabel}</Var>, such as an install or an
+          update. It can't restore an uninstalled plugin.
+        </T>
+      ),
+      confirm: gt`Roll back`,
+      run: () => run({ action: "rollback", kind }),
+    });
+
+  const dialog = (
+    <AlertDialog open={open} onOpenChange={setOpen}>
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{confirmation?.title}</AlertDialogTitle>
+          <AlertDialogDescription render={<div />}>
+            {confirmation?.description}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="outline" />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
+          <Button
+            variant={confirmation?.destructive ? "destructive" : "default"}
+            onClick={() => {
+              setOpen(false);
+              void confirmation?.run();
+            }}
+          >
+            {confirmation?.confirm}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
+  );
+  return { ask, run, install, update, enable, disable, uninstall, rollback, dialog };
+}
+
+export type PluginActions = ReturnType<typeof usePluginActions>;

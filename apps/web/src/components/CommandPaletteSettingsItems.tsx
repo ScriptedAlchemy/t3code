@@ -1,16 +1,18 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
-import { mSource, useGT, useMessages } from "gt-react";
+import { mSource, useMessages } from "gt-react";
 import { PuzzleIcon, SettingsIcon } from "lucide-react";
 
 import { getUiComposition, useUiComposition } from "../federation/uiComposition";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
   settingsForThisPlatform,
+  settingsSearchItemLocation,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
 } from "./settings/settingsSearch";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
+import { useWithPluginSearchItems } from "./settings/usePluginSearchItems";
 import { readPluginSettingsWorld } from "./plugins/openSiblingPage";
 import {
   pluginSettingsPageLink,
@@ -34,16 +36,15 @@ export function useCommandPaletteSettingsItems(
   const navigate = useNavigate();
   const registry = useUiComposition();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const availableSettingsSearchItems = useAvailableSettingsSearchItems();
+  const settingsItems = useWithPluginSearchItems(useAvailableSettingsSearchItems(), searching);
   const settingsPages = useSettingsPages();
-  const gt = useGT();
   if (!searching) return NO_SETTINGS_ITEMS;
   const pluginItems = settingsPages.map<CommandPaletteActionItem>((page) => ({
     kind: "action",
     value: `plugin-settings:${page.id}`,
     searchTerms: [page.title, ...page.searchTerms],
     title: page.title,
-    description: gt`Extensions`,
+    description: messages(SETTINGS_SECTION_LABELS["/settings/plugins"]),
     icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       // A row kept open while its release unloads or is replaced must not navigate.
@@ -61,9 +62,7 @@ export function useCommandPaletteSettingsItems(
       await navigate(pluginSettingsPageLink(page, search));
     },
   }));
-  const builtIn = settingsForThisPlatform(
-    availableSettingsSearchItems,
-  ).map<CommandPaletteActionItem>((item) => ({
+  const builtIn = settingsForThisPlatform(settingsItems).map<CommandPaletteActionItem>((item) => ({
     kind: "action",
     value: `setting:${item.id}`,
     // Matches the English and the displayed language, like the settings search.
@@ -80,7 +79,7 @@ export function useCommandPaletteSettingsItems(
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({
-        to: item.to,
+        ...settingsSearchItemLocation(item),
         hash: item.targetId ?? item.id,
         replace: pathname === item.to,
         hashScrollIntoView: false,

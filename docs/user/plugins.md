@@ -1,0 +1,55 @@
+# Plugins
+
+Plugins add providers, connections and features to T3 Code. Manage them in **Settings → Plugins**.
+They are installed on the machine that runs T3 Code, so pick the environment at the top of the page
+first.
+
+A plugin runs with full access to that machine. Install plugins only from publishers you trust.
+
+## Install a plugin
+
+1. Find the plugin under **Available** and select **Install**. The confirmation names its publisher
+   and source. A plugin that can't run on this environment says why.
+2. Add any options the plugin needs on its page, such as a server and its key.
+3. Restart T3 Code on that machine. This stops running agents, so wait for them to finish. The
+   reminder stays on the page until you restart.
+
+For a plugin that connects provider accounts, select **Connect an account** on its page after the
+restart. T3 Code opens that account in **Settings → Providers**, at the setting to change.
+
+## Change a plugin
+
+Open a plugin from the list to see its options and what uses it. Settings search finds plugins and
+their options too.
+
+- **Disable** turns a plugin off and keeps its options. If provider accounts depend on it, T3 Code
+  names them first.
+- **Uninstall** deletes it, and rolling back can't restore it. Account settings are kept. To use the
+  plugin again, install it again.
+- **Update** appears when a newer version is available. Updates never install by themselves.
+- **Files changed** means the source replaced the files of the version you installed. Your copy is
+  not affected. Find out why before you accept the new files.
+- **Roll back**, in the menu beside **Check for updates**, undoes the last change, such as
+  an install or an update. It applies to all provider plugins or all app plugins together.
+
+Keys you enter in a plugin's options are stored on the environment and are never shown again. You can
+also read a key from a [secret provider](./secrets.md).
+
+If a page says that plugins are set outside T3 Code, an environment variable on that machine
+replaces the saved list. Unset it to make changes here.
+
+## Add another source
+
+T3 Code comes with an official source. To add another, select **Add source** and paste the address of
+its registry. You see what it lists before you confirm, and adding it doesn't install anything. T3
+Code does not review plugins from other sources.
+
+To install one plugin without a registry, paste its `provider.json` address instead. Its publisher
+can change that code at any time.
+
+After you remove or turn off a source, the plugins you installed from it keep working but stop
+getting updates.
+
+## On your phone
+
+The mobile app can't manage plugins. Use the web or desktop app.

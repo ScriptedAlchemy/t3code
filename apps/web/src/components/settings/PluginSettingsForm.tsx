@@ -1,0 +1,583 @@
+import {
+  isSecretReference,
+  type EnvironmentId,
+  type PluginSettings,
+  type PluginSettingsChangeResult,
+  type PluginSettingsField,
+  type PluginSettingsInputValue,
+  type PluginSettingsScalarField,
+  type PluginSettingsValue,
+} from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react";
+import { PlusIcon } from "lucide-react";
+import { useId, useState } from "react";
+
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { DraftInput } from "../ui/draft-input";
+import { Input } from "../ui/input";
+import { Label } from "../ui/label";
+import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
+import { toastManager } from "../ui/toast";
+import type { PluginSettingsEdit, usePluginSettings } from "./pluginCatalog";
+import { sendsSecretUnencrypted } from "./pluginCatalog.logic";
+import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
+import type { PluginActions } from "./usePluginActions";
+
+type SettingsApi = ReturnType<typeof usePluginSettings>;
+type ListField = Extract<PluginSettingsField, { readonly type: "list" }>;
+type ListRowValue = PluginSettings["lists"][string][number];
+type TestResult = NonNullable<PluginSettingsChangeResult["test"]>;
+
+/** The options a provider plugin declares. The host draws, saves and tests them. */
+export function PluginSettingsForm({
+  environmentId,
+  api,
+  active,
+  actions,
+  accountsUsing,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly api: SettingsApi;
+  /** A disabled plugin keeps its options, shown but not editable. */
+  readonly active: boolean;
+  readonly actions: PluginActions;
+  readonly accountsUsing: (rowId: string) => ReadonlyArray<string>;
+}) {
+  const gt = useGT();
+  const { settings } = api;
+  if (!api.canChange) {
+    return (
+      <SettingsSection id="plugin-options" title={gt`Options`}>
+        <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
+          <T>This connection can't manage providers, so it can't see this plugin's options.</T>
+        </p>
+      </SettingsSection>
+    );
+  }
+  if (!settings) {
+    return (
+      <SettingsSection id="plugin-options" title={gt`Options`}>
+        <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
+          {api.error ? <span role="alert">{api.error}</span> : <T>Loading options…</T>}
+        </p>
+      </SettingsSection>
+    );
+  }
+  const save = async (edit: PluginSettingsEdit) => {
+    const result = await api.change(edit);
+    if (!result.ok)
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save this option`,
+        description: result.message,
+      });
+    return result.ok;
+  };
+  const canEdit = active;
+  const scalars = settings.fields.flatMap((field) => (field.type === "list" ? [] : [field]));
+  const lists = settings.fields.flatMap((field) => (field.type === "list" ? [field] : []));
+  return (
+    <>
+      {scalars.length > 0 ? (
+        <SettingsSection id="plugin-options" title={gt`Options`}>
+          {scalars.map((field) => (
+            <SettingsRow
+              key={field.key}
+              id={`plugin-option-${field.key}`}
+              title={field.label}
+              description={field.description}
+              control={
+                <ScalarControl
+                  environmentId={environmentId}
+                  field={field}
+                  value={settings.values[field.key]}
+                  disabled={!canEdit}
+                  onSave={(value) => void save({ action: "set", key: field.key, value })}
+                />
+              }
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+      {lists.map((field) => (
+        <ListSection
+          key={field.key}
+          environmentId={environmentId}
+          field={field}
+          rows={settings.lists[field.key] ?? []}
+          api={api}
+          canEdit={canEdit}
+          actions={actions}
+          accountsUsing={accountsUsing}
+          onRemove={(rowId) => save({ action: "removeRow", list: field.key, rowId })}
+        />
+      ))}
+    </>
+  );
+}
+
+function ScalarControl({
+  environmentId,
+  field,
+  value,
+  disabled,
+  onSave,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly field: PluginSettingsScalarField;
+  readonly value: PluginSettingsValue | undefined;
+  readonly disabled: boolean;
+  readonly onSave: (value: PluginSettingsInputValue) => void;
+}) {
+  const sources = useSecretSources(environmentId);
+  switch (field.type) {
+    case "boolean":
+      return (
+        <Switch
+          checked={value === true}
+          disabled={disabled}
+          aria-label={field.label}
+          onCheckedChange={onSave}
+        />
+      );
+    case "secret":
+      return (
+        <SecretSourceInput
+          size="sm"
+          environmentId={environmentId}
+          sources={sources}
+          value={isSecretReference(value) ? value : ""}
+          configured={isSavedSecret(value)}
+          disabled={disabled}
+          aria-label={field.label}
+          onCommit={(next) => onSave(next === "" ? null : next)}
+          onSecretChange={(secret) => onSave(secret ?? null)}
+        />
+      );
+    case "number":
+    case "text":
+      if (field.type === "text" && field.multiline) {
+        return (
+          <DraftTextarea
+            key={String(value ?? "")}
+            value={typeof value === "string" ? value : ""}
+            placeholder={field.placeholder}
+            disabled={disabled}
+            label={field.label}
+            onCommit={(next) => onSave(next.trim() === "" ? null : next)}
+          />
+        );
+      }
+      return (
+        <DraftInput
+          size="sm"
+          type={field.type === "number" ? "number" : "text"}
+          value={typeof value === "string" || typeof value === "number" ? String(value) : ""}
+          placeholder={field.type === "text" ? field.placeholder : undefined}
+          disabled={disabled}
+          aria-label={field.label}
+          onCommit={(next) => {
+            if (next.trim() === "") onSave(null);
+            else if (field.type === "text") onSave(next);
+            else if (Number.isFinite(Number(next))) onSave(Number(next));
+          }}
+        />
+      );
+  }
+}
+
+function DraftTextarea({
+  value,
+  label,
+  onCommit,
+  ...props
+}: {
+  readonly value: string;
+  readonly label: string;
+  readonly placeholder: string | undefined;
+  readonly disabled: boolean;
+  readonly onCommit: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  return (
+    <Textarea
+      {...props}
+      aria-label={label}
+      spellCheck={false}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => {
+        if (draft !== value) onCommit(draft);
+      }}
+    />
+  );
+}
+
+const isSavedSecret = (value: PluginSettingsValue | undefined) =>
+  typeof value === "object" && "saved" in value && value.saved;
+
+function ListSection({
+  environmentId,
+  field,
+  rows,
+  api,
+  canEdit,
+  actions,
+  accountsUsing,
+  onRemove,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly field: ListField;
+  readonly rows: ReadonlyArray<ListRowValue>;
+  readonly api: SettingsApi;
+  readonly canEdit: boolean;
+  readonly actions: PluginActions;
+  readonly accountsUsing: (rowId: string) => ReadonlyArray<string>;
+  readonly onRemove: (rowId: string) => Promise<unknown>;
+}) {
+  const gt = useGT();
+  const [editing, setEditing] = useState<{ readonly row: ListRowValue | null } | null>(null);
+  const [open, setOpen] = useState(false);
+  const edit = (row: ListRowValue | null) => {
+    setEditing({ row });
+    setOpen(true);
+  };
+  return (
+    <SettingsSection
+      id={`plugin-option-${field.key}`}
+      title={field.label}
+      description={
+        field.description ??
+        gt`Changes apply without a restart. Running sessions keep the settings they started with.`
+      }
+      headerAction={
+        canEdit && rows.length > 0 ? (
+          <Button size="xs" variant="ghost-muted" onClick={() => edit(null)}>
+            <PlusIcon />
+            <T context="verb, adds a row to the list">Add</T>
+          </Button>
+        ) : null
+      }
+    >
+      {rows.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 sm:px-4">
+          <p className="text-sm text-muted-foreground">
+            <T>Nothing here yet. Add one to start using this plugin.</T>
+          </p>
+          {canEdit ? (
+            <Button size="xs" onClick={() => edit(null)}>
+              <T context="verb, adds a row to the list">Add</T>
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        rows.map((row) => (
+          <ListRow
+            key={row.rowId}
+            field={field}
+            row={row}
+            api={api}
+            canEdit={canEdit}
+            accounts={accountsUsing(row.rowId)}
+            onEdit={() => edit(row)}
+            onRemove={() => {
+              const accounts = accountsUsing(row.rowId);
+              actions.ask({
+                title: gt`Remove ${{ name: rowName(field, row) }}?`,
+                description:
+                  accounts.length > 0 ? (
+                    <T>
+                      These accounts will stop working: <Var>{accounts.join(", ")}</Var>.
+                    </T>
+                  ) : (
+                    <T>No accounts use it.</T>
+                  ),
+                confirm: gt`Remove`,
+                destructive: true,
+                run: () => onRemove(row.rowId),
+              });
+            }}
+          />
+        ))
+      )}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogPopup className="max-w-lg">
+          {editing ? (
+            <RowForm
+              key={editing.row?.rowId ?? "new"}
+              environmentId={environmentId}
+              field={field}
+              row={editing.row}
+              api={api}
+              onClose={() => setOpen(false)}
+            />
+          ) : null}
+        </DialogPopup>
+      </Dialog>
+    </SettingsSection>
+  );
+}
+
+const rowName = (field: ListField, row: ListRowValue) => {
+  const name = row.values[field.displayNameField];
+  return typeof name === "string" && name ? name : field.label;
+};
+
+function ListRow({
+  field,
+  row,
+  api,
+  canEdit,
+  accounts,
+  onEdit,
+  onRemove,
+}: {
+  readonly field: ListField;
+  readonly row: ListRowValue;
+  readonly api: SettingsApi;
+  readonly canEdit: boolean;
+  readonly accounts: ReadonlyArray<string>;
+  readonly onEdit: () => void;
+  readonly onRemove: () => void;
+}) {
+  const gt = useGT();
+  const [test, setTest] = useState<
+    { readonly tested: ListRowValue; readonly result: TestResult | null } | undefined
+  >();
+  // A result describes the values it ran with, so an edit clears it.
+  const current = test?.tested === row ? test : undefined;
+  const summary = field.fields.find(
+    (entry) => entry.type === "text" && entry.key !== field.displayNameField,
+  );
+  const detail = canEdit && summary ? row.values[summary.key] : undefined;
+  const run = async () => {
+    setTest({ tested: row, result: null });
+    const result = await api.change({ action: "test", rowId: row.rowId });
+    setTest(
+      !result.ok
+        ? { tested: row, result: { ok: false, message: result.message } }
+        : result.value.test && { tested: row, result: result.value.test },
+    );
+  };
+  return (
+    <SettingsRow
+      title={rowName(field, row)}
+      description={
+        typeof detail === "string" ? <span className="break-all">{detail}</span> : undefined
+      }
+      status={
+        <>
+          {accounts.length > 0 ? (
+            <p>
+              <T>
+                Used by <Var>{accounts.join(", ")}</Var>
+              </T>
+            </p>
+          ) : null}
+          {current ? (
+            <p
+              role="status"
+              className={
+                current.result === null
+                  ? undefined
+                  : current.result.ok
+                    ? "text-success-foreground"
+                    : "text-destructive"
+              }
+            >
+              {current.result === null ? gt`Testing…` : current.result.message}
+              {current.result?.details ? ` ${current.result.details}` : null}
+            </p>
+          ) : null}
+        </>
+      }
+      control={
+        canEdit ? (
+          <>
+            {field.testable ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={current?.result === null}
+                onClick={() => void run()}
+              >
+                {current?.result === null ? <Spinner /> : null}
+                <T context="verb, checks a connection">Test</T>
+              </Button>
+            ) : null}
+            <Button size="xs" variant="ghost-muted" onClick={onEdit}>
+              <T>Edit</T>
+            </Button>
+            <Button size="xs" variant="ghost-muted" onClick={onRemove}>
+              <T>Remove</T>
+            </Button>
+          </>
+        ) : null
+      }
+    />
+  );
+}
+
+function RowForm({
+  environmentId,
+  field,
+  row,
+  api,
+  onClose,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly field: ListField;
+  readonly row: ListRowValue | null;
+  readonly api: SettingsApi;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const formId = useId();
+  const sources = useSecretSources(environmentId);
+  // Only what the user changed, so an untouched secret is not sent back.
+  const [draft, setDraft] = useState<Readonly<Record<string, PluginSettingsInputValue>>>({});
+  const [secretsReady, setSecretsReady] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const values = { ...row?.values, ...draft };
+  const set = (id: string, value: PluginSettingsInputValue) => setDraft({ ...draft, [id]: value });
+  const missing = field.fields.some((entry) => {
+    const value = values[entry.key];
+    if (entry.type === "boolean" || !entry.required) return false;
+    if (entry.type === "secret")
+      return !(
+        value &&
+        (typeof value !== "object" || isSavedSecret(value) || isSecretReference(value))
+      );
+    return value === undefined || String(value).trim() === "";
+  });
+  const unencrypted = sendsSecretUnencrypted(field.fields, values);
+  const submit = async () => {
+    setSaving(true);
+    setError(null);
+    const result = await api.change(
+      row
+        ? { action: "updateRow", list: field.key, rowId: row.rowId, values: draft }
+        : { action: "addRow", list: field.key, values: draft },
+    );
+    setSaving(false);
+    if (result.ok) onClose();
+    else setError(result.message);
+  };
+  return (
+    <form
+      className="contents"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!saving && !missing && secretsReady) void submit();
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>
+          {row ? gt`Edit ${{ name: rowName(field, row) }}` : gt`Add to ${{ list: field.label }}`}
+        </DialogTitle>
+        {field.description ? <DialogDescription>{field.description}</DialogDescription> : null}
+      </DialogHeader>
+      <DialogPanel>
+        <div className="grid gap-4">
+          {field.fields.map((entry, index) => {
+            const id = `${formId}-${entry.key}`;
+            const value = values[entry.key];
+            return (
+              <div key={entry.key} className="grid gap-1.5">
+                <Label htmlFor={id}>{entry.label}</Label>
+                {entry.type === "boolean" ? (
+                  <Switch
+                    id={id}
+                    checked={value === true}
+                    onCheckedChange={(next) => set(entry.key, next)}
+                  />
+                ) : entry.type === "secret" ? (
+                  <SecretSourceInput
+                    id={id}
+                    environmentId={environmentId}
+                    sources={sources}
+                    aria-label={entry.label}
+                    placeholder={entry.placeholder}
+                    configured={isSavedSecret(row?.values[entry.key])}
+                    value={
+                      isSecretReference(value) ? value : typeof value === "string" ? value : ""
+                    }
+                    onChange={(event) => set(entry.key, event.currentTarget.value)}
+                    onValidityChange={setSecretsReady}
+                    onSecretChange={(secret) => set(entry.key, secret ?? "")}
+                  />
+                ) : entry.type === "text" && entry.multiline ? (
+                  <Textarea
+                    id={id}
+                    autoFocus={index === 0}
+                    spellCheck={false}
+                    placeholder={entry.placeholder}
+                    value={typeof value === "string" ? value : ""}
+                    onChange={(event) => set(entry.key, event.target.value)}
+                  />
+                ) : (
+                  <Input
+                    id={id}
+                    type={entry.type === "number" ? "number" : "text"}
+                    autoFocus={index === 0}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={entry.type === "text" ? entry.placeholder : undefined}
+                    min={entry.type === "number" ? entry.minimum : undefined}
+                    max={entry.type === "number" ? entry.maximum : undefined}
+                    value={typeof value === "string" || typeof value === "number" ? value : ""}
+                    onChange={(event) =>
+                      set(
+                        entry.key,
+                        entry.type === "number" && event.target.value !== ""
+                          ? Number(event.target.value)
+                          : event.target.value,
+                      )
+                    }
+                  />
+                )}
+                {entry.description ? (
+                  <p className="text-xs text-muted-foreground">{entry.description}</p>
+                ) : null}
+              </div>
+            );
+          })}
+          {unencrypted ? (
+            <p role="alert" className="text-sm text-warning-foreground">
+              <T>
+                This address uses HTTP, so the key is sent without encryption. Anyone on the network
+                between the two machines can read it.
+              </T>
+            </p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </DialogPanel>
+      <DialogFooter variant="bare">
+        <Button type="button" variant="outline" onClick={onClose}>
+          <T>Cancel</T>
+        </Button>
+        <Button type="submit" disabled={saving || missing || !secretsReady}>
+          {saving ? gt`Saving…` : unencrypted ? gt`Save without encryption` : gt`Save`}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
