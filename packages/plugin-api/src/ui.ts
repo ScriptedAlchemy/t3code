@@ -221,6 +221,10 @@ export type UiContribution =
   | {
       readonly localId: string;
       readonly kind: "navigation.page";
+      /** Keep the page mounted when only its project changes. The host revokes the previous
+       * project's client first, then passes the new scope, client and navigation in one update.
+       * Drop everything read from the previous project when `scope` changes. */
+      readonly retainAcrossProjects?: true;
       readonly Component: ComponentType<PluginPageProps>;
     }
   /** Rules are read from the release declaration; the remote only acknowledges the entry. */
@@ -268,6 +272,10 @@ export interface PluginPageProps {
   /** Opaque identity for presentation state across project remounts in one mounted page.
    * Never use it to retain scoped data, clients or permissions. */
   readonly pageInstance?: object;
+  /** Opaque identity shared by this release's panels and pages in one window and environment, for
+   * handing over a renderer already cleared of scoped data. Replaced when the session, permissions
+   * or release change. Never use it to retain scoped data, clients or permissions. */
+  readonly presentation?: object;
   readonly projectNavigation?: PluginProjectNavigation;
   readonly scope: PluginPageScope;
   /** Opaque key from a search result destination. Validate it before reading anything. */

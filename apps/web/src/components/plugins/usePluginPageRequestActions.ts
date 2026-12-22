@@ -90,25 +90,28 @@ export function usePluginPageRequestActions(
       ? workspaceRuntimeRequestGeneration(config, { environmentId: environment }, page)
       : null,
   );
-  const [sourceHost] = useState(() => ({}));
+  // A retained page outlives its project, but its actions and open source must not.
+  const [visit, setVisit] = useState(() => ({ projectId }));
+  if (visit.projectId !== projectId) setVisit({ projectId });
   const navigation = useRef<AbortController | null>(null);
-  const mounted = useRef<{ instanceId: number; href: string } | null>(null);
+  const mounted = useRef<{ instanceId: number; href: string; visit: object } | null>(null);
   const instanceId = page?.instanceId;
   const isPageMounted = useStableCallback(
-    (instanceId: number, href: string) =>
+    (instanceId: number, href: string, visit: object) =>
       mounted.current?.instanceId === instanceId &&
       mounted.current.href === href &&
+      mounted.current.visit === visit &&
       router.latestLocation.href === href,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fences in-flight request lookups when the page, its location or its host binding changes
   useLayoutEffect(() => {
     if (instanceId === undefined || !connection || !generation || !canRead) return;
-    mounted.current = { instanceId, href };
+    mounted.current = { instanceId, href, visit };
     return () => {
       mounted.current = null;
       navigation.current?.abort();
     };
-  }, [instanceId, href, connection, generation, canRead]);
+  }, [instanceId, href, visit, connection, generation, canRead]);
 
   if (
     !page ||
@@ -119,7 +122,7 @@ export function usePluginPageRequestActions(
     !canRead ||
     (sourceThreadId !== undefined && !isThreadId(sourceThreadId))
   )
-    return { actions: undefined, sourceHost };
+    return { actions: undefined, sourceHost: visit };
 
   const hostIsCurrent = () => {
     const project = readProject(scopeProjectRef(environmentId, projectId));
@@ -138,7 +141,7 @@ export function usePluginPageRequestActions(
       ) === generation
     );
   };
-  const pageIsCurrent = () => isPageMounted(page.instanceId, href);
+  const pageIsCurrent = () => isPageMounted(page.instanceId, href, visit);
   const threadRoute = (target: ScopedThreadRef): PageThreadRoute => {
     const origin = router.history.location;
     const activation = randomUUID();
@@ -204,7 +207,7 @@ export function usePluginPageRequestActions(
     originIsCurrent: pageIsCurrent,
     allowed: hostIsCurrent,
     navigation: () => navigation,
-    surface: sourceHost,
+    surface: visit,
     view: window,
     destination: () => ({
       reveal: () => undefined,
@@ -212,5 +215,5 @@ export function usePluginPageRequestActions(
       onUnavailable: reportUnavailable,
     }),
   });
-  return { actions: { openRuntimeRequest, openSource }, sourceHost };
+  return { actions: { openRuntimeRequest, openSource }, sourceHost: visit };
 }

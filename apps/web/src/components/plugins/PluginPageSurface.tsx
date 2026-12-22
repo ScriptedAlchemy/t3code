@@ -2,7 +2,6 @@ import {
   Component,
   Suspense,
   useLayoutEffect,
-  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -30,6 +29,7 @@ import {
 } from "./pluginPageNavigation";
 import { openSiblingPage, readPluginSettingsWorld } from "./openSiblingPage";
 import { pluginSettingsPageLink, pluginSettingsSearch } from "./pluginPageSettings";
+import { usePluginPresentation } from "./pluginPresentation";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
 import { usePluginPageRequestActions } from "./usePluginPageRequestActions";
 import { useProjectNavigation } from "./useProjectNavigation";
@@ -115,11 +115,16 @@ export function PluginPageSurface({
     generation,
     canRead,
   ]);
+  const retained =
+    page?.retainAcrossProjects === true && projectId !== undefined && threadId === undefined;
+  const incarnation = JSON.stringify([checkout, project?.createdAt]);
   // Only presentation crosses project travel. A replacement registry may reuse instance IDs.
   const [presentation, setPresentation] = useState(() => ({
     registry,
     owner,
     session,
+    projectId,
+    incarnation,
     identity: Object.freeze({}),
     revision: 0,
   }));
@@ -132,8 +137,22 @@ export function PluginPageSurface({
       registry,
       owner,
       session,
+      projectId,
+      incarnation,
       identity: Object.freeze({}),
       revision: presentation.revision + 1,
+    });
+  } else if (
+    retained &&
+    (presentation.projectId !== projectId || presentation.incarnation !== incarnation)
+  ) {
+    // Travel keeps the page, but a project replaced under the same ID remounts it.
+    const replaced = presentation.projectId === projectId;
+    setPresentation({
+      ...presentation,
+      projectId,
+      incarnation,
+      revision: presentation.revision + (replaced ? 1 : 0),
     });
   }
   if (
@@ -155,11 +174,17 @@ export function PluginPageSurface({
 
   return (
     <RegisteredPage
-      key={pageKey(page, scope, resultKey, checkout, project?.createdAt, presentation.revision)}
+      key={pageKey(
+        page,
+        scope,
+        resultKey,
+        retained ? "retained" : [projectId, checkout, project?.createdAt],
+        presentation.revision,
+      )}
       page={page}
       scope={Object.freeze(scope)}
       resultKey={resultKey}
-      checkout={checkout}
+      retained={retained}
       pageInstance={presentation.identity}
     />
   );
@@ -169,26 +194,24 @@ function RegisteredPage({
   page,
   scope,
   resultKey,
-  checkout,
+  retained,
   pageInstance,
 }: {
   readonly page: RegisteredPluginPage;
   readonly scope: PluginPageScope;
   readonly resultKey: string | undefined;
-  readonly checkout: string | undefined;
+  readonly retained: boolean;
   readonly pageInstance: object;
 }) {
   const registry = useUiComposition();
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
-  const mounted = useRef(false);
+  const presentation = usePluginPresentation(page, scope.environmentId);
+  const [visit, setVisit] = useState(() => createProjectVisit(router, scope.projectId));
+  if (visit.projectId !== scope.projectId) setVisit(createProjectVisit(router, scope.projectId));
+  const { mounted } = visit;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A retained callback must stay revoked after returning to the same URL.
-  useLayoutEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  useLayoutEffect(() => visit.mount(), [visit]);
   const projectNavigation = useProjectNavigation({
     entry: page,
     scope,
@@ -218,6 +241,7 @@ function RegisteredPage({
       scope={scope}
       openPluginView={openPluginView}
       pageInstance={pageInstance}
+      {...(presentation && { presentation })}
       {...(resultKey !== undefined && { resultKey })}
       {...(projectNavigation && { projectNavigation })}
       {...(actions && { actions })}
@@ -228,7 +252,7 @@ function RegisteredPage({
       <Suspense>
         {scope.environmentId ? (
           <HostFeatureClientProvider
-            key={checkout}
+            isCurrent={retained ? visit.isCurrent : undefined}
             scope={{
               environmentId: scope.environmentId,
               projectId: scope.projectId ?? null,
@@ -246,23 +270,37 @@ function RegisteredPage({
   );
 }
 
+/** One stay in a project. Returning to the same project is a new visit. */
+function createProjectVisit(router: ReturnType<typeof useRouter>, projectId: string | undefined) {
+  const mounted = { current: false };
+  return {
+    projectId,
+    mounted,
+    // The router moves before React renders, so the old client is refused before a new scope shows.
+    isCurrent: () => validatePluginPageSearch(router.latestLocation.search).projectId === projectId,
+    mount: () => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+      };
+    },
+  };
+}
+
 function pageKey(
   page: RegisteredPluginPage,
   scope: PluginPageScope,
   resultKey: string | undefined,
-  checkout: string | undefined,
-  createdAt: string | undefined,
+  project: unknown,
   revision: number,
 ) {
   return JSON.stringify([
     page.instanceId,
     page.id,
     scope.environmentId,
-    scope.projectId,
     scope.threadId,
     resultKey,
-    checkout,
-    createdAt,
+    project,
     revision,
   ]);
 }
