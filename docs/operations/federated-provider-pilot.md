@@ -71,6 +71,8 @@ Publish each release at versioned artifact URLs and keep previous files availabl
 These commands work without contacting the publisher.
 
 - `t3 plugins status` checks the saved selection and local files. It cannot confirm remote availability or tell you what a running process has loaded.
+- `t3 plugins disable <plugin-id>` pauses one local or remote plugin and all its drivers. Use the plugin ID from `t3 plugins status`, for example `t3/reference-provider`.
+- `t3 plugins enable <plugin-id>` reactivates the saved release without fetching a new descriptor. Use `add` to refresh a remote release instead.
 - `t3 plugins disable` disables the whole selection and preserves provider ownership and account settings.
 - `t3 plugins rollback` swaps the current selection with the previous one, if available. It can undo a disable. It cannot restore remote files that a publisher replaced or removed.
 
@@ -632,7 +634,9 @@ vp test run --config test/browser-toolbar.vite.config.ts
 
 The test host serves the emitted manifest and chunks from the fixture's `dist/federation/web` and mounts **Open test page** and **Reload test page** in the preview toolbar. The test replaces the browser transports and withdraws the fixture before the test ends.
 
-A release can also declare `browser.navigation.deny` with canonical HTTP(S) origins (64 per rule, 1,024 per distribution). The rules apply as soon as the release is selected, even if its remote fails to load. Disabled releases contribute none. The rules supplement the browser host's authorization and control checks. Configure `T3CODE_FEATURE_PLUGINS` or install the feature on the environment that runs the browser.
+A release can also declare `browser.navigation.deny` with canonical HTTP(S) origins (64 per rule, 1,024 per distribution). The web or desktop renderer checks its selected releases before forwarding address-bar entries, resolved discovered-server addresses or extension navigation. It matches the destination’s scheme, host and port. The rules remain effective if the selected remote fails to load. Disable the release to remove its rules. The Chromium fixture exercises a rule for `https://blocked.example` alongside the toolbar, menu and panel.
+
+Each browser engine enforces the independently selected rules of its owning process. Configure `T3CODE_FEATURE_PLUGINS` or install the feature on the environment that runs the browser. The renderer check supplements the engine’s navigation rules, authorization and control checks.
 
 | Execution site                | Enforced behavior                                                                                                                                                      |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

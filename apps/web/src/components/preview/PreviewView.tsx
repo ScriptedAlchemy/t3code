@@ -69,6 +69,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { getUiComposition } from "~/federation/uiComposition";
 
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "~/keybindings";
 import { randomUUID } from "~/lib/utils";
@@ -80,7 +81,10 @@ import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
-import { BrowserExtensionSurface } from "./BrowserExtensionSurface";
+import {
+  BrowserExtensionSurface,
+  PreviewNavigationBlockedMessage,
+} from "./BrowserExtensionSurface";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
@@ -337,6 +341,10 @@ export function PreviewView({
   };
 
   const navigateToResolvedUrl = async (resolvedUrl: string, historyUrl = resolvedUrl) => {
+    if (getUiComposition().deniesPreviewNavigation(resolvedUrl)) {
+      toastManager.add({ type: "error", title: <PreviewNavigationBlockedMessage /> });
+      return;
+    }
     if (isServerTab) {
       if (!serverInputDisabled && serverSurfaceRef.current?.navigate(resolvedUrl)) {
         onNavigate(resolvedUrl, historyUrl);

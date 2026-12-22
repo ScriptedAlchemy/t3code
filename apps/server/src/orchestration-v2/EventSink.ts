@@ -737,8 +737,8 @@ const layerBase: Layer.Layer<
           continuations === undefined ? [] : yield* continuations.prepare(storedEvents);
         const activeRuns = new Map(
           storedEvents.flatMap(({ event }) =>
-            (event.type === "run.created" || event.type === "run.updated") &&
-            event.payload.policyWork !== undefined &&
+            ((event.type === "run.created" && event.payload.policyWork !== undefined) ||
+              event.type === "run.updated") &&
             ["preparing", "starting", "running"].includes(event.payload.status)
               ? [[event.payload.id, event.payload] as const]
               : [],
@@ -750,13 +750,27 @@ const layerBase: Layer.Layer<
             : yield* sql<{
                 readonly run_id: RunId;
                 readonly status: OrchestrationV2Run["status"];
-              }>`SELECT run_id, status
+                readonly owned: number;
+              }>`SELECT run_id, status, json_type(payload_json, '$.policyWork') IS NOT NULL AS owned
           FROM orchestration_v2_projection_runs WHERE run_id IN ${sql.in([...activeRuns.keys()])}`;
         const previous = new Map(previousRuns.map((run) => [run.run_id, run]));
-        const startingPolicyRuns = [...activeRuns.values()].filter((run) => {
-          const current = previous.get(run.id);
-          return current === undefined || current.status === "queued";
-        });
+        // An update may omit the ownership its run keeps, so only a release in this batch ends it.
+        const ownedRuns = new Set(
+          previousRuns.flatMap((run) => (run.owned === 1 ? [run.run_id] : [])),
+        );
+        const startingPolicyRuns = new Map<RunId, OrchestrationV2Run>();
+        for (const { event } of storedEvents) {
+          if (event.type === "run.policy-released") ownedRuns.delete(event.payload.runId);
+          if (event.type !== "run.created" && event.type !== "run.updated") continue;
+          const run = event.payload;
+          if (event.type === "run.created" && run.policyWork !== undefined) ownedRuns.add(run.id);
+          if (
+            ["preparing", "starting", "running"].includes(run.status) &&
+            (run.policyWork !== undefined || ownedRuns.has(run.id)) &&
+            (previous.get(run.id)?.status ?? "queued") === "queued"
+          )
+            startingPolicyRuns.set(run.id, run);
+        }
         const removals = new Map<ProjectId, string>();
         let start = 0;
         for (const [index, stored] of storedEvents.entries()) {
@@ -783,7 +797,7 @@ const layerBase: Layer.Layer<
         if (start < storedEvents.length)
           yield* projectionStore.applyStoredEvents(storedEvents.slice(start));
         // A policy-owned run leaves the queue only while its owner still holds the work.
-        for (const starting of startingPolicyRuns) {
+        for (const starting of startingPolicyRuns.values()) {
           const run = yield* projectionStore.getRun(starting.threadId, starting.id);
           if (run !== undefined && ["preparing", "starting", "running"].includes(run.status)) {
             if (run.policyWork === undefined)

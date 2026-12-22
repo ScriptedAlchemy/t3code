@@ -109,9 +109,31 @@ const status = Command.make("status", { baseDir: baseDirFlag }).pipe(
   Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.status())),
 );
 
-const disable = Command.make("disable", { baseDir: baseDirFlag }).pipe(
-  Command.withDescription("Disable installed providers and retain their account ownership."),
-  Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.disable())),
+const enable = Command.make("enable", {
+  pluginId: Argument.String("plugin-id").pipe(
+    Argument.withDescription("Installed provider plugin ID."),
+  ),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription("Enable one installed provider plugin. Restart T3 Code to apply."),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    run(baseDir, (installer) => installer.enable(pluginId)),
+  ),
+);
+
+const disable = Command.make("disable", {
+  pluginId: Argument.String("plugin-id").pipe(
+    Argument.withDescription("Provider plugin ID. Omit to disable all installed providers."),
+    Argument.optional,
+  ),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Disable provider plugins and retain their accounts. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    run(baseDir, (installer) => installer.disable(Option.getOrUndefined(pluginId))),
+  ),
 );
 
 const rollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
@@ -322,5 +344,5 @@ const feature = Command.make("feature").pipe(
 
 export const pluginsCommand = Command.make("plugins").pipe(
   Command.withDescription(description),
-  Command.withSubcommands([add, install, status, disable, rollback, feature]),
+  Command.withSubcommands([add, install, status, enable, disable, rollback, feature]),
 );
