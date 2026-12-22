@@ -160,15 +160,6 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
       : [event.threadId],
   );
 
-/** Runs whose pending steers T3 still sends: the run ended without them, or is itself their turn. */
-const SENDS_PENDING_STEERS: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
-  "queued",
-  "completed",
-  "interrupted",
-  "failed",
-  "cancelled",
-]);
-
 type EffectCancellation = Omit<
   Extract<
     Parameters<EffectOutbox.EffectOutboxV2Shape["cancelUnsettled"]>[0],
@@ -1179,6 +1170,15 @@ const layerBase: Layer.Layer<
       cancellation === undefined
         ? Effect.succeed([])
         : effectOutbox.cancelUnsettled({ threadId, ...cancellation });
+
+    /** Runs whose pending steers T3 still sends: the run ended without them, or is itself their turn. */
+    const SENDS_PENDING_STEERS: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+      "queued",
+      "completed",
+      "interrupted",
+      "failed",
+      "cancelled",
+    ]);
 
     /** Delivered steers that no agent has reported reading. */
     const acceptedUnreadSteers = Effect.fnUntraced(function* (threadId: ThreadId) {
