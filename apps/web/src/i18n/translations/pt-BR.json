@@ -3442,6 +3442,15 @@
   "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
+  "59cc440ad0fe73ac": [
+    "Os plugins não conseguem ler ",
+    ["path"],
+    ". O .git aponta para um repositório que não menciona esta pasta. Se você moveu um worktree, execute ",
+    ["repair"],
+    " na pasta. Se o diretório Git fica em outro lugar, defina ",
+    ["setting"],
+    " como o caminho da pasta."
+  ],
   "fc2ffe5f298d89fa": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o T3 Code.",
   "f35ed412353e4761": "O ambiente não respondeu à solicitação do PR.",
   "fbd8f6c6e68baa18": "O ambiente foi removido.",

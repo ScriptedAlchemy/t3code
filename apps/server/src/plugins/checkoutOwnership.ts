@@ -1,15 +1,22 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 
 export class FeatureProjectRepositoryError extends Schema.TaggedError<FeatureProjectRepositoryError>()(
   "FeatureProjectRepositoryError",
-  { reason: Schema.Literal("unavailable"), cause: Schema.optional(Schema.Defect()) },
+  {
+    /** `unproven-checkout`: the check finished, and the repository does not name the folder back. */
+    reason: Schema.Literals(["unavailable", "unproven-checkout"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {
   override get message(): string {
     return "The project repository is unavailable.";
@@ -19,8 +26,12 @@ export class FeatureProjectRepositoryError extends Schema.TaggedError<FeaturePro
 export const asUnavailable = (cause: unknown) =>
   new FeatureProjectRepositoryError({ reason: "unavailable", cause });
 
-/** Resolves checkouts for plugin reads, and proves which repository a folder belongs to. */
-export const makeCheckoutOwnership = Effect.gen(function* () {
+export const isMissing = (error: FeatureProjectRepositoryError) =>
+  PlatformError.isPlatformError(error.cause) && error.cause.reason._tag === "NotFound";
+
+const unproven = () => new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
+
+const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const git = yield* VcsProcess.VcsProcess;
@@ -85,10 +96,18 @@ export const makeCheckoutOwnership = Effect.gen(function* () {
       !path.isAbsolute(top) ||
       !path.isAbsolute(common) ||
       !path.isAbsolute(gitDirectory) ||
-      (yield* fs.realPath(top).pipe(Effect.mapError(asUnavailable))) !== root.path ||
       root.path.length > 8_192
     ) {
       return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+    }
+    const named = yield* fs.realPath(top).pipe(
+      Effect.mapError(asUnavailable),
+      Effect.catchIf(isMissing, () => Effect.undefined),
+    );
+    if (named !== root.path) {
+      // A folder below a checkout has no `.git`. One with its own was sent elsewhere by its config.
+      yield* fs.lstat(path.join(root.path, ".git")).pipe(Effect.mapError(asUnavailable));
+      return yield* unproven();
     }
     const commonDirectory = yield* directory(common);
     return {
@@ -157,6 +176,10 @@ export const makeCheckoutOwnership = Effect.gen(function* () {
    * links `src/foo/.git` to `.repo/projects/src/foo.git` and records the folder nowhere else.
    */
   const repoToolFolder = (repository: string) => {
+    // The workspace's own manifest checkout sits beside its repository.
+    if (repository.endsWith(path.sep + path.join(".repo", "manifests.git"))) {
+      return repository.slice(0, -".git".length);
+    }
     const store = path.sep + path.join(".repo", "projects") + path.sep;
     const at = repository.lastIndexOf(store);
     if (at < 0 || !repository.endsWith(".git")) return undefined;
@@ -179,7 +202,11 @@ export const makeCheckoutOwnership = Effect.gen(function* () {
       return (yield* directory(dotGit)).identity === source.common.identity;
     }
     if (source.gitDirectory.identity !== source.common.identity) {
-      return (yield* resolveLinkedWorktree(source, source.root.path)) !== undefined;
+      return yield* resolveLinkedWorktree(source, source.root.path).pipe(
+        Effect.map((linked) => linked !== undefined),
+        // A worktree moved by hand: the repository still names the folder it left.
+        Effect.catchIf(isMissing, () => Effect.succeed(false)),
+      );
     }
     const placed = repoToolFolder(source.common.path);
     if (placed !== undefined) {
@@ -212,28 +239,56 @@ export const makeCheckoutOwnership = Effect.gen(function* () {
     return (yield* directory(named.stdout.replace(/\n$/, ""))).identity === source.root.identity;
   });
 
-  const warned = new Set<string>();
   const requireOwnRepository = Effect.fn("CheckoutOwnership.requireOwnRepository")(function* (
     source: Checkout,
   ) {
-    if (yield* ownsRepository(source)) return;
-    if (!warned.has(source.root.path)) {
-      warned.add(source.root.path);
-      yield* Effect.logWarning(
-        "Plugins cannot read this folder: its .git points at a repository that does not name the folder back. For a moved worktree, run `git worktree repair` in it. For a separate Git directory, set core.worktree to the folder.",
-        { folder: source.root.path, repository: source.common.path },
-      );
-    }
-    return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
+    if (!(yield* ownsRepository(source))) return yield* unproven();
   });
+
+  const refused = new Set<string>();
+  /** Remembers a folder whose check said no, until a later check of it passes. */
+  const recordRefusal = <A, R>(
+    folder: string,
+    check: Effect.Effect<A, FeatureProjectRepositoryError, R>,
+  ) =>
+    check.pipe(
+      Effect.tap(() => Effect.sync(() => refused.delete(folder))),
+      Effect.tapError((error) => {
+        if (error.reason !== "unproven-checkout" || refused.has(folder)) return Effect.void;
+        refused.add(folder);
+        return Effect.logWarning(
+          "Plugins cannot read this folder: its .git points at a repository that does not name the folder back. For a moved worktree, run `git worktree repair` in it. For a separate Git directory, set core.worktree to the folder.",
+          { folder },
+        );
+      }),
+    );
 
   /** The repository checked out at a project's own folder, once the folder is shown to own it. */
   const resolveOwnCheckout = Effect.fn("CheckoutOwnership.resolveOwnCheckout")(function* (
     original: string,
   ) {
-    const source = yield* resolveCheckout(original);
-    yield* requireOwnRepository(source);
-    return source;
+    return yield* recordRefusal(
+      original,
+      resolveCheckout(original).pipe(Effect.tap(requireOwnRepository)),
+    );
+  });
+
+  /** Which of these folders a plugin was refused and still would be. Costs nothing for the rest. */
+  const stillRefused = Effect.fn("CheckoutOwnership.stillRefused")(function* (
+    folders: ReadonlyArray<string>,
+  ) {
+    const checked = yield* Effect.forEach(
+      new Set(folders.filter((folder) => refused.has(folder))),
+      (folder) =>
+        resolveOwnCheckout(folder).pipe(
+          Effect.as(undefined),
+          Effect.catch(({ reason }) =>
+            Effect.succeed(reason === "unproven-checkout" ? folder : undefined),
+          ),
+        ),
+      { concurrency: 4 },
+    );
+    return checked.filter((folder) => folder !== undefined);
   });
 
   return {
@@ -241,10 +296,19 @@ export const makeCheckoutOwnership = Effect.gen(function* () {
     resolveCheckout,
     resolveLinkedWorktree,
     requireOwnRepository,
+    recordRefusal,
     resolveOwnCheckout,
+    hasRefusals: () => refused.size > 0,
+    stillRefused,
   };
 });
 
-export type Checkout = Effect.Success<
-  ReturnType<Effect.Success<typeof makeCheckoutOwnership>["resolveCheckout"]>
->;
+/** One instance serves every plugin read, so a refusal is logged once and the app can show it. */
+export class CheckoutOwnership extends Context.Service<
+  CheckoutOwnership,
+  Effect.Success<typeof make>
+>()("t3/plugins/checkoutOwnership") {}
+
+export const layer = Layer.effect(CheckoutOwnership, make);
+
+export type Checkout = Effect.Success<ReturnType<CheckoutOwnership["Service"]["resolveCheckout"]>>;

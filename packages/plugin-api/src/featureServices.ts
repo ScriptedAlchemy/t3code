@@ -186,9 +186,12 @@ export class FeatureServiceError extends Schema.TaggedError<
   FeatureServiceError,
   { readonly brand: unique symbol }
 >()("FeatureServiceError", {
+  /** `unproven-checkout`: this project's folder has a `.git` that points at a repository which does
+   * not name the folder back. It lasts until someone repairs the folder, then a retry works. */
   reason: Schema.Literals([
     "undeclared",
     "unavailable",
+    "unproven-checkout",
     "incompatible",
     "invalid-input",
     "invalid-output",

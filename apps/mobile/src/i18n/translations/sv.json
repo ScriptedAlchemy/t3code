@@ -7850,6 +7850,15 @@
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
+  "59cc440ad0fe73ac": [
+    "Plugins kan inte läsa ",
+    ["path"],
+    ". Dess .git pekar på ett repository som inte anger den här mappen. Om du har flyttat ett worktree kör du ",
+    ["repair"],
+    " i mappen. Om Git-katalogen finns någon annanstans anger du mappen i ",
+    ["setting"],
+    "."
+  ],
   "fc2ffe5f298d89fa": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna T3 Code igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",

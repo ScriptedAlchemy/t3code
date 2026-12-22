@@ -4097,6 +4097,15 @@
   "bebcd316dae945d9": "To usuwa tylko wpisy projektów, nie pliki na dysku.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają nietknięte.",
   "0e54bead1984a4c7": "Tego działania nie można cofnąć.",
+  "59cc440ad0fe73ac": [
+    "Wtyczki nie mogą odczytać ",
+    ["path"],
+    ". Plik .git wskazuje repozytorium, które nie wymienia tego folderu. Jeśli worktree został przeniesiony, uruchom ",
+    ["repair"],
+    " w tym folderze. Jeśli katalog Git znajduje się w innym miejscu, ustaw ",
+    ["setting"],
+    " na ten folder."
+  ],
   "fc2ffe5f298d89fa": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie T3 Code.",
   "f35ed412353e4761": "Środowisko nie odpowiedziało na żądanie PR.",
   "fbd8f6c6e68baa18": "Środowisko zostało usunięte.",

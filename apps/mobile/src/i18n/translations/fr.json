@@ -7964,6 +7964,15 @@
   "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
+  "59cc440ad0fe73ac": [
+    "Les plugins ne peuvent pas lire ",
+    ["path"],
+    ". Son .git pointe vers un dépôt qui ne mentionne pas ce dossier. Si vous avez déplacé un worktree, exécutez ",
+    ["repair"],
+    " dans le dossier. Si son répertoire Git se trouve ailleurs, définissez ",
+    ["setting"],
+    " sur le chemin du dossier."
+  ],
   "fc2ffe5f298d89fa": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez T3 Code.",
   "f35ed412353e4761": "L’environnement n’a pas répondu à la requête de PR.",
   "fbd8f6c6e68baa18": "L’environnement a été supprimé.",

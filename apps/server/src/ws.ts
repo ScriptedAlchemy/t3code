@@ -5087,7 +5087,13 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [WS_METHODS.workspaceListFolders]: (input) => workspaceFolders.list(input),
+          [WS_METHODS.workspaceListFolders]: (input) =>
+            Effect.zipWith(
+              workspaceFolders.list(input),
+              featureRuntime.refusedFolders(input.projectId),
+              (listing, refused) =>
+                refused.length === 0 ? listing : { ...listing, pluginRefusedFolders: refused },
+            ),
           [WS_METHODS.workspaceScanFolders]: (input) => workspaceFolders.scan(input),
           [WS_METHODS.workspaceTaskFolder]: (input) =>
             taskFolders.find(input.worktreePath).pipe(Effect.map((taskFolder) => ({ taskFolder }))),

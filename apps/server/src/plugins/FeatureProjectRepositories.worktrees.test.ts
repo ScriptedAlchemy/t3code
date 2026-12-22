@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -224,7 +225,16 @@ it.live("refuses a worktree unless both sides of its link agree", () =>
     const other = at("other");
     yield* init(other);
     const project = yield* makeProject(root);
-    for (const name of ["honest", "left", "right", "redirected", "forged"]) {
+    for (const name of [
+      "honest",
+      "left",
+      "right",
+      "redirected",
+      "forged",
+      "misfiled",
+      "long",
+      "soft",
+    ]) {
       yield* git(root, "worktree", "add", "-b", name, at(name));
     }
     const redirected = (yield* repositories.projectWorktrees(project)).worktrees.find(
@@ -242,6 +252,17 @@ it.live("refuses a worktree unless both sides of its link agree", () =>
     yield* fs.copy(path.join(root, ".git", "worktrees", "forged"), admin);
     yield* fs.writeFileString(path.join(admin, "commondir"), path.join(root, ".git") + "\n");
     yield* fs.writeFileString(at("forged", ".git"), `gitdir: ${admin}\n`);
+    // Inside this repository, but not where Git keeps worktrees.
+    const misfiled = path.join(root, ".git", "elsewhere", "misfiled");
+    yield* fs.copy(path.join(root, ".git", "worktrees", "misfiled"), misfiled);
+    yield* fs.writeFileString(at("misfiled", ".git"), `gitdir: ${misfiled}\n`);
+    // Both still name the right folder, so only the shape of the link file refuses them.
+    yield* fs.writeFileString(
+      at("long", ".git"),
+      `gitdir: ${path.join(root, ".git", "worktrees", "long")}${"/.".repeat(9_000)}\n`,
+    );
+    yield* fs.rename(at("soft", ".git"), at("soft-link"));
+    yield* fs.symlink(at("soft-link"), at("soft", ".git"));
     expect((yield* names(project)).names).toEqual(["honest", "redirected"]);
 
     // Worktree config can make Git read a different folder than the one that was verified.
@@ -410,7 +431,9 @@ it.live.each(["git file", "symlink", "commondir"] as const)(
       expect(yield* names(project)).toMatchObject({ names: [], partial: true });
       // The same trust decision guards queryProjectRepository.
       expect(yield* repositories.projectRepositories(project)).toEqual([]);
-      expect(yield* repositories.projectRepositories(project, genuine.id)).toEqual([]);
+      expect(
+        yield* Effect.flip(repositories.projectRepositories(project, genuine.id)),
+      ).toMatchObject({ reason: "unproven-checkout" });
       expect(yield* threadReads(primaryProjectId, root)).toEqual({ root: false, repositories: [] });
     }).pipe(Effect.provide(testLayer)),
 );
@@ -579,14 +602,23 @@ it.live(
         at("pointing", ".git"),
       );
 
-      const project = yield* makeProject(root, [parent, child]);
+      // The workspace's own manifests keep their repository beside them.
+      const manifests = at("workspace", ".repo", "manifests");
+      yield* init(manifests);
+      yield* fs.rename(at("workspace", ".repo", "manifests", ".git"), manifests + ".git");
+      yield* fs.symlink("../manifests.git", at("workspace", ".repo", "manifests", ".git"));
+      const manifestsPointing = at("manifests-pointing");
+      yield* fs.makeDirectory(manifestsPointing);
+      yield* fs.symlink(manifests + ".git", at("manifests-pointing", ".git"));
+
+      const project = yield* makeProject(root, [parent, child, manifests, manifestsPointing]);
       expect(
         (yield* repositories.projectRepositories(project)).map(({ root }) => root).toSorted(),
-      ).toEqual([root, parent, child].toSorted());
-      expect(yield* names(project)).toMatchObject({ names: ["topic"], partial: false });
+      ).toEqual([root, parent, child, manifests].toSorted());
+      expect((yield* names(project)).names).toEqual(["topic"]);
       expect(yield* threadReads(primaryProjectId, root)).toEqual({
         root: true,
-        repositories: [root, parent, child].toSorted(),
+        repositories: [root, parent, child, manifests].toSorted(),
       });
       expect((yield* threadReads(primaryProjectId, parent, parent)).root).toBe(true);
       const other = yield* makeProject(pointing, [], otherProjectId);
@@ -668,4 +700,293 @@ it.live("withholds a worktree only other projects' threads use, without a trace"
     const archived = before.worktrees.find(({ name }) => name === "theirs-archived");
     expect((yield* repositories.projectWorktrees(project, archived?.id)).worktrees).toEqual([]);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("withholds a worktree another project follows or was opened inside, without a trace", () =>
+  Effect.gen(function* () {
+    const { at, fs, root, repositories, names } = yield* fixture;
+    const threads = yield* ProjectionStore.ProjectionStoreV2;
+    const other = at("other");
+    const library = at("library");
+    yield* init(other);
+    yield* init(library);
+    const add = (name: string, folder = at(name), from = root) =>
+      git(from, "worktree", "add", "-b", name, folder);
+    for (const name of ["followed", "mono", "switched", "followed-below", "both", "outer"]) {
+      yield* add(name);
+    }
+    yield* add("beside", at("container", "beside"));
+    yield* add("nested", at("primary", ".worktrees", "nested"));
+    yield* add("in-library", at("library", ".worktrees", "in-library"), library);
+    for (const folder of ["mono", "followed-below", "both"]) {
+      yield* fs.makeDirectory(at(folder, "packages", "theirs"), { recursive: true });
+    }
+    yield* fs.makeDirectory(at("both", "packages", "ours"));
+    yield* init(at("outer", "vendored"));
+    const project = yield* makeProject(root, [library, at("both", "packages", "ours")]);
+    const before = yield* repositories.projectWorktrees(project);
+    expect(before.worktrees).toHaveLength(9);
+
+    const open = (name: string, workspaceRoot: string, tracked: ReadonlyArray<string> = []) =>
+      makeProject(workspaceRoot, tracked, ProjectId.make(`project:${name}`));
+    // Following this project's own root takes nothing away from it.
+    yield* open("follower", other, [
+      at("followed"),
+      at("container"),
+      at("followed-below", "packages", "theirs"),
+      root,
+    ]);
+    yield* open("mono", at("mono", "packages", "theirs"));
+    // The branch checked out now has no such folder.
+    yield* open("switched", at("switched", "packages", "gone"));
+    yield* open("both", at("both", "packages", "theirs"));
+    // A separate checkout inside a worktree is not a use of the worktree around it.
+    yield* open("vendored", at("outer", "vendored"));
+    // This project only follows a folder that the other one opened.
+    yield* open("library", library);
+    // A thread here shares a folder with other threads, not with a project opened in it.
+    const thread = makeThread(
+      ThreadId.make("thread:mono"),
+      DateTime.makeUnsafe(project.createdAt),
+      {
+        projectId: primaryProjectId,
+        worktreePath: at("mono"),
+      },
+    );
+    yield* threads.apply(threadCreatedEvent("event:thread:mono", thread));
+    // Unreadable as well as withheld, which must not show as an incomplete list.
+    yield* fs.writeFileString(at("followed", ".git"), "not a link");
+    yield* fs.writeFileString(at("mono", ".git"), "not a link");
+
+    const offered = ["both", "nested", "outer"];
+    expect(yield* names(project)).toMatchObject({
+      names: offered,
+      truncated: false,
+      partial: false,
+    });
+    for (const { id, name } of before.worktrees) {
+      const selected = (yield* repositories.projectWorktrees(project, id)).worktrees.length;
+      expect([name, selected]).toEqual([name, offered.includes(name) ? 1 : 0]);
+    }
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("reads the relative links older Git prints as stored", () =>
+  Effect.gen(function* () {
+    const relative = "../../../../relative";
+    const older = replaceListing((input, vcs) =>
+      vcs.run(input).pipe(
+        Effect.map((output) => ({
+          ...output,
+          stdout: output.stdout.replace(/worktree [^\0]*\/relative\0/u, `worktree ${relative}\0`),
+        })),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const { at, fs, root, repositories, names } = yield* fixture;
+      yield* git(root, "worktree", "add", "-b", "relative", at("relative"));
+      yield* fs.writeFileString(
+        at("primary", ".git", "worktrees", "relative", "gitdir"),
+        `${relative}/.git\n`,
+      );
+      const project = yield* makeProject(root);
+      const listing = yield* names(project);
+      expect(listing).toMatchObject({ names: ["relative"], partial: false });
+      expect(
+        (yield* repositories.projectWorktrees(project, listing.worktrees[0]?.id)).worktrees,
+      ).toMatchObject([{ root: at("relative") }]);
+    }).pipe(Effect.provide(older));
+  }),
+);
+
+it.live("calls a folder unproven only when its check finished and said no", () =>
+  Effect.gen(function* () {
+    const { at, fs, root, repositories } = yield* fixture;
+    const checkouts = yield* FeatureCheckoutIdentity.FeatureCheckoutIdentity;
+    const reason = (folder: string) =>
+      checkouts.capture(folder).pipe(
+        Effect.as("proven"),
+        Effect.catch((error) => Effect.succeed(error.reason)),
+      );
+    const separate = at("separate");
+    yield* fs.makeDirectory(separate);
+    yield* git(separate, "init", "--template=", "--separate-git-dir", at("store"));
+    yield* git(root, "worktree", "add", "-b", "before", at("before"));
+    yield* fs.rename(at("before"), at("moved"));
+    // Git reads this worktree, but the repository names a file that is not its link.
+    yield* git(root, "worktree", "add", "-b", "misnamed", at("misnamed"));
+    yield* fs.writeFileString(
+      at("primary", ".git", "worktrees", "misnamed", "gitdir"),
+      at("misnamed", "other") + "\n",
+    );
+    const corrupt = at("corrupt");
+    yield* init(corrupt);
+    yield* fs.writeFileString(at("corrupt", ".git", "config"), "[broken\n");
+    yield* fs.makeDirectory(at("plain"));
+    yield* fs.makeDirectory(at("primary", "below"));
+
+    const project = yield* makeProject(root, [separate, corrupt]);
+    yield* makeProject(at("misnamed"), [], otherProjectId);
+    yield* threadReads(primaryProjectId, root, at("moved"));
+    expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([separate, at("moved")]);
+
+    for (const folder of [separate, at("moved"), at("misnamed")]) {
+      expect([folder, yield* reason(folder)]).toEqual([folder, "unproven-checkout"]);
+    }
+    for (const folder of [corrupt, at("plain"), at("gone"), at("primary", "below")]) {
+      expect([folder, yield* reason(folder)]).toEqual([folder, "unavailable"]);
+    }
+    // One folder that cannot be proven does not cost the project its list.
+    expect((yield* repositories.projectRepositories(project)).map(({ root }) => root)).toEqual([
+      root,
+    ]);
+    // The repository may name a folder that is gone, or another one that is there.
+    for (const named of [at("gone"), at("plain")]) {
+      yield* git(root, "--git-dir", at("store"), "config", "core.worktree", named);
+      expect([named, yield* reason(separate)]).toEqual([named, "unproven-checkout"]);
+    }
+
+    // The app stops showing a folder as soon as it is repaired, before any plugin asks again.
+    yield* git(root, "--git-dir", at("store"), "config", "core.worktree", separate);
+    expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([at("moved")]);
+    yield* git(at("moved"), "worktree", "repair");
+    expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([]);
+    expect(yield* repositories.refusedFolders(otherProjectId)).toEqual([at("misnamed")]);
+    expect([yield* reason(separate), yield* reason(at("moved"))]).toEqual(["proven", "proven"]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("does not call a folder unproven when Git could not finish the check", () =>
+  Effect.gen(function* () {
+    const failing = FeatureCheckoutIdentity.layer.pipe(
+      Layer.provide(
+        Layer.effect(
+          VcsProcess.VcsProcess,
+          Effect.map(VcsProcess.VcsProcess, (vcs) =>
+            VcsProcess.VcsProcess.of({
+              run: (input) =>
+                vcs.run(
+                  input.operation === "CheckoutOwnership.ownsRepository"
+                    ? { ...input, args: ["not-a-command"] }
+                    : input,
+                ),
+            }),
+          ),
+        ),
+      ),
+      Layer.provideMerge(dependencies),
+    );
+    yield* Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkouts = yield* FeatureCheckoutIdentity.FeatureCheckoutIdentity;
+      const tmp = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-project-worktrees-" }),
+      );
+      const separate = path.join(tmp, "separate");
+      yield* fs.makeDirectory(separate);
+      yield* git(separate, "init", "--template=", "--separate-git-dir", path.join(tmp, "store"));
+      expect(yield* Effect.flip(checkouts.capture(separate))).toMatchObject({
+        reason: "unavailable",
+      });
+    }).pipe(Effect.provide(failing));
+  }),
+);
+
+it.live("tells a re-added worktree apart when the disk reuses its inode", () =>
+  Effect.gen(function* () {
+    const inodes = new Map<string, FileSystem.File.Info["ino"]>();
+    const reusing = FeatureProjectRepositories.layer.pipe(
+      Layer.provide(
+        Layer.effect(
+          FileSystem.FileSystem,
+          Effect.map(FileSystem.FileSystem, (fs) => ({
+            ...fs,
+            lstat: (file: string) =>
+              fs.lstat(file).pipe(
+                Effect.map((info) => {
+                  if (!inodes.has(file)) inodes.set(file, info.ino);
+                  return { ...info, ino: inodes.get(file) ?? info.ino };
+                }),
+              ),
+          })),
+        ),
+      ),
+      Layer.provideMerge(dependencies),
+    );
+    yield* Effect.gen(function* () {
+      const { at, root, repositories } = yield* fixture;
+      yield* git(root, "worktree", "add", "-b", "again", at("again"));
+      const project = yield* makeProject(root);
+      const id = (yield* repositories.projectWorktrees(project)).worktrees[0]?.id;
+      expect((yield* repositories.projectWorktrees(project, id)).worktrees).toHaveLength(1);
+      yield* git(root, "worktree", "remove", at("again"));
+      yield* git(root, "worktree", "add", at("again"), "again");
+      expect((yield* repositories.projectWorktrees(project, id)).worktrees).toEqual([]);
+    }).pipe(Effect.provide(reusing));
+  }),
+);
+
+it.live("bounds a listing: 512 worktrees, two Git processes, none for a malformed id", () =>
+  Effect.gen(function* () {
+    let running = 0;
+    let most = 0;
+    let runs = 0;
+    const counted = replaceListing((input, vcs) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          runs += 1;
+          running += 1;
+          most = Math.max(most, running);
+        }),
+        () => vcs.run(input),
+        () => Effect.sync(() => void (running -= 1)),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const { at, fs, root, repositories } = yield* fixture;
+      const tracked = ["one", "two", "three", "four"].map((name) => at(name));
+      yield* Effect.forEach(tracked, init);
+      const project = yield* makeProject(root, tracked);
+      // Written by hand: 513 runs of Git would take longer than the rest of this file.
+      yield* Effect.forEach(
+        Array.from({ length: 513 }, (_, index) => `w${index}`),
+        Effect.fnUntraced(function* (name) {
+          const admin = at("primary", ".git", "worktrees", name);
+          yield* fs.makeDirectory(admin, { recursive: true });
+          yield* fs.makeDirectory(at("many", name), { recursive: true });
+          yield* fs.writeFileString(at("many", name, ".git"), `gitdir: ${admin}\n`);
+          yield* fs.writeFileString(admin + "/gitdir", at("many", name, ".git") + "\n");
+          yield* fs.writeFileString(admin + "/commondir", "../..\n");
+          yield* fs.writeFileString(admin + "/HEAD", "ref: refs/heads/main\n");
+        }),
+        { concurrency: 16, discard: true },
+      );
+      const listing = yield* repositories.projectWorktrees(project);
+      expect(listing.worktrees).toHaveLength(512);
+      expect(listing).toMatchObject({ truncated: true, partial: false });
+      expect([runs, most]).toEqual([5, 2]);
+
+      const id = listing.worktrees[0]?.id ?? "";
+      const malformed = yield* repositories.projectWorktrees(project, id + "0");
+      expect([malformed.worktrees, runs]).toEqual([[], 5]);
+    }).pipe(Effect.provide(counted));
+  }),
+);
+
+it.effect("gives up on a listing after 20 seconds", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const stuck = replaceListing(() =>
+      Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+    );
+    yield* Effect.gen(function* () {
+      const { root, repositories } = yield* fixture;
+      const project = yield* makeProject(root);
+      const read = yield* Effect.forkChild(Effect.flip(repositories.projectWorktrees(project)));
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Fiber.join(read)).toMatchObject({ reason: "unavailable" });
+    }).pipe(Effect.provide(stuck));
+  }),
 );

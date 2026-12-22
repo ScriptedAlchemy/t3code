@@ -95,7 +95,8 @@ export class FeatureProjectWorkerError extends Schema.TaggedError<
   FeatureProjectWorkerError,
   { readonly brand: unique symbol }
 >()("FeatureProjectWorkerError", {
-  reason: Schema.Literals(["invalid-input", "unavailable", "storage"]),
+  /** `unproven-checkout` has the meaning it has on `FeatureServiceError`. */
+  reason: Schema.Literals(["invalid-input", "unavailable", "unproven-checkout", "storage"]),
 }) {}
 
 export class FeatureProjectWorker extends Context.Service<

@@ -248,7 +248,7 @@ const layerIdentity = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity,
 });
 
 describe("project-scoped feature operations", () => {
-  it.effect("offers a linked caller none of the declared project reads", () =>
+  it.effect("offers declared project reads only, and none of them to a linked caller", () =>
     Effect.gen(function* () {
       const offered: Array<ReadonlyArray<string>> = [];
       const operations = compileFeatureOperations(
@@ -287,25 +287,27 @@ describe("project-scoped feature operations", () => {
       );
       const scope = yield* Scope.fork(yield* Effect.scope);
       const unused = () => Effect.die("The handler only looks at what it was offered.");
-      const invoke = yield* makeFeatureInvoker(
-        new Map([
-          [
-            release.pluginId,
-            {
-              releaseId: release.releaseId,
-              generation,
-              scope,
-              operations,
-              queryWorker: unused,
-              openIssues: true,
-              openPullRequests: true,
-              projectWorktrees: true,
-            },
-          ],
-        ]),
-        () => false,
-        { issues: { list: unused }, pullRequests: { list: unused } },
-      ).pipe(Effect.provide(context));
+      const invoker = (declared: boolean) =>
+        makeFeatureInvoker(
+          new Map([
+            [
+              release.pluginId,
+              {
+                releaseId: release.releaseId,
+                generation,
+                scope,
+                operations,
+                queryWorker: unused,
+                openIssues: declared,
+                openPullRequests: declared,
+                projectWorktrees: declared,
+              },
+            ],
+          ]),
+          () => false,
+          { issues: { list: unused }, pullRequests: { list: unused } },
+        ).pipe(Effect.provide(context));
+      const invoke = yield* invoker(true);
       const reader = { ...principal, scopes: [...principal.scopes, AuthFilesystemReadScope] };
       yield* invoke(request(), reader);
       yield* invoke(request(), reader, {
@@ -316,8 +318,10 @@ describe("project-scoped feature operations", () => {
         input: {},
         peer: { mode: "incoming" },
       });
+      yield* (yield* invoker(false))(request(), reader);
       expect(offered).toEqual([
         ["readOpenIssues", "readOpenPullRequests", "readProjectWorktrees", "queryProjectWorktree"],
+        [],
         [],
       ]);
     }).pipe(Effect.scoped),

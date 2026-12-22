@@ -17,6 +17,7 @@ import {
   type PluginOperationScope,
   type PluginProjectScope,
   type ServerFeaturePlugin,
+  type ProjectId,
 } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
@@ -170,8 +171,14 @@ export class FeatureRuntime extends Context.Service<
       input: PluginSubscriptionInput,
       principal: FeaturePrincipal,
     ) => Stream.Stream<PluginSubscriptionFrame, PluginSubscriptionError>;
+    /** Folders of this project that plugins are refused until someone repairs them. */
+    readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
   }
 >()("t3/plugins/FeatureRuntime") {}
+
+const noRefusedFolders = Effect.fn("FeatureRuntime.refusedFolders")(
+  (): Effect.Effect<ReadonlyArray<string>> => Effect.succeed([]),
+);
 
 export type FeatureRemoteLoader = (release: FeaturePluginRelease) => Promise<unknown>;
 
@@ -841,7 +848,16 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         );
       }),
     );
-  return FeatureRuntime.of({ catalog: Object.freeze(catalog), ...dispatch, subscribe });
+  const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
+  return FeatureRuntime.of({
+    catalog: Object.freeze(catalog),
+    ...dispatch,
+    subscribe,
+    refusedFolders: Option.match(repositories, {
+      onNone: () => noRefusedFolders,
+      onSome: (service) => service.refusedFolders,
+    }),
+  });
 });
 
 function makeEvidenceBinding(
@@ -1658,6 +1674,7 @@ export const layerEmpty = Layer.succeed(FeatureRuntime, {
   ),
   subscribe: ({ requestId }: PluginSubscriptionInput) =>
     Stream.fail(new PluginSubscriptionError({ requestId, code: "unavailable", retryable: false })),
+  refusedFolders: noRefusedFolders,
 });
 
 export class InstalledFeatures extends Context.Reference<FeatureInstallation | undefined>(

@@ -7,8 +7,11 @@ import {
   type PullRequestListResult,
 } from "@t3tools/contracts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import type { ProjectRow } from "../orchestration-v2/ProjectStore.ts";
 import { readOpenPullRequests } from "./FeatureOpenPullRequests.ts";
@@ -210,6 +213,22 @@ describe("readOpenPullRequests", () => {
         expect(failure).toMatchObject({ _tag: "FeatureServiceError", reason: "unavailable" });
         expect(JSON.stringify(failure)).not.toContain("ghp_secret");
       }
+    }),
+  );
+
+  it.effect("gives up on a code host after 30 seconds", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const attempt = yield* readOpenPullRequests(
+        project,
+        { get: () => Effect.succeedSome(project) },
+        { list: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)) },
+        () => Effect.succeed(false),
+        Effect.succeed(true),
+      ).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Fiber.join(attempt)).toMatchObject({ reason: "unavailable" });
     }),
   );
 

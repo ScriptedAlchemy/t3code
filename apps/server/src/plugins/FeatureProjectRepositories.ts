@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Repository keys must use the same deterministic SHA-256 as previous bindings.
 import * as NodeCrypto from "node:crypto";
 
-import type { PluginOperationScope } from "@t3tools/contracts";
+import type { PluginOperationScope, ProjectId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -12,7 +12,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -22,11 +21,12 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
+import * as CheckoutOwnership from "./checkoutOwnership.ts";
 import {
   asUnavailable,
   type Checkout,
   FeatureProjectRepositoryError,
-  makeCheckoutOwnership,
+  isMissing,
 } from "./checkoutOwnership.ts";
 
 export { FeatureProjectRepositoryError };
@@ -69,15 +69,23 @@ interface ProjectInventory {
 export class FeatureProjectRepositories extends Context.Service<
   FeatureProjectRepositories,
   {
+    /** Fails only when an id selects a folder that cannot prove its repository. */
     readonly projectRepositories: (
       project: ProjectStore.ProjectRow,
       repositoryId?: string,
-    ) => Effect.Effect<ReadonlyArray<Repository>>;
+    ) => Effect.Effect<ReadonlyArray<Repository>, FeatureProjectRepositoryError>;
     readonly threadRepositories: (input: {
       readonly scope: PluginOperationScope;
       readonly repositoryId?: string;
       readonly threadCheckoutOnly: boolean;
     }) => Effect.Effect<ReadonlyArray<ThreadRepository>, FeatureProjectRepositoryError>;
+    /** False when the thread's folder sits in another project's task folder, or strays in one. */
+    readonly ownsThreadCheckout: (
+      project: Pick<ProjectStore.ProjectRow, "projectId" | "workspaceRoot">,
+      worktreePath: string | null,
+    ) => Effect.Effect<boolean>;
+    /** Folders this project works in that plugins are refused until someone repairs them. */
+    readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
     /** Whether a folder the project works in is gone, or has a repository Git cannot read. */
     readonly hasUnreadableRepository: (project: ProjectStore.ProjectRow) => Effect.Effect<boolean>;
     /** Linked worktrees of the project's repositories, or the one an id still selects. */
@@ -107,8 +115,6 @@ const WORKTREE_READ_TIMEOUT = "20 seconds";
 const WORKTREE_GIT_CONCURRENCY = 2;
 const hash = (value: ReadonlyArray<string>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const isMissing = (error: FeatureProjectRepositoryError) =>
-  PlatformError.isPlatformError(error.cause) && error.cause.reason._tag === "NotFound";
 
 interface WorktreeCandidate {
   readonly path: string;
@@ -136,6 +142,17 @@ const parseLinkedWorktrees = (output: string): ReadonlyArray<WorktreeCandidate> 
         },
       ];
     });
+
+/** A read of many folders skips one that fails. A read of one says when it cannot be proven. */
+const skipUnless =
+  (selected: boolean) =>
+  <A, R>(read: Effect.Effect<A, FeatureProjectRepositoryError, R>) =>
+    read.pipe(
+      Effect.catchIf(
+        (error) => !selected || error.reason !== "unproven-checkout",
+        () => Effect.undefined,
+      ),
+    );
 
 const uniqueBy = <A>(entries: ReadonlyArray<A>, key: (entry: A) => string) => {
   const unique = new Map<string, A>();
@@ -168,8 +185,11 @@ const make = Effect.gen(function* () {
     resolveCheckout,
     resolveLinkedWorktree,
     requireOwnRepository,
+    recordRefusal,
     resolveOwnCheckout,
-  } = yield* makeCheckoutOwnership;
+    hasRefusals,
+    stillRefused,
+  } = yield* CheckoutOwnership.CheckoutOwnership;
   const worktreeGit = yield* Semaphore.make(WORKTREE_GIT_CONCURRENCY);
 
   const listLinkedWorktrees = Effect.fn("FeatureProjectRepositories.listLinkedWorktrees")(
@@ -211,7 +231,12 @@ const make = Effect.gen(function* () {
         Effect.mapError(asUnavailable),
       );
       return {
-        candidates: parseLinkedWorktrees(result.stdout),
+        candidates: parseLinkedWorktrees(result.stdout).map((candidate) => ({
+          ...candidate,
+          // Before 2.48, Git prints a relative link as stored: relative to its admin folder, all
+          // of which sit at this depth.
+          path: path.resolve(source.common.path, "worktrees", "_", candidate.path),
+        })),
         readable: result.stdoutInvalidUtf8 !== true && !result.stdoutTruncated,
       };
     },
@@ -230,9 +255,8 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * Decides which worktrees T3 records as another project's. One record is the innermost
-   * registered project root or task folder containing it. The other is the threads that work in
-   * it: archived ones keep their folder and count, deleted ones no longer use it and do not.
+   * Decides which worktrees T3 records as another project's: by the innermost project, task or
+   * tracked folder around it, by project folders inside it, and by the threads that work in it.
    * Folders are compared by identity because a path has many spellings.
    */
   const readOtherProjects = Effect.fn("FeatureProjectRepositories.readOtherProjects")(function* (
@@ -271,17 +295,49 @@ const make = Effect.gen(function* () {
     const record = (owners: Map<string, Set<string>>, identity: string, projectId: string) =>
       owners.set(identity, (owners.get(identity) ?? new Set()).add(projectId));
 
+    const roots = registered.map((entry) => ({
+      projectId: entry.projectId,
+      root: entry.workspaceRoot,
+    }));
+    const tracked = registered.flatMap(({ projectId, trackedFolders }) =>
+      trackedFolders.map((folder) => ({ projectId, root: folder.path })),
+    );
     const owners = new Map<string, Set<string>>();
-    for (const { projectId, root } of [
-      ...registered.map((entry) => ({ projectId: entry.projectId, root: entry.workspaceRoot })),
-      ...tasks,
-    ]) {
-      const identity = reachable(root) ? yield* identify(root) : undefined;
-      if (identity !== undefined) record(owners, identity, projectId);
+    // Tracking a folder someone else opened does not make it shared.
+    const followers = new Map<string, Set<string>>();
+    for (const [folders, claims] of [
+      [[...roots, ...tasks], owners],
+      [tracked, followers],
+    ] as const) {
+      for (const { projectId, root } of folders) {
+        const identity = reachable(root) ? yield* identify(root) : undefined;
+        if (identity !== undefined) record(claims, identity, projectId);
+      }
     }
 
     const candidates = new Set<string | undefined>(
       yield* Effect.forEach(worktrees, identify, { concurrency: 8 }),
+    );
+    /** The listed worktree a folder is in, but not across into another checkout inside it. */
+    const worktreeAround = (folder: string) =>
+      innermost(folder, (identity, at) =>
+        identity !== undefined && candidates.has(identity)
+          ? Effect.succeed(identity)
+          : fs.exists(path.join(at, ".git")).pipe(
+              Effect.orElseSucceed(() => true),
+              Effect.map((isCheckout) => (isCheckout ? "" : undefined)),
+            ),
+      );
+    const opened = new Map<string, Set<string>>();
+    yield* Effect.forEach(
+      [...roots, ...tracked].filter(({ root }) => reachable(root)),
+      Effect.fnUntraced(function* ({ projectId, root }) {
+        // Another branch may lack the folder. The project was still opened in this worktree.
+        const start = Option.getOrElse(yield* canonical(root), () => path.resolve(root));
+        const worktree = yield* worktreeAround(start);
+        if (worktree) record(opened, worktree, projectId);
+      }),
+      { concurrency: 8, discard: true },
     );
     const users = new Map<string, Set<string>>();
     const known = new Set<string>(registered.map(({ projectId }) => projectId));
@@ -295,16 +351,8 @@ const make = Effect.gen(function* () {
       Effect.fnUntraced(function* ({ projectId, worktreePath }) {
         const start = yield* canonical(worktreePath);
         if (Option.isNone(start)) return;
-        // A thread may work in a folder below its checkout, but not across into another one.
-        const checkout = yield* innermost(start.value, (identity, folder) =>
-          identity !== undefined && candidates.has(identity)
-            ? Effect.succeed(identity)
-            : fs.exists(path.join(folder, ".git")).pipe(
-                Effect.orElseSucceed(() => true),
-                Effect.map((isCheckout) => (isCheckout ? "" : undefined)),
-              ),
-        );
-        if (checkout) record(users, checkout, projectId);
+        const worktree = yield* worktreeAround(start.value);
+        if (worktree) record(users, worktree, projectId);
       }),
       { concurrency: 8, discard: true },
     );
@@ -312,11 +360,12 @@ const make = Effect.gen(function* () {
     return Effect.fnUntraced(function* (worktree: string) {
       const start = Option.getOrElse(yield* canonical(worktree), () => path.resolve(worktree));
       const owner = yield* innermost(start, (identity) =>
-        Effect.succeed(identity === undefined ? undefined : owners.get(identity)),
+        Effect.succeed(
+          identity === undefined ? undefined : (owners.get(identity) ?? followers.get(identity)),
+        ),
       );
-      const identity = yield* identify(start);
-      const threadProjects = identity === undefined ? undefined : users.get(identity);
-      return [owner, threadProjects].some(
+      const identity = (yield* identify(start)) ?? "";
+      return [owner, opened.get(identity), users.get(identity)].some(
         (recorded) => recorded !== undefined && !recorded.has(project.projectId),
       );
     });
@@ -344,7 +393,7 @@ const make = Effect.gen(function* () {
   });
 
   const checkoutContext = Effect.fn("FeatureProjectRepositories.checkoutContext")(function* (
-    project: ProjectStore.ProjectRow,
+    project: Pick<ProjectStore.ProjectRow, "projectId" | "workspaceRoot">,
     worktreePath: string | null,
   ) {
     const threadRoot = worktreePath ?? project.workspaceRoot;
@@ -450,7 +499,7 @@ const make = Effect.gen(function* () {
               ? { id, name, root: source.root.path }
               : undefined;
           },
-          Effect.orElseSucceed(() => undefined),
+          skipUnless(repositoryId !== undefined),
         ),
         { concurrency: 4 },
       );
@@ -635,8 +684,15 @@ const make = Effect.gen(function* () {
           ]);
           if (repositoryId !== undefined && !repositoryId.startsWith(key)) return undefined;
           const source = yield* resolveOwnCheckout(entry.original);
-          const target = yield* resolveTarget(entry.original, source, checkout, context.taskRoot);
-          if (target !== source) yield* requireOwnRepository(target);
+          const target =
+            checkout === entry.original
+              ? yield* resolveTarget(entry.original, source, checkout, context.taskRoot)
+              : yield* recordRefusal(
+                  checkout,
+                  resolveTarget(entry.original, source, checkout, context.taskRoot).pipe(
+                    Effect.tap(requireOwnRepository),
+                  ),
+                );
           if (
             threadCheckoutOnly &&
             context.taskCwd !== null &&
@@ -654,7 +710,7 @@ const make = Effect.gen(function* () {
               }
             : undefined;
         },
-        Effect.orElseSucceed(() => undefined),
+        skipUnless(repositoryId !== undefined),
       ),
       { concurrency: 4 },
     );
@@ -663,6 +719,31 @@ const make = Effect.gen(function* () {
       (entry) => entry.root,
     );
   });
+
+  const ownsThreadCheckout: FeatureProjectRepositories["Service"]["ownsThreadCheckout"] = (
+    project,
+    worktreePath,
+  ) =>
+    checkoutContext(project, worktreePath).pipe(
+      Effect.map(({ foreign }) => !foreign),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const refusedFolders = Effect.fn("FeatureProjectRepositories.refusedFolders")(
+    function* (projectId: ProjectId) {
+      if (!hasRefusals()) return [];
+      const project = yield* projects.get(projectId);
+      if (Option.isNone(project) || project.value.deletedAt !== null) return [];
+      const threads = yield* projections.getThreadWorktreePaths();
+      return yield* stillRefused([
+        ...(yield* repositorySources(project.value)).map(({ original }) => original),
+        ...threads
+          .filter((thread) => thread.projectId === projectId)
+          .map(({ worktreePath }) => path.resolve(worktreePath)),
+      ]);
+    },
+    Effect.orElseSucceed(() => []),
+  );
 
   const projectInventory = Effect.fn("FeatureProjectRepositories.projectInventory")(function* (
     project: ProjectStore.ProjectRow,
@@ -748,8 +829,12 @@ const make = Effect.gen(function* () {
     hasUnreadableRepository,
     projectWorktrees,
     threadRepositories,
+    ownsThreadCheckout,
+    refusedFolders,
     projectInventory,
   });
 });
 
-export const layer = Layer.effect(FeatureProjectRepositories, make);
+export const layer = Layer.effect(FeatureProjectRepositories, make).pipe(
+  Layer.provide(CheckoutOwnership.layer),
+);
