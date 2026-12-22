@@ -428,7 +428,7 @@ describe("feature activation and operations", () => {
           {
             ...advertised,
             available: false,
-            startup: { status: "failed", phase: "load", canRetry: true },
+            ...(enabled && { startup: { status: "failed", phase: "load", canRetry: true } }),
           },
         ]);
       }
