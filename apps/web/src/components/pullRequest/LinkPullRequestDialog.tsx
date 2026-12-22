@@ -214,7 +214,13 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
 
   return (
     <Dialog open={open} onOpenChange={(next) => (pending ? undefined : onOpenChange(next))}>
-      <DialogPopup className="max-w-110" initialFocus={inputRef}>
+      <DialogPopup
+        className="max-w-110"
+        initialFocus={inputRef}
+        data-operator-activity="pr"
+        data-operator-owner-thread-key={scopedThreadKey(threadRef)}
+        data-operator-owner-project-id={projectId ?? undefined}
+      >
         <DialogHeader>
           <DialogTitle>
             <T>Link pull request</T>

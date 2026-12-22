@@ -20,6 +20,7 @@ import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
+import { OperatorActionContext } from "./useOperatorAction";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -644,8 +645,10 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
+    directAnnotation?: undefined,
+    confirmOperatorSend?: () => void,
   ) => void;
-  onSteerNextQueuedMessage: () => boolean;
+  onSteerNextQueuedMessage: (repeat?: boolean, confirmOperatorSend?: () => void) => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -3084,11 +3087,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return showPlanFollowUpPrompt || hasMessageToSend;
   };
 
+  const captureOperatorAction = use(OperatorActionContext);
   const submitComposerRef = useRef<
     (
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
-      options?: { readonly afterDictation?: boolean },
+      options?: {
+        readonly afterDictation?: boolean;
+        readonly confirmOperatorSend?: (() => void) | undefined;
+      },
     ) => void
   >(() => {});
   const submitComposer = (
@@ -3099,8 +3106,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly afterDictation?: boolean;
       readonly fromShortcut?: boolean;
       readonly ctrlEnter?: boolean;
+      readonly confirmOperatorSend?: (() => void) | undefined;
     },
   ) => {
+    const confirmOperatorSend = options?.confirmOperatorSend;
     const resolvedDispatchMode =
       dispatchMode ??
       resolveComposerDispatchMode({
@@ -3164,7 +3173,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             });
             return;
           }
-          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
+          submitComposerRef.current(dispatchMode, submissionIntent, {
+            afterDictation: true,
+            confirmOperatorSend,
+          });
           return;
         }
         if (
@@ -3236,7 +3248,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeThreadId &&
       questionAttachmentTarget &&
-      submitAfterPreparingImages(() => submitComposerRef.current(dispatchMode, submissionIntent))
+      submitAfterPreparingImages(() =>
+        submitComposerRef.current(dispatchMode, submissionIntent, { confirmOperatorSend }),
+      )
     ) {
       event?.preventDefault();
       return false;
@@ -3260,7 +3274,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptRef.current.trim().length === 0 &&
       !composerDraftHasUserContent(getComposerDraft(composerDraftTarget)) &&
       countPreparingComposerImages(attachmentTargetKey) === 0 &&
-      onSteerNextQueuedMessage()
+      onSteerNextQueuedMessage(false, confirmOperatorSend)
     ) {
       return true;
     }
@@ -3289,7 +3303,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(sendEvent, resolvedDispatchMode, submissionIntent);
+        onSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, confirmOperatorSend);
         return !providerInputRejectedRef.current;
       },
     });
@@ -3342,6 +3356,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
         }),
         intent,
+        { confirmOperatorSend: captureOperatorAction("sent", event) },
       );
     },
   });
@@ -3358,10 +3373,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         canSteer,
       }),
       running && alternateModifier ? "alternate" : undefined,
+      { confirmOperatorSend: captureOperatorAction("sent", event) },
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
-  const submitCitationAndSend = () => {
+  const submitCitationAndSend = (event: { readonly isTrusted: boolean }) => {
     return submitComposer(
       undefined,
       resolveComposerDispatchMode({
@@ -3370,6 +3386,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         activeTurnDefault: followUpBehavior,
         canSteer,
       }),
+      undefined,
+      { confirmOperatorSend: captureOperatorAction("sent", event) },
     );
   };
   const submitCitationAndSendStable = useStableCallback(submitCitationAndSend);
@@ -3518,6 +3536,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submitComposer: (submitEvent, mode, intent) =>
         submitComposer(submitEvent, mode, intent, {
           fromShortcut: true,
+          confirmOperatorSend: captureOperatorAction("sent", event),
           ctrlEnter:
             event.key === "Enter" &&
             event.ctrlKey &&
@@ -5514,7 +5533,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         if (showResumeAction) onResume();
                         else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
                           expandMobileComposer();
-                        else submitComposer();
+                        else
+                          submitComposer(undefined, undefined, undefined, {
+                            confirmOperatorSend: captureOperatorAction("sent", event),
+                          });
                       }}
                     >
                       {composerSendHeld || isSendBusy ? (
