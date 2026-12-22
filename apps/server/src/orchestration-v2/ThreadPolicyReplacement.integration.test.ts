@@ -828,6 +828,18 @@ it.effect.each(["approve", "decline", "stop", "expire", "stale"] as const)(
       });
       const idle = { pending: null, notified: [], mayBeLive: false, autoSettles: true };
       assert.deepEqual(yield* readSummaries, idle);
+      const snooze = (id: string) =>
+        Effect.gen(function* () {
+          return yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            threadId,
+            commandId: CommandId.make(id),
+            snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+          });
+        });
+      const settle = (id: string) =>
+        orchestrator.dispatch({ type: "thread.settle", threadId, commandId: CommandId.make(id) });
+      yield* settle("settle-idle");
 
       yield* orchestrator
         .dispatch(source)
@@ -851,17 +863,7 @@ it.effect.each(["approve", "decline", "stop", "expire", "stale"] as const)(
         mayBeLive: true,
         autoSettles: false,
       });
-      const snooze = (id: string) =>
-        Effect.gen(function* () {
-          return yield* orchestrator.dispatch({
-            type: "thread.snooze",
-            threadId,
-            commandId: CommandId.make(id),
-            snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
-          });
-        });
-      const settle = (id: string) =>
-        orchestrator.dispatch({ type: "thread.settle", threadId, commandId: CommandId.make(id) });
+      assert.isNull((yield* projections.getThread(threadId)).settledOverride);
       assert.isTrue(Result.isFailure(yield* snooze("snooze-waiting").pipe(Effect.result)));
       assert.isTrue(Result.isFailure(yield* settle("settle-waiting").pipe(Effect.result)));
 
