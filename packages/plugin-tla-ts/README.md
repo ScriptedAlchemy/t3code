@@ -11,6 +11,7 @@ Enabling the plugin applies to every project on that server. Use the thread’s 
 - Save up to eight standalone models directly under `tla/`. For example, `tla/order_1.tla.ts` works. Use 1–64 letters or digits for the base name. After the first character you can also use hyphens and underscores.
 - Keep each file at or below 64 KiB. The checker reads the first eight matching files in filename order. It skips symlinks and cannot import other files from your repository.
 - Treat model filenames, property names and action names as information your provider can see. The plugin sends up to 12 actions per counterexample and counts the remaining steps. It omits model source, raw state values and compiler messages.
+- Expect the first result for a new or edited model on a later turn. The checker can take several seconds to start, and T3 does not hold your turn for it. It finishes in the background and keeps the verdict, so later turns get it quickly.
 - Feedback is optional. A busy checker or a full context budget can leave it out of a turn. Silence does not establish a pass.
 
 ## Enable the plugin

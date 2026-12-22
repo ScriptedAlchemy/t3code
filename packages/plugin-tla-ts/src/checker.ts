@@ -1,10 +1,10 @@
-import { check, compile, parseConfig } from "tla";
 import { canonicalizeJson } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import {
   MAX_MODEL_BYTES,
@@ -12,13 +12,25 @@ import {
   MAX_STEPS,
   MODEL_DIRECTORY,
   MODEL_FILE,
-  type ModelResult,
+  ModelResult,
   type TlaReport,
   type TlaSnapshot,
 } from "./model.ts";
 
-// TLA-ts can reuse its prepared runtime only before Effect adds its fiber global to the Node realm.
-await compile({ source: "", fileName: "initialize.tla.ts", files: new Map() });
+/**
+ * Loading TLA-ts costs seconds on a runtime other than the one it was prepared for, such as
+ * Electron, so only a model without a stored verdict loads it.
+ */
+const initializeTla = async () => {
+  const tla = await import("./tla.ts");
+  // TLA-ts reuses its prepared runtime only in a realm without Effect's fiber global, which Effect
+  // sets again whenever a fiber resumes.
+  Reflect.deleteProperty(globalThis, "~effect/Fiber/currentFiber");
+  await tla.compile({ source: "", fileName: "initialize.tla.ts", files: new Map() });
+  return tla;
+};
+let loading: ReturnType<typeof initializeTla> | undefined;
+const loadTla = Effect.promise(() => (loading ??= initializeTla()));
 
 interface Source {
   readonly name: string;
@@ -26,7 +38,12 @@ interface Source {
   readonly bytes: Uint8Array;
 }
 
-const CACHED_RESULTS = 8;
+const CACHED_RESULTS = 64;
+const StoredResults = Schema.fromJsonString(
+  Schema.Struct({ checker: Schema.String, results: Schema.Array(ModelResult) }),
+);
+const decodeStored = Schema.decodeUnknownEffect(StoredResults);
+const encodeStored = Schema.encodeEffect(StoredResults);
 const LABEL = /^[A-Za-z_$][\w$.]{0,63}$/;
 const label = (value: string | undefined, fallback: string) =>
   value !== undefined && LABEL.test(value) ? value : fallback;
@@ -37,6 +54,7 @@ const verify = Effect.fn("TlaChecker.verify")(function* ({ name, revision, bytes
   if (bytes.length > MAX_MODEL_BYTES) {
     return { name, revision, status: "invalid", reason: "too-large" } satisfies ModelResult;
   }
+  const { check, compile, parseConfig } = yield* loadTla;
   const compiled = yield* Effect.tryPromise({
     try: () => compile({ source: decoder.decode(bytes), fileName: name, files: new Map() }),
     catch: (cause) => (cause instanceof Error ? cause.message : ""),
@@ -108,6 +126,28 @@ export const makeChecker = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const sha256 = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
   const cache = new Map<string, ModelResult>();
+  let store: { readonly file: string; readonly checker: string } | undefined;
+
+  const restore = Effect.fn("TlaChecker.restore")(function* (directory: string) {
+    const file = path.join(directory, "results.json");
+    // The bundled worker is this file, so a new release or runtime never reuses older verdicts.
+    const checker = `${process.version} ${yield* sha256(yield* fs.readFile(import.meta.filename))}`;
+    store = { file, checker };
+    const stored = yield* fs.readFileString(file).pipe(Effect.flatMap(decodeStored));
+    if (stored.checker !== checker) return;
+    for (const result of stored.results) cache.set(result.revision, result);
+  }, Effect.ignore());
+
+  const save = Effect.fn("TlaChecker.save")(function* () {
+    if (!store) return;
+    // A check that stopped without a verdict may succeed next time.
+    const results = [...cache.values()].filter(
+      (result) => result.status !== "inconclusive" || result.reason !== "error",
+    );
+    const contents = yield* encodeStored({ checker: store.checker, results });
+    yield* fs.writeFileString(`${store.file}.tmp`, contents, { mode: 0o600 });
+    yield* fs.rename(`${store.file}.tmp`, store.file);
+  }, Effect.ignore());
 
   const readModel = Effect.fn("TlaChecker.readModel")(
     function* (file: string) {
@@ -157,10 +197,13 @@ export const makeChecker = Effect.gen(function* () {
       if (cache.size <= CACHED_RESULTS) break;
       cache.delete(stale);
     }
+    if (!cached) yield* save();
     return result;
   });
 
   return {
+    /** Reuses the verdicts kept in `directory` and keeps new ones there. */
+    restore,
     check: Effect.fn("TlaChecker.check")(function* (root: string) {
       const { sources, omitted, revision } = yield* scan(root);
       const models = yield* Effect.forEach(sources, checkSource);

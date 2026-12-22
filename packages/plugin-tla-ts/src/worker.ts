@@ -13,7 +13,10 @@ import { TlaReport, TlaSnapshot, WorkerInput } from "./model.ts";
 const strict = { onExcessProperty: "error" } as const;
 const decodeLaunch = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    Schema.Struct({ project: Schema.Struct({ workspaceRoot: Schema.String }) }),
+    Schema.Struct({
+      project: Schema.Struct({ workspaceRoot: Schema.String }),
+      cache: Schema.optionalKey(Schema.Struct({ directory: Schema.String })),
+    }),
   ),
 );
 const decodeRequest = Schema.decodeUnknownEffect(
@@ -44,7 +47,9 @@ export const serve = Effect.gen(function* () {
     Stream.mapEffect(
       Effect.fn("TlaWorker.line")(function* (line: string) {
         if (workspaceRoot === undefined) {
-          workspaceRoot = (yield* decodeLaunch(line)).project.workspaceRoot;
+          const { project, cache } = yield* decodeLaunch(line);
+          workspaceRoot = project.workspaceRoot;
+          if (cache) yield* checker.restore(cache.directory);
           return [];
         }
         const { id, worktreePath, input } = yield* decodeRequest(line);
