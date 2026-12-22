@@ -6,6 +6,7 @@ import {
   MessageId,
   type ModelSelection,
   ThreadId,
+  ThreadPolicyRefusal,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
@@ -69,6 +70,7 @@ import { requestIdentity } from "../../requestIdentity.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
 function projectFailure(error: Project.ProjectServiceError) {
@@ -706,8 +708,11 @@ const launchesThread = McpToolAccess.startsThreads(
               message: error.message,
             });
           }
-          // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-          if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
+          // The administrator's ceiling or the thread policy refused; say so rather than "unavailable".
+          if (
+            error._tag === "ThreadLaunchError" &&
+            (isAboveCeilingError(error.cause) || isThreadPolicyRefusal(error.cause))
+          ) {
             return new OrchestratorMcpFailure({
               code: "invalid_request",
               message: error.cause.message,
