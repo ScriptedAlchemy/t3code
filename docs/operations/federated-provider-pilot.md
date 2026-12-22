@@ -489,6 +489,12 @@ Linked PR detail, activity and checks are separate observations from the host’
 
 The Node check above loads the emitted Thread Context container, binds the scoped host service over temporary SQLite, reads a canonical message across chunks, and resumes from the original cursor after a committed edit. The federation workflow also runs the host evidence, linked-PR race, worker lifecycle and project-change suites. Those tests use controlled provider responses.
 
+### Suggest a default thread type
+
+A `T3CODE_FEATURE_PLUGINS` selection with `format: 2` can declare a `defaultThreadPolicySelection`: the `kind`, `configVersion` and `config` of a thread kind that one of its enabled releases declares. The server refuses to start with a default that no enabled release matches, or with a default in a `format: 1` selection. Installed features (`t3 plugins feature`) cannot declare one.
+
+Declaring a default changes nothing by itself. Someone must choose **Distribution default** under **Settings → Threads → Default thread type**, for the environment or one project. That needs both `settings:write` and `orchestration:operate`. New threads then save the resolved kind, so changing the distribution later does not affect existing threads. While the declared kind cannot run, new threads that use the default are refused rather than started as ordinary chats.
+
 ### Thread policy recovery
 
 Run the format 29 Node example from the repository root. It serves the emitted artifact on loopback and uses a temporary SQLite database. It needs no provider credentials.

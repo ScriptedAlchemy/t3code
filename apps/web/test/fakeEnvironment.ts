@@ -663,6 +663,7 @@ export function installFakeEnvironment(
     readonly openSession?: OpenSession;
     readonly providers?: ReadonlyArray<unknown>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
+    readonly distributionThreadPolicyDefault?: ServerConfig["distributionThreadPolicyDefault"];
     readonly voiceTranscription?: boolean;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
@@ -678,6 +679,9 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
     ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
+    ...(options?.distributionThreadPolicyDefault && {
+      distributionThreadPolicyDefault: options.distributionThreadPolicyDefault,
+    }),
   };
   dispatched = [];
   if (options?.voiceTranscription) {

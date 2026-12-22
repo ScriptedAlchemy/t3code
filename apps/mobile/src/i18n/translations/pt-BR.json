@@ -2821,6 +2821,7 @@
   "2766377be360c044": "Não foi possível salvar as configurações",
   "1a4a8e845b1c3a17": "Selecione um projeto com checkout em um ambiente conectado.",
   "fcfd9931dae568c4": "Conecte um ambiente para alterar as configurações dele.",
+  "bd08a6cf3676f163": "Tipo de thread padrão",
   "7baeba88b961ec4c": "Configuração do ambiente inteiro. Selecione Todos os projetos para alterá-la.",
   "5f4e3704eb9ccb53": [
     "Esta conexão pode ver as configurações de ",
@@ -8089,6 +8090,10 @@
   "35d467ce9a3ccdbe": "Salvando resposta…",
   "5fa3e146fc9bf087": "Esta conexão não pode aprovar nem recusar esta solicitação.",
   "be748ff005091ead": "A resposta não foi aceita. A solicitação pode ter mudado.",
+  "0a4087a49999bc9d": "Chat integrado",
+  "a7cf1b9a8ae7570b": "Inicia novas threads como chats comuns.",
+  "e924b08b4c9577cc": "Padrão da distribuição",
+  "d491007c7a99a079": "Padrão da distribuição (não declarado por este servidor)",
   "ca61934875e62c42": "Iniciando",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " em ", ["elapsed"]],

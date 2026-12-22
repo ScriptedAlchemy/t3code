@@ -536,6 +536,11 @@ it.effect("advertises legacy code methods according to each connection's permiss
     const config = pickWsRpcs([WS_METHODS.serverGetConfig]);
     const descriptor = yield* ServerEnvironment.ServerEnvironment;
     const environment = yield* descriptor.getDescriptor;
+    const distributionThreadPolicyDefault = {
+      pluginId: "example/review",
+      localId: "review",
+      contractVersion: "1",
+    };
     const legacy = {
       projectCode: true,
       projectCodeFreshness: true,
@@ -550,9 +555,16 @@ it.effect("advertises legacy code methods according to each connection's permiss
           ...descriptor,
           getDescriptor: Effect.succeed({
             ...environment,
-            capabilities: { ...environment.capabilities, ...legacy, projectCodeFileHistory: true },
+            capabilities: {
+              ...environment.capabilities,
+              ...legacy,
+              projectCodeFileHistory: true,
+            },
           }),
         }),
+      ),
+      Layer.merge(
+        overrideService(FeatureRuntime.FeatureRuntime, { distributionThreadPolicyDefault }),
       ),
     );
     const read = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
@@ -565,13 +577,12 @@ it.effect("advertises legacy code methods according to each connection's permiss
             ),
           ),
         );
-        return (yield* client[WS_METHODS.serverGetConfig]({})).environment.capabilities;
+        return yield* client[WS_METHODS.serverGetConfig]({});
       });
-    assert.include(yield* read([AuthOrchestrationReadScope, AuthFilesystemReadScope]), {
-      ...legacy,
-      projectCodeFileHistory: true,
-    });
-    assert.include(yield* read([AuthOrchestrationReadScope]), {
+    const full = yield* read([AuthOrchestrationReadScope, AuthFilesystemReadScope]);
+    assert.include(full.environment.capabilities, { ...legacy, projectCodeFileHistory: true });
+    assert.deepEqual(full.distributionThreadPolicyDefault, distributionThreadPolicyDefault);
+    assert.include((yield* read([AuthOrchestrationReadScope])).environment.capabilities, {
       projectCode: false,
       projectCodeFreshness: false,
       projectCodeTests: false,

@@ -2841,6 +2841,7 @@
   "2766377be360c044": "Impossible d’enregistrer les paramètres",
   "1a4a8e845b1c3a17": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
   "fcfd9931dae568c4": "Connectez un environnement pour modifier ses paramètres.",
+  "bd08a6cf3676f163": "Type de fil par défaut",
   "7baeba88b961ec4c": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
   "5f4e3704eb9ccb53": [
     "Cette connexion peut afficher les paramètres de ",
@@ -8136,6 +8137,10 @@
   "35d467ce9a3ccdbe": "Enregistrement de la réponse…",
   "5fa3e146fc9bf087": "Cette connexion ne permet pas d’approuver ou de refuser cette demande.",
   "be748ff005091ead": "La réponse n’a pas été acceptée. La demande a peut-être changé.",
+  "0a4087a49999bc9d": "Chat intégré",
+  "a7cf1b9a8ae7570b": "Démarre les nouveaux fils comme des discussions ordinaires.",
+  "e924b08b4c9577cc": "Valeur par défaut de la distribution",
+  "d491007c7a99a079": "Valeur par défaut de la distribution (non déclarée par ce serveur)",
   "ca61934875e62c42": "Démarrage",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " en ", ["elapsed"]],

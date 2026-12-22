@@ -2824,6 +2824,7 @@
   "2766377be360c044": "No se pudieron guardar los ajustes",
   "1a4a8e845b1c3a17": "Selecciona un proyecto con un checkout en un entorno conectado.",
   "fcfd9931dae568c4": "Conecta un entorno para cambiar sus ajustes.",
+  "bd08a6cf3676f163": "Tipo de hilo predeterminado",
   "7baeba88b961ec4c": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
   "5f4e3704eb9ccb53": [
     "Esta conexión puede ver los ajustes de ",
@@ -8089,6 +8090,10 @@
   "35d467ce9a3ccdbe": "Guardando respuesta…",
   "5fa3e146fc9bf087": "Esta conexión no permite aprobar ni rechazar esta solicitud.",
   "be748ff005091ead": "No se aceptó la respuesta. Es posible que la solicitud haya cambiado.",
+  "0a4087a49999bc9d": "Chat integrado",
+  "a7cf1b9a8ae7570b": "Inicia los hilos nuevos como chats normales.",
+  "e924b08b4c9577cc": "Predeterminado de la distribución",
+  "d491007c7a99a079": "Predeterminado de la distribución (no declarado por este servidor)",
   "ca61934875e62c42": "Iniciando",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " en ", ["elapsed"]],

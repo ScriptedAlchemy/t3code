@@ -2611,6 +2611,9 @@ export const layerServerConfigWsRpc = (options: {
           currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { featurePlugins: featureRuntime.catalog }
             : {}),
+          ...(featureRuntime.distributionThreadPolicyDefault && {
+            distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault,
+          }),
           ...(currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { pluginPreviews: true }
             : {}),
