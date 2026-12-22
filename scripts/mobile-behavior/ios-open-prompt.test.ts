@@ -315,7 +315,11 @@ it.effect(
       expect(device.state.route).toBe("Settings");
       expect((yield* device.nativeSettings.pipe(Effect.flip)).message).toContain("hidden");
 
-      const observation = yield* acceptIosOpenPrompt(device, launch);
+      const accepting = yield* acceptIosOpenPrompt(device, launch).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("250 millis");
+      const observation = yield* Fiber.join(accepting);
       expect(yield* device.nativeSettings).toBe("Settings");
       expect(observation).toMatchObject({ decision: "accepted", openRef: "e3" });
       expect(observation.nodes).toContainEqual(
@@ -337,6 +341,7 @@ it.effect("awaits disappearance of the exact launch alert before allowing native
       expect(opening.pollUnsafe()).toBeUndefined();
       expect(device.state.alertVisible).toBe(true);
       yield* device.finishDismissal;
+      yield* TestClock.adjust("250 millis");
       expect(yield* Fiber.join(opening)).toMatchObject({ decision: "accepted" });
       expect(yield* device.nativeSettings).toBe("Settings");
       expect(device.state.openPresses).toBe(1);
@@ -454,7 +459,56 @@ it.effect("reads the screen again after stalled reads before anything is pressed
   ),
 );
 
-it.effect("fails a stalled read after Open was pressed without pressing again", () =>
+it.effect.each([
+  { name: "without a target", target: undefined },
+  { name: "with a target", target: { label: "Federated notes", enabled: true } },
+])("fails when another alert replaces the accepted prompt, $name", ({ target }) =>
+  Effect.gen(function* () {
+    const device = yield* fixture();
+    const permission: AxNode[] = [
+      { index: 0, type: "Alert", label: "Allow access to your local network?", enabled: true },
+    ];
+    const accepting = yield* acceptIosOpenPrompt(
+      {
+        ...device,
+        snapshotOnce: () =>
+          device.nodes.pipe(
+            Effect.map((nodes) => (device.state.openPresses === 0 ? nodes : permission)),
+          ),
+      },
+      launch,
+      target,
+    ).pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+    yield* TestClock.adjust("250 millis");
+    expect((yield* Fiber.join(accepting)).message).toContain("An unexpected iOS alert");
+    expect(device.state.openPresses).toBe(1);
+  }),
+);
+
+it.effect("reads again after a stalled read that follows Open, without pressing again", () =>
+  Effect.gen(function* () {
+    const device = yield* fixture();
+    let reads = 0;
+    const accepting = yield* acceptIosOpenPrompt(
+      {
+        ...device,
+        snapshotOnce: (timeoutMs) =>
+          ++reads === 2
+            ? Effect.sleep(timeoutMs).pipe(Effect.andThen(Effect.fail(stalledRead("snapshot"))))
+            : device.nodes,
+      },
+      launch,
+    ).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* TestClock.adjust("20 seconds");
+    expect(accepting.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(accepting)).toMatchObject({ decision: "accepted" });
+    expect(reads).toBe(3);
+    expect(device.state.openPresses).toBe(1);
+  }),
+);
+
+it.effect("is never ready when every read after Open stalls, and does not press again", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const device = yield* fixture();
@@ -466,13 +520,12 @@ it.effect("fails a stalled read after Open was pressed without pressing again", 
             reads++ === 0 ? device.nodes : Effect.fail(stalledRead("snapshot --json")),
         },
         launch,
-        { label: "Missing route", enabled: true },
       ).pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
-      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("60 seconds");
       const error = yield* Fiber.join(accepting);
-      expect(error.message).toMatch(/ ETIMEDOUT$/);
+      expect(error.message).toContain("was not ready within 60 seconds");
       expect(error.nativeCode).toBeUndefined();
-      expect(reads).toBe(2);
+      expect(reads).toBeGreaterThan(2);
       expect(device.state.openPresses).toBe(1);
     }),
   ),

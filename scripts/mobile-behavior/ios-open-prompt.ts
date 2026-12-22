@@ -63,12 +63,10 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
     yield* device.runOnce(["alert", "accept"], yield* remaining);
   });
   const inspect = Effect.fn("device.inspectIosLaunch")(function* () {
-    // A read cannot touch the screen, so a stalled one may be repeated until Open is pressed.
+    // A read cannot touch the screen, so a stalled one may be repeated, even after Open is pressed.
     const snapshot = yield* device.snapshotOnce(Math.min(yield* remaining, MAX_READ_MILLIS)).pipe(
       Effect.catchIf(
-        (error) =>
-          error.message.includes("APP_NOT_RUNNING") ||
-          (openRef === undefined && readTimedOut(error)),
+        (error) => error.message.includes("APP_NOT_RUNNING") || readTimedOut(error),
         (error) =>
           (openRef === undefined && error.message.includes("APP_NOT_RUNNING")
             ? acceptWithoutApp()
@@ -125,19 +123,16 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
         ["wait", "absent", TITLE_SELECTOR, "15000"],
         Math.min(20_000, yield* remaining),
       );
-    }
-    if (
-      target &&
-      (alerts.length > 0 ||
-        !snapshot.some(
-          (node) =>
-            node.label === target.label &&
-            node.enabled === target.enabled &&
-            node.hittable === true,
-        ))
-    )
+      // This prompt is gone, but another alert may have replaced it. Only a new read can tell.
       return false;
-    return true;
+    }
+    return (
+      !target ||
+      snapshot.some(
+        (node) =>
+          node.label === target.label && node.enabled === target.enabled && node.hittable === true,
+      )
+    );
   });
   yield* inspect().pipe(
     Effect.repeat({ while: (ready) => !ready, schedule: Schedule.spaced("250 millis") }),
