@@ -8,6 +8,7 @@ import {
   defaultProviderContinuationIdentity,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -16,7 +17,9 @@ import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSessionId,
   CALM_HOST_PRESSURE,
@@ -656,6 +659,50 @@ it.effect("advertises legacy code methods according to each connection's permiss
       projectCodeIndexEvents: false,
       projectCodeFileHistory: true,
     });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect("only a session that can run tasks changes the policy new threads inherit", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const project = ProjectId.make("policy-project");
+    yield* settings.updateSettings({
+      projectSettingsOverrides: { [project]: { defaultThreadPolicySelection: "distribution" } },
+    });
+    const update = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      RpcTest.makeClient(pickWsRpcs([WS_METHODS.serverUpdateSettings])).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("policy-default", scopes).pipe(
+            Layer.provide(layerServerConfigRpcServices("policy-default")),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+        Effect.map((client) => client[WS_METHODS.serverUpdateSettings]),
+      );
+    const savedOverride = settings.getSettings.pipe(
+      Effect.map((saved) => saved.projectSettingsOverrides[project]),
+    );
+    const reset = { patch: { projectSettingsOverrides: { [project]: null } } };
+    const withProvider = {
+      ...reset,
+      providerInstanceMutation: {
+        operation: "upsert" as const,
+        instanceId: ProviderInstanceId.make("policy_codex"),
+        instance: { driver: ProviderDriverKind.make("codex") },
+      },
+    };
+
+    const settingsOnly = yield* update([AuthSettingsWriteScope, AuthProvidersManageScope]);
+    for (const request of [reset, withProvider]) {
+      const refused = yield* settingsOnly(request).pipe(Effect.flip);
+      assert.include(refused, { operation: "write-thread-policy-default" });
+    }
+    assert.deepEqual(yield* savedOverride, { defaultThreadPolicySelection: "distribution" });
+    assert.notProperty((yield* settings.getSettings).providerInstances, "policy_codex");
+
+    const operator = yield* update([AuthSettingsWriteScope, AuthOrchestrationOperateScope]);
+    yield* operator(reset);
+    assert.isUndefined(yield* savedOverride);
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
@@ -4148,7 +4195,7 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.effect("on-demand clients refresh models for only the selected provider instance", () =>
+it.effect("model refresh reports a targeted failure and continues past it during refresh all", () =>
   Effect.gen(function* () {
     const driver = ProviderDriverKind.make("claudeAgent");
     const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -4195,35 +4242,31 @@ it.effect("on-demand clients refresh models for only the selected provider insta
         [unrelatedInstanceId]: { driver, enabled: true },
       },
     });
+    const unavailable = new ProviderDriverError({
+      driver,
+      instanceId: secondInstanceId,
+      detail: "Catalog unavailable",
+    });
+    const newModel = { slug: "new-model", name: "New model", isCustom: false, capabilities: null };
     const instances = [instanceId, secondInstanceId, unrelatedInstanceId].map((selectedId) =>
       makeTestProviderInstance({
         instanceId: selectedId,
         driverKind: driver,
         refreshModels: () =>
-          Ref.update(providers, (current) =>
-            current.map((entry) =>
-              entry.instanceId === selectedId
-                ? {
-                    ...entry,
-                    models: [
-                      {
-                        slug: "new-model",
-                        name: "New model",
-                        isCustom: false,
-                        capabilities: null,
-                      },
-                    ],
-                  }
-                : entry,
-            ),
-          ),
+          selectedId === secondInstanceId
+            ? Effect.fail(unavailable)
+            : Ref.update(providers, (current) =>
+                current.map((entry) =>
+                  entry.instanceId === selectedId ? { ...entry, models: [newModel] } : entry,
+                ),
+              ),
       }),
     );
-    const responses = yield* Queue.unbounded<unknown>();
     const configRpcServices = Layer.mergeAll(
       layerServerConfigRpcServices("config-test"),
       overrideService(ProviderRegistry.ProviderRegistry, {
         getProviders: Ref.get(providers),
+        refresh: () => Ref.get(providers),
         refreshWorkspaceSnapshot: () => Ref.get(providers),
         refreshInstance: () => Ref.get(providers),
         invalidateModelCaches: () => Effect.void,
@@ -4237,39 +4280,17 @@ it.effect("on-demand clients refresh models for only the selected provider insta
           Effect.succeed(instances.find((instance) => instance.instanceId === id)),
       }),
     );
-    const server = yield* RpcServer.makeNoSerialization(
-      RpcGroup.make(WsSubscribeServerConfigRpc, WsServerRefreshProvidersRpc),
-      {
-        ...WS_RPC_SERVER_OPTIONS,
-        onFromServer: (response) =>
-          response._tag === "Chunk"
-            ? Effect.forEach(response.values, (value) => Queue.offer(responses, value), {
-                discard: true,
-              })
-            : response._tag === "Exit" && response.exit._tag === "Success"
-              ? Queue.offer(responses, response.exit.value)
-              : Effect.void,
-      },
-    ).pipe(
+    const client = yield* RpcTest.makeClient(RpcGroup.make(WsServerRefreshProvidersRpc)).pipe(
       Effect.provide(
         makeServerConfigRpcLayer("config-test").pipe(Layer.provide(configRpcServices)),
       ),
     );
-    yield* server.write(0, {
-      _tag: "Request",
-      id: RpcMessage.RequestId("refresh-instance-models"),
-      tag: WS_METHODS.serverRefreshProviders,
-      payload: {
-        instanceId,
-        refreshModels: true,
-        workspaceSnapshotsOnDemand: true,
-      },
-      headers: Headers.empty,
+    const refresh = client[WS_METHODS.serverRefreshProviders];
+    const refreshedModels = yield* refresh({
+      instanceId,
+      refreshModels: true,
+      workspaceSnapshotsOnDemand: true,
     });
-    const refreshedModels = (yield* Queue.take(responses)) as {
-      readonly providers: ReadonlyArray<ServerProvider>;
-    };
-    assert.isArray(refreshedModels.providers);
     assert.deepEqual(
       refreshedModels.providers.map((entry) => [
         entry.instanceId,
@@ -4283,6 +4304,24 @@ it.effect("on-demand clients refresh models for only the selected provider insta
     );
     assert.isTrue(
       refreshedModels.providers.every((entry) => entry.workspaceSnapshots === undefined),
+    );
+    const failure = yield* Effect.flip(
+      refresh({ instanceId: secondInstanceId, refreshModels: true }),
+    );
+    assert.include(failure, {
+      _tag: "ProviderSetupError",
+      instanceId: secondInstanceId,
+      operation: "refresh-models",
+      detail: unavailable.detail,
+    });
+    const all = yield* refresh({ refreshModels: true });
+    assert.deepEqual(
+      all.providers.map((entry) => [entry.instanceId, entry.models.map((model) => model.slug)]),
+      [
+        [instanceId, ["new-model"]],
+        [secondInstanceId, ["old-model"]],
+        [unrelatedInstanceId, ["new-model"]],
+      ],
     );
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );

@@ -336,7 +336,7 @@ export const McpStartupFailure = Schema.Struct({
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 
 export const ServerProvider = Schema.Struct({
-  /** Catalog observation at instance creation. Driver health is reported separately. */
+  /** Last successful prepared catalog. Driver health is reported separately. */
   preparationCatalog: Schema.optionalKey(
     Schema.Struct({
       selection: TrimmedNonEmptyString.check(Schema.isMaxLength(257)),

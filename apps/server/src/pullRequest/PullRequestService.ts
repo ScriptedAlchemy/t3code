@@ -203,6 +203,11 @@ const routingCredential = Context.Reference<{
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
+interface ObservedChangeRequestActivity extends ProviderChangeRequestActivity {
+  /** Local time the provider read began. Unlike `remarksReadAt`, never a watch watermark. */
+  readonly activityObservedAt?: number;
+}
+
 export class PullRequestService extends Context.Service<
   PullRequestService,
   {
@@ -300,7 +305,7 @@ export class PullRequestService extends Context.Service<
     readonly activity: (
       input: PullRequestRef,
       mode?: "conversation" | ProviderRemarkCursor,
-    ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
+    ) => Effect.Effect<ObservedChangeRequestActivity, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
     /** Resolves the project when run, so a caller's shared project reads cover it. */
     readonly changes: (input: PullRequestRef) => Effect.Effect<Stream.Stream<void>>;
@@ -2460,7 +2465,11 @@ const make = Effect.gen(function* () {
             },
             mode,
           )
-          .pipe(Effect.mapError(toPullRequestError("activity"))),
+          .pipe(
+            Effect.mapError(toPullRequestError("activity")),
+            observeRead,
+            Effect.map(({ value, observedAt }) => ({ ...value, activityObservedAt: observedAt })),
+          ),
       ),
     );
 

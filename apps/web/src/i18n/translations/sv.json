@@ -24081,6 +24081,37 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "Kodanalysen för den här arbetsytan misslyckades.",
   "496fc9e4772e4714": "Kodsökning är inte tillgänglig på den här servern.",
+  "3e1749a1f67076a5": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " tog för lång tid. Prova en snävare sökning."
+  ],
+  "5b0c76b51989d46e": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " hittade för mycket för ett enda svar. Prova en snävare sökning."
+  ],
+  "52877b48fe2ae5ff": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte är installerat."
+  ],
+  "c07746aecd121e8b": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte körs. Det kan vara inaktiverat."
+  ],
+  "c1942b196a7371d2": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte stöder kodsökning."
+  ],
+  "394cfc05f613bb47": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " kan inte läsa den här tråden. Den kan vara arkiverad."
+  ],
+  "6125e4b7ccabf199": ["Kodsökningen med ", ["plugin"], " misslyckades."],
   "73f1387f3b44fd6c": "Den här anslutningen kan inte läsa projektfiler.",
   "0d63e08e57084f71": "Kodindexet för det här projektet är inte klart än.",
   "05553073ce882da5": ["Explore ", ["name"]],

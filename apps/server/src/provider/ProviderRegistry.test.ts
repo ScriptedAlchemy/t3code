@@ -464,6 +464,7 @@ function makeMutableServerSettingsService(
           yield* PubSub.publish(changes, next);
           return next;
         }),
+      getThreadPolicyDefault: () => Effect.die("Unexpected thread policy read"),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
       getFileIssue: Effect.undefined,
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
@@ -1303,6 +1304,15 @@ it.layer(
       const merged = ProviderRegistry.mergeProviderSnapshot(direct, prepared);
       assert.deepEqual(merged.models, [model]);
       assert.isUndefined(merged.workspaceSnapshots);
+      const refreshed = ProviderRegistry.mergeProviderSnapshot(
+        {
+          ...prepared,
+          workspaceSnapshots: [{ ...direct.workspaceSnapshots[0]!, models: [model] }],
+        },
+        { ...prepared, models: [{ ...model, slug: "vendor/new" }] },
+      );
+      assert.isUndefined(refreshed.workspaceSnapshots?.[0]?.models);
+      assert.isTrue(refreshed.workspaceSnapshots?.[0]?.modelsPending);
       const restored = ProviderRegistry.mergeProviderSnapshot(merged, direct);
       assert.deepEqual(restored.models, direct.models);
     });
