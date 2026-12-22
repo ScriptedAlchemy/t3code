@@ -41,7 +41,6 @@ import {
   RunAttemptId,
   ThreadId,
   ThreadPolicyRefusal,
-  TurnItemId,
   isBuiltinChatPolicy,
   sameThreadPolicy,
   threadPolicyOf,
@@ -63,6 +62,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
 import { samePolicyRunWork, type PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
+import { unconfirmedSteerNotice } from "./unconfirmedSteer.ts";
 
 function withTurnUsage(
   thread: OrchestrationV2ProviderThread,
@@ -228,25 +228,16 @@ export const layer: Layer.Layer<
               ...(nodeId === null ? {} : { nodeId }),
               providerInstanceId: run.providerInstanceId,
               occurredAt: now,
-              payload: {
-                id: TurnItemId.make(`turn-item:unconfirmed-steer:${message.id}`),
+              payload: unconfirmedSteerNotice({
                 threadId,
                 runId: run.id,
                 nodeId,
                 providerThreadId: input.providerThreadId,
                 providerTurnId: input.providerTurnId,
-                nativeItemRef: null,
-                parentItemId: null,
-                // EventSink allocates the real position, after the run's existing items.
-                ordinal: 0,
-                type: "system_notice",
-                status: "completed",
-                title: "Steer delivery not confirmed",
-                message: `The connection to the agent failed before it confirmed your steer, so it was not sent again. Resend it if the agent does not act on it: "${message.text}"`,
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
+                messageId: message.id,
+                text: message.text,
+                now,
+              }),
             },
           ],
         });

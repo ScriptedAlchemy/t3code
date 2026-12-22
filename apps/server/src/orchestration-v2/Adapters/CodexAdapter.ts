@@ -2659,7 +2659,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           // Codex may have these. Nothing can follow the failure below, and the host sends a
           // steer still pending when the run ends again.
           for (const steer of unansweredSteers.values()) {
-            yield* Queue.offer(events, { ...steer, status: "completed" });
+            yield* Queue.offer(events, { ...steer, status: "completed", deliveryUnknown: true });
           }
           return yield* Queue.fail(
             events,

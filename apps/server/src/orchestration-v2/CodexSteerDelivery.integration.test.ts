@@ -150,6 +150,7 @@ const awaitThread = (matches: (projection: OrchestrationV2ThreadProjection) => b
     );
   });
 
+const exited = new CodexError.CodexAppServerProcessExitedError({ code: 9 });
 const undecodable = CodexError.CodexAppServerRequestError.unexpectedPayload(
   "turn/steer",
   "decode-payload",
@@ -161,7 +162,15 @@ const undecodable = CodexError.CodexAppServerRequestError.unexpectedPayload(
  * says whether the steer must go out again as the next run.
  */
 const cases = [
-  { name: "exits mid-turn", ends: null, fails: "exit", sent: false, notices: 1 },
+  // The failed run and the failed steer request race when Codex exits.
+  { name: "exits mid-turn, run failing first", ends: null, fails: "exit", sent: false, notices: 1 },
+  {
+    name: "exits mid-turn, steer failing first",
+    ends: null,
+    fails: "request-then-exit",
+    sent: false,
+    notices: 1,
+  },
   {
     name: "ends the turn, then exits later",
     ends: "handled",
@@ -219,9 +228,8 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
             if (scenario.fails === "undecodable") return yield* undecodable;
             if (scenario.fails === "refusal")
               return yield* codexRpcError(method, -32600, "no active turn to steer");
-            const exited = new CodexError.CodexAppServerProcessExitedError({ code: 9 });
+            if (scenario.fails === "request-then-exit") return yield* exited;
             yield* controller.crash(exited);
-            // The host can fail the run before the request fails.
             if (scenario.ends === null) yield* Deferred.await(runFailed);
             return yield* exited;
           });
@@ -271,6 +279,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
         outbox.awaitSettled,
       );
       if (scenario.fails === "undecodable") yield* completeTurn;
+      if (scenario.fails === "request-then-exit") yield* live.controller.crash(exited);
 
       // The next message queues behind anything the host sends again, so its start ends the wait.
       const next = send("next", "Then finish.", { type: "queue_after_active" });
