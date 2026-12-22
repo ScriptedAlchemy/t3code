@@ -195,7 +195,10 @@ describe("scoped settings writes", () => {
       serverWrites: [
         {
           environmentId: supported.environmentId,
-          patch: { projectSettingsOverrides: { [projectId]: { enableMemoryCuration: false } } },
+          patch: {
+            projectSettingsOverrides: { [projectId]: { enableMemoryCuration: false } },
+            projectSettingsOverrideKeys: { [projectId]: ["enableMemoryCuration"] },
+          },
         },
       ],
       unavailableReason: null,
@@ -246,7 +249,10 @@ describe("scoped settings writes", () => {
       serverWrites: [
         {
           environmentId: supported.environmentId,
-          patch: { projectSettingsOverrides: { [projectId]: { enableAssistedLearning: true } } },
+          patch: {
+            projectSettingsOverrides: { [projectId]: { enableAssistedLearning: true } },
+            projectSettingsOverrideKeys: { [projectId]: ["enableAssistedLearning"] },
+          },
         },
       ],
       unavailableReason: null,
@@ -416,13 +422,17 @@ describe("scoped settings writes", () => {
           projectSettingsOverrides: {
             [projectId]: { enableAgentBrowserAccess: false, defaultAutoPull: true },
           },
+          projectSettingsOverrideKeys: { [projectId]: ["defaultAutoPull"] },
         },
       },
       {
         environmentId: laptop.environmentId,
         label: laptop.label,
         previous: expect.anything(),
-        patch: { projectSettingsOverrides: { [laptopProjectId]: { defaultAutoPull: true } } },
+        patch: {
+          projectSettingsOverrides: { [laptopProjectId]: { defaultAutoPull: true } },
+          projectSettingsOverrideKeys: { [laptopProjectId]: ["defaultAutoPull"] },
+        },
       },
     ]);
     expect(
@@ -507,6 +517,7 @@ describe("scoped settings writes", () => {
       planScopedSettingsClear(checkout, [customized], ["worktreeCleanup"]).serverWrites[0]?.patch,
     ).toEqual({
       projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
+      projectSettingsOverrideKeys: { [projectId]: ["worktreeCleanup"] },
     });
     expect(
       planScopedSettingsPatch(project, [machine, customized], {
@@ -563,7 +574,10 @@ describe("scoped settings writes", () => {
         environmentId: server.environmentId,
         label: server.label,
         previous: expect.anything(),
-        patch: { projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } } },
+        patch: {
+          projectSettingsOverrides: { [projectId]: { enableAgentBrowserAccess: false } },
+          projectSettingsOverrideKeys: { [projectId]: ["defaultAutoPull"] },
+        },
       },
     ]);
     expect(
@@ -572,7 +586,10 @@ describe("scoped settings writes", () => {
         [laptop, withOverrides],
         ["defaultAutoPull", "enableAgentBrowserAccess"],
       ).serverWrites[0]?.patch,
-    ).toEqual({ projectSettingsOverrides: { [projectId]: null } });
+    ).toEqual({
+      projectSettingsOverrides: { [projectId]: null },
+      projectSettingsOverrideKeys: { [projectId]: ["defaultAutoPull", "enableAgentBrowserAccess"] },
+    });
   });
 
   it("resets one field of an object override and keeps the project's other fields", () => {
@@ -609,6 +626,7 @@ describe("scoped settings writes", () => {
           },
         },
       },
+      projectSettingsOverrideKeys: { [projectId]: ["sourceControlWritingStyle"] },
     });
     expect(
       listProjectOverrides(
@@ -660,6 +678,7 @@ describe("scoped settings writes", () => {
           },
         },
       },
+      projectSettingsOverrideKeys: { [projectId]: ["sourceControlWritingStyle"] },
     });
     expect(
       listProjectOverrides(
@@ -897,7 +916,10 @@ describe("scoped settings writes", () => {
       expect(hook.persistServer).toHaveBeenLastCalledWith({
         environmentId: server.environmentId,
         input: {
-          patch: { projectSettingsOverrides: { [projectId]: { removeAgentCreditsOnMerge: true } } },
+          patch: {
+            projectSettingsOverrides: { [projectId]: { removeAgentCreditsOnMerge: true } },
+            projectSettingsOverrideKeys: { [projectId]: ["removeAgentCreditsOnMerge"] },
+          },
         },
       });
       expect(shown()).toEqual({ removeAgentCreditsOnMerge: true, enableAgentBrowserAccess: true });
@@ -965,6 +987,7 @@ describe("partial object patches at project scope", () => {
           },
         },
       },
+      projectSettingsOverrideKeys: { [projectId]: ["sourceControlWritingStyle"] },
     });
   });
 });

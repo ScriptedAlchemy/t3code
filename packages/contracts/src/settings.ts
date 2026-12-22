@@ -2462,6 +2462,14 @@ export const ServerSettingsPatch = Schema.Struct({
       ),
     ),
   ),
+  /**
+   * The override keys each `projectSettingsOverrides` entry changes: a named key the entry omits is
+   * cleared, and the others keep what is stored. Send the whole entry too, because servers that
+   * predate this ignore it. Without it the entry replaces the stored one.
+   */
+  projectSettingsOverrideKeys: Schema.optionalKey(
+    Schema.Record(ProjectId, Schema.Array(Schema.String)),
+  ),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
   pstackEnabled: Schema.optionalKey(Schema.Boolean),
   skillsLibraryEnabled: Schema.optionalKey(Schema.Boolean),
