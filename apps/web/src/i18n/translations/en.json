@@ -16728,6 +16728,29 @@
   "093313bf5d058a1a": ["Signed in as ", ["account"], " with EXPO_TOKEN on the server."],
   "3c13e8661fe5ee4c": ["Signed in as ", ["account"], " with the server's eas login."],
   "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "0bad5203c9c01952": [["machine"], " could not read its settings"],
+  "4b2d18a03a38f7fd": [["machine"], " is using default settings"],
+  "6f0730c4161a1a4f": [
+    "T3 Code could not read ",
+    ["file"],
+    ". On ",
+    ["machine"],
+    ", check that the file can be opened. You cannot save settings until then. T3 Code has not changed the file."
+  ],
+  "a18348be4ab2c6de": [
+    ["file"],
+    " was rejected because it is not a valid JSON object. Fix the file on ",
+    ["machine"],
+    ". You cannot save settings until then. T3 Code has not changed the file."
+  ],
+  "494a6e7240dd6602": [
+    ["file"],
+    " was rejected because ",
+    ["setting"],
+    " is not valid. Correct that setting on ",
+    ["machine"],
+    ". You cannot save settings until then. T3 Code has not changed the file."
+  ],
   "3b5d8e9f36218fc6": "Idle minutes must be smaller than session minutes.",
   "3ef6796d2484c64f": "Give the host a label and limits within the ranges shown.",
   "8b85290a208e569e": "Add Expo host",

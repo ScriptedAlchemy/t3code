@@ -18338,6 +18338,31 @@
   "093313bf5d058a1a": ["Zalogowano jako ", ["account"], " z EXPO_TOKEN na serwerze."],
   "3c13e8661fe5ee4c": ["Zalogowano jako ", ["account"], " z loginem eas serwera."],
   "5f6aaaac8ca19fe2": "Podaj poprawną referencję sekretu.",
+  "0bad5203c9c01952": ["Nie udało się odczytać ustawień na: ", ["machine"]],
+  "4b2d18a03a38f7fd": [["machine"], " używa ustawień domyślnych"],
+  "6f0730c4161a1a4f": [
+    "T3 Code nie może odczytać pliku ",
+    ["file"],
+    ". Na ",
+    ["machine"],
+    " sprawdź, czy plik da się otworzyć. Do tego czasu nie możesz zapisywać ustawień. T3 Code nie zmienił pliku."
+  ],
+  "a18348be4ab2c6de": [
+    "Plik ",
+    ["file"],
+    " został odrzucony, ponieważ nie jest prawidłowym obiektem JSON. Popraw plik na ",
+    ["machine"],
+    ". Do tego czasu nie możesz zapisywać ustawień. T3 Code nie zmienił pliku."
+  ],
+  "494a6e7240dd6602": [
+    "Plik ",
+    ["file"],
+    " został odrzucony, ponieważ ",
+    ["setting"],
+    " ma nieprawidłową wartość. Popraw to ustawienie na ",
+    ["machine"],
+    ". Do tego czasu nie możesz zapisywać ustawień. T3 Code nie zmienił pliku."
+  ],
   "3b5d8e9f36218fc6": "Minuty bezczynności muszą być mniejsze niż minuty sesji.",
   "3ef6796d2484c64f": "Nadaj hostowi etykietę i limity w pokazanych zakresach.",
   "8b85290a208e569e": "Dodaj host Expo",

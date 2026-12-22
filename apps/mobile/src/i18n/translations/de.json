@@ -4980,6 +4980,29 @@
     " anzeigt."
   ],
   "5f6aaaac8ca19fe2": "Gib eine gültige Geheimnisreferenz ein.",
+  "0bad5203c9c01952": [["machine"], " konnte die Einstellungen nicht lesen"],
+  "4b2d18a03a38f7fd": [["machine"], " verwendet Standardeinstellungen"],
+  "6f0730c4161a1a4f": [
+    "T3 Code konnte ",
+    ["file"],
+    " nicht lesen. Prüfe auf ",
+    ["machine"],
+    ", ob sich die Datei öffnen lässt. Bis dahin kannst du keine Einstellungen speichern. T3 Code hat die Datei nicht geändert."
+  ],
+  "a18348be4ab2c6de": [
+    ["file"],
+    " wurde abgelehnt, weil die Datei kein gültiges JSON-Objekt ist. Korrigiere die Datei auf ",
+    ["machine"],
+    ". Bis dahin kannst du keine Einstellungen speichern. T3 Code hat die Datei nicht geändert."
+  ],
+  "494a6e7240dd6602": [
+    ["file"],
+    " wurde abgelehnt, weil ",
+    ["setting"],
+    " ungültig ist. Korrigiere diese Einstellung auf ",
+    ["machine"],
+    ". Bis dahin kannst du keine Einstellungen speichern. T3 Code hat die Datei nicht geändert."
+  ],
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
   "a033a865a7861bfe": ["Authentifiziert als ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifiziert als ", ["account"]],

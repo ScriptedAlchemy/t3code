@@ -21,6 +21,8 @@ import {
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
+  type SettingsFileFault,
+  type SettingsRejectedIssue,
   type ManagedPolicySummary,
   globalIdleCompaction,
   isSecretReference,
@@ -31,6 +33,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -74,6 +77,7 @@ import {
   prepareSecretProviderPatch,
   publicSecretProviderConfigs,
 } from "./secrets/secretProviderSettings.ts";
+import { makeSettingsFileFault } from "./settingsFileFault.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
@@ -516,6 +520,9 @@ export class ServerSettingsService extends Context.Service<
       server: McpServerProjectOverride | null,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Set while the settings file is rejected and `getSettings` answers with defaults. */
+    readonly getFileIssue: Effect.Effect<SettingsRejectedIssue | undefined>;
+
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
@@ -637,6 +644,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       updateTestSettings((currentSettings) =>
         Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
       ),
+    getFileIssue: Effect.undefined,
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
     get streamChanges() {
@@ -853,16 +861,17 @@ const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServ
 
 /**
  * The settings on disk with the managed policy laid over them, read without the service: no
- * database, no write, no legacy migration. A missing or unreadable file reads as the defaults.
+ * database, no write, no legacy migration. A missing file reads as the defaults.
  */
 export const readServerSettingsFromDisk = Effect.gen(function* () {
   const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
-  const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
+  const raw = yield* readSettingsFile(fs, settingsPath).pipe(Effect.option);
+  if (Option.isNone(raw)) return managed.applyLocks(rejectedFileSettings(managed));
   return managed.applyLocks(
-    Option.isNone(raw)
+    raw.value === undefined
       ? managed.defaults
       : decodeSettingsFile(raw.value, managed, retiredCliHomePath(path, stateDir)).settings,
   );
@@ -874,15 +883,20 @@ export const readServerSettingsFileFailure = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
-  const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
-  if (Option.isNone(raw)) return Option.none<{ settingsPath: string; reason: string }>();
-  const { failure } = decodeSettingsFile(raw.value, managed, retiredCliHomePath(path, stateDir));
-  if (failure === undefined) return Option.none();
-  const squashed = Cause.squash(failure);
-  return Option.some({
-    settingsPath,
-    reason: squashed instanceof Error ? squashed.message : String(squashed),
-  });
+  const raw = yield* readSettingsFile(fs, settingsPath).pipe(Effect.option);
+  if (Option.isNone(raw)) {
+    return Option.some<{ settingsPath: string; fault: SettingsFileFault }>({
+      settingsPath,
+      fault: { reason: "unreadable" },
+    });
+  }
+  if (raw.value === undefined) return Option.none();
+  const { failure: fault } = decodeSettingsFile(
+    raw.value,
+    managed,
+    retiredCliHomePath(path, stateDir),
+  );
+  return fault === undefined ? Option.none() : Option.some({ settingsPath, fault });
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFileFailure"));
 
 const decodeThreadPolicyDefaultExit = Schema.decodeUnknownExit(ThreadPolicyDefaultSelection);
@@ -934,6 +948,34 @@ const LegacyProviderSettingsJson = fromLenientJson(
   }),
 );
 const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProviderSettingsJson);
+const settingsFileFault = makeSettingsFileFault([
+  PersistedServerSettings,
+  LegacyProviderSettingsJson,
+]);
+
+/** The file's text, or undefined when there is no file. */
+const readSettingsFile = (fs: FileSystem.FileSystem, settingsPath: string) =>
+  fs
+    .exists(settingsPath)
+    .pipe(
+      Effect.flatMap((exists) => (exists ? fs.readFileString(settingsPath) : Effect.undefined)),
+    );
+
+/** A rejected file may hold choices we can no longer read, so opt-in behaviour stays off. */
+const rejectedFileSettings = (
+  managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
+): ServerSettings => ({
+  ...managed.defaults,
+  continueThreadsAfterServerUpdate: false,
+  usageHistoryRetentionDays: "unlimited",
+  requireConnectDeviceApproval: true,
+  enablePreviewTunnel: false,
+  enableAgentBrowserAccess: false,
+  defaultRuntimeMode: "approval-required",
+  sidebarAutoSettleAfterDays: null,
+  sidebarAutoSettleOnMerge: false,
+  promptSuggestionsEnabled: false,
+});
 
 /**
  * An MCP server written the way other agents' configs and server docs write one, as
@@ -1024,7 +1066,7 @@ function readInstanceBinaryPaths(file: unknown): unknown {
 
 /**
  * A settings file as the server reads it: its settings, or the defaults when the file or its
- * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
+ * legacy fields are rejected, with the fault. Pure, so the CLI reads files as the server does.
  */
 function decodeSettingsFile(
   raw: string,
@@ -1051,19 +1093,7 @@ function decodeSettingsFile(
   const settings: ServerSettings =
     Exit.isSuccess(decoded) && failure === undefined
       ? decoded.value
-      : // The file may hold choices we can no longer read, so opt-in behaviour stays off.
-        {
-          ...managed.defaults,
-          continueThreadsAfterServerUpdate: false,
-          usageHistoryRetentionDays: "unlimited",
-          requireConnectDeviceApproval: true,
-          enablePreviewTunnel: false,
-          enableAgentBrowserAccess: false,
-          defaultRuntimeMode: "approval-required",
-          sidebarAutoSettleAfterDays: null,
-          sidebarAutoSettleOnMerge: false,
-          promptSuggestionsEnabled: false,
-        };
+      : rejectedFileSettings(managed);
   return {
     settings,
     legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
@@ -1071,7 +1101,7 @@ function decodeSettingsFile(
     retiredCliConfig: retiredInference?.retiredCliConfig ?? false,
     retiredProxy:
       Exit.isSuccess(parsed) && isSettingsRecord(parsed.value) ? parsed.value.cliProxy : undefined,
-    failure,
+    failure: failure === undefined ? undefined : settingsFileFault(Cause.squash(failure)),
   };
 }
 
@@ -1526,11 +1556,20 @@ const make = Effect.gen(function* () {
     let retiredProxy: unknown;
     let retiredInferenceSecrets: ReadonlyArray<string> = [];
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
-    let parseFailure = Option.none<unknown>();
+    let fault: SettingsFileFault | undefined;
 
-    if (yield* readConfigExists) {
+    const raw = yield* readSettingsFile(fs, settingsPath).pipe(Effect.exit);
+    if (Exit.isFailure(raw)) {
+      // A failed read says nothing about the contents, so keep the last settings read or saved.
+      settings = lastGoodSettings ?? rejectedFileSettings(managed);
+      fault = { reason: "unreadable" };
+      yield* Effect.logWarning("failed to read settings.json", {
+        path: settingsPath,
+        cause: raw.cause,
+      });
+    } else if (raw.value !== undefined) {
       const file = decodeSettingsFile(
-        yield* readRawConfig,
+        raw.value,
         managed,
         retiredCliHomePath(pathService, stateDir),
       );
@@ -1544,12 +1583,11 @@ const make = Effect.gen(function* () {
       retiredInferenceSecrets = file.retiredInferenceSecrets;
       retiredCliConfig = file.retiredCliConfig;
       retiredProxy = file.retiredProxy;
-      if (file.failure !== undefined) {
-        parseFailure = Option.some(Cause.squash(file.failure));
-        yield* Effect.logWarning("failed to parse settings.json, using defaults", {
+      fault = file.failure;
+      if (fault !== undefined) {
+        yield* Effect.logWarning("settings.json was rejected, using defaults", {
           path: settingsPath,
-          issues: Cause.pretty(file.failure),
-          cause: file.failure,
+          ...fault,
         });
       }
     }
@@ -1559,7 +1597,7 @@ const make = Effect.gen(function* () {
     settings = withIdleCompaction(settings, globalIdleCompaction(settings));
 
     // A file that failed to decode must stay on disk for the user to repair.
-    const settingsFileTrusted = Option.isNone(parseFailure);
+    const settingsFileTrusted = fault === undefined;
     const legacyProxyOnDisk =
       isSettingsRecord(retiredProxy) &&
       typeof retiredProxy.apiKey === "string" &&
@@ -1684,7 +1722,39 @@ const make = Effect.gen(function* () {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return { settings: migrated, parseFailure, legacyProxyOnDisk };
+    if (settingsFileTrusted) lastGoodSettings = migrated;
+    return { settings: migrated, fileIssue: yield* trackFileIssue(fault), legacyProxyOnDisk };
+  });
+
+  let lastGoodSettings: ServerSettings | undefined;
+  let lastFileIssue: SettingsRejectedIssue | undefined;
+  // A read error can pass without the file changing, so no watch event would follow.
+  const recoverUnreadableFile: Effect.Effect<void> = Effect.suspend(() =>
+    readSettingsFile(fs, settingsPath).pipe(
+      Effect.andThen(revalidateAndEmit),
+      Effect.ignore,
+      Effect.delay("1 second"),
+      Effect.repeat({ while: () => lastFileIssue?.reason === "unreadable" }),
+      Effect.asVoid,
+    ),
+  );
+  /** Rereading a file with the same fault keeps its start time, so clients see one episode. */
+  const trackFileIssue = Effect.fn("serverSettings.trackFileIssue")(function* (
+    fault: SettingsFileFault | undefined,
+  ) {
+    const same =
+      fault?.reason === lastFileIssue?.reason && fault?.setting === lastFileIssue?.setting;
+    if (!same) {
+      const since = yield* Clock.currentTimeMillis;
+      lastFileIssue =
+        fault === undefined
+          ? undefined
+          : { kind: "settings.rejected", ...fault, since, path: settingsPath };
+      if (fault?.reason === "unreadable") {
+        yield* Effect.forkIn(recoverUnreadableFile, watcherScope);
+      }
+    }
+    return lastFileIssue;
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1996,12 +2066,13 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const { settings: current, parseFailure, legacyProxyOnDisk } = yield* reloadSettings;
-        if (Option.isSome(parseFailure)) {
+        const { settings: current, fileIssue, legacyProxyOnDisk } = yield* reloadSettings;
+        if (fileIssue !== undefined) {
+          const { reason, setting } = fileIssue;
           return yield* new ServerSettingsError({
             settingsPath,
             operation: "read-file",
-            cause: parseFailure.value,
+            fault: { reason, ...(setting === undefined ? {} : { setting }) },
           });
         }
         // An older client echoes a reference as the redacted marker; restore it before vetting so
@@ -2067,9 +2138,10 @@ const make = Effect.gen(function* () {
             }
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
-              parseFailure: Option.none(),
+              fileIssue: undefined,
               legacyProxyOnDisk,
             });
+            lastGoodSettings = next;
             materialized = { source: next, value: toEffective(materializedExit.value) };
             secretUseRevisions.observe(materialized.value, { patch, mutation });
             return materialized.value;
@@ -2285,6 +2357,10 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
       ),
+    getFileIssue: Cache.get(settingsCache, cacheKey).pipe(
+      Effect.map((loaded) => loaded.fileIssue),
+      Effect.orElseSucceed(() => undefined),
+    ),
     withSettingsSnapshot,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);

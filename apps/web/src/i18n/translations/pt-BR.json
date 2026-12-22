@@ -16963,6 +16963,29 @@
   "093313bf5d058a1a": ["Conectado como ", ["account"], " com o EXPO_TOKEN do servidor."],
   "3c13e8661fe5ee4c": ["Conectado como ", ["account"], " com o eas login do servidor."],
   "5f6aaaac8ca19fe2": "Informe uma referência de segredo válida.",
+  "0bad5203c9c01952": [["machine"], " não conseguiu ler as configurações"],
+  "4b2d18a03a38f7fd": [["machine"], " está usando as configurações padrão"],
+  "6f0730c4161a1a4f": [
+    "O T3 Code não conseguiu ler ",
+    ["file"],
+    ". Em ",
+    ["machine"],
+    ", verifique se o arquivo pode ser aberto. Até lá, não é possível salvar configurações. O T3 Code não alterou o arquivo."
+  ],
+  "a18348be4ab2c6de": [
+    ["file"],
+    " foi rejeitado porque não é um objeto JSON válido. Corrija o arquivo em ",
+    ["machine"],
+    ". Até lá, não é possível salvar configurações. O T3 Code não alterou o arquivo."
+  ],
+  "494a6e7240dd6602": [
+    ["file"],
+    " foi rejeitado porque ",
+    ["setting"],
+    " não é válido. Corrija essa configuração em ",
+    ["machine"],
+    ". Até lá, não é possível salvar configurações. O T3 Code não alterou o arquivo."
+  ],
   "3b5d8e9f36218fc6": "Os minutos de inatividade devem ser menores que os minutos de sessão.",
   "3ef6796d2484c64f": "Dê um rótulo ao host e limites dentro dos intervalos mostrados.",
   "8b85290a208e569e": "Adicionar host Expo",

@@ -4901,6 +4901,29 @@
     " shows."
   ],
   "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "0bad5203c9c01952": [["machine"], " could not read its settings"],
+  "4b2d18a03a38f7fd": [["machine"], " is using default settings"],
+  "6f0730c4161a1a4f": [
+    "T3 Code could not read ",
+    ["file"],
+    ". On ",
+    ["machine"],
+    ", check that the file can be opened. You cannot save settings until then. T3 Code has not changed the file."
+  ],
+  "a18348be4ab2c6de": [
+    ["file"],
+    " was rejected because it is not a valid JSON object. Fix the file on ",
+    ["machine"],
+    ". You cannot save settings until then. T3 Code has not changed the file."
+  ],
+  "494a6e7240dd6602": [
+    ["file"],
+    " was rejected because ",
+    ["setting"],
+    " is not valid. Correct that setting on ",
+    ["machine"],
+    ". You cannot save settings until then. T3 Code has not changed the file."
+  ],
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
   "a033a865a7861bfe": ["Authenticated as ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authenticated as ", ["account"]],

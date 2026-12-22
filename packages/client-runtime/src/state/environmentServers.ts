@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   type ProviderInstanceId,
+  replaceServerConfigIssues,
   type ServerConfig,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfigStreamEvent,
@@ -166,7 +167,13 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     );
     const state = yield* SubscriptionRef.make<Option.Option<ServerConfigProjection>>(
       Option.map(cachedConfig, (cached) => {
-        const config = applyProviderPluginCompatibility(withoutEnvironmentThemes(cached));
+        const config = applyProviderPluginCompatibility(
+          withoutEnvironmentThemes({
+            ...cached,
+            // The file may have been fixed since; only a live server can say it is rejected.
+            issues: replaceServerConfigIssues(cached.issues, "settings", []),
+          }),
+        );
         return { config, latestEvent: cachedConfigSnapshotEvent(config), source: "cache" as const };
       }),
     );
