@@ -275,7 +275,7 @@
       "entry": ["src/server.ts!"],
     },
     "packages/plugin-tla-ts": {
-      "entry": ["src/{server,worker}.ts!"],
+      "entry": ["src/{server,thread,worker}.ts!"],
     },
     "packages/plugin-tracedecay-search": {
       "includeEntryExports": true,

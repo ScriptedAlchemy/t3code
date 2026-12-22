@@ -6,12 +6,14 @@ A passing result covers only the behavior you modeled. TLA-ts does not infer a m
 
 ## Choose what to check
 
-Enabling the plugin applies to every project on that server. Use the thread’s Git worktree when it differs from the project root. Each check uses the current files on disk, including local edits. Automatic checks skip starting the checker when the checkout has no `tla/` directory. The plugin suppresses an unchanged result once the provider accepts it in the same session. When there are new violations, passing results wait until a later turn.
+Enabling the plugin applies to every project on that server. Use the thread’s Git worktree when it differs from the project root. Each check uses the current files on disk, including local edits. Automatic checks skip starting the checker when the checkout has no `tla/` directory. The plugin suppresses an unchanged result once the provider accepts it in the same session.
 
 - Save up to eight standalone models directly under `tla/`. For example, `tla/order_1.tla.ts` works. Use 1–64 letters or digits for the base name. After the first character you can also use hyphens and underscores.
 - Keep each file at or below 64 KiB. The checker reads the first eight matching files in filename order. It skips symlinks and cannot import other files from your repository.
 - Treat model filenames, property names and action names as information your provider can see. The plugin sends up to 12 actions per counterexample and counts the remaining steps. It omits model source, raw state values and compiler messages.
-- Feedback is optional. A busy checker or a full context budget can leave it out of a turn. Silence does not establish a pass.
+- A new or edited model can take several seconds to check, and T3 does not hold your turn for it. The agent is told that the model is still being checked, which is not a pass, and gets the verdict on a later turn. Editing the model again replaces the running check.
+- Finished verdicts survive restarts. A check that runs longer than 45 seconds is reported as inconclusive and tried again after the checker restarts. The checker stops after two minutes without a request.
+- Feedback is optional. A checker that is still starting or a full context budget can leave it out of a turn. Silence does not establish a pass.
 
 ## Enable the plugin
 
@@ -67,7 +69,7 @@ Build on the platform and architecture that will run the server. Use a checkout 
    }
    ```
 
-4. Start another turn. The agent should receive the corrected result. To see current results even if nothing changed, ask the agent to run **Check TLA-ts models** (`tla_results`). The read requires access to the thread and its files. It returns model revisions, verdicts, state counts, search depth and any counterexamples.
+4. Start another turn. The agent should receive the corrected result. To see current results even if nothing changed, ask the agent to run **Check TLA-ts models** (`tla_results`). The tool waits a few seconds for running checks, then lists unfinished models as `pending`. The read requires access to the thread and its files. It returns model revisions, verdicts, state counts, search depth and any counterexamples.
 
 ## Stop checks
 
