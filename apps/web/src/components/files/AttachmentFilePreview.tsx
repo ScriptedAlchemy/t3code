@@ -3,12 +3,19 @@ import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  type AssetResource,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import {
   filePreviewKind,
   officePreviewKind,
@@ -29,7 +36,7 @@ import {
   Table2Icon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -45,8 +52,11 @@ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipb
 import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
+import { useQuietThreadProjection, useThreadStatus } from "~/state/entities";
+import { environmentSession, useEnvironmentScope } from "~/state/session";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
+import { HostViewSurface, useRegisteredView } from "../plugins/HostViewSurface";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { PreviewImage } from "./PreviewImage";
@@ -79,6 +89,8 @@ const MermaidFilePreview = lazy(() =>
 
 const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
 
+const noAttachmentSession = Atom.make(AsyncResult.success(Option.none()));
+
 const STALE_URL_MS = 5 * 60_000;
 
 const blobKeys = new WeakMap<Blob, string>();
@@ -95,6 +107,42 @@ export function ReadOnlySourcePreview(props: { name: string; text: string; wordW
     <Suspense fallback={<FileSurfaceLoading className="p-4" />}>
       <SourcePreview {...props} />
     </Suspense>
+  );
+}
+
+function ThreadAttachmentSource(props: {
+  attachment: { threadRef: ScopedThreadRef; attachmentId: string } | null;
+  name: string;
+  text: string;
+  children: ReactNode;
+}) {
+  const registered = useRegisteredView("file.preview");
+  const ref = registered ? (props.attachment?.threadRef ?? null) : null;
+  const thread = useQuietThreadProjection(ref);
+  const status = useThreadStatus(ref);
+  const canRead = useEnvironmentScope(ref?.environmentId ?? null, AuthOrchestrationReadScope);
+  const ownsFile = (attachment: { readonly type: string; readonly id: string }) =>
+    attachment.type === "file" && attachment.id === props.attachment?.attachmentId;
+  if (
+    !ref ||
+    !canRead ||
+    status !== "live" ||
+    thread?.environmentId !== ref.environmentId ||
+    thread.projection.thread.id !== ref.threadId ||
+    (!thread.projection.messages.some((message) => message.attachments.some(ownsFile)) &&
+      !thread.projection.turnItems.some(
+        (item) => item.type === "user_message" && item.attachments.some(ownsFile),
+      ))
+  )
+    return props.children;
+  return (
+    <HostViewSurface
+      surface="file.preview"
+      owner={ref}
+      data={{ path: props.name, text: props.text, initialLine: null }}
+    >
+      {props.children}
+    </HostViewSurface>
   );
 }
 
@@ -166,6 +214,19 @@ export function AttachmentFilePreview(props: {
             : null;
   const attachmentId =
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
+  const threadAttachment =
+    !props.file &&
+    attachmentId &&
+    props.threadRef &&
+    props.threadRef.environmentId === props.asset?.environmentId
+      ? { threadRef: props.threadRef, attachmentId }
+      : null;
+  const session = useAtomValue(
+    threadAttachment
+      ? environmentSession.transportSessionAtom(threadAttachment.threadRef.environmentId)
+      : noAttachmentSession,
+    (result) => Option.getOrNull(AsyncResult.getOrElse(result, () => Option.none())),
+  );
   const gt = useGT();
   const locale = useFormattingLocale();
   const sizeFormat = new Intl.NumberFormat(locale);
@@ -224,11 +285,21 @@ export function AttachmentFilePreview(props: {
   const [saving, setSaving] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
-  const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
+  const [remote, setRemote] = useState<{
+    url: string;
+    request: typeof refresh;
+    revision: number;
+    session: typeof session;
+  } | null>(null);
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
   const [revision, setRevision] = useState(0);
-  const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
+  const [loadedContent, setContent] = useState<{
+    source: Blob | NonNullable<typeof remote>;
+    revision: number;
+    text: string;
+    truncated: boolean;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [contentError, setContentError] = useState<string | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
@@ -263,7 +334,7 @@ export function AttachmentFilePreview(props: {
     if (props.file) return;
     let cancelled = false;
     // oxlint-disable-next-line react/set-state-in-effect -- A new preview request clears its previous URL and error.
-    setRemoteUrl(null);
+    setRemote(null);
     setError(null);
     void refresh()
       .then((url) => {
@@ -271,7 +342,7 @@ export function AttachmentFilePreview(props: {
         if (!url)
           throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
-        setRemoteUrl(url);
+        setRemote({ url, request: refresh, revision, session });
       })
       .catch((cause: unknown) => {
         if (!cancelled)
@@ -283,9 +354,15 @@ export function AttachmentFilePreview(props: {
     return () => {
       cancelled = true;
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
-  }, [props.file, refresh, revision]);
+  }, [props.file, refresh, revision, session]);
+  const remoteUrl =
+    remote?.request === refresh && remote.revision === revision && remote.session === session
+      ? remote.url
+      : null;
   const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
+  const source = props.file ?? (remoteUrl ? remote : null);
+  const content =
+    loadedContent?.source === source && loadedContent.revision === revision ? loadedContent : null;
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
@@ -294,7 +371,7 @@ export function AttachmentFilePreview(props: {
     kind === "text" || kind === "markdown" || kind === "mermaid" || (kind === "html" && !rendered);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the file's text from its URL or Blob stream and aborts the request on cleanup
   useEffect(() => {
-    if (!needsText || streamsText || !url) return;
+    if (!needsText || streamsText || !url || !source) return;
     const controller = new AbortController();
     // oxlint-disable-next-line react/set-state-in-effect -- A new external resource must clear the previous response before loading.
     setContent(null);
@@ -308,7 +385,7 @@ export function AttachmentFilePreview(props: {
           throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         if (target !== url) {
-          setRemoteUrl(target);
+          setRemote({ url: target, request: refresh, revision, session });
           return;
         }
       }
@@ -322,7 +399,7 @@ export function AttachmentFilePreview(props: {
             cache: revision === 0 ? "default" : "reload",
           });
       const result = await readFilePreviewResponse(response, controller.signal);
-      if (!controller.signal.aborted) setContent(result);
+      if (!controller.signal.aborted) setContent({ ...result, source, revision });
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted)
         setContentError(
@@ -331,7 +408,17 @@ export function AttachmentFilePreview(props: {
         );
     });
     return () => controller.abort();
-  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
+  }, [
+    url,
+    source,
+    needsText,
+    streamsText,
+    revision,
+    props.sizeBytes,
+    props.file,
+    refresh,
+    session,
+  ]);
   const failure = error ?? (needsText ? contentError : null);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
@@ -436,7 +523,13 @@ export function AttachmentFilePreview(props: {
         </ScrollArea>
       </RenderedMarkdownFind>
     ) : (
-      <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
+      <ThreadAttachmentSource
+        attachment={session && !content.truncated ? threadAttachment : null}
+        name={props.name}
+        text={content.text}
+      >
+        <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
+      </ThreadAttachmentSource>
     )
   ) : kind === "archive" || kind === "sqlite" ? (
     <BinaryFilePreview
