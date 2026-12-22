@@ -42,6 +42,7 @@ import {
   layerRuntime,
   plan,
   route,
+  send,
 } from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 
 const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
@@ -136,6 +137,37 @@ const settle = Effect.fn("ContinuationApproval.test.settle")(function* (threadId
   return run.id;
 });
 
+/** A wake waiting in the queue behind the thread's first run. */
+const queueWake = Effect.fn("ContinuationApproval.test.queueWake")(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const { runs } = yield* orchestrator.getThreadProjection(threadId);
+  const now = yield* DateTime.now;
+  const run = {
+    ...runs[0]!,
+    id: RunId.make("queued-wake"),
+    ordinal: 2,
+    userMessageId: MessageId.make("queued-wake"),
+    rootNodeId: null,
+    activeAttemptId: null,
+    status: "queued" as const,
+    queuePosition: 1,
+    requestedAt: now,
+    startedAt: null,
+    completedAt: null,
+  };
+  const event: OrchestrationV2DomainEvent = {
+    type: "run.created",
+    id: EventId.make("queued-wake"),
+    threadId,
+    runId: run.id,
+    occurredAt: now,
+    payload: run,
+  };
+  yield* sink.write({ events: [event] });
+  return run;
+});
+
 const claimFor = Effect.fn("ContinuationApproval.test.claim")(function* (
   threadId: ThreadId,
   runId: RunId,
@@ -152,8 +184,10 @@ const claimFor = Effect.fn("ContinuationApproval.test.claim")(function* (
 const stage = Effect.fn("ContinuationApproval.test.stage")(function* (
   id: string,
   decide: () => FeatureThreadContinuationDecision = propose,
+  olderWake?: true,
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
   let decisions = 0;
   let routed = 0;
   const registration = yield* activate(
@@ -171,6 +205,28 @@ const stage = Effect.fn("ContinuationApproval.test.stage")(function* (
   const command = create(id);
   yield* orchestrator.dispatch(command);
   const { threadId } = command;
+  if (olderWake) {
+    // The user's next message runs ahead of a wake that a pull request watch queued first.
+    yield* settle(threadId);
+    const wake = yield* queueWake(threadId);
+    yield* orchestrator.dispatch({
+      ...send(threadId, `${id}:next`, "Keep going"),
+      dispatchMode: { type: "start_immediately" },
+    });
+    // Held after that message released the queue, so the end of its turn does not start the wake.
+    yield* sink.write({
+      events: [
+        {
+          type: "run.updated",
+          id: EventId.make("held-wake"),
+          threadId,
+          runId: wake.id,
+          occurredAt: wake.requestedAt,
+          payload: { ...wake, queueHeld: true },
+        },
+      ],
+    });
+  }
   const claim = yield* claimFor(threadId, yield* settle(threadId));
   return { threadId, claim, registration, decisions: () => decisions, routed: () => routed };
 });
@@ -587,35 +643,10 @@ it.effect.each([
 ] as const)("treats a proposal behind a queued run %s as %s", ([queued, status]) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const sink = yield* EventSink.EventSinkV2;
     const staged = yield* stage(`queued-${status}`);
     const { threadId } = staged;
     const approval = yield* handOff(staged);
-    const { runs } = yield* orchestrator.getThreadProjection(threadId);
-    const now = yield* DateTime.now;
-    const run = {
-      ...runs[0]!,
-      id: RunId.make("queued-wake"),
-      ordinal: 2,
-      userMessageId: MessageId.make("queued-wake"),
-      rootNodeId: null,
-      activeAttemptId: null,
-      status: "queued" as const,
-      queuePosition: 1,
-      requestedAt: now,
-      startedAt: null,
-      completedAt: null,
-    };
-    // A pull request watch leaves its wake queued on an idle thread like this.
-    const event: OrchestrationV2DomainEvent = {
-      type: "run.created",
-      id: EventId.make("queued-wake"),
-      threadId,
-      runId: run.id,
-      occurredAt: now,
-      payload: run,
-    };
-    yield* sink.write({ events: [event] });
+    const run = yield* queueWake(threadId);
     if (queued === "cancelled")
       yield* orchestrator.dispatch({
         type: "queued-run.cancel",
@@ -625,6 +656,62 @@ it.effect.each([
       });
     assert.strictEqual((yield* respond(response(approval))).approval.status, status);
   }).pipe(Effect.provide(layerRuntime(`continuation-queued-${status}`)), Effect.scoped),
+);
+
+it.effect.each([
+  ["left waiting", "approved"],
+  ["removed", "approved"],
+  ["started", "stale"],
+  ["run to completion", "stale"],
+] as const)("treats a proposal ahead of an older wake %s as %s", ([wake, status]) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const id = `older-wake-${wake.replaceAll(" ", "-")}`;
+    const staged = yield* stage(id, propose, true);
+    const { threadId } = staged;
+    const approval = yield* handOff(staged);
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      runs.map((candidate) => candidate.status),
+      ["completed", "queued", "completed"],
+    );
+    const run = runs[1]!;
+    // The wake ends after the source did, although its ordinal is lower.
+    yield* TestClock.adjust("1 second");
+    const now = yield* DateTime.now;
+    if (wake === "removed")
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("cancel-wake"),
+        threadId,
+        runId: run.id,
+      });
+    else if (wake !== "left waiting")
+      yield* sink.write({
+        events: [
+          {
+            type: "run.updated",
+            id: EventId.make("wake-ran"),
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              ...run,
+              queuePosition: null,
+              startedAt: now,
+              ...(wake === "started"
+                ? { status: "running" }
+                : { status: "completed", completedAt: now }),
+            },
+          },
+        ],
+      });
+    assert.strictEqual((yield* respond(response(approval))).approval.status, status);
+  }).pipe(
+    Effect.provide(layerRuntime(`continuation-older-${wake.replaceAll(" ", "-")}`)),
+    Effect.scoped,
+  ),
 );
 
 it.effect.each([
