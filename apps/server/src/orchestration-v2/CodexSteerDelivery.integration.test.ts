@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -190,6 +191,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
   Effect.gen(function* () {
     const starts: Array<string> = [];
     const steers: Array<string> = [];
+    const started = yield* Queue.unbounded<string>();
     const steered = yield* Deferred.make<void>();
     const fail = yield* Deferred.make<void>();
     let live: { controller: FakeCodexClientController; threadId: string; turnId: string };
@@ -199,9 +201,10 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
     const open: CodexAppServerClientFactory["Service"]["open"] = () =>
       makeFakeCodexClient({
         onTurnStart: ({ controller, threadId, turnId, prompt }) =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
             starts.push(prompt);
             live = { controller, threadId, turnId };
+            return Queue.offer(started, prompt);
           }),
         onTurnInterrupt: ({ controller, threadId, turnId }) =>
           controller.completeTurn({ threadId, turnId, status: "interrupted" }),
@@ -231,6 +234,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
       yield* api.dispatch(send("first", "Start here.", { type: "start_immediately" }));
       yield* awaitThread(({ runs }) => runs.length === 1);
       const runId = (yield* api.getThreadProjection(threadId)).runs[0]!.id;
+      yield* Queue.take(started);
       yield* awaitProviderTurn(threadId, runId);
       const steer = send("steer", STEER, { type: "steer_active", targetRunId: runId });
       yield* api.dispatch(steer);
@@ -271,22 +275,11 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
         runs.some(({ id, status }) => id === runId && status !== "running"),
       );
       if (scenario.sent) {
-        yield* awaitThread(
-          (projection) =>
-            message(projection)?.runId !== runId &&
-            projection.runs.some(
-              ({ userMessageId, status }) =>
-                userMessageId === steer.messageId && status === "running",
-            ),
-        );
+        yield* Queue.take(started);
         yield* completeTurn;
       }
       yield* api.dispatch(next);
-      yield* awaitThread(({ runs }) =>
-        runs.some(
-          ({ userMessageId, status }) => userMessageId === next.messageId && status === "running",
-        ),
-      );
+      yield* Queue.take(started);
 
       const projection = yield* api.getThreadProjection(threadId);
       assert.lengthOf(steers, 1);
