@@ -157,6 +157,17 @@ it("preserves ambiguous candidates and rejects severed edges at the protocol bou
   ).toBeUndefined();
 });
 
+it("reads a result from a provider that added fields to version 1", () => {
+  const sent = result();
+  const added = {
+    ...sent,
+    providerNote: "new",
+    nodes: sent.nodes.map((entry) => ({ ...entry, identity: "sha256:" + "a".repeat(64) })),
+  };
+  expect(decodeCodeResult(added)).toEqual(sent);
+  expect(decodeCodeResult({ ...added, checkoutPath: "" })).toBeUndefined();
+});
+
 it("uses the admitted release and refuses unsupported operation contracts", async () => {
   const selected = provider("newly-installed-release");
   const read = await readCode(
