@@ -107,13 +107,48 @@ describe("planFeatureDependencies", () => {
       localId: "text",
       token,
       required: false,
+      matches: ["middle"],
+      cyclic: false,
     });
+  });
+  it("preserves ambiguity across missing services and only counts admitted web providers", () => {
+    const web = { ...token, target: "web" as const };
+    const choice = dependency(["first", "second"], { token: web });
+    const missing = dependency(["absent"], { localId: "other", token: web });
+    const providers = [provider("first", web), provider("second", web)];
+    const consumer = { pluginId: "consumer", requiredServices: [choice, missing] } as const;
+    const admitted = new Set(["consumer", "first", "second"]);
+    const result = planFeatureDependencies([...providers, consumer], admitted, "web");
+    expect(result.plugins[0]?.unavailable).toBe("ambiguous-service:text");
+    expect(result.plugins[0]?.services).toMatchObject([
+      { localId: "other", matches: [] },
+      { localId: "text", matches: ["first", "second"] },
+    ]);
+    expect(
+      planFeatureDependencies(
+        [...providers, { ...consumer, requiredServices: [missing, choice] }],
+        admitted,
+        "web",
+      ),
+    ).toEqual(result);
+    const filtered = planFeatureDependencies(
+      [...providers, { ...consumer, requiredServices: [choice] }],
+      new Set(["consumer", "first"]),
+      "web",
+    );
+    expect(filtered.order).toEqual(["first", "consumer"]);
+    expect(filtered.plugins[0]?.services[0]).toMatchObject({ matches: ["first"] });
+    expect(filtered.plugins[0]?.services[0]?.provider?.pluginId).toBe("first");
   });
   it("rejects every cycle member, including optional edges, without blocking unrelated features", () => {
     const result = plan([
       {
         ...provider("a"),
-        optionalServices: [dependency(["b"]), dependency(["c"], { localId: "other" })],
+        optionalServices: [
+          dependency(["b"]),
+          dependency(["c"], { localId: "other" }),
+          dependency(["core"], { localId: "independent" }),
+        ],
       },
       { ...provider("b"), optionalServices: [dependency(["a"])] },
       { ...provider("c"), optionalServices: [dependency(["b"])] },
@@ -122,6 +157,11 @@ describe("planFeatureDependencies", () => {
       { pluginId: "core" },
     ]);
     expect(result.order).toEqual(["core", "optional"]);
+    expect(result.plugins[0]?.services).toMatchObject([
+      { localId: "independent", cyclic: false },
+      { localId: "other", cyclic: true },
+      { localId: "text", cyclic: true },
+    ]);
     for (const id of ["a", "b", "c"])
       expect(result.plugins.find(({ pluginId }) => pluginId === id)?.unavailable).toBe(
         "dependency-cycle",

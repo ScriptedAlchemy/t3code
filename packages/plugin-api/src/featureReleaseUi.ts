@@ -2,6 +2,8 @@ import * as Schema from "effect/Schema";
 
 import {
   BrowserUiPluginRelease,
+  COMPOSER_LAYOUT_SLOTS,
+  ComposerLayoutDeclaration,
   UiContributionDeclaration,
   UiContextCodecDeclaration,
   UiViewKind,
@@ -37,16 +39,6 @@ const pageTerms = Schema.Array(
   Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
 ).check(Schema.isMaxLength(24));
 const pageFields = { ...orderFields, title: pageTitle, searchTerms: Schema.optionalKey(pageTerms) };
-const COMPOSER_LAYOUT_SLOTS = [
-  "editor",
-  "attachments",
-  "context-items",
-  "toolbar",
-  "model-controls",
-  "submit-controls",
-  "footer",
-] as const;
-
 export const FeatureUiContributionDeclaration = Schema.Union([
   ...UiContributionDeclaration.members,
   Schema.Struct({
@@ -56,11 +48,7 @@ export const FeatureUiContributionDeclaration = Schema.Union([
   }),
   Schema.Struct({ ...orderFields, kind: UiViewKind, surface: UiViewName }),
   Schema.Struct({ ...orderFields, ...uiCommandFields }),
-  Schema.Struct({
-    ...orderFields,
-    kind: Schema.Literal("composer.layout"),
-    slots: Schema.Array(Schema.Literals(COMPOSER_LAYOUT_SLOTS)),
-  }),
+  ComposerLayoutDeclaration,
   Schema.Struct({
     ...orderFields,
     kind: Schema.Literal("composer.intent.prepare"),
@@ -169,6 +157,9 @@ export function projectBrowserUiContribution(
       return { ...ordering(contribution), kind: contribution.kind, slots: contribution.slots };
     case "pull-request.code-view":
       return { ...ordering(contribution), kind: contribution.kind, label: contribution.label };
+    case "composer.layout":
+    case "composer.intent.prepare":
+      return contribution;
     case "composer.intent.validate":
       return {
         ...ordering(contribution),
