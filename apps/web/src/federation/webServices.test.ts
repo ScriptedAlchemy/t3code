@@ -249,6 +249,8 @@ it.effect.each([
           localId: "next",
           token: definitions[index]!,
           required: true,
+          matches: ["hop-" + index],
+          cyclic: false,
           provider: { pluginId: "hop-" + index, localId: "serve" },
         },
       ];
@@ -318,6 +320,8 @@ it.effect.each(["fail", "interrupt"] as const)("isolates %s by owner", (mode) =>
       localId: "label",
       token,
       required,
+      matches: [pluginId],
+      cyclic: false,
       provider: { pluginId, localId: "label" },
     });
     const implementation = (name: string, localId = "label") =>
