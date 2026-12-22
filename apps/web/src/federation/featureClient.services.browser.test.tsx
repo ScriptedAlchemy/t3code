@@ -1,6 +1,6 @@
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { FEATURE_PLUGIN_STARTUP_TIMEOUT_MS } from "@t3tools/contracts";
-import type { FeatureClient } from "@t3tools/plugin-api/feature-client";
+import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   defineFeatureService,
@@ -12,7 +12,7 @@ import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { ComponentProps } from "react";
+import { useLayoutEffect, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { mountServiceClient, setSession } from "../../test/feature-service-client";
@@ -448,6 +448,66 @@ it("runs healthy extensions while another plugin's provider never starts, then r
   ]);
   expect(screen.getByText("example/healthy", { exact: true }).elements()).toHaveLength(1);
   expect(installed.registry.validate(intent)).toMatchObject(refusal);
+});
+
+it("answers an optional service called from a layout effect, on mount and after a session change", async () => {
+  const { requiredServices, ...rest } = consumer;
+  const optional: UiPluginRelease = { ...rest, optionalServices: requiredServices! };
+  const results: unknown[] = [];
+  // Child layout effects run before the host's own, which is where it retains the owner.
+  function Contribution() {
+    const client = useFeatureClient();
+    useLayoutEffect(() => {
+      void call(client).then((result) => results.push(result));
+    }, [client]);
+    return null;
+  }
+  const installed = await initializeFederatedUiPlugins(
+    { format: 1, plugins: [provider, optional].map((release) => ({ enabled: true, release })) },
+    async (release) => ({
+      uiPlugin: {
+        ...release,
+        target: "web",
+        contributions:
+          release.pluginId === provider.pluginId
+            ? []
+            : [{ localId: "action", kind: "toolbar", Component: Contribution }],
+        ...(release.pluginId === provider.pluginId && {
+          providedServices: [
+            implementFeatureService({
+              localId: "label",
+              definition: label,
+              acquire: Effect.succeed((text: string) => Effect.succeed(text)),
+            }),
+          ],
+        }),
+      },
+    }),
+  );
+  using _composition = { [Symbol.dispose]: installed.dispose };
+  await using _connection = await mountServiceClient();
+  await setSession(Object.freeze({}) as RpcSession);
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <HostFeatureClientProvider
+        scope={{
+          environmentId: "environment:web-services",
+          projectId: "project:services",
+          // The connection helper holds the default thread, which would hide an early call.
+          threadId: "thread:early",
+        }}
+      >
+        {installed.registry.getSnapshot().toolbar.map(({ id, Component }) => (
+          <Component key={id} {...({} as ComponentProps<typeof Component>)} />
+        ))}
+      </HostFeatureClientProvider>
+    </AppAtomRegistryProvider>,
+    { router: false },
+  );
+  const answered = { ok: true, value: "probe" };
+  await vi.waitFor(() => expect(results).toEqual([answered]));
+  await setSession(Object.freeze({}) as RpcSession);
+  await vi.waitFor(() => expect(results).toEqual([answered, answered]));
 });
 
 it("replaces the service container for a mounted owner without changing the session", async () => {

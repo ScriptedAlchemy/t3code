@@ -420,15 +420,16 @@ it.effect.each(["fail", "interrupt"] as const)("isolates %s by owner", (mode) =>
     const b = owner("same", sessionB);
     const releaseA = container.retain(a);
     yield* acquired(container, a);
-    expect(events).toEqual([
+    // Unrelated providers start in any order, so only dependents and one plugin's own steps are ordered.
+    expect(events.filter((event) => event !== "start:healthy")).toEqual([
       "start:first",
       "start:second",
       "stop:second",
       "stop:first",
       "start:optional",
       "absent",
-      "start:healthy",
     ]);
+    expect(events).toContain("start:healthy");
     expect(container.withheld(a)).toEqual(new Set(["middle", consumerId]));
     expect(yield* invokeAs(container, a).pipe(Effect.flip)).toMatchObject({
       reason: "unavailable",
@@ -447,6 +448,7 @@ it.effect.each(["fail", "interrupt"] as const)("isolates %s by owner", (mode) =>
     releaseA();
     expect(container.withheld(a)).toBeNull();
     expect(yield* invokeAs(container, b)).toMatchObject({ next: 42 });
+    const beforeRelease = events.length;
     releaseB();
     yield* Effect.promise(() => container.dispose());
     expect(events.filter((event) => event.startsWith("call"))).toEqual([
@@ -455,16 +457,10 @@ it.effect.each(["fail", "interrupt"] as const)("isolates %s by owner", (mode) =>
       "call:middle",
       "call:middle",
     ]);
-    expect(events.filter((event) => event.startsWith("stop"))).toEqual([
-      "stop:second",
-      "stop:first",
-      "stop:healthy",
-      "stop:optional",
-      "stop:healthy",
-      "stop:optional",
-      "stop:middle",
-      "stop:second",
-      "stop:first",
-    ]);
+    const stopped = events.slice(beforeRelease).filter((event) => event.startsWith("stop"));
+    expect(stopped.slice(-2)).toEqual(["stop:second", "stop:first"]);
+    expect(new Set(stopped.slice(0, -2))).toEqual(
+      new Set(["stop:healthy", "stop:optional", "stop:middle"]),
+    );
   }),
 );

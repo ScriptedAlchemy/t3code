@@ -49,7 +49,10 @@ function gate() {
 }
 
 interface Provider {
-  readonly start?: Effect.Effect<void, never, Scope.Scope>;
+  readonly start?: Effect.Effect<void, string, Scope.Scope>;
+  /** Runs in the finalizer, before it records `stop`. */
+  readonly cleanup?: Effect.Effect<void>;
+  readonly reply?: Effect.Effect<void>;
   readonly requires?: string;
   readonly optional?: string;
 }
@@ -63,6 +66,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
     log.mockRestore();
   });
   const events: string[] = [];
+  const exits: Record<string, string> = {};
   const definitions = Object.entries(providers).flatMap(([pluginId, { requires, optional }]) => [
     {
       pluginId,
@@ -91,12 +95,22 @@ function compose(providers: Readonly<Record<string, Provider>>) {
                 definition: service(pluginId),
                 acquire: Effect.gen(function* () {
                   events.push(`start:${pluginId}`);
-                  yield* Effect.addFinalizer(() =>
-                    Effect.sync(() => events.push(`stop:${pluginId}`)),
+                  yield* Effect.addFinalizer((exit) =>
+                    (providers[pluginId]!.cleanup ?? Effect.void).pipe(
+                      Effect.andThen(
+                        Effect.sync(() => {
+                          events.push(`stop:${pluginId}`);
+                          exits[pluginId] = exit._tag;
+                        }),
+                      ),
+                    ),
                   );
                   yield* providers[pluginId]!.start ?? Effect.void;
                   events.push(`ready:${pluginId}`);
-                  return (text: string) => Effect.succeed(`${pluginId}:${text}`);
+                  return (text: string) =>
+                    (providers[pluginId]!.reply ?? Effect.void).pipe(
+                      Effect.as(`${pluginId}:${text}`),
+                    );
                 }),
               }),
             ],
@@ -124,7 +138,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
     return state;
   };
   const answer = (pluginId: string) => ({ ok: true, value: `${pluginId}:hi` });
-  return { container, events, published, release, call, answer, log };
+  return { container, events, exits, published, release, call, answer, log };
 }
 const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 
@@ -235,6 +249,115 @@ describe("client service startup", () => {
     expect(again.result).toEqual(answer("slow"));
     // The first start was stopped, so only the second one gets this far.
     expect(events.filter((event) => event.endsWith(":slow"))).toEqual(["start:slow", "ready:slow"]);
+  });
+
+  it("tells a finalizer whether its provider's start failed, timed out, was cancelled or worked", async () => {
+    const { exits, release } = compose({
+      failed: { start: Effect.fail("broken") },
+      stuck: { start: Effect.never },
+      cancelled: { requires: "ready", start: Effect.never },
+      ready: {},
+    });
+    await advance();
+    expect(exits).toEqual({ failed: "Failure" });
+    release();
+    await advance();
+    expect(exits).toEqual({
+      failed: "Failure",
+      stuck: "Failure",
+      cancelled: "Failure",
+      ready: "Success",
+    });
+
+    const timed = compose({ stuck: { start: Effect.never } });
+    await advance(LIMIT);
+    expect(timed.exits).toEqual({ stuck: "Failure" });
+  });
+
+  it.each(["failed", "cancelled", "opening", "timed out"] as const)(
+    "closes a dependency only after its %s dependent finished cleaning up",
+    async (state) => {
+      const cleaning = gate();
+      const start = {
+        failed: Effect.fail("broken"),
+        cancelled: Effect.never.pipe(Effect.onInterrupt(() => cleaning.start)),
+        // Opening a resource cannot be interrupted, so closing has to wait for it.
+        opening: Effect.acquireRelease(cleaning.start, () => Effect.void),
+        "timed out": Effect.never,
+      }[state];
+      const { events, release } = compose({
+        dependency: {},
+        dependent: {
+          requires: "dependency",
+          start,
+          ...((state === "failed" || state === "timed out") && { cleanup: cleaning.start }),
+        },
+        unrelated: {},
+      });
+      await advance(state === "timed out" ? LIMIT : 0);
+      release();
+      await advance();
+      // The unfinished cleanup holds up nothing but its own dependency.
+      expect(events.filter((event) => event.startsWith("stop"))).toEqual(["stop:unrelated"]);
+      cleaning.open();
+      await advance();
+      expect(events.filter((event) => event.startsWith("stop"))).toEqual([
+        "stop:unrelated",
+        "stop:dependent",
+        "stop:dependency",
+      ]);
+    },
+  );
+
+  it("cleans up a provider whose own start ends its owner", async () => {
+    const slow = gate();
+    let end = () => {};
+    const { events, release } = compose({
+      slow: { start: slow.start },
+      ending: { requires: "slow", start: Effect.sync(() => end()) },
+    });
+    end = release;
+    slow.open();
+    await advance();
+    expect(events.filter((event) => event.startsWith("stop")).sort()).toEqual([
+      "stop:ending",
+      "stop:slow",
+    ]);
+  });
+
+  it("does not hold up an optional dependent while a failed provider cleans up", async () => {
+    const { call, answer } = compose({
+      failed: { start: Effect.fail("broken"), cleanup: Effect.never },
+      dependent: { optional: "failed" },
+    });
+    const pending = call("dependent");
+    await advance();
+    expect(pending.result).toEqual(answer("dependent"));
+  });
+
+  it("tells views that a started owner closed, and refuses a reply still on its way", async () => {
+    const reply = gate();
+    const { published, release, call } = compose({ slow: { reply: reply.start } });
+    const pending = call("slow");
+    await advance();
+    expect(published).toEqual([0]);
+    release();
+    expect(published).toEqual([0, -1]);
+    reply.open();
+    await advance();
+    expect(pending.result).toEqual(unavailable);
+  });
+
+  it("answers a call made just before its owner is retained, and refuses one that never is", async () => {
+    const { container, release, call, answer } = compose({ good: {} });
+    release();
+    const never = call("good");
+    await advance();
+    expect(never.result).toEqual(unavailable);
+    const early = call("good");
+    container.retain(owner);
+    await advance();
+    expect(early.result).toEqual(answer("good"));
   });
 
   it("shares one start between concurrent first calls and views", async () => {
