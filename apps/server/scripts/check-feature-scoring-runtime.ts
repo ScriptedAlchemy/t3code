@@ -340,21 +340,24 @@ function runtimeLayer(
   filename: string,
   selection: FeaturePluginSelection,
   baseUrl: string,
-  options: { loader?: FeatureRuntime.FeatureRemoteLoader; baseDir?: string },
+  options: { loader?: FeatureRuntime.FeatureRemoteLoader; baseDir?: string; modelUse?: boolean },
 ) {
+  const settings = ServerSettings.layerTest({
+    textGenerators: {
+      [scoringModelSelection.instanceId]: {
+        kind: "openaiCompatible",
+        baseUrl,
+        apiKey: scoringFixtureApiKey,
+        enabled: true,
+      },
+    },
+    // Plugin model use is off until the user turns it on.
+    ...(options.modelUse !== false && {
+      pluginGeneration: { [scoringIdentity.pluginId]: { enabled: true } },
+    }),
+  });
   const generators = TextGenerators.layer.pipe(
-    Layer.provide(
-      ServerSettings.layerTest({
-        textGenerators: {
-          [scoringModelSelection.instanceId]: {
-            kind: "openaiCompatible",
-            baseUrl,
-            apiKey: scoringFixtureApiKey,
-            enabled: true,
-          },
-        },
-      }),
-    ),
+    Layer.provide(settings),
     Layer.provide(FetchHttpClient.layer),
   );
   // Provider sessions are out of scope: the fixture may only reach its configured generator.
@@ -368,7 +371,7 @@ function runtimeLayer(
         Layer.mock(EffectWorker.OrchestrationEffectExecutorV2)({}),
         FeatureHostLayers.layerTasks.pipe(
           Layer.provideMerge(RuntimeLayer.layerEventSink),
-          Layer.provide(Layer.merge(noProviders, generators)),
+          Layer.provide(Layer.mergeAll(noProviders, generators, settings)),
         ),
       ),
     ),
@@ -616,8 +619,10 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
     Effect.fromNullishOr(remote).pipe(
       Effect.mapError((cause) => new ScoringProofError({ stage: "artifact", cause })),
     );
-  const session = (enabled: boolean, load = loader) =>
-    Layer.fresh(runtimeLayer(filename, selection(enabled), model.baseUrl, { loader: load }));
+  const session = (enabled: boolean, load = loader, modelUse = true) =>
+    Layer.fresh(
+      runtimeLayer(filename, selection(enabled), model.baseUrl, { loader: load, modelUse }),
+    );
   const first = fixture("first");
   const absent = fixture("absent");
   const disabled = fixture("disabled");
@@ -742,6 +747,46 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
       NodeAssert.equal(model.requests().length, 2);
     });
   }).pipe(Effect.provide(session(false)), Effect.scoped);
+
+  const refused = fixture("refused");
+  let refusedTaskId = "";
+  yield* Effect.gen(function* () {
+    const runtime = yield* FeatureRuntime.FeatureRuntime;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    yield* refused.seed;
+    const capture = yield* CheckpointCaptureService.CheckpointCaptureServiceV2;
+    yield* capture.execute(refused.capture);
+    refusedTaskId = (yield* receipts).find((row) => row.run_id === refused.run.id)!.task_id;
+    const count = yield* worker.drain();
+    const task = yield* outbox.get(refusedTaskId);
+    const result = yield* read(refused, "scoring-refused");
+    yield* assert("model-use-off-ends-the-task-once", () => {
+      NodeAssert.equal(runtime.catalog[0]?.usesModels, true);
+      NodeAssert.equal(count, 1);
+      NodeAssert.ok(Option.isSome(task));
+      NodeAssert.equal(task.value.status, "failed");
+      NodeAssert.equal(task.value.attemptCount, 1);
+      NodeAssert.equal(model.requests().length, 2);
+      NodeAssert.deepStrictEqual(result.value, { result: null });
+    });
+  }).pipe(Effect.provide(session(true, loader, false)), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const sql = yield* SqlClient.SqlClient;
+    const count = yield* worker.drain();
+    const reservations = yield* sql`SELECT 1 FROM t3_feature_provider_dispatches
+      WHERE task_id = ${refusedTaskId}`;
+    yield* assert("refused-task-stays-ended", () => {
+      NodeAssert.equal(count, 0);
+      NodeAssert.equal(reservations.length, 0);
+      NodeAssert.equal(model.requests().length, 2);
+    });
+  }).pipe(Effect.provide(session(true)), Effect.scoped);
+  yield* Console.log(
+    "Emitted scoring fixture: with plugin model use off, the task ends after one attempt without a request, and stays ended after a restart with model use on.",
+  );
 
   const clearing = fixture("clearing");
   const gate = { started: yield* Deferred.make<void>(), finish: yield* Deferred.make<void>() };

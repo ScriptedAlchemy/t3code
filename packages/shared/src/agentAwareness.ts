@@ -33,12 +33,19 @@ export interface SubagentRequestAwareness {
 }
 
 /**
- * Turn items that can start or end a subagent's user-only wait: its secret or link card,
- * or a user message that moves past a link card. Filters that drop subagent transcript
- * updates must keep these, or the parent's "Input needed" never appears or never clears.
+ * Turn items that can start or end a user-only wait: a secret or link card, a user message
+ * that moves past a link card, or a plugin's policy approval, which has no runtime request
+ * event. Filters that drop transcript updates must keep these, or the wait never appears or
+ * never clears in thread lists and on phones.
  */
-export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
-  item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
+export const turnItemCanChangeUserWait = (item: {
+  readonly type: string;
+  readonly policyApproval?: unknown;
+}) =>
+  item.type === "secret_request" ||
+  item.type === "link_request" ||
+  item.type === "user_message" ||
+  (item.type === "system_notice" && item.policyApproval !== undefined);
 
 /**
  * What a T3 subagent or side chat waits on the user for, keyed so each wait alerts once. The

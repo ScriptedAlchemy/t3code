@@ -483,6 +483,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         threadId={threadRef?.threadId ?? null}
         approval={item.policyApproval}
         local={workEntry.projectedItem?.visibility === "local"}
+        onRestoreMessage={ctx.onRestoreHeldMessage}
       />
     );
   }

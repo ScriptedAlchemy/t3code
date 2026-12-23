@@ -1,3 +1,8 @@
+import {
+  RestoredHeldMessage,
+  withoutDeletedMessages,
+  withRestoredHeldMessage,
+} from "@t3tools/client-runtime/thread-policy-approval";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
@@ -507,6 +512,8 @@ export interface ComposerDraft {
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
+  /** The held approval messages put back in this draft, so a repeated restore is recognised. */
+  readonly restoredMessages?: ReadonlyArray<RestoredHeldMessage>;
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode;
@@ -527,6 +534,12 @@ export interface ComposerDraftContent {
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly sourceShareId?: string;
+  /** Set when putting back a held approval message. */
+  readonly restored?: {
+    readonly message: RestoredHeldMessage;
+    /** This approval's record when `text` and `attachments` were chosen. */
+    readonly earlier: RestoredHeldMessage | undefined;
+  };
 }
 
 export interface ComposerDraftWorkspaceSelection {
@@ -585,6 +598,7 @@ const ComposerDraftSchema = Schema.Struct({
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
+  restoredMessages: Schema.optional(Schema.Array(RestoredHeldMessage)),
   modelSelection: Schema.optional(ModelSelectionSchema),
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
@@ -786,7 +800,8 @@ function withComposerDraft(
   draftKey: string,
   draft: ComposerDraft,
 ): Record<string, ComposerDraft> {
-  if (isEmptyDraft(draft) && draft.project === undefined) {
+  // Undoing a deletion brings restored text back, so its record outlives an emptied draft.
+  if (isEmptyDraft(draft) && draft.project === undefined && !draft.restoredMessages?.length) {
     const next = { ...current };
     delete next[draftKey];
     return next;
@@ -910,6 +925,19 @@ async function loadPersistedComposerState(): Promise<
   }
 }
 
+const draftsToSave = (drafts: Record<string, ComposerDraft>) =>
+  Object.fromEntries(
+    Object.entries(drafts).map(([key, draft]) => [
+      key,
+      draft.restoredMessages
+        ? {
+            ...draft,
+            restoredMessages: withoutDeletedMessages(draft.restoredMessages, draft.text),
+          }
+        : draft,
+    ]),
+  );
+
 async function writePersistedComposerState(
   drafts: Record<string, ComposerDraft>,
   stickyModelSelection: ModelSelection | null,
@@ -924,7 +952,7 @@ async function writePersistedComposerState(
     );
     const document = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
-      drafts: nonEmptyDrafts,
+      drafts: draftsToSave(nonEmptyDrafts),
       ...(stickyModelSelection ? { stickyModelSelection } : {}),
       ...(Object.keys(appAtomRegistry.get(modelOptionMemoryAtom)).length > 0
         ? { modelOptionMemory: appAtomRegistry.get(modelOptionMemoryAtom) }
@@ -936,7 +964,7 @@ async function writePersistedComposerState(
               Object.entries(cloudDrafts.signedOut).map(([id, saved]) => [
                 id,
                 {
-                  drafts: saved.drafts,
+                  drafts: draftsToSave(saved.drafts),
                   queuedMessages: saved.queuedMessages.map(encodeQueuedThreadMessage),
                 },
               ]),
@@ -1827,6 +1855,7 @@ export function clearComposerDraftContentState(
   }
   const {
     importedShareIds: _importedShareIds,
+    restoredMessages: _restoredMessages,
     context: _context,
     modelSelection,
     workspaceSelection,
@@ -1907,6 +1936,17 @@ export function mergeComposerDraftContentState(
   if (content.sourceShareId && existing.importedShareIds?.includes(content.sourceShareId)) {
     return current;
   }
+  const { restored } = content;
+  // Another restore of this message landed since its missing parts were chosen.
+  if (
+    restored &&
+    restored.earlier !==
+      existing.restoredMessages?.find(
+        ({ approvalId }) => approvalId === restored.message.approvalId,
+      )
+  ) {
+    return current;
+  }
   const attachmentIds = new Set(existing.attachments.map((attachment) => attachment.id));
   const incomingAttachments = content.attachments.filter((attachment) => {
     if (attachmentIds.has(attachment.id)) {
@@ -1919,7 +1959,11 @@ export function mergeComposerDraftContentState(
     0,
     PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   );
-  const text = mergeComposerDraftText(existing.text, content.text);
+  // A retried merge must not repeat its text, but a held message may match what is there by chance.
+  const text =
+    restored && existing.text !== "" && content.text !== ""
+      ? `${existing.text}\n\n${content.text}`
+      : mergeComposerDraftText(existing.text, content.text);
   const context = mergeReferencedComposerContext(text, existing.context, content.context);
   const importedShareIds = content.sourceShareId
     ? [...(existing.importedShareIds ?? []), content.sourceShareId]
@@ -1928,6 +1972,7 @@ export function mergeComposerDraftContentState(
     text === existing.text &&
     attachments.length === existing.attachments.length &&
     content.context === undefined &&
+    restored === undefined &&
     importedShareIds === existing.importedShareIds
   ) {
     return current;
@@ -1945,6 +1990,9 @@ export function mergeComposerDraftContentState(
         attachments,
         context,
         ...(importedShareIds ? { importedShareIds } : {}),
+        ...(restored && {
+          restoredMessages: withRestoredHeldMessage(existing.restoredMessages, restored.message),
+        }),
       },
       content.sourceShareId ? attachments.slice(existing.attachments.length) : [],
     ),
@@ -1992,6 +2040,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.attachments === b.attachments &&
     a.context === b.context &&
     a.importedShareIds === b.importedShareIds &&
+    a.restoredMessages === b.restoredMessages &&
     a.modelSelection === b.modelSelection &&
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&

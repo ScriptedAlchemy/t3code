@@ -31,7 +31,8 @@ import JSZip from "jszip";
 
 import serverPackageJson from "../../apps/server/package.json" with { type: "json" };
 import { generate } from "../feature-types/index.ts";
-import { T3_API_CLIENT_PATH, type HostShare, type HostShares } from "./options.ts";
+import { T3_API_CLIENT_PATH } from "./options.ts";
+import type { HostShare, HostShares, release as publishedRelease } from "./types/build.ts";
 
 const targets = ["web", "node"] as const;
 type Target = (typeof targets)[number];
@@ -229,8 +230,8 @@ const describeRelease = Effect.fn("T3Api.describeRelease")(function* (input: {
       : null,
   };
 
-  // The declarations carry the API's source, so this changes with any part of the API. The T3
-  // version stays out: releases with the same API have the same digest.
+  // Changes with the API's types, shares and versions. The T3 version stays out: releases with the
+  // same API have the same digest.
   const api: unknown[] = [compatibility];
   for (const target of targets) {
     api.push(target, modulesFor(target), hostShares[target]);
@@ -270,7 +271,11 @@ const buildT3Api = Effect.fn("buildT3Api")(function* (input: {
     concurrency: "unbounded",
     discard: true,
   });
-  const release = yield* describeRelease({ version: input.version, repoRoot, types });
+  const release: typeof publishedRelease = yield* describeRelease({
+    version: input.version,
+    repoRoot,
+    types,
+  });
   const buildModule = [
     `import { makeFederation } from ${yield* encodeJson(path.join(import.meta.dirname, "options.ts"))};`,
     `export const release = ${yield* encodeJson(release)};`,

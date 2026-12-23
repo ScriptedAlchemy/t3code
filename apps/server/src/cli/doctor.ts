@@ -60,8 +60,15 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
 const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
   const failure = yield* readServerSettingsFileFailure;
   if (Option.isNone(failure)) return;
+  const { settingsPath, fault } = failure.value;
+  const reason =
+    fault.reason === "unreadable"
+      ? "The file cannot be read. Check its permissions."
+      : fault.reason === "not-an-object"
+        ? "The file is not a valid JSON object."
+        : `${fault.setting ?? "A setting"} is not valid.`;
   yield* Console.log(
-    `Settings file rejected: ${failure.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
+    `Settings file rejected: ${settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${reason}`,
   );
 });
 

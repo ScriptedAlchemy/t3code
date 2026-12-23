@@ -47,6 +47,8 @@ import {
   type BrowserUiPluginRelease,
 } from "./uiMetadata.ts";
 
+export { uiContributionId } from "./uiMetadata.ts";
+
 export const FEATURE_PLUGIN_API_VERSION = "1";
 
 const releaseFields = {
@@ -296,7 +298,7 @@ export function decodeFeaturePluginSelection(
 }
 
 /** A distribution default must name built-in chat or a kind its enabled, hosted release declares. */
-export function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
+function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
   const policy = selection.defaultThreadPolicySelection;
   if (policy === undefined) return;
   if (selection.format < 2)

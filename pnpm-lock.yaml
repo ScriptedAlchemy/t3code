@@ -3477,6 +3477,9 @@ importers:
       '@module-federation/rsbuild-plugin':
         specifier: 2.9.4
         version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.7(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@module-federation/runtime':
+        specifier: 2.9.4
+        version: 2.9.4
       '@rslib/core':
         specifier: 1.1.0
         version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)

@@ -13,7 +13,10 @@ import { TlaReport, TlaSnapshot, WorkerInput } from "./model.ts";
 const strict = { onExcessProperty: "error" } as const;
 const decodeLaunch = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    Schema.Struct({ project: Schema.Struct({ workspaceRoot: Schema.String }) }),
+    Schema.Struct({
+      project: Schema.Struct({ workspaceRoot: Schema.String }),
+      cache: Schema.optionalKey(Schema.Struct({ directory: Schema.String })),
+    }),
   ),
 );
 const decodeRequest = Schema.decodeUnknownEffect(
@@ -30,7 +33,7 @@ const decodeRequest = Schema.decodeUnknownEffect(
 
 const encodeReply = Schema.encodeEffect(
   Schema.fromJsonString(
-    Schema.Struct({ id: Schema.Int, value: Schema.Union([TlaReport, TlaSnapshot]) }),
+    Schema.Struct({ id: Schema.Int, value: Schema.NullOr(Schema.Union([TlaReport, TlaSnapshot])) }),
   ),
 );
 
@@ -44,20 +47,21 @@ export const serve = Effect.gen(function* () {
     Stream.mapEffect(
       Effect.fn("TlaWorker.line")(function* (line: string) {
         if (workspaceRoot === undefined) {
-          workspaceRoot = (yield* decodeLaunch(line)).project.workspaceRoot;
+          const { project, cache } = yield* decodeLaunch(line);
+          workspaceRoot = project.workspaceRoot;
+          if (cache) yield* checker.restore(cache.directory);
           return [];
         }
         const { id, worktreePath, input } = yield* decodeRequest(line);
         const root = worktreePath ?? workspaceRoot;
-        const value =
-          input.action === "check" ? yield* checker.check(root) : yield* checker.revalidate(root);
+        const value = input.action === "start" ? null : yield* checker[input.action](root);
         return [(yield* encodeReply({ id, value })) + "\n"];
       }),
     ),
     Stream.flatMap(Stream.fromIterable),
     Stream.run(stdio.stdout()),
   );
-});
+}).pipe(Effect.scoped);
 
 if (import.meta.main) {
   serve.pipe(

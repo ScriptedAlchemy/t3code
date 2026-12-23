@@ -156,7 +156,9 @@ export function ActiveReviewLayout({
     const atom = projectCode.query(target);
     const result = await Effect.runPromiseExit(
       AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(
-        Effect.timeout("20 seconds"),
+        // The server ends plugin queries at 18 seconds. The rest is for a slow connection to
+        // deliver the answer, or the reason there is none.
+        Effect.timeout("30 seconds"),
       ),
       { signal: AbortSignal.any([active, signal]) },
     );
