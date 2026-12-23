@@ -500,11 +500,23 @@ const make = Effect.gen(function* () {
       recorded !== undefined && !recorded.has(project.projectId);
     const claims = (identity: string | undefined) =>
       identity === undefined ? undefined : (owners.get(identity) ?? followers.get(identity));
+    // Git may reveal a store outside all the paths used to select nearby tasks.
+    // Look up just its ancestors and confirm the recorded root still names each one.
+    const tasksByLocation = Map.groupBy(rootsOfTasks, ({ realRoot }) => spelling(realRoot));
     /** Whether another project has the folder. */
     const contains = Effect.fnUntraced(function* (worktree: string) {
       const start = yield* located(worktree);
-      const owner = yield* innermost(start, (identity, folder) =>
-        Effect.succeed(claims(identity ?? spelling(folder))),
+      const owner = yield* innermost(
+        start,
+        Effect.fnUntraced(function* (identity, folder) {
+          if (identity && !near(folder)) {
+            for (const { projectId, root } of tasksByLocation.get(spelling(folder)) ?? []) {
+              if (known.has(projectId) && reachable(root) && (yield* identify(root)) === identity)
+                record(owners, identity, projectId);
+            }
+          }
+          return claims(identity ?? spelling(folder));
+        }),
       );
       const identity = (yield* identify(start)) ?? "";
       return [owner, opened.get(identity), users.get(identity)].some(isOthers);
@@ -696,7 +708,10 @@ const make = Effect.gen(function* () {
     }>,
   ) => {
     const visible = observed
-      .filter(({ foreign }) => !projectFolder || !foreign)
+      .filter(
+        ({ entry, foreign, foreignCommon }) =>
+          !projectFolder || (!foreign && (entry.primary || !foreignCommon)),
+      )
       .map((item) => ({
         ...item,
         restricted: projectFolder && item.foreignCommon,
@@ -902,23 +917,23 @@ const make = Effect.gen(function* () {
           own && projectFolder && (!options.enclosing || options.workspaces)
             ? yield* ordinaryCheckout(enclosing)
             : undefined;
-        if (prior) {
-          if (
-            !stamp ||
+        if (
+          prior &&
+          (!stamp ||
             prior.checkout.root.identity !== identity ||
             prior.checkout.common.identity !== stamp.git.identity ||
-            prior.digest !== stamp.digest
-          )
-            return yield* unavailable();
-          return { ...empty, source: prior.checkout, enclosing: prior.checkout };
-        }
+            prior.digest !== stamp.digest)
+        )
+          return yield* unavailable();
         // Legacy lists describe what Git sees. Selecting an id, looking up a remote
         // or opting into projectFolder requires the stronger, reciprocal check.
         const resolve =
           projectFolder || options.remotes || options.select || options.query
             ? resolveOwnCheckout
             : resolveCheckout;
-        const proof = yield* resolve(enclosing).pipe(Effect.result);
+        const proof = yield* Effect.result(
+          prior ? Effect.succeed(prior.checkout) : resolve(enclosing),
+        );
         if (proof._tag === "Failure")
           return { ...empty, missed: true, unproven: proof.failure.reason === "unproven-checkout" };
         const source = proof.success;
@@ -928,10 +943,11 @@ const make = Effect.gen(function* () {
         const linked = source.common.identity !== source.gitDirectory.identity;
         if (stamp && !linked && stamp.git.identity === source.common.identity)
           proofs.set(enclosing, { checkout: source, digest: stamp.digest });
+        // Opening a linked project grants that checkout. A thread path alone cannot
+        // grant another project's Git store, even with a valid link back to the path.
         const foreignCommon = !!(
           others &&
-          entry.primary &&
-          linked &&
+          ((entry.primary && linked) || (options.workspaces && entry.discovered)) &&
           (yield* others.contains(source.common.path))
         );
         return { ...empty, source: own ? source : undefined, enclosing: source, foreignCommon };

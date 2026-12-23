@@ -733,72 +733,127 @@ it.live("accepts a reply of exactly 65536 bytes before the newline and refuses o
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
-it.live("a worker keeps the thread but withholds its checkout inside another project", () =>
+it.live.each([
+  "checkout folder",
+  "linked worktree",
+  "separate Git directory",
+  "task folder",
+] as const)("a worker keeps the thread but refuses a %s held by another project", (layout) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const threads = yield* ProjectionStore.ProjectionStoreV2;
+    const repositories = yield* ProjectRepositories.FeatureProjectRepositories;
     const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
-    const run = Effect.gen(function* () {
-      yield* Queue.offer(started, yield* FeatureProjectWorker);
-      return yield* Effect.never;
-    });
-    const { tmp, root, registration } = yield* scriptedWorkers(4096, {
-      run,
+    const { tmp, root, query, registration } = yield* scriptedWorkers(4096, {
       projectFolder: true,
       withThread: false,
+      run: Effect.gen(function* () {
+        yield* Queue.offer(started, yield* FeatureProjectWorker);
+        return yield* Effect.never;
+      }),
     });
     const worker = yield* Queue.take(started);
-    const other = path.join(tmp, "other-project");
-    yield* fs.makeDirectory(other, { recursive: true });
-    yield* createProject(ProjectId.make("project:other"), other);
+    const other = path.join(tmp, "other");
     const own = path.join(tmp, "own-worktree");
-    const theirs = path.join(other, "inside");
     yield* git(root, "worktree", "add", "-b", "own", own);
-    yield* git(root, "worktree", "add", "-b", "theirs", theirs);
-    for (const [id, worktreePath] of [
-      ["own", own],
-      ["theirs", theirs],
+    let worktreePath: string;
+    if (layout === "checkout folder") {
+      worktreePath = path.join(other, "inside");
+      yield* git(root, "worktree", "add", "-b", "topic", worktreePath);
+    } else if (layout === "linked worktree") {
+      worktreePath = path.join(tmp, "topic");
+      yield* repository(other);
+      yield* git(other, "worktree", "add", "-b", "topic", worktreePath);
+    } else {
+      worktreePath = path.join(root, "nested");
+      const stores = path.join(other, "stores");
+      yield* fs.makeDirectory(stores, { recursive: true });
+      yield* git(
+        tmp,
+        "init",
+        "--template=",
+        "--separate-git-dir",
+        path.join(stores, "n.git"),
+        worktreePath,
+      );
+      yield* git(worktreePath, "config", "core.worktree", worktreePath);
+    }
+    for (const [id, folder] of [
+      [ThreadId.make("thread:own"), own],
+      [threadId, worktreePath],
     ] as const) {
-      const thread = ThreadId.make(`thread:h3:${id}`);
       yield* threads.apply(
         threadCreatedEvent(
-          `event:h3:${id}`,
-          makeThread(thread, DateTime.makeUnsafe(at), { projectId, worktreePath }),
+          `event:${id}`,
+          makeThread(id, DateTime.makeUnsafe(at), {
+            projectId,
+            worktreePath: folder,
+            branch: "topic",
+          }),
         ),
       );
     }
+    const access = repositories.workspaceAccess(projectId, worktreePath);
+    const before = yield* access;
+    assert.isDefined(before.checkout);
+    assert.strictEqual((yield* worker.worktrees({})).items[1]?.worktreePath, worktreePath);
+    const read = query(projectId, worktreePath, "project", "engine", "pid");
+    assert.isNumber(yield* read);
+    const owner = ProjectId.make("project:other");
+    if (layout === "task folder") {
+      const projectRoot = path.join(tmp, "owner");
+      yield* fs.makeDirectory(projectRoot);
+      yield* createProject(owner, projectRoot);
+      const tasks = yield* TaskFolderStore.TaskFolderStore;
+      yield* tasks.put({
+        projectId: owner,
+        projectRoot,
+        root: other,
+        anchor: other,
+        projectPath: other,
+        projectIsWorktree: false,
+        repositories: [],
+      });
+    } else {
+      yield* createProject(owner, other);
+    }
+    const list = repositories.threadRepositories({
+      scope: { environmentId, projectId, threadId },
+      threadCheckoutOnly: false,
+      projectFolder: true,
+    });
     const page = yield* worker.worktrees({});
     assert.lengthOf(page.items, 2);
     assert.strictEqual(page.items[0]?.worktreePath, own);
-    assert.include(page.items[1], {
-      threadId: ThreadId.make("thread:h3:theirs"),
-      checkoutUnavailable: true,
-      worktreePath: null,
-      branch: null,
-    });
-    assert.deepEqual(page.items[1]?.repositories, []);
-    yield* Scope.close(registration, Exit.void);
-  }).pipe(Effect.scoped, Effect.provide(services)),
-);
-
-it.live("a scoped worker is not queried in a worktree inside another project", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const { tmp, root, query, registration } = yield* scriptedWorkers(4096, {
-      projectFolder: true,
-    });
-    const other = path.join(tmp, "other-project");
-    yield* fs.makeDirectory(other, { recursive: true });
-    yield* createProject(ProjectId.make("project:other"), other);
-    const own = path.join(tmp, "own-worktree");
-    const theirs = path.join(other, "inside");
-    yield* git(root, "worktree", "add", "-b", "own", own);
-    yield* git(root, "worktree", "add", "-b", "theirs", theirs);
     assert.isNumber(yield* query(projectId, own, "project", "engine", "pid"));
-    const refused = yield* query(projectId, theirs, "project", "engine", "pid").pipe(Effect.flip);
-    assert.strictEqual(refused.reason, "unavailable");
+    const outcome = Effect.match({
+      onFailure: (error: { readonly reason: string }) => error.reason,
+      onSuccess: () => "granted",
+    });
+    assert.deepEqual(
+      {
+        list: yield* list.pipe(outcome),
+        workspace: yield* access.pipe(outcome),
+        previous: yield* before.verify.pipe(outcome),
+        page: page.items[1],
+        query: yield* read.pipe(outcome),
+      },
+      {
+        list: "unavailable",
+        workspace: "unavailable",
+        previous: "unavailable",
+        page: {
+          threadId,
+          archived: false,
+          checkoutUnavailable: true,
+          worktreePath: null,
+          branch: null,
+          repositories: [],
+        },
+        query: "unavailable",
+      },
+    );
     yield* Scope.close(registration, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(services)),
 );

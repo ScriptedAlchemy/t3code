@@ -252,6 +252,18 @@ it.live(
     }).pipe(Effect.provide(testLayer)),
 );
 
+it.live("rechecks a thread's Git store even when reusing its ordinary checkout proof", () =>
+  Effect.gen(function* () {
+    const { at, root, repositories } = yield* fixture;
+    const checkout = at("primary", "nested");
+    yield* init(checkout);
+    yield* makeProject(root);
+    const grant = yield* repositories.workspaceAccess(primaryProjectId, checkout);
+    yield* makeProject(at("primary", "nested", ".git"), [], otherProjectId);
+    expect(yield* Effect.flip(grant.verify)).toMatchObject({ reason: "unavailable" });
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.live("this project's worktree placed inside another project's folder is withheld", () =>
   Effect.gen(function* () {
     const { at, root, fs, repositories } = yield* fixture;
