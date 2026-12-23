@@ -270,19 +270,23 @@ describe("an agent's request key", () => {
       }).pipe(Effect.provide(makeLayer())),
   );
 
-  it.effect.each(["message", "rename"] as const)(
+  it.effect.each(["message", "same text", "rename"] as const)(
     "a send never answers with another caller's %s under its IDs",
     (taken) =>
       Effect.gen(function* () {
         const { call, threadId, userSend, uiRename, textsOf } = yield* setup();
+        const text = taken === "same text" ? "From the agent" : "From the UI";
         yield* taken === "rename"
           ? uiRename("thread-send")
-          : userSend("From the UI", {
+          : userSend(text, {
               commandId: "command:mcp:client%3Alisted:thread-send:key",
-              messageId: "message:mcp:client%3Alisted:thread-send:key",
+              messageId:
+                taken === "same text"
+                  ? "from-the-ui"
+                  : "message:mcp:client%3Alisted:thread-send:key",
             });
         refused(yield* call("t3_thread_send", { message: "From the agent" }), different);
-        assert.deepEqual(yield* textsOf(threadId), taken === "rename" ? [] : ["From the UI"]);
+        assert.deepEqual(yield* textsOf(threadId), taken === "rename" ? [] : [text]);
       }).pipe(Effect.provide(makeLayer())),
   );
 
@@ -332,8 +336,12 @@ describe("an agent's request key", () => {
   ] as const)("%s is refused when its ID was used for something else", ([operation, args]) =>
     Effect.gen(function* () {
       const { call, userSend, uiRename, state } = yield* setup();
-      yield* userSend("Working");
       yield* uiRename(operation);
+      // An idle thread has no run to interrupt, but a stop also holds its queue and delegated work.
+      const idle = yield* call("t3_thread_interrupt", args);
+      if (operation === "thread-stop") refused(idle, different);
+      else assert.equal(idle.value.status, "no_active_run", idle.text);
+      yield* userSend("Working");
       refused(yield* call("t3_thread_interrupt", args), different);
       assert.equal((yield* state).runs[0]!.status, "starting");
       const fresh = yield* call("t3_thread_interrupt", { ...args, clientRequestId: "new" });
