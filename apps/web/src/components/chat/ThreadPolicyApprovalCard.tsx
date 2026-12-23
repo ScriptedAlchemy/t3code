@@ -11,14 +11,14 @@ import {
   type ThreadPolicyApproval,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { PaperclipIcon } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { type MouseEvent, use, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { threadPolicyApprovals } from "../../state/threadPolicyApprovals";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { HeldMessage } from "./HeldMessage";
 import { OperatorActionContext } from "./useOperatorAction";
 
 const noHeldMessageAtom = Atom.make(AsyncResult.initial<null, never>());
@@ -33,7 +33,6 @@ export function ThreadPolicyApprovalCard(props: {
     | ((message: RestorableHeldMessage) => Promise<string | null>)
     | undefined;
 }) {
-  const gt = useGT();
   const m = useMessages();
   const permitted = useAtomValue(threadPolicyApprovals.respond.permissionAtom(props.environmentId));
   const canRecover = useAtomValue(
@@ -125,27 +124,8 @@ export function ThreadPolicyApprovalCard(props: {
       <p className="whitespace-pre-wrap wrap-anywhere text-sm text-foreground">
         {props.approval.summary}
       </p>
-      {held !== null ? (
-        <div
-          role="group"
-          aria-label={gt`Held message`}
-          className="flex max-h-72 min-w-0 flex-col gap-2 overflow-y-auto rounded-lg bg-muted/50 p-3"
-        >
-          {held.text !== "" ? (
-            <p className="whitespace-pre-wrap wrap-anywhere text-sm text-foreground">{held.text}</p>
-          ) : null}
-          {held.attachmentNames.length > 0 ? (
-            <ul className="flex flex-col gap-1 text-xs text-muted-foreground">
-              {held.attachmentNames.map((name, index) => (
-                // oxlint-disable-next-line react/no-array-index-key -- names can repeat and never move
-                <li key={index} className="flex min-w-0 items-center gap-1.5">
-                  <PaperclipIcon aria-hidden className="size-3 shrink-0" />
-                  <span className="truncate">{name}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
+      {heldMessage !== null ? (
+        <HeldMessage message={heldMessage} />
       ) : heldResult._tag === "Failure" ? (
         <p className="text-xs text-muted-foreground">
           <T>The message could not be loaded.</T>

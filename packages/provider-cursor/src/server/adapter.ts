@@ -3502,9 +3502,10 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 context.finalized ||
                 context.providerTurnId !== turnInput.providerTurnId
               ) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: `Grok Build provider turn ${turnInput.providerTurnId} is not active.`,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
                 });
               }
               // The live run already has the runtime instructions from startTurn.
@@ -3526,14 +3527,27 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               const outcome =
                 context.run.steer === undefined
                   ? "revert_to_followup"
-                  : yield* context.run.steer(text);
+                  : yield* context.run.steer(text).pipe(
+                      // The run may have taken it before the call failed.
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderAdapter.ProviderAdapterSteerRunError({
+                            driver: CursorAgentSdk.CURSOR_PROVIDER,
+                            providerThreadId: turnInput.providerThread.id,
+                            providerTurnId: turnInput.providerTurnId,
+                            deliveryUnknown: true,
+                            cause,
+                          }),
+                      ),
+                    );
               if (outcome === "complete_delivered") {
-                return;
-              }
-              if (context.interrupted) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                return yield* emitProviderEvent({
+                  type: "steer.updated",
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: "Grok Build steer was interrupted before the run could take it.",
+                  threadId: turnInput.threadId,
+                  runId: turnInput.runId,
+                  messageId: turnInput.message.messageId,
+                  status: "completed",
                 });
               }
               return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
@@ -3545,12 +3559,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerDeclinedError"
+                  cause._tag === "ProviderAdapterSteerDeclinedError" ||
+                  cause._tag === "ProviderAdapterSteerRunError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver: CursorAgentSdk.CURSOR_PROVIDER,
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
+                        deliveryUnknown: false,
                         cause,
                       }),
                 ),

@@ -4,6 +4,7 @@ import {
   CheckpointScopeId,
   CommandId,
   EventId,
+  MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
@@ -1299,7 +1300,20 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
             threadId: ThreadId.make("thread:outbox-reclaim-cleanup"),
             request: { type: "terminal.cleanup" },
           },
+          {
+            id: "effect:outbox-reclaim-c-steer",
+            commandId: reclaimCommand,
+            threadId: ThreadId.make("thread:unsettled-steer"),
+            request: {
+              type: "provider-turn.steer",
+              providerSessionId: ProviderSessionId.make("session:lost"),
+              providerThreadId: ProviderThreadId.make("thread:lost"),
+              providerTurnId: ProviderTurnId.make("turn:lost"),
+              messageId: MessageId.make("message:lost"),
+            },
+          },
         ]);
+        assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId: "crashed-worker" })));
         assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId: "crashed-worker" })));
         assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId: "crashed-worker" })));
         assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, {
@@ -1311,6 +1325,14 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
           "cancelled",
         );
 
+        // A failed settlement needs the original attempt count on the next pass.
+        assert.deepEqual(yield* outbox.listUnsettledSteerThreadIds(), [
+          ThreadId.make("thread:unsettled-steer"),
+        ]);
+        assert.deepInclude(Option.getOrThrow(yield* outbox.get("effect:outbox-reclaim-c-steer")), {
+          status: "running",
+          attemptCount: 1,
+        });
         const reclaimed = Option.getOrThrow(
           yield* outbox.claimNext({ workerId: "recovery-worker" }),
         );

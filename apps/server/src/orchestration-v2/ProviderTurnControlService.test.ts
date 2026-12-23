@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -149,7 +150,17 @@ function makeProjection(input: {
   };
 }
 
+function steerSnapshot(providerTurnId: ProviderTurnId, stopped = false) {
+  return Effect.succeed({
+    type: "user_message",
+    status: stopped ? "cancelled" : "pending",
+    inputIntent: "steer",
+    providerTurnId,
+  } as OrchestrationV2TurnItem);
+}
+
 function layerProjectionStore(
+  providerTurnId: ProviderTurnId,
   getProviderControlContext: ProjectionStore.ProjectionStoreV2["Service"]["getProviderControlContext"],
   thread?: OrchestrationV2ThreadProjection["thread"],
   resolveBinding?: ProjectionStore.ProjectionStoreV2["Service"]["getThreadPolicyBinding"],
@@ -157,6 +168,7 @@ function layerProjectionStore(
 ) {
   return Layer.mock(ProjectionStore.ProjectionStoreV2)({
     getProviderControlContext,
+    getTurnItem: () => steerSnapshot(providerTurnId),
     ...(resolveBinding && { getThreadPolicyBinding: resolveBinding }),
     ...(runs && { getThreadRecords: () => Effect.succeed({ runs } as never) }),
     getThread: () =>
@@ -278,7 +290,7 @@ it.effect(
         rollbackThread: () => Effect.die("unused rollbackThread"),
         forkThread: () => Effect.die("unused forkThread"),
       };
-      const layerProjection = layerProjectionStore((_threadId, target) =>
+      const layerProjection = layerProjectionStore(providerTurnId, (_threadId, target) =>
         Ref.get(projection).pipe(
           Effect.map((current) => ({
             providerThread: current.providerThreads.find(
@@ -490,8 +502,9 @@ it.effect.each([
         Layer.mergeAll(
           fixture.layer,
           fixture.settingsLayer,
-          Layer.mock(EventSink.EventSinkV2)({}),
+          Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getTurnItem: () => steerSnapshot(providerTurnId),
             getThread: () =>
               Effect.sync(() => {
                 threadReads += 1;
@@ -530,7 +543,10 @@ it.effect.each([
                 providerThread,
                 providerTurn: projection.providerTurns[0],
                 attempt: undefined,
-                run: { id: runId } as OrchestrationV2ThreadProjection["runs"][number],
+                run: {
+                  id: runId,
+                  activeAttemptId: attemptId,
+                } as OrchestrationV2ThreadProjection["runs"][number],
                 message: {
                   id: messageId,
                   text:
@@ -634,6 +650,8 @@ it.effect.each([
 
 it.effect.each([
   "sent",
+  "claim-refused",
+  "stopped-after-claim",
   "stale",
   "budget",
   "budget-null-turn-window",
@@ -652,6 +670,8 @@ it.effect.each([
   (mode) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
+      let refuseClaim = mode === "claim-refused";
+      let stopped = false;
       const threadId = ThreadId.make("knowledge-steer-thread");
       const projectId = ProjectId.make("knowledge-steer-project");
       const providerSessionId = ProviderSessionId.make("knowledge-steer-session");
@@ -752,7 +772,15 @@ it.effect.each([
             disabledLayer,
             McpAppModelContext.layerEmpty,
             ServerSettings.layerTest(),
-            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EventSink.EventSinkV2)({
+              updateSteer: () =>
+                Effect.sync(() => {
+                  if (mode === "stopped-after-claim") stopped = true;
+                  const refused = refuseClaim;
+                  refuseClaim = false;
+                  return !refused;
+                }),
+            }),
             ThreadPolicyRegistry.layer,
             Layer.mock(ProjectKnowledge.ProjectKnowledge)({
               nativeDeliveryEstimate: (target) =>
@@ -819,6 +847,7 @@ it.effect.each([
                 }),
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getTurnItem: () => steerSnapshot(providerTurnId, stopped),
               getThread: () =>
                 Effect.succeed({
                   ...projection.thread,
@@ -981,8 +1010,22 @@ it.effect.each([
               return yield* Fiber.join(sending);
             })
           : control.steer(input).pipe(Effect.result);
+        if (mode === "stopped-after-claim") {
+          assert.isTrue(stopped);
+          assert.isEmpty(received);
+          assert.equal(receipts[0]?.status, "failed");
+          return;
+        }
+        if (mode === "claim-refused") {
+          assert.isEmpty(received);
+          assert.equal(receipts[0]?.status, "failed");
+          yield* control.steer(input);
+          assert.lengthOf(received, 1);
+          assert.include(received[0]!, "Use the project-selected test runner.");
+          return;
+        }
         if (mode.includes("replaced")) {
-          assert.equal(first._tag, uncertain ? "Failure" : "Success");
+          assert.equal(first._tag, "Success");
           completed = true;
           replaced = true;
           if (mode === "uncertain-replaced-legacy") {
@@ -990,12 +1033,8 @@ it.effect.each([
             receipts[0] = { ...legacyReceipt, nativeThreadId: null };
           }
           const retried = yield* control.steer(input).pipe(Effect.result);
-          if (uncertain) {
-            assert.equal(retried._tag, "Failure");
-            if (retried._tag === "Failure") assert.notEqual(retried.failure.turnCompleted, true);
-          } else {
-            assert.equal(retried._tag, "Success");
-          }
+          // An uncertain steer settles with a notice, so nothing sends it again.
+          assert.equal(retried._tag, "Success");
           assert.lengthOf(received, 1);
           return;
         }
@@ -1020,8 +1059,8 @@ it.effect.each([
             received.every((text) => !text.includes("Selected project knowledge is unavailable")),
           );
         } else if (mode === "uncertain") {
-          assert.equal(first._tag, "Failure");
-          assert.equal((yield* control.steer(input).pipe(Effect.result))._tag, "Failure");
+          assert.equal(first._tag, "Success");
+          assert.equal((yield* control.steer(input).pipe(Effect.result))._tag, "Success");
           assert.lengthOf(received, 1);
           assert.equal(receipts[0]?.status, "uncertain");
         } else {
@@ -1059,6 +1098,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
       Layer.provide(
         Layer.mergeAll(
           layerProjectionStore(
+            providerTurnId,
             () =>
               Effect.succeed({
                 providerThread,
@@ -1090,7 +1130,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
             },
           ),
           layerSessions(sessionId, runtime),
-          Layer.mock(EventSink.EventSinkV2)({}),
+          Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
           Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
           ServerSettings.layerTest(),
           disabledLayer,
@@ -1140,6 +1180,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
 
 it.effect.each([
   { sent: "a user's message", wake: {}, reported: true },
+  { sent: "an obsolete attempt", wake: {}, reported: false, moved: true },
   {
     sent: "a notification",
     wake: {
@@ -1154,7 +1195,7 @@ it.effect.each([
     },
     reported: false,
   },
-])("a steer with unknown delivery is retried only for a wake: $sent", ({ wake, reported }) =>
+])("a steer with unknown delivery is retried only for a wake: $sent", ({ wake, reported, moved }) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("thread:steer-unknown");
@@ -1170,24 +1211,29 @@ it.effect.each([
     } as OrchestrationV2ProviderThread;
     const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
     const notices: Array<string | null> = [];
+    let writes = 0;
+    let sends = 0;
     const runtime = {
       instanceId: providerInstanceId,
       driver,
       providerSessionId: sessionId,
-      steerTurn: () =>
-        Effect.fail(
+      steerTurn: () => {
+        sends++;
+        return Effect.fail(
           new ProviderAdapter.ProviderAdapterSteerRunError({
             driver,
             providerThreadId: providerThread.id,
             providerTurnId,
             deliveryUnknown: true,
           }),
-        ),
+        );
+      },
     } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
     const layerControl = ProviderTurnControlService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           layerProjectionStore(
+            providerTurnId,
             () =>
               Effect.succeed({
                 providerThread,
@@ -1206,7 +1252,7 @@ it.effect.each([
                 run: {
                   id: RunId.make("run:steer-unknown"),
                   status: "running",
-                  activeAttemptId: attemptId,
+                  activeAttemptId: moved ? RunAttemptId.make("replacement") : attemptId,
                   rootNodeId: null,
                   providerInstanceId,
                 } as OrchestrationV2Run,
@@ -1226,11 +1272,16 @@ it.effect.each([
           ),
           layerSessions(sessionId, runtime),
           Layer.mock(EventSink.EventSinkV2)({
-            write: ({ events }) =>
-              Effect.sync(() => {
-                for (const event of events)
-                  if (event.type === "turn-item.updated") notices.push(event.payload.title);
-                return [];
+            updateSteer: ({ signal }) =>
+              Effect.suspend(() => {
+                if (signal === "unknown") {
+                  if (++writes === 1)
+                    return Effect.fail(
+                      new EventSink.EventSinkWriteError({ eventCount: 2, cause: "busy" }),
+                    );
+                  notices.push("Steer delivery not confirmed");
+                }
+                return Effect.succeed(signal === "offer");
               }),
           }),
           Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
@@ -1254,6 +1305,9 @@ it.effect.each([
     // The outbox retries a steer that fails, so a reported one must succeed.
     assert.equal(steered._tag, reported ? "Success" : "Failure");
     assert.deepEqual(notices, reported ? ["Steer delivery not confirmed"] : []);
+    assert.equal(writes, reported ? 2 : 0);
+    assert.equal(sends, moved ? 0 : 1);
+    if (moved && steered._tag === "Failure") assert.isTrue(steered.failure.steerDeclined);
   }),
 );
 
@@ -1378,6 +1432,7 @@ it.effect.each(pluginSteerCases)(
         Layer.provide(
           Layer.mergeAll(
             layerProjectionStore(
+              providerTurnId,
               () =>
                 Effect.succeed({
                   providerThread,
@@ -1438,7 +1493,7 @@ it.effect.each(pluginSteerCases)(
                     ),
             }),
             layerSessions(sessionId, runtime),
-            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
             Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
             ServerSettings.layerTest(),
             disabledLayer,
@@ -1797,7 +1852,7 @@ it.effect.each([
               runtime,
               name === "no live runtime" ? undefined : { generation: runtimeGeneration },
             ),
-            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
             McpAppModelContext.layerEmpty,
           ),
         ),
