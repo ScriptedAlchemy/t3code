@@ -622,6 +622,63 @@ describe("a request key for delegated work, secrets and links", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect(
+    "task_cancel drops the completion notice of the task it names, not of an earlier one",
+    () =>
+      Effect.gen(function* () {
+        const { orchestrator, call } = yield* setup();
+        const sink = yield* EventSink.EventSinkV2;
+        const started = yield* call("delegate_task", { task: "One" }, session1);
+        const childThreadId = started.value.childThreadId as ThreadId;
+        const cancel = (taskId: unknown) =>
+          call("task_cancel", { taskId, clientRequestId: "stop" }, session1);
+        accepted(yield* cancel(started.value.taskId));
+        const follow = yield* call(
+          "t3_thread_send",
+          { threadId: childThreadId, message: "Go on", clientRequestId: "follow" },
+          session1,
+        );
+        const taskOf = orchestrator
+          .getThreadProjection(callerId)
+          .pipe(
+            Effect.map(({ subagents }) => subagents.find(({ id }) => id === follow.value.taskId)!),
+          );
+        const task = yield* taskOf;
+        const run = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+        const now = yield* DateTime.now;
+        // The follow-up finished, and its parent has not been told yet.
+        yield* sink.write({
+          events: [
+            {
+              type: "run.updated",
+              id: EventId.make("follow-up-finished"),
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+            {
+              type: "subagent.updated",
+              id: EventId.make("follow-up-notice"),
+              threadId: callerId,
+              occurredAt: now,
+              payload: {
+                ...task,
+                status: "completed",
+                result: "Done",
+                completedAt: now,
+                completionDelivery: { state: "pending", observedByRunId: null },
+              },
+            },
+          ],
+        });
+        assert.equal((yield* taskOf).completionDelivery?.state, "pending");
+        const outcome = yield* cancel(follow.value.taskId);
+        accepted(outcome);
+        assert.equal((yield* taskOf).completionDelivery?.state, "disposed", outcome.text);
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("request_secret never answers with a secret asked for by another request", () =>
     Effect.gen(function* () {
       const { orchestrator, call } = yield* setup();

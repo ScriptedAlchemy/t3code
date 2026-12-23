@@ -3786,7 +3786,8 @@ const make = Effect.gen(function* () {
                 commandId: stableCommandId({
                   scope,
                   requestKey: key,
-                  operation: "cancel-task-completion-delivery",
+                  // A follow-up shares its parent and child threads with the task before it.
+                  operation: `cancel-task-completion-delivery:${input.taskId}`,
                 }),
                 parentThreadId: scope.thread.threadId,
                 taskId: input.taskId,
