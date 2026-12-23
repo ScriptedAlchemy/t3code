@@ -53,11 +53,17 @@ export const Current = Context.Reference<
       readonly tool: string;
       readonly restart: boolean;
       readonly previous?: Outcome;
+      readonly wrote: { value: boolean };
       readonly release: Effect.Effect<void, SqlError.SqlError>;
       readonly commit: (result: Outcome) => Effect.Effect<void, SqlError.SqlError>;
     }
   | undefined
 >("t3/persistence/AgentRequest", { defaultValue: () => undefined });
+
+export const noteWrite = Effect.gen(function* () {
+  const request = yield* Current;
+  if (request !== undefined) request.wrote.value = true;
+});
 
 export const RemoteFollowUp = Context.Reference<Outcome | undefined>(
   "t3/persistence/AgentRequest/RemoteFollowUp",
@@ -89,6 +95,7 @@ export const recordCommand = Effect.fn("AgentRequest.recordCommand")(function* (
 ) {
   const request = yield* Current;
   if (!request || request.previous) return;
+  request.wrote.value = true;
   const { threadId, commandId, commandType } = command;
   const own = events.map(({ event }) => event).filter((event) => event.threadId === threadId);
   const created = own.find((event) => event.type === "run.created");

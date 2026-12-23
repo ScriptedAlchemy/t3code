@@ -913,6 +913,31 @@ describe("a request key for delegated work and links", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect("only a caller over a link is told that a refused call wrote nothing", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const linkedScope: McpInvocationContext.McpInvocationScope = {
+        ...session1,
+        client: { sessionId: "link-session", label: "Peer", access: "full-access", linked: true },
+      };
+      const missing = { projectId: ProjectId.make("project:missing") };
+      const linked = yield* call(
+        "t3_thread_launch",
+        { ...missing, clientRequestId: "linked" },
+        linkedScope,
+      );
+      assert.isTrue(linked.failed, linked.text);
+      assert.equal(JSON.parse(linked.text).nothingWritten, true);
+      const ordinary = yield* call(
+        "t3_thread_launch",
+        { ...missing, clientRequestId: "ordinary" },
+        session1,
+      );
+      assert.isTrue(ordinary.failed, ordinary.text);
+      assert.notProperty(JSON.parse(ordinary.text), "nothingWritten");
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("create_threads never takes another command for its prompt", () =>
     Effect.gen(function* () {
       const { orchestrator, call, textsOf } = yield* setup();

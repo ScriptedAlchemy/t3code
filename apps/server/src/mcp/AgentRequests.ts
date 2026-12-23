@@ -143,7 +143,7 @@ const make = Effect.gen(function* () {
     )
       return yield* execute;
     const scope = yield* McpInvocationContext.McpInvocationContext;
-    if (!scope.thread) return yield* execute;
+    if (!scope.thread && scope.client?.linked !== true) return yield* execute;
     const id = yield* requestIdentity(scope, tool, input.clientRequestId).pipe(
       Effect.provideService(Digest.Digest, digest),
     );
@@ -222,10 +222,12 @@ const make = Effect.gen(function* () {
         }
         let committed = false;
         let forwarded = false;
+        const wrote = { value: false };
         // A batch records each creation. A manual run first claims the schedule and
         // then records the destination in the command that starts the turn.
-        const commit = (ids: Request.Outcome) =>
-          sql`
+        const commit = (ids: Request.Outcome) => {
+          wrote.value = true;
+          return sql`
         INSERT INTO mcp_agent_requests (request_id, fingerprint, accepted_at, outcome)
         VALUES (${id},${fingerprint},strftime('%Y-%m-%dT%H:%M:%fZ','now'),${encode({ ...ids, ...(taskId ? { taskId } : {}) })})
         ON CONFLICT(request_id) DO UPDATE SET outcome =
@@ -243,6 +245,7 @@ const make = Effect.gen(function* () {
             ),
             Effect.asVoid,
           );
+        };
         const result = yield* execute.pipe(
           Effect.tapError((error) =>
             Effect.sync(() => {
@@ -255,11 +258,14 @@ const make = Effect.gen(function* () {
                   (tool === "run_scheduled_task_now" && error.code === "invalid_request"))
               )
                 replay.onlyIds = true;
+              if (!row && !wrote.value && scope.client?.linked === true && isFailure(error))
+                Object.assign(error, { nothingWritten: true });
             }),
           ),
           Effect.provideService(Request.Current, {
             tool,
             restart: input.mode === "restart",
+            wrote,
             commit,
             release:
               sql`DELETE FROM mcp_agent_requests WHERE request_id=${id} AND fingerprint=${fingerprint} AND json_extract(outcome,'$.pending')=1`.pipe(
@@ -293,6 +299,7 @@ const make = Effect.gen(function* () {
                     Effect.mapError(unavailable),
                   )
                 : yield* identifiers(result).pipe(Effect.mapError(unavailable));
+          wrote.value = true;
           yield* sql`INSERT INTO mcp_agent_requests (request_id,fingerprint,accepted_at,outcome)
           VALUES (${id},${fingerprint},strftime('%Y-%m-%dT%H:%M:%fZ','now'),${encode(ids)})
           ON CONFLICT(request_id) DO UPDATE SET outcome=excluded.outcome

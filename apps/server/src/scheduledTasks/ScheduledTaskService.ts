@@ -782,7 +782,9 @@ export const layer = Layer.effect(
         readonly secretChanged: boolean;
       },
     ) =>
-      sql<{ task_id: string }>`
+      AgentRequest.noteWrite.pipe(
+        Effect.andThen(
+          sql<{ task_id: string }>`
         INSERT INTO scheduled_tasks (
           task_id,
           title,
@@ -883,7 +885,8 @@ export const layer = Layer.effect(
             ELSE scheduled_tasks.webhook_secret
           END
         RETURNING task_id
-      `.pipe(
+      `,
+        ),
         Effect.mapError((cause) =>
           taskError("Could not save schedule task.", { taskId: task.id, cause }),
         ),
@@ -908,7 +911,9 @@ export const layer = Layer.effect(
         );
 
     const markRunning = (id: ScheduledTaskId, startedAtIso: string, webhookDeliveryId?: string) =>
-      sql<{ task_id: string }>`
+      AgentRequest.noteWrite.pipe(
+        Effect.andThen(
+          sql<{ task_id: string }>`
         UPDATE scheduled_tasks
         SET updated_at = ${startedAtIso},
             last_run_at = ${startedAtIso},
@@ -920,7 +925,8 @@ export const layer = Layer.effect(
             pending_outcome_message_id = NULL
         WHERE task_id = ${id}
         RETURNING task_id
-      `.pipe(
+      `,
+        ),
         Effect.mapError((cause) =>
           taskError("Could not mark schedule task as running.", { taskId: id, cause }),
         ),
@@ -944,7 +950,9 @@ export const layer = Layer.effect(
         readonly messageId: MessageId;
       } | null;
     }) =>
-      sql`
+      AgentRequest.noteWrite.pipe(
+        Effect.andThen(
+          sql`
         UPDATE scheduled_tasks
         SET updated_at = ${input.completedAtIso},
             ${input.disable ? sql`enabled = 0,` : sql``}
@@ -959,7 +967,8 @@ export const layer = Layer.effect(
           AND last_run_status = 'running'
           AND last_run_at = ${input.startedAtIso}
         RETURNING task_id
-      `.pipe(
+      `,
+        ),
         Effect.map((rows) => rows.length > 0),
         Effect.mapError((cause) =>
           taskError("Could not record schedule task run.", { taskId: input.id, cause }),
@@ -981,6 +990,7 @@ export const layer = Layer.effect(
         const reread = yield* Effect.result(findTask(task.id));
         if (Result.isSuccess(reread) && reread.success === null) return;
         const source = Result.isSuccess(reread) && reread.success !== null ? reread.success : task;
+        yield* AgentRequest.noteWrite;
         yield* sql`
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
@@ -1073,6 +1083,7 @@ export const layer = Layer.effect(
     // cleanup here; a later deletion finds the binding. An unconfirmed lookup keeps the binding.
     const bindThread = Effect.fn("ScheduledTaskService.bindThread")(
       function* (task: ScheduledTask, threadId: ThreadId) {
+        yield* AgentRequest.noteWrite;
         yield* sql`
           UPDATE scheduled_tasks SET thread_id = ${threadId}
           WHERE task_id = ${task.id} AND created_at = ${task.createdAt}
@@ -1850,6 +1861,7 @@ export const layer = Layer.effect(
         rescheduledTo: next,
       });
       // `task` can be a stale batch snapshot; a run or edit since then already moved the row on.
+      yield* AgentRequest.noteWrite;
       const updated = yield* sql`
         UPDATE scheduled_tasks
         SET next_run_at = ${next},

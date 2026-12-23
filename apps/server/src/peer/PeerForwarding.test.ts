@@ -15,6 +15,7 @@ import {
   ProviderInstanceId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   type SourceControlCloneRepositoryInput,
   ThreadId,
   TurnItemId,
@@ -57,6 +58,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
@@ -69,6 +71,7 @@ const box = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
 const boxThread = ThreadId.make("thread:box-auto");
 const boxRun = RunId.make("run:box-auto");
+const boxScheduledTaskId = ScheduledTaskId.make("scheduled-task:box-seed");
 
 /** What B's thread service was asked to do. */
 interface Seen {
@@ -299,34 +302,57 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
   );
 
 /** B launches whatever it is asked to, and records it. */
-const wrapBoxLaunches = (seen: Ref.Ref<Seen>) =>
+const wrapBoxLaunches = (seen: Ref.Ref<Seen>, failAfterWrite = false) =>
   Layer.effect(
     ThreadLaunch.ThreadLaunchService,
     Effect.map(ThreadLaunch.ThreadLaunchService, (real) =>
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
-        launch: (input) =>
-          Ref.update(seen, (current) => ({
-            ...current,
-            launches: [...current.launches, input],
-          })).pipe(
-            Effect.as({
-              threadId: input.threadId!,
-              projection: idleThreadProjection({
-                ...liveThreadShell(input.threadId!, {
-                  runtimeMode: input.runtimeMode,
-                  interactionMode: input.interactionMode,
+        checkWorktreeBase: (input) =>
+          input.workspaceStrategy.type === "worktree" &&
+          input.workspaceStrategy.baseRef === "no-such-branch"
+            ? Effect.fail(
+                new ThreadLaunch.ThreadLaunchBaseRefError({
+                  projectId: input.projectId,
+                  projectTitle: "t3code",
+                  workspaceRoot: "/box/t3code",
+                  baseRef: "no-such-branch",
                 }),
-                projectId: input.projectId,
-                title: input.title,
-                modelSelection: input.modelSelection ?? {
-                  instanceId: ProviderInstanceId.make("codex"),
-                  model: "gpt-5.4",
-                },
-              }),
-              resumed: false,
-            }),
-          ),
+              )
+            : Effect.void,
+        launch: (input) =>
+          failAfterWrite
+            ? real.launch(input).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new ThreadManagement.ThreadManagementProviderInstanceDisabledError({
+                      projectId: input.projectId,
+                      instanceId: input.modelSelection.instanceId,
+                    }),
+                  ),
+                ),
+              )
+            : Ref.update(seen, (current) => ({
+                ...current,
+                launches: [...current.launches, input],
+              })).pipe(
+                Effect.as({
+                  threadId: input.threadId!,
+                  projection: idleThreadProjection({
+                    ...liveThreadShell(input.threadId!, {
+                      runtimeMode: input.runtimeMode,
+                      interactionMode: input.interactionMode,
+                    }),
+                    projectId: input.projectId,
+                    title: input.title,
+                    modelSelection: input.modelSelection ?? {
+                      instanceId: ProviderInstanceId.make("codex"),
+                      model: "gpt-5.4",
+                    },
+                  }),
+                  resumed: false,
+                }),
+              ),
       }),
     ),
   );
@@ -444,7 +470,11 @@ const layerNamedProjectsRoot = Layer.effect(
  * OAuth. `linkSession` is filled in once A links, so B's fixture thread reads
  * as one that link started.
  */
-const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
+const serveBox = (
+  seen: Ref.Ref<Seen>,
+  linkSession: Ref.Ref<string>,
+  options?: { readonly failLaunchAfterWrite?: boolean },
+) =>
   Effect.gen(function* () {
     const layerConfig = ServerConfig.layerTest(process.cwd(), {
       prefix: "t3-peer-forwarding-box-",
@@ -471,14 +501,33 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       Layer.provide(layerBoxEnv),
       Layer.provide(FetchHttpClient.layer),
     );
+    const layerSeedSchedule = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const schedules = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* schedules.upsert({
+          id: boxScheduledTaskId,
+          title: "Box seed",
+          prompt: "Seed",
+          projectId: boxProject,
+          schedule: { type: "interval", everyMs: 60_000 },
+          enabled: true,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "auto",
+          interactionMode: "default",
+        });
+      }),
+    );
     const tools = Layer.mergeAll(
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit,
+      layerSeedSchedule,
     ).pipe(
       Layer.provide(DocumentText.layer),
+      Layer.provide(AgentRequests.layer),
       Layer.provide(wrapBoxThreads(seen, linkSession)),
-      Layer.provide(wrapBoxLaunches(seen)),
+      Layer.provide(wrapBoxLaunches(seen, options?.failLaunchAfterWrite === true)),
       Layer.provide(wrapBoxProjects(seen)),
       Layer.provide(layerNamedProjectsRoot),
       Layer.provide(layerBoxSupport),
@@ -629,11 +678,14 @@ const makeLaptop = Effect.gen(function* () {
   };
 });
 
-const setupLinked = (access: AuthMcpClientAccess = "auto") =>
+const setupLinked = (
+  access: AuthMcpClientAccess = "auto",
+  options?: { readonly failLaunchAfterWrite?: boolean },
+) =>
   Effect.gen(function* () {
     const seen = yield* Ref.make<Seen>(nothingSeen);
     const linkSession = yield* Ref.make("");
-    const b = yield* serveBox(seen, linkSession);
+    const b = yield* serveBox(seen, linkSession, options);
     const a = yield* makeLaptop;
     yield* linkTo(a.links, b, access);
     yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
@@ -895,6 +947,129 @@ it.effect("a definite peer refusal leaves the key free for a corrected send", ()
       const corrected = yield* send(boxThread);
       expect(corrected.isError, JSON.stringify(corrected.content)).toBe(false);
       expect((yield* Ref.get(seen)).sends).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("refused linked launches keep their key free for the corrected launch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "full-access");
+      const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+      const launch = (args: Record<string, unknown>, key: string) =>
+        a.call("thread:laptop-full", "t3_thread_launch", {
+          environmentId: box.environmentId,
+          title: "Once",
+          modelSelection,
+          message: "Run",
+          clientRequestId: key,
+          ...args,
+        });
+      for (const [name, wrong, right] of [
+        [
+          "wrong project",
+          { projectId: ProjectId.make("project:missing") },
+          { projectId: boxProject },
+        ],
+        [
+          "missing base branch",
+          {
+            projectId: boxProject,
+            workspaceStrategy: { type: "worktree", baseRef: "no-such-branch" },
+          },
+          { projectId: boxProject, workspaceStrategy: { type: "worktree", baseRef: "main" } },
+        ],
+      ] as const) {
+        const key = `launch-${name}`;
+        const first = yield* launch(wrong, key);
+        expect(failureOf(first), name).toMatchObject({ code: "invalid_request" });
+        const repeated = yield* launch(wrong, key);
+        expect(failureOf(repeated), name).toEqual(failureOf(first));
+        const corrected = yield* launch(right, key);
+        expect(corrected.isError, `${name}: ${JSON.stringify(corrected.content)}`).toBe(false);
+        const replay = yield* launch(right, key);
+        expect(replay.structuredContent, name).toMatchObject({
+          replay: expect.stringContaining("Nothing new"),
+        });
+      }
+      expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked refusal for a missing run keeps its key free for the corrected interrupt", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupLinked("full-access");
+      const interrupt = (args: Record<string, unknown>) =>
+        a.call("thread:laptop-full", "t3_thread_interrupt", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          clientRequestId: "interrupt-run",
+          ...args,
+        });
+      const wrong = { runId: RunId.make("run:none") };
+      const first = yield* interrupt(wrong);
+      expect(failureOf(first)).toMatchObject({ code: "run_not_found" });
+      const repeated = yield* interrupt(wrong);
+      expect(failureOf(repeated)).toEqual(failureOf(first));
+      const corrected = yield* interrupt({ stop: true });
+      expect(corrected.isError, JSON.stringify(corrected.content)).toBe(false);
+      const replay = yield* interrupt({ stop: true });
+      expect(replay.structuredContent).toMatchObject({
+        replay: expect.stringContaining("Nothing new"),
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked refusal for a missing schedule keeps its key free for the corrected run", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupLinked("full-access");
+      const runNow = (taskId: ScheduledTaskId) =>
+        a.call("thread:laptop-full", "run_scheduled_task_now", {
+          environmentId: box.environmentId,
+          taskId,
+          clientRequestId: "run-schedule",
+        });
+      const missing = ScheduledTaskId.make("scheduled-task:none");
+      const first = yield* runNow(missing);
+      expect(failureOf(first)).toMatchObject({ code: "invalid_request" });
+      const repeated = yield* runNow(missing);
+      expect(failureOf(repeated)).toEqual(failureOf(first));
+      const corrected = yield* runNow(boxScheduledTaskId);
+      expect(corrected.isError, JSON.stringify(corrected.content)).toBe(false);
+      const replay = yield* runNow(boxScheduledTaskId);
+      expect(replay.structuredContent).toMatchObject({
+        replay: expect.stringContaining("Nothing new"),
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked launch that wrote before an invalid_request keeps its key uncertain", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupLinked("full-access", { failLaunchAfterWrite: true });
+      const args = {
+        environmentId: box.environmentId,
+        projectId: boxProject,
+        title: "Once",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        clientRequestId: "wrote-then-refused",
+      };
+      const first = yield* a.call("thread:laptop-full", "t3_thread_launch", args);
+      const refused = failureOf(first);
+      expect(refused).toMatchObject({ code: "invalid_request" });
+      expect(refused).not.toHaveProperty("nothingWritten");
+      const retry = yield* a.call("thread:laptop-full", "t3_thread_launch", args);
+      expect(failureOf(retry)).toMatchObject({ code: "orchestration_error" });
+      expect(failureOf(retry)?.message).toContain("may already have reached");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

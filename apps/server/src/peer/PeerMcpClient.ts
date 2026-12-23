@@ -87,7 +87,11 @@ const decodeResponseId = Schema.decodeUnknownOption(
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ code: OrchestratorMcpFailure.fields.code, message: Schema.String }),
+    Schema.Struct({
+      code: OrchestratorMcpFailure.fields.code,
+      message: Schema.String,
+      nothingWritten: Schema.optional(Schema.Boolean),
+    }),
   ),
 );
 
@@ -422,23 +426,24 @@ const make = Effect.gen(function* () {
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
-        // Only typed admission failures prove that the peer did not write.
-        // Generic invalid_request and orchestration errors can follow a commit.
+        // A peer that tracks its writes says so. Older peers prove nothing was
+        // written only by these typed admission failures.
         if (
           input.write &&
           Option.isSome(refused) &&
-          [
-            "capability_denied",
-            "model_unavailable",
-            "provider_unavailable",
-            "thread_not_found",
-            "runtime_mode_escalation_denied",
-            "interaction_mode_escalation_denied",
-            "delegation_denied",
-            "thread_not_sendable",
-            "parent_not_active",
-            "thread_credential_required",
-          ].includes(refused.value.code)
+          (refused.value.nothingWritten === true ||
+            [
+              "capability_denied",
+              "model_unavailable",
+              "provider_unavailable",
+              "thread_not_found",
+              "runtime_mode_escalation_denied",
+              "interaction_mode_escalation_denied",
+              "delegation_denied",
+              "thread_not_sendable",
+              "parent_not_active",
+              "thread_credential_required",
+            ].includes(refused.value.code))
         )
           yield* input.write.release;
         return Result.fail(
