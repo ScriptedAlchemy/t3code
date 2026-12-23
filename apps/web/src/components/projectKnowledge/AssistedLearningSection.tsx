@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { assistedLearningRunLabel } from "@t3tools/client-runtime/projectKnowledge";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { projectOverridesPatch, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -37,14 +37,15 @@ export function AssistedLearningSection(props: {
     const result = await update({
       environmentId: props.environmentId,
       input: {
-        patch: {
-          projectSettingsOverrides: {
+        patch: projectOverridesPatch(
+          {
             [props.projectId]: {
               ...settings.projectSettingsOverrides[props.projectId],
               enableAssistedLearning: next,
             },
           },
-        },
+          ["enableAssistedLearning"],
+        ),
       },
     });
     setBusy(false);

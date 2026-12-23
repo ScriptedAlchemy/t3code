@@ -310,9 +310,21 @@ function pickOverrideKeys(entry: ProjectSettingsOverrides | undefined, known: bo
 function mergeProjectSettingsOverridesPatch(
   current: Readonly<Record<string, ProjectSettingsOverrides>>,
   patch: Readonly<Record<string, ProjectSettingsOverrides | null>>,
+  changedKeys: Readonly<Record<string, ReadonlyArray<string>>> = {},
 ): Record<string, ProjectSettingsOverrides> {
   const next = new Map(Object.entries(current));
   for (const [projectId, entry] of Object.entries(patch)) {
+    const changed = Object.hasOwn(changedKeys, projectId) ? changedKeys[projectId] : undefined;
+    if (changed !== undefined) {
+      const kept = Object.entries(current[projectId] ?? {}).filter(
+        ([key]) => !changed.includes(key) || !knownProjectOverrideKeys.has(key),
+      );
+      const saved = Object.entries(pickOverrideKeys(entry ?? undefined, true)).filter(([key]) =>
+        changed.includes(key),
+      );
+      next.set(projectId, Object.fromEntries([...kept, ...saved]));
+      continue;
+    }
     if (entry === null) {
       next.delete(projectId);
       continue;
@@ -474,6 +486,7 @@ export function applyServerSettingsPatch(
     setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
+    projectSettingsOverrideKeys,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
     projectAutoPullOverrides: _legacyAutoPull,
     projectScriptOverrides: _legacyScripts,
@@ -685,6 +698,7 @@ export function applyServerSettingsPatch(
               mergeProjectSettingsOverridesPatch(
                 current.projectSettingsOverrides,
                 projectSettingsOverridesPatch,
+                projectSettingsOverrideKeys,
               ),
             ).filter(([, entry]) => Object.keys(entry).length > 0),
           ),

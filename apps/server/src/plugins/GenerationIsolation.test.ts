@@ -44,6 +44,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import type * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GenerationPort from "./GenerationPort.ts";
 import {
@@ -745,6 +746,38 @@ it.effect.each(["account", "domain"] as const)(
   },
 );
 
+it.effect.each(["configuration", "unidentified account"] as const)(
+  "refuses consent saved before the provider's %s was replaced",
+  (changed) => {
+    let replaced = false;
+    const transport = layerTransport({
+      account: Effect.succeed(changed === "configuration" ? "fixture@example.invalid" : undefined),
+      replaced: () => replaced,
+    });
+    return Effect.gen(function* () {
+      const { generation, rows } = yield* bindTransport();
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      if (changed === "configuration") {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const { providerInstances } = yield* settings.getSettings;
+        const saved = providerInstances[modelSelection.instanceId]!;
+        yield* settings.updateSettings({
+          providerInstances: {
+            ...providerInstances,
+            [modelSelection.instanceId]: { ...saved, config: { homePath: "/other-account" } },
+          },
+        });
+      } else replaced = true;
+      const failure = yield* generation
+        .provider!.generate({ ...providerRequest, modelSelection })
+        .pipe(Effect.flip);
+      assert.strictEqual(failure.code, "stale");
+      assert.isEmpty(yield* rows);
+    }).pipe(Effect.scoped, Effect.provide(transport));
+  },
+);
+
 it.effect("an interrupted native send retains partial usage and blocks a configured retry", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
@@ -956,3 +989,117 @@ it.effect("sends the instructions saved on the configured generator only when as
     );
   }).pipe(Effect.scoped, Effect.provide(transport));
 });
+
+it.effect.each([
+  { name: "never turned on", settings: {} },
+  {
+    name: "paused with every plugin",
+    settings: {
+      pausePluginGeneration: true,
+      pluginGeneration: { [claim.pluginId]: { enabled: true } },
+    },
+  },
+])("a plugin that is $name reaches no model while T3's own titles still do", ({ settings }) => {
+  let sent = 0;
+  const transport = layerTransport({
+    settings,
+    native: ({ beforeDispatch }) =>
+      beforeDispatch.pipe(Effect.andThen(Effect.die("Unexpected send"))),
+    http: Effect.sync(() => {
+      sent += 1;
+      return Response.json({ choices: [{ message: { content: '{"title":"Kept"}' } }] });
+    }),
+  });
+  return Effect.gen(function* () {
+    const { generation, rows } = yield* bindTransport();
+    const [modelSelection] = yield* generation.provider!.models;
+    assert.isDefined(modelSelection);
+    for (const attempt of [
+      generation.generate(request),
+      generation.provider!.generate({ ...providerRequest, modelSelection }),
+    ]) {
+      const refusal = yield* Effect.flip(attempt);
+      assert.strictEqual(refusal.code, "background-off");
+      assert.isFalse(refusal.retryable);
+    }
+    assert.isEmpty(yield* rows);
+    assert.strictEqual(sent, 0);
+
+    const generators = yield* TextGenerators.TextGenerators;
+    const titles = yield* generators.runner(GENERATOR_ID);
+    const title = yield* titles!({
+      operation: "generateThreadTitle",
+      cwd: "",
+      modelSelection: request.modelSelection,
+      prompt: "Name this thread.",
+      outputSchema: Schema.Struct({ title: Schema.String }),
+    });
+    assert.deepStrictEqual(title, { title: "Kept" });
+    assert.strictEqual(sent, 1);
+  }).pipe(Effect.scoped, Effect.provide(transport));
+});
+
+it.effect.each(["native", "configured"] as const)(
+  "%s honors a switch-off after reservation without telling the plugin its call was sent",
+  (route) => {
+    const events: string[] = [];
+    const turnOff = ServerSettings.ServerSettingsService.pipe(
+      Effect.flatMap((settings) =>
+        settings.updateSettings({ pluginGeneration: { [claim.pluginId]: { enabled: false } } }),
+      ),
+      Effect.orDie,
+    );
+    return Effect.gen(function* () {
+      const settings = yield* Effect.context<ServerSettings.ServerSettingsService>();
+      const reserved = yield* Deferred.make<void>();
+      const off = yield* Deferred.make<void>();
+      let checks = 0;
+      const port = yield* GenerationPort.GenerationPort;
+      const generation = yield* port.forTask({
+        claim,
+        isCurrent: () => true,
+        admitted: Effect.succeed(true),
+        // The dispatch-phase evidence read is the last wait before the host checks its policy.
+        sourcesCurrent: (phase) =>
+          phase === "dispatch" && ++checks === 1
+            ? Deferred.succeed(reserved, undefined).pipe(
+                Effect.andThen(Deferred.await(off)),
+                Effect.as(true),
+              )
+            : Effect.succeed(true),
+      });
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      const pending = yield* Effect.forkChild(
+        generation
+          .withDispatchAdmission(
+            Effect.sync(() => void events.push("plugin admitted")),
+            route === "configured"
+              ? generation.generate(request)
+              : generation.provider!.generate({ ...providerRequest, modelSelection }),
+          )
+          .pipe(Effect.flip),
+      );
+      yield* Deferred.await(reserved);
+      yield* turnOff.pipe(Effect.provide(settings));
+      yield* Deferred.succeed(off, undefined);
+      assert.strictEqual((yield* Fiber.join(pending)).code, "background-off");
+      assert.isEmpty(events);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          native: ({ beforeDispatch }) =>
+            beforeDispatch.pipe(
+              Effect.andThen(Effect.sync(() => void events.push("sent"))),
+              Effect.as({ answer: "unexpected" }),
+            ),
+          http: Effect.sync(() => {
+            events.push("sent");
+            return Response.json({});
+          }),
+        }),
+      ),
+    );
+  },
+);
