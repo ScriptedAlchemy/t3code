@@ -414,46 +414,78 @@ it.effect.each([
     }).pipe(Effect.scoped),
 );
 
-it.live("a typed prompt handed over before a crash never returns to the held queue", () =>
-  Effect.gen(function* () {
-    const filename = yield* temporaryDatabase;
-    const handedOver = yield* Deferred.make<void>();
-    const starts: string[] = [];
-    const provider = yield* makeControlledProvider(modelSelection.instanceId, {
-      beforeStart: ({ message }) =>
-        Effect.gen(function* () {
-          starts.push(message.messageId);
-          yield* Deferred.succeed(handedOver, undefined);
-          return yield* Effect.never;
-        }),
-    });
-    const command = send("crash", "Review this exact request.");
-    const host = layerHost(filename, provider.layer, false);
-    yield* Effect.gen(function* () {
-      yield* createThread;
-      yield* (yield* Orchestrator.OrchestratorV2).dispatch(command);
-      const worker = yield* drain.pipe(Effect.forkChild);
-      yield* Deferred.await(handedOver);
-      yield* Fiber.interrupt(worker);
-    }).pipe(Effect.provide(host), Effect.scoped);
-
-    for (let restart = 0; restart < 2; restart++)
+it.live.each(["running", "queued", "starting", "missing", "unreadable", "never sent"] as const)(
+  "checks typed prompt history after an older server left it %s",
+  (state) =>
+    Effect.gen(function* () {
+      const filename = yield* temporaryDatabase;
+      const handedOver = yield* Deferred.make<void>();
+      const starts: string[] = [];
+      const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: ({ message }) =>
+          Effect.gen(function* () {
+            starts.push(message.messageId);
+            yield* Deferred.succeed(handedOver, undefined);
+            return yield* Effect.never;
+          }),
+      });
+      const command = send("crash", "Review this exact request.");
+      const host = layerHost(filename, provider.layer, false);
       yield* Effect.gen(function* () {
-        const api = yield* Orchestrator.OrchestratorV2;
-        yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
-        yield* api.resumeQueuedRuns;
-        const view = yield* api.getThreadProjection(threadId);
-        assert.deepEqual(
-          view.runs.map((run) => run.status),
-          ["cancelled"],
-        );
-        assert.lengthOf(
-          view.turnItems.filter(
-            (item) => item.type === "system_notice" && item.message.includes(command.text),
-          ),
-          1,
-        );
-        assert.deepEqual(starts, [command.messageId]);
+        yield* createThread;
+        yield* (yield* Orchestrator.OrchestratorV2).dispatch(command);
+        if (state !== "never sent") {
+          const worker = yield* drain.pipe(Effect.forkChild);
+          yield* Deferred.await(handedOver);
+          yield* Fiber.interrupt(worker);
+        }
+        if (state === "running") return;
+        // Old shutdown rewound the run, losing the only evidence in the projection.
+        const sql = yield* SqlClient.SqlClient;
+        const status = state === "starting" ? "starting" : "queued";
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status = ${status},
+        payload_json = json_set(payload_json, '$.status', ${status}, '$.startedAt', NULL, '$.queueHeld', json('true'))
+        WHERE thread_id = ${threadId}`;
+        if (state === "missing")
+          yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${threadId} AND event_type IN ('run.created','run.updated')`;
+        if (state === "unreadable")
+          yield* sql`UPDATE orchestration_events SET payload_json = 'broken' WHERE stream_id = ${threadId} AND event_type = 'run.updated'`;
       }).pipe(Effect.provide(host), Effect.scoped);
-  }).pipe(Effect.scoped),
+
+      for (let restart = 0; restart < 2; restart++)
+        yield* Effect.gen(function* () {
+          const api = yield* Orchestrator.OrchestratorV2;
+          yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
+          yield* api.resumeQueuedRuns;
+          const view = yield* api.getThreadProjection(threadId);
+          if (state === "never sent") {
+            assert.equal(view.runs[0]?.status, "queued");
+            assert.isTrue(view.runs[0]?.queueHeld);
+            assert.isEmpty(view.turnItems.filter((item) => item.type === "system_notice"));
+            if (restart === 1) {
+              yield* api.dispatch({
+                type: "queue.resume",
+                threadId,
+                commandId: CommandId.make("resume"),
+              });
+              const worker = yield* drain.pipe(Effect.forkChild);
+              yield* Deferred.await(handedOver);
+              yield* Fiber.interrupt(worker);
+              assert.deepEqual(starts, [command.messageId]);
+            }
+            return;
+          }
+          assert.deepEqual(
+            view.runs.map((run) => run.status),
+            ["cancelled"],
+          );
+          assert.lengthOf(
+            view.visibleTurnItems.filter(
+              ({ item }) => item.type === "system_notice" && item.message.includes(command.text),
+            ),
+            1,
+          );
+          assert.deepEqual(starts, [command.messageId]);
+        }).pipe(Effect.provide(host), Effect.scoped);
+    }).pipe(Effect.scoped),
 );

@@ -488,11 +488,12 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
-      // Only the persisted pre-handover state proves a typed message was never sent.
-      // A lost acknowledgement must not put a second copy in the held queue.
       const unconfirmed = new Set(
         stored.runs.flatMap((run) =>
-          run.status === "running" && retryableMessageIds.has(run.userMessageId) ? [run.id] : [],
+          (run.status === "running" || stored.possiblySentRunIds?.has(run.id)) &&
+          retryableMessageIds.has(run.userMessageId)
+            ? [run.id]
+            : [],
         ),
       );
       const retryableRuns = unstartedRuns.filter(
@@ -654,7 +655,7 @@ export const make = Effect.gen(function* () {
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
       for (const [index, run] of heldRuns.entries()) {
-        if (bufferedMessageIds.has(run.userMessageId)) {
+        if (unconfirmed.has(run.id) || bufferedMessageIds.has(run.userMessageId)) {
           runs.push(run);
           continue;
         }
@@ -768,7 +769,13 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+          payload: {
+            ...run,
+            status: "cancelled",
+            ...(run.queueHeld ? { queueHeld: false } : {}),
+            queuePosition: null,
+            completedAt: now,
+          },
         });
         for (const attempt of projection.attempts.filter(
           (candidate) =>
@@ -876,8 +883,11 @@ export const make = Effect.gen(function* () {
             payload: cancelledItem(item, now),
           });
         }
-        // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain.
-        if (run.status === "queued" || unsentResumeRunIds.includes(run.id)) continue;
+        if (
+          (run.status === "queued" && !unconfirmed.has(run.id)) ||
+          unsentResumeRunIds.includes(run.id)
+        )
+          continue;
         const uncertainPrompt = unconfirmed.has(run.id)
           ? queuedMessages.find((message) => message.id === run.userMessageId)
           : undefined;
@@ -911,7 +921,7 @@ export const make = Effect.gen(function* () {
             updatedAt: now,
             type: "system_notice",
             message: uncertainPrompt
-              ? `Resend your message if the agent does not act on it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
+              ? `Resend your message if you still need it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
               : detail,
           },
         });
