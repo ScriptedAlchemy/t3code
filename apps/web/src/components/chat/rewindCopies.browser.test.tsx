@@ -552,6 +552,31 @@ describe("with another tab on the same draft", () => {
   );
 
   it.each([
+    ["model", { modelSelectionByProvider: { codex: CODEX }, activeProvider: "codex" }],
+    ["plan mode", { interactionMode: "plan" }],
+    ["limited access", { runtimeMode: "approval-required" }],
+  ] as const)("keeps this tab's %s when another tab only typed and sent", async (_name, choice) => {
+    await using _storage = await emptyStorage();
+    store().setPrompt(otherRef, "x");
+    saveDrafts();
+    const other = (await openTab()).useComposerDraftStore.getState();
+    if ("activeProvider" in choice) store().setModelSelection(threadRef, CODEX);
+    if ("interactionMode" in choice) store().setInteractionMode(threadRef, "plan");
+    if ("runtimeMode" in choice) store().setRuntimeMode(threadRef, "approval-required");
+    saveDrafts();
+    other.setPrompt(threadRef, "Sent there");
+    saveDrafts();
+    other.clearComposerContent(threadRef);
+    saveDrafts();
+    const page = openPage();
+    const rewound = page.rewind();
+    await page.asked;
+    page.confirm();
+    expect(await rewound).toEqual({ error: null, prompt: TEXT });
+    expect(draft()).toMatchObject({ prompt: TEXT, ...choice });
+  });
+
+  it.each([
     ["picked a model", { modelSelectionByProvider: { codex: CODEX }, activeProvider: "codex" }],
     ["switched to plan mode", { interactionMode: "plan" }],
     ["limited its access", { runtimeMode: "approval-required" }],

@@ -5283,12 +5283,15 @@ export function changeComposerDraftUnlessNewer<A>(
   const value = change();
   const seenChoices = draftChoices(seen);
   const savedChoices = draftChoices(saved);
+  const noChoices = draftChoices(undefined);
   useComposerDraftStore.setState((state) => {
     const draft = state.draftsByThreadKey[key];
     if (!draft) return state;
-    // One this tab changed itself is not taken over.
+    // Any save writes a tab's whole draft, so another tab's choice counts only where this one has none.
     const picked = draftChoices(draft).map((choice, index) =>
-      Equal.equals(choice, seenChoices[index]) ? savedChoices[index] : choice,
+      Equal.equals(choice, noChoices[index]) && Equal.equals(choice, seenChoices[index])
+        ? savedChoices[index]
+        : choice,
     );
     const next: ComposerThreadDraftState = Object.assign({}, draft, ...picked);
     return { draftsByThreadKey: { ...state.draftsByThreadKey, [key]: next } };
