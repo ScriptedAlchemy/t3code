@@ -25315,7 +25315,7 @@
     },
     " para terminar"
   ],
-  "2d23211033f92df6": "Plugin changes start after the restart. Restarting stops running agents.",
+  "2d23211033f92df6": "Los cambios en los plugins se aplican tras el reinicio. Reiniciar detiene los agentes en ejecución.",
   "2324ba2b5457fce4": "Los plugins de proveedor se definen fuera de T3 Code",
   "2517dab3e0e80993": "Los plugins de la app se definen fuera de T3 Code",
   "6bf133e5b806bd4f": [

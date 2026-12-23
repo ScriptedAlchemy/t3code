@@ -24256,7 +24256,7 @@
     },
     " の T3 Code を再起動してください"
   ],
-  "2d23211033f92df6": "Plugin changes start after the restart. Restarting stops running agents.",
+  "2d23211033f92df6": "プラグインの変更は再起動後に反映されます。再起動すると実行中のエージェントは停止します。",
   "2324ba2b5457fce4": "プロバイダープラグインは T3 Code の外部で設定されています",
   "2517dab3e0e80993": "アプリプラグインは T3 Code の外部で設定されています",
   "6bf133e5b806bd4f": [

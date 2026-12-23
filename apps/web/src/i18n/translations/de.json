@@ -25378,7 +25378,7 @@
     },
     " neu, um abzuschließen"
   ],
-  "2d23211033f92df6": "Plugin changes start after the restart. Restarting stops running agents.",
+  "2d23211033f92df6": "Plugin-Änderungen gelten nach dem Neustart. Ein Neustart stoppt laufende Agenten.",
   "2324ba2b5457fce4": "Provider-Plugins werden außerhalb von T3 Code festgelegt",
   "2517dab3e0e80993": "App-Plugins werden außerhalb von T3 Code festgelegt",
   "6bf133e5b806bd4f": [

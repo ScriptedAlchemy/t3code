@@ -28,7 +28,7 @@ export class ServerRestart extends Context.Service<
   }
 >()("t3/cloud/serverRestart") {}
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
