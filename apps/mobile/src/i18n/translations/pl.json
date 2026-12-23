@@ -8819,6 +8819,8 @@
     "."
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
+  "4984b069e93dc2f7": "Serwer nie odpowiedział, więc nie został uruchomiony ponownie.",
+  "c75197998c328a75": "Serwer nie wrócił. Sprawdź T3 Code na tym komputerze.",
   "806f44c2bf6a1aa6": "Narzędzia T3 Code",
   "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",

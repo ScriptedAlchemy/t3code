@@ -3533,6 +3533,8 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
+  "4984b069e93dc2f7": "O servidor não respondeu, então não foi reiniciado.",
+  "c75197998c328a75": "O servidor não voltou. Verifique o T3 Code nessa máquina.",
   "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
@@ -25328,6 +25330,62 @@
     " para concluir"
   ],
   "2d23211033f92df6": "As mudanças nos plugins valem após a reinicialização. Reiniciar interrompe os agentes em execução.",
+  "b631ed84236a4fa3": "Reiniciar",
+  "2c6667c682fec5da": [
+    "Reiniciar o T3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "Não há agentes em execução lá.",
+  "b2322a813dc971d9": "O T3 Code continua as threads interrompidas após a reinicialização, quando possível.",
+  "e3a99102d006e274": "Os comandos nos terminais de lá também param.",
+  "08e32852ba2b6dde": [
+    "Em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", feche o app para desktop do T3 Code e abra-o novamente."
+  ],
+  "cc080536941a85b1": [
+    "Em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", execute ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "Se este app iniciou o T3 Code lá por SSH, feche o app e abra-o novamente. Caso contrário, pare o T3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " e inicie-o com o mesmo comando de antes."
+  ],
+  "fe0e394a916ee70c": [
+    "No terminal que executa o T3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", pressione ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Depois execute o mesmo comando de antes."
+  ],
   "2324ba2b5457fce4": "Os plugins de provedor são definidos fora do T3 Code",
   "2517dab3e0e80993": "Os plugins do app são definidos fora do T3 Code",
   "6bf133e5b806bd4f": [
@@ -25355,6 +25413,27 @@
     ", mas esta conexão não pode alterá-los."
   ],
   "b7b7d22c19959f82": "Oficial",
+  "04aca7cb400f1bbd": ["O T3 Code foi reiniciado em ", ["environment"]],
+  "dc6df0a5478ff928": ["Não foi possível reiniciar o T3 Code em ", ["environment"]],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente em execução vai parar."],
+        "other": [["count"], " agentes em execução vão parar."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Reiniciando o T3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "Esta página se reconecta sozinha.",
   "b16a0fa60a1ce747": "Não foi possível salvar esta opção",
   "2c21739e2683ac5c": "As mudanças valem sem reiniciar. As sessões em execução mantêm as configurações com que começaram.",
   "3d82e47755a19e14": ["Remover ", ["name"], "?"],

@@ -3568,6 +3568,8 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "4984b069e93dc2f7": "Le serveur n’a pas répondu, il n’a donc pas été redémarré.",
+  "c75197998c328a75": "Le serveur n’est pas revenu. Vérifiez T3 Code sur cette machine.",
   "806f44c2bf6a1aa6": "Outils T3 Code",
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
@@ -25449,6 +25451,62 @@
     " pour terminer"
   ],
   "2d23211033f92df6": "Les changements de plugins prennent effet après le redémarrage. Redémarrer arrête les agents en cours.",
+  "b631ed84236a4fa3": "Redémarrer",
+  "2c6667c682fec5da": [
+    "Redémarrer T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ?"
+  ],
+  "71e31e55e0342aff": "Aucun agent n’y est en cours d’exécution.",
+  "b2322a813dc971d9": "T3 Code reprend les fils interrompus après le redémarrage lorsque c’est possible.",
+  "e3a99102d006e274": "Les commandes dans les terminaux s’y arrêtent aussi.",
+  "08e32852ba2b6dde": [
+    "Sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", quittez l’application de bureau T3 Code, puis rouvrez-la."
+  ],
+  "cc080536941a85b1": [
+    "Sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", exécutez ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "Si cette application y a démarré T3 Code via SSH, quittez-la puis rouvrez-la. Sinon, arrêtez T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " et démarrez-le avec la même commande qu’avant."
+  ],
+  "fe0e394a916ee70c": [
+    "Dans le terminal qui exécute T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", appuyez sur ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Exécutez ensuite la même commande qu’avant."
+  ],
   "2324ba2b5457fce4": "Les plugins de fournisseur sont définis hors de T3 Code",
   "2517dab3e0e80993": "Les plugins de l’app sont définis hors de T3 Code",
   "6bf133e5b806bd4f": [
@@ -25476,6 +25534,27 @@
     ", mais cette connexion ne peut pas les modifier."
   ],
   "b7b7d22c19959f82": "Officiel",
+  "04aca7cb400f1bbd": ["T3 Code a redémarré sur ", ["environment"]],
+  "dc6df0a5478ff928": ["Impossible de redémarrer T3 Code sur ", ["environment"]],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent en cours s’arrêtera."],
+        "other": [["count"], " agents en cours s’arrêteront."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Redémarrage de T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "Cette page se reconnecte toute seule.",
   "b16a0fa60a1ce747": "Impossible d’enregistrer cette option",
   "2c21739e2683ac5c": "Les changements s’appliquent sans redémarrage. Les sessions en cours gardent leurs réglages de départ.",
   "3d82e47755a19e14": ["Retirer ", ["name"], " ?"],

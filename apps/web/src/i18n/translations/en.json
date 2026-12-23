@@ -3450,6 +3450,8 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
+  "4984b069e93dc2f7": "The server did not answer, so it was not restarted.",
+  "c75197998c328a75": "The server has not come back. Check T3 Code on that machine.",
   "806f44c2bf6a1aa6": "T3 Code tools",
   "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
@@ -25016,6 +25018,62 @@
     " to finish"
   ],
   "2d23211033f92df6": "Plugin changes start after the restart. Restarting stops running agents.",
+  "b631ed84236a4fa3": "Restart",
+  "2c6667c682fec5da": [
+    "Restart T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "No agents are running there.",
+  "b2322a813dc971d9": "T3 Code continues interrupted threads after the restart where it can.",
+  "e3a99102d006e274": "Commands in terminals there stop too.",
+  "08e32852ba2b6dde": [
+    "On ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", quit the T3 Code desktop app and open it again."
+  ],
+  "cc080536941a85b1": [
+    "On ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", run ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "If this app started T3 Code there over SSH, quit the app and open it again. Otherwise, stop T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " and start it with the same command as before."
+  ],
+  "fe0e394a916ee70c": [
+    "In the terminal that runs T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", press ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Then run the same command as before."
+  ],
   "2324ba2b5457fce4": "Provider plugins are set outside T3 Code",
   "2517dab3e0e80993": "App plugins are set outside T3 Code",
   "6bf133e5b806bd4f": [
@@ -25044,6 +25102,27 @@
     ", but this connection can't change them."
   ],
   "b7b7d22c19959f82": "Official",
+  "04aca7cb400f1bbd": ["T3 Code restarted on ", ["environment"]],
+  "dc6df0a5478ff928": ["Could not restart T3 Code on ", ["environment"]],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running agent will stop."],
+        "other": [["count"], " running agents will stop."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Restarting T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "This page reconnects by itself.",
   "b16a0fa60a1ce747": "Could not save this option",
   "2c21739e2683ac5c": "Changes apply without a restart. Running sessions keep the settings they started with.",
   "3d82e47755a19e14": ["Remove ", ["name"], "?"],

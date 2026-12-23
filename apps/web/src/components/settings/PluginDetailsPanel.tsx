@@ -115,7 +115,13 @@ function PluginDetails(props: ScopedProps) {
   if (!plugin) {
     return (
       <>
-        <PluginNotices catalog={catalog} canChange={api.canChange} environmentLabel={label} />
+        <PluginNotices
+          catalog={catalog}
+          canChange={api.canChange}
+          environmentId={environmentId}
+          environmentLabel={label}
+          busy={api.pending !== null}
+        />
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
           <T>
             This plugin isn't installed on <Var>{label}</Var>, and none of its sources list it.
@@ -130,7 +136,9 @@ function PluginDetails(props: ScopedProps) {
       <PluginNotices
         catalog={catalog}
         canChange={api.canChange}
+        environmentId={environmentId}
         environmentLabel={label}
+        busy={api.pending !== null}
         kind={plugin.kind}
       />
       <PluginSummary

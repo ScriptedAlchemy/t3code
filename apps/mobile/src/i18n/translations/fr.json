@@ -8128,6 +8128,8 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "4984b069e93dc2f7": "Le serveur n’a pas répondu, il n’a donc pas été redémarré.",
+  "c75197998c328a75": "Le serveur n’est pas revenu. Vérifiez T3 Code sur cette machine.",
   "806f44c2bf6a1aa6": "Outils T3 Code",
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",

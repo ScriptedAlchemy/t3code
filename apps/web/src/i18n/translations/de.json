@@ -3573,6 +3573,8 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "4984b069e93dc2f7": "Der Server hat nicht geantwortet und wurde daher nicht neu gestartet.",
+  "c75197998c328a75": "Der Server ist nicht zurückgekehrt. Prüfe T3 Code auf diesem Rechner.",
   "806f44c2bf6a1aa6": "T3 Code-Tools",
   "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
@@ -25388,6 +25390,62 @@
     " neu, um abzuschließen"
   ],
   "2d23211033f92df6": "Plugin-Änderungen gelten nach dem Neustart. Ein Neustart stoppt laufende Agenten.",
+  "b631ed84236a4fa3": "Neu starten",
+  "2c6667c682fec5da": [
+    "T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " neu starten?"
+  ],
+  "71e31e55e0342aff": "Dort laufen keine Agenten.",
+  "b2322a813dc971d9": "T3 Code setzt unterbrochene Threads nach dem Neustart fort, soweit möglich.",
+  "e3a99102d006e274": "Befehle in Terminals dort werden ebenfalls beendet.",
+  "08e32852ba2b6dde": [
+    "Beende auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " die T3 Code-Desktop-App und öffne sie erneut."
+  ],
+  "cc080536941a85b1": [
+    "Führe auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    " aus."
+  ],
+  "d74945456a2da33c": [
+    "Wenn diese App T3 Code dort über SSH gestartet hat, beende die App und öffne sie erneut. Andernfalls stoppe T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " und starte es mit demselben Befehl wie zuvor."
+  ],
+  "fe0e394a916ee70c": [
+    "Drücke in dem Terminal, in dem T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " läuft, ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Führe dann denselben Befehl wie zuvor aus."
+  ],
   "2324ba2b5457fce4": "Provider-Plugins werden außerhalb von T3 Code festgelegt",
   "2517dab3e0e80993": "App-Plugins werden außerhalb von T3 Code festgelegt",
   "6bf133e5b806bd4f": [
@@ -25415,6 +25473,27 @@
     " sehen, aber mit dieser Verbindung nicht ändern."
   ],
   "b7b7d22c19959f82": "Offiziell",
+  "04aca7cb400f1bbd": ["T3 Code auf ", ["environment"], " wurde neu gestartet"],
+  "dc6df0a5478ff928": ["T3 Code auf ", ["environment"], " konnte nicht neu gestartet werden"],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " laufender Agent wird gestoppt."],
+        "other": [["count"], " laufende Agenten werden gestoppt."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wird neu gestartet…"
+  ],
+  "6caa5104aba19026": "Diese Seite verbindet sich von selbst wieder.",
   "b16a0fa60a1ce747": "Diese Option konnte nicht gespeichert werden",
   "2c21739e2683ac5c": "Änderungen gelten ohne Neustart. Laufende Sitzungen behalten ihre ursprünglichen Einstellungen.",
   "3d82e47755a19e14": [["name"], " entfernen?"],
