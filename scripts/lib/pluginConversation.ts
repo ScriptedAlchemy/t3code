@@ -21,6 +21,7 @@ import {
   conversationIdentity,
   conversationKind,
 } from "@t3tools/plugin-thread-context/conversation-metadata";
+import { draftButton, draftText } from "@t3tools/plugin-thread-context/draft-metadata";
 import { notes, policy, setSource } from "@t3tools/plugin-thread-context/context-sources";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -33,7 +34,7 @@ const threadId = ThreadId.make("plugin-conversation");
 const heldPrompt = "Work on this [fixture:hold]";
 const steerDraft = "Keep this draft, then send it";
 /** The composer plugin adds its text to the end of the draft. */
-const steerPrompt = `${steerDraft} Federated draft action`;
+const steerPrompt = `${steerDraft} ${draftText}`;
 const indexNotice = "Index complete: 3 files, 7 symbols.";
 const block = (plugin: string, contributor: string, item: string, text: string) =>
   `[Plugin context: ${plugin}/${contributor}/${item}]\n${text}`;
@@ -67,8 +68,8 @@ interface Tools {
     readonly open: (threadId: ThreadId) => Promise<void>;
     readonly send: (text: string, action: "Submit message" | "Steer message") => Promise<void>;
     readonly draft: (text?: string) => Promise<string | null>;
-    /** Uses the composer plugin and waits for the whole draft. */
-    readonly insertDraft: (expected: string) => Promise<void>;
+    /** Waits for the whole draft, which can appear just after its thread does. */
+    readonly showsDraft: (expected: string) => Promise<void>;
     /** Runs the index plugin and waits for the result it shows. */
     readonly index: (expected: string) => Promise<void>;
     readonly press: (name: string) => Promise<void>;
@@ -210,10 +211,12 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
   enter("leaving and returning with an unsent draft");
   await view.draft(steerDraft);
   await view.open(ThreadId.make("policy-recovery-decline"));
+  await view.showsDraft("");
   await view.open(threadId);
-  NodeAssert.equal(await view.draft(), steerDraft, "Navigation keeps the draft.");
+  await view.showsDraft(steerDraft);
   enter("adding the composer plugin's text to the draft");
-  await view.insertDraft(steerPrompt);
+  await view.press(draftButton);
+  await view.showsDraft(steerPrompt);
 
   enter("removing one source and steering with the kept draft");
   const { featurePlugins } = await Effect.runPromise(client.rpc[WS_METHODS.serverGetConfig]({}));

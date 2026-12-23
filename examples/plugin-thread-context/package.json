@@ -31,6 +31,10 @@
       "types": "./src/conversationMetadata.ts",
       "import": "./src/conversationMetadata.ts"
     },
+    "./draft-metadata": {
+      "types": "./src/draftMetadata.ts",
+      "import": "./src/draftMetadata.ts"
+    },
     "./policy-recovery-metadata": {
       "types": "./src/policyRecoveryMetadata.ts",
       "import": "./src/policyRecoveryMetadata.ts"
@@ -93,7 +97,7 @@
     "build:thread-policy": "rslib build --config rslib.thread-policy-node.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction.config.ts && rslib build --config rslib.scoring.config.ts",
-    "build:conversation": "rslib build --config rslib.conversation-node.config.ts",
+    "build:conversation": "rslib build --config rslib.conversation-node.config.ts && rslib build --config rslib.draft-web.config.ts",
     "build:policy-recovery": "rslib build --config rslib.policy-recovery-node.config.ts",
     "build:preview": "rslib build --config rslib.preview-node.config.ts",
     "build:thread-routing": "rslib build --config rslib.thread-routing-node.config.ts",

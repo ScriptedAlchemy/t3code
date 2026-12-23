@@ -21,6 +21,7 @@ import {
   WS_METHODS,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { draftButton } from "@t3tools/plugin-thread-context/draft-metadata";
 import {
   policyRecoveryFollowUp,
   policyRecoveryPrompts,
@@ -556,7 +557,7 @@ const converse = async (app: Launch, indexHelper: string) => {
   const view = ui(app);
   const { page, client } = app;
   const index = page.getByTestId("federated-index");
-  const insertDraft = view.button("Insert fixture draft");
+  const insertDraft = view.button(draftButton);
   enter("loading the installed plugins");
   await waitFor(async () => {
     const { featurePlugins } = await Effect.runPromise(client.rpc[WS_METHODS.serverGetConfig]({}));
@@ -590,8 +591,7 @@ const converse = async (app: Launch, indexHelper: string) => {
         if (text !== undefined) await view.editor.fill(text);
         return view.editor.textContent();
       },
-      insertDraft: async (expected) => {
-        await insertDraft.click();
+      showsDraft: async (expected) => {
         await waitFor(async () =>
           (await view.editor.textContent()) === expected ? true : undefined,
         );

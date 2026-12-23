@@ -700,7 +700,7 @@ jobs:
       - name: Build the fixture artifacts
         if: matrix.variant == 'stock'
         run: |
-          vp run --filter @t3tools/provider-fixture --filter @t3tools/plugin-draft-action build:federation
+          vp run --filter @t3tools/provider-fixture build:federation
           vp run --filter @t3tools/plugin-thread-context build:policy-recovery
           vp run --filter @t3tools/plugin-thread-context build:context
           vp run --filter @t3tools/plugin-thread-context build:conversation

@@ -340,7 +340,7 @@ node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --remote-provid
 This check opens a stock package three times with one temporary home. A thread's routing plugin is available in the first launch, missing in the second and restored in the third. Stop and Decline must work without the plugin. Approval must wait for it, then start the original request once. The provider and plugin are fixtures and call no model.
 
 ```sh
-vp run --filter @t3tools/provider-fixture --filter @t3tools/plugin-draft-action build:federation
+vp run --filter @t3tools/provider-fixture build:federation
 vp run --filter @t3tools/plugin-thread-context build:policy-recovery
 vp run --filter @t3tools/plugin-thread-context build:context
 vp run --filter @t3tools/plugin-thread-context build:conversation

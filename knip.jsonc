@@ -239,6 +239,7 @@
       "entry": [
         "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}!",
         "src/conversationServer.ts!",
+        "src/draftClient.tsx!",
         "src/policyRecoveryServer.ts!",
         "src/threadPolicyServer.ts!",
         "src/threadRoutingServer*.ts!",
@@ -252,6 +253,7 @@
           "exports",
         ],
         "src/conversationServer.ts": ["exports"],
+        "src/draftClient.tsx": ["exports"],
         "src/policyRecoveryServer.ts": ["exports"],
         "src/threadPolicyServer.ts": ["exports"],
         "src/threadRoutingServer*.ts": ["exports"],

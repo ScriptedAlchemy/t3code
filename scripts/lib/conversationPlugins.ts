@@ -4,12 +4,12 @@ import { canonicalArtifactJson } from "@t3tools/plugin-api/artifacts";
 import { FEATURE_COMPANION_MANIFEST } from "@t3tools/plugin-api/feature-installation";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { notes, policy } from "@t3tools/plugin-thread-context/context-sources";
 import {
   conversationIdentity,
   conversationRelease,
 } from "@t3tools/plugin-thread-context/conversation-metadata";
+import { draftRelease } from "@t3tools/plugin-thread-context/draft-metadata";
 import { indexHelper, indexIdentity } from "@t3tools/plugin-thread-context/index-metadata";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,7 +20,7 @@ import { packFeaturePlugin } from "../pack-feature-plugin.ts";
 import { artifactSha256 } from "./plugin-artifact-staging.ts";
 import { writeCompanion } from "./pluginCompanion.ts";
 
-/** The conversation's plugins with a server half; the draft action runs only in the browser. */
+/** The conversation's plugins with a server half; the composer one runs only in the browser. */
 export const conversationServerPlugins = [
   notes.identity.pluginId,
   policy.identity.pluginId,
@@ -58,21 +58,17 @@ const install = Effect.fn("ConversationPlugins.install")(
     const manifest = yield* fs.readFile(path.join(index, FEATURE_COMPANION_MANIFEST));
     yield* installer.enable(index, artifactSha256(manifest));
 
-    const selection = path.join(temporary, "draft-action.json");
+    const selection = path.join(temporary, "draft.json");
     yield* fs.writeFileString(
       selection,
       canonicalArtifactJson({
         format: 1,
-        plugins: [{ enabled: true, release: draftActionRelease() }],
+        plugins: [{ enabled: true, release: draftRelease }],
       }),
     );
-    const draftAction = path.join(temporary, "draft-action");
-    const pin = yield* packFeaturePlugin(
-      selection,
-      path.join(root, "packages/plugin-draft-action/dist/federation"),
-      draftAction,
-    );
-    yield* installer.add(draftAction, pin);
+    const draft = path.join(temporary, "draft");
+    const pin = yield* packFeaturePlugin(selection, path.join(fixtures, "draft"), draft);
+    yield* installer.add(draft, pin);
 
     const installed = yield* readFeatureInstallation(stateDir);
     const resources = installed?.resourceRoots.get(indexIdentity.pluginId);
