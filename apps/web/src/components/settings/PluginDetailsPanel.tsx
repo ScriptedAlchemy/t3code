@@ -287,17 +287,22 @@ function PluginSummary({
     ...pluginOrigin(catalog, plugin),
   ].filter((fact) => fact !== null);
   return (
-    <SettingsSearchTarget id="plugin-summary" className="space-y-4 rounded-xl outline-none">
+    <SettingsSearchTarget
+      id="plugin-summary"
+      className="space-y-4 rounded-xl wrap-anywhere outline-none"
+    >
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-3 sm:px-4">
         <div className="min-w-0 flex-1 basis-64 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <PluginIcon kind={plugin.kind} />
-            <h2 className="text-lg font-semibold">{plugin.title}</h2>
+            <div className="flex items-center gap-2">
+              <PluginIcon kind={plugin.kind} />
+              <h2 className="text-lg font-semibold">{plugin.title}</h2>
+            </div>
             {isOfficialPlugin(catalog, plugin) ? <OfficialBadge /> : null}
             <PluginStateBadge plugin={plugin} />
           </div>
           <p className="text-pretty text-sm">{plugin.description}</p>
-          <p className="flex flex-wrap items-center gap-x-2 break-all text-xs text-muted-foreground">
+          <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
             {facts.join(" · ")}
             {homepage ? (
               <Button
@@ -784,7 +789,7 @@ function ProviderPluginOptions({
           plugin.usedBy.map(({ instanceId, name }) => (
             <SettingsRow
               key={instanceId}
-              className="relative hover:bg-accent/30"
+              className="relative pe-9 wrap-anywhere hover:bg-accent/30 sm:pe-10"
               title={
                 <Link
                   to="/settings/providers"
@@ -794,10 +799,11 @@ function ProviderPluginOptions({
                   className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
                 >
                   {name}
+                  <ChevronRightIcon
+                    aria-hidden
+                    className="absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:end-4"
+                  />
                 </Link>
-              }
-              control={
-                <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               }
             />
           ))
