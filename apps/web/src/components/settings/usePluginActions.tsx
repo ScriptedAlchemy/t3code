@@ -93,12 +93,13 @@ export function usePluginActions(
 
   const install = (plugin: PluginCatalogEntry) => {
     const source = pluginSource(api.catalog, plugin);
+    const publisher = plugin.publisher ?? plugin.pluginId;
     ask({
       title: gt`Install ${{ plugin: plugin.title }}?`,
       description:
         api.catalog && !isOfficialPlugin(api.catalog, plugin) ? (
           <>
-            <p>{gt`By ${{ publisher: plugin.publisher ?? plugin.pluginId }}`}</p>
+            <p>{gt`By ${{ publisher }}`}</p>
             <p className="mb-2 font-medium text-foreground">{source}</p>
             <T>
               T3 Code does not review this plugin. It runs with full access to{" "}
@@ -107,8 +108,8 @@ export function usePluginActions(
           </>
         ) : (
           <T>
-            Published by <Var>{plugin.publisher ?? plugin.pluginId}</Var>. Source:{" "}
-            <Var>{source}</Var>. The plugin runs with full access to <Var>{environmentLabel}</Var>.
+            Published by <Var>{publisher}</Var>. Source: <Var>{source}</Var>. The plugin runs with
+            full access to <Var>{environmentLabel}</Var>.
           </T>
         ),
       confirm: gt({ context: "verb, installs a plugin" })`Install`,
