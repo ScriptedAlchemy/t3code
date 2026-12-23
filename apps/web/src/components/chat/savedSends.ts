@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
+  type AtomCommandResult,
   createEnvironmentRpcCommand,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -11,7 +13,11 @@ import {
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
+  type ModelSelection,
+  type ProviderInteractionMode,
+  type RuntimeMode,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -24,6 +30,7 @@ import {
   followSavedSends,
   isShownAlone,
   markSavedSendShown,
+  releaseSavedSend,
   savedSendId,
   type SavedSend,
   selectSavedSends,
@@ -33,8 +40,10 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { newMessageId, randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentSession } from "../../state/session";
+import { environmentThreadDetails } from "../../state/threads";
 import { restoreComposerDraft } from "./chatViewSend";
 
 /** How long a message waits for a connection and an answer before it comes back regardless. */
@@ -47,10 +56,24 @@ const readThread = createEnvironmentRpcCommand(connectionAtomRuntime, {
 
 const isServerAnswer = Schema.is(OrchestrationV2GetThreadProjectionError);
 
+/** Whether these records of a thread have the message, or the card that holds it for approval. */
+const hasMessage = (
+  { messages, turnItems }: Pick<ThreadStructure, "messages" | "turnItems">,
+  { commandId, messageId }: Pick<SendDelivery, "commandId" | "messageId">,
+) =>
+  messages.some(({ id }) => id === messageId) ||
+  turnItems.some((item) => {
+    if (item.type === "user_message") return item.messageId === messageId;
+    const held = item.type === "system_notice" && item.policyApproval?.sourceCommandId;
+    // The second is how a launch that first makes a worktree sends its message.
+    return held === commandId || held === `${commandId}:initial-message`;
+  });
+
 /**
  * What the server knows of a message: `arrived`; `missing` from a thread that is there; `no-thread`;
  * or null without an answer. A thread's messages come only as its latest page, but its runs all
- * come, and so does every message it holds for approval, which has no run yet.
+ * come, and so does every message it holds for approval, which has no run yet. A message that
+ * steered a run has none either; that one is found by the page.
  */
 export async function askAboutDelivery(
   environmentId: EnvironmentId,
@@ -63,20 +86,16 @@ export async function askAboutDelivery(
       { environmentId, input: { threadId, fields } },
       { label: readThread.label, reportFailure: false, reportDefect: false },
     );
-  const [runs, held] = await Promise.all([read(["runs"]), read(["turnItems"])]);
+  const [runs, recent] = await Promise.all([read(["runs"]), read(["messages", "turnItems"])]);
   if (
     (runs._tag === "Success" &&
       runs.value.runs.some(({ userMessageId }) => userMessageId === messageId)) ||
-    (held._tag === "Success" &&
-      held.value.turnItems.some(
-        (item) =>
-          item.type === "system_notice" && item.policyApproval?.sourceCommandId === commandId,
-      ))
+    (recent._tag === "Success" && hasMessage(recent.value, { commandId, messageId }))
   ) {
     return "arrived";
   }
-  if (runs._tag === "Success" && held._tag === "Success") return "missing";
-  return [runs, held].every(
+  if (runs._tag === "Success" && recent._tag === "Success") return "missing";
+  return [runs, recent].every(
     (result) => result._tag === "Success" || isServerAnswer(squashAtomCommandFailure(result)),
   )
     ? "no-thread"
@@ -85,9 +104,7 @@ export async function askAboutDelivery(
 
 /** Says which messages a window is sending. A lock ends with its page, however that ends. */
 const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-const lockName = (id: MessageId) => `t3code:saved-send:${baseId(id)}`;
-/** The id without the retries of `nextDelivery`, under which a send is one and the same. */
-const baseId = (id: MessageId) => id.replace(/~\d+$/, "");
+const lockName = (id: MessageId) => `t3code:saved-send:${id}`;
 /** Plain-HTTP LAN origins have no locks; there windows ask each other, and silence is a page gone. */
 const channel =
   locks || typeof BroadcastChannel === "undefined"
@@ -99,9 +116,9 @@ const post = (message: ChannelMessage) =>
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
   channel?.postMessage(message);
 
-const ends = new Map<string, () => void>();
+const ends = new Map<MessageId, () => void>();
 channel?.addEventListener("message", ({ data }: MessageEvent<ChannelMessage>) => {
-  if ("asks" in data && ends.has(baseId(data.asks))) post({ sending: data.asks });
+  if ("asks" in data && ends.has(data.asks)) post({ sending: data.asks });
 });
 
 function isSentElsewhere(id: MessageId): Promise<boolean> {
@@ -131,60 +148,113 @@ async function sendingEnds(id: MessageId, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
 }
 
+/** The ids of a new message for `threadId`. */
+export const newDelivery = (threadId: ThreadId): SendDelivery => ({
+  threadId,
+  commandId: CommandId.make(randomUUID()),
+  messageId: newMessageId(),
+});
+
+/** How the draft goes out: as before if it is a message that came back unchanged, or as a new one. */
+export function planSavedSend(
+  target: ComposerThreadTarget,
+  kind: SavedSend["kind"],
+  create: () => SendDelivery,
+): Pick<SavedSend, "kind" | "deliveries"> & { readonly sentBefore: boolean } {
+  const shown = selectSavedSends(target)(useComposerDraftStore.getState()).find(
+    (send) => isShownAlone(send) && send.kind === kind,
+  );
+  return { kind, deliveries: shown?.deliveries ?? [create()], sentBefore: Boolean(shown) };
+}
+
 /**
- * How to deliver the draft: as before if it is a message that came back unchanged, or with new ids.
- * Null for a message that is not the draft, such as one typed in answer to a question. Until
- * `endSavedSend`, other windows leave the message to this one.
+ * Clears the composer and saves its content as this message. Until `endSavedSend`, other windows
+ * leave the message to this one.
  */
 export function beginSavedSend(
-  target: ComposerThreadTarget | null,
-  kind: SavedSend["kind"],
-  newDelivery: () => SendDelivery,
-): Pick<SavedSend, "kind" | "deliveries"> & { readonly sentBefore: boolean } {
-  const shown =
-    target &&
-    selectSavedSends(target)(useComposerDraftStore.getState()).find(
-      (send) => isShownAlone(send) && send.kind === kind,
-    );
-  const deliveries = shown ? shown.deliveries : ([newDelivery()] as const);
-  if (target) {
-    const id = savedSendId({ deliveries });
-    const ended = new Promise<void>((resolve) => ends.set(baseId(id), resolve));
-    locks?.request(lockName(id), { mode: "shared" }, () => ended).catch(() => {});
+  target: ComposerThreadTarget,
+  { kind, deliveries }: Pick<SavedSend, "kind" | "deliveries">,
+  settings: {
+    readonly runtimeMode: RuntimeMode;
+    readonly interactionMode: ProviderInteractionMode;
+    readonly modelSelection: ModelSelection;
+  },
+  /** What it says, where that is not the draft. */
+  content?: Partial<ComposerThreadDraftState>,
+): void {
+  const { runtimeMode, interactionMode, modelSelection } = settings;
+  const id = savedSendId({ deliveries });
+  const ended = new Promise<void>((resolve) => ends.set(id, resolve));
+  locks?.request(lockName(id), { mode: "shared" }, () => ended).catch(() => {});
+  useComposerDraftStore.getState().clearComposerContent(target, {
+    savedSend: {
+      kind,
+      deliveries,
+      settings: {
+        runtimeMode,
+        interactionMode,
+        modelSelectionByProvider: { [modelSelection.instanceId]: modelSelection },
+        activeProvider: modelSelection.instanceId,
+      },
+      ...(content && { content }),
+    },
+  });
+}
+
+/** Whether the server's receipt for a command says this, wherever its error wraps that answer. */
+function receiptSays(error: unknown, name: string): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (cause.name === name) return true;
   }
-  return { kind, deliveries, sentBefore: Boolean(shown) };
+  return false;
 }
 
+/** The server ran the command for another thread. It answers so only once it accepted it. */
+export const isAlreadyHandled = (error: unknown) =>
+  receiptSays(error, "OrchestratorCommandIdConflictError");
+
 /**
- * The next ids of a message whose ids the server has rejected for good. Every window derives the
- * same ones, so the message still cannot run twice.
+ * Sends a message under its command id. The server never runs an id it has rejected, so the message
+ * then goes on under the next one, which every window derives alike. No other error proves that the
+ * message is not there.
  */
-export function nextDelivery(delivery: SendDelivery): SendDelivery {
-  const next = (id: string) => {
-    const [, base = id, retry = "0"] = /^(.*)~(\d+)$/.exec(id) ?? [];
-    return `${base}~${Number(retry) + 1}`;
-  };
-  return {
-    ...delivery,
-    commandId: CommandId.make(next(delivery.commandId)),
-    messageId: MessageId.make(next(delivery.messageId)),
-  };
+export async function sendDelivery<A, E>(
+  delivery: SendDelivery,
+  send: (commandId: CommandId) => Promise<AtomCommandResult<A, E>>,
+  onDelivery: (delivery: SendDelivery) => void,
+): Promise<AtomCommandResult<A, E>> {
+  const [, base = delivery.commandId, earlier = "0"] =
+    /^(.*)~(\d+)$/.exec(delivery.commandId) ?? [];
+  let retry = Number(earlier);
+  let result = await send(delivery.commandId);
+  while (
+    result._tag === "Failure" &&
+    receiptSays(squashAtomCommandFailure(result), "OrchestratorCommandPreviouslyRejectedError")
+  ) {
+    retry += 1;
+    const commandId = CommandId.make(`${base}~${retry}`);
+    onDelivery({ ...delivery, commandId });
+    result = await send(commandId);
+  }
+  return result;
 }
 
 /**
- * Ends a send that `arrived`, or that is back in the composer after the draft of `failedOver`. It
- * keeps its ids, so that sending it once more cannot run it twice, and leaves again if it turns out
- * to have arrived.
+ * Ends a send that is `done` with, because it arrived or its failure was reported with its text; or
+ * that is back in the composer after the draft of `failedOver`; or that is `unsent` and still has to
+ * come back. The last two keep its ids, so that sending it once more cannot run it twice, and leave
+ * again if it turns out to have arrived.
  */
 export function endSavedSend(
   target: ComposerThreadTarget,
   id: MessageId,
-  outcome: "arrived" | { readonly failedOver: ComposerThreadDraftState | null },
+  outcome: "done" | "unsent" | { readonly failedOver: ComposerThreadDraftState | null },
 ): void {
-  if (outcome === "arrived") settleSavedSend(target, id);
+  if (outcome === "done") settleSavedSend(target, id);
+  else if (outcome === "unsent") releaseSavedSend(target, id);
   else markSavedSendShown(target, id, outcome.failedOver);
-  ends.get(baseId(id))?.();
-  ends.delete(baseId(id));
+  ends.get(id)?.();
+  ends.delete(id);
 }
 
 /** Messages that found another one in the composer, or on its way and maybe about to return there. */
@@ -265,6 +335,17 @@ export function useSavedSends({ environmentId, threadId }: ScopedThreadRef): voi
       const answer = await askAboutDelivery(environmentId, send.deliveries[0]);
       clearTimeout(timer);
       settle(id, answer === "arrived");
+      // A request the last page sent can still get there after that.
+      if (send.kind !== "thread" || signal.aborted) return;
+      const atom = environmentThreadDetails.quietThreadAtom(ref);
+      const stop = appAtomRegistry.subscribe(
+        atom,
+        (thread) => {
+          if (thread && hasMessage(thread.projection, send.deliveries[0])) settle(id, true);
+        },
+        { immediate: true },
+      );
+      signal.addEventListener("abort", stop);
     };
     for (const id of ids ? ids.split(" ") : []) check(id).catch(() => {});
     const unsubscribe = useComposerDraftStore.subscribe(() => {

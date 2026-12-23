@@ -41,6 +41,8 @@ import {
   waitForStartedServerThread,
 } from "../ChatView.logic";
 import { draftSendState } from "./chatViewSend";
+import { sendDelivery } from "./savedSends";
+import type { SendDelivery } from "../../composerDraftStore";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import type { useTimelineFollow } from "./useTimelineFollow";
 
@@ -109,7 +111,12 @@ export function usePlanFollowUpSend(input: PlanFollowUpSendInput) {
     text,
     context,
     interactionMode: nextInteractionMode,
+    delivery,
+    onDelivery,
   }: {
+    delivery: SendDelivery;
+    /** It goes under another command id; runs before it does. */
+    onDelivery: (delivery: SendDelivery) => void;
     text: string;
     context?: ReturnType<typeof buildMessageContext>;
     interactionMode: "default" | "plan";
@@ -135,7 +142,7 @@ export function usePlanFollowUpSend(input: PlanFollowUpSendInput) {
     }
 
     const threadIdForSend = activeThread.id;
-    const messageIdForSend = newMessageId();
+    const messageIdForSend = delivery.messageId;
     const messageCreatedAt = new Date().toISOString();
     const outgoingMessageText = formatOutgoingPrompt({
       provider: sendCtx.selectedProvider,
@@ -184,32 +191,38 @@ export function usePlanFollowUpSend(input: PlanFollowUpSendInput) {
         nextInteractionMode,
       );
 
-      const startResult = await startThreadTurn({
-        environmentId,
-        input: {
-          threadId: threadIdForSend,
-          message: {
-            messageId: messageIdForSend,
-            role: "user",
-            text: outgoingMessageText,
-            ...(context ? { context } : {}),
-            attachments: [],
-          },
-          modelSelection: sendCtx.selectedModelSelection,
-          titleSeed: activeThread.title,
-          runtimeMode,
-          interactionMode: nextInteractionMode,
-          ...(nextInteractionMode === "default" && activeProposedPlan
-            ? {
-                sourceProposedPlan: {
-                  threadId: activeThread.id,
-                  planId: activeProposedPlan.id,
-                },
-              }
-            : {}),
-          createdAt: messageCreatedAt,
-        },
-      });
+      const startResult = await sendDelivery(
+        delivery,
+        (commandId) =>
+          startThreadTurn({
+            environmentId,
+            input: {
+              threadId: threadIdForSend,
+              commandId,
+              message: {
+                messageId: messageIdForSend,
+                role: "user",
+                text: outgoingMessageText,
+                ...(context ? { context } : {}),
+                attachments: [],
+              },
+              modelSelection: sendCtx.selectedModelSelection,
+              titleSeed: activeThread.title,
+              runtimeMode,
+              interactionMode: nextInteractionMode,
+              ...(nextInteractionMode === "default" && activeProposedPlan
+                ? {
+                    sourceProposedPlan: {
+                      threadId: activeThread.id,
+                      planId: activeProposedPlan.id,
+                    },
+                  }
+                : {}),
+              createdAt: messageCreatedAt,
+            },
+          }),
+        onDelivery,
+      );
       failure = startResult._tag === "Failure" ? startResult : null;
     }
 

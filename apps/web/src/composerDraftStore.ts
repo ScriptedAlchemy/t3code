@@ -1035,6 +1035,8 @@ interface ComposerDraftStoreState {
           ComposerThreadDraftState,
           "runtimeMode" | "interactionMode" | "modelSelectionByProvider" | "activeProvider"
         >;
+        /** What it says, where that is not the draft. */
+        readonly content?: Partial<ComposerThreadDraftState>;
       };
     },
   ) => void;
@@ -5141,11 +5143,20 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           }
           forgetComposerDraftEditorState(threadKey);
           forgetComposerDraftEditorState(composerTargetKey(threadRef));
-          const current = get().draftsByThreadKey[threadKey];
+          const current =
+            get().draftsByThreadKey[threadKey] ??
+            (options?.savedSend?.content && createEmptyThreadDraft());
           if (!current) {
             return;
           }
-          const savedSend = options?.savedSend;
+          const sent = options?.savedSend && {
+            ...current,
+            ...options.savedSend.settings,
+            ...options.savedSend.content,
+            modelSelectionExplicit: true,
+          };
+          // Implementing a plan can send without any words of the user's.
+          const savedSend = composerDraftHasUserContent(sent) ? options?.savedSend : undefined;
           composerDraftClearedKeys.add(threadKey);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
@@ -5177,7 +5188,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     {
                       kind: savedSend.kind,
                       deliveries: savedSend.deliveries,
-                      draft: { ...current, ...savedSend.settings, modelSelectionExplicit: true },
+                      draft: sent!,
                       status: "sending" as const,
                     },
                   ],
@@ -5426,7 +5437,7 @@ export const selectSavedSends =
 const findSavedSend = (target: ComposerThreadTarget, id: MessageId) =>
   selectSavedSends(target)(composerDraftStore.getState()).find((send) => savedSendId(send) === id);
 
-/** Records at once where a message goes now, or its next ids, for other windows to follow. */
+/** Records at once where a message goes now, or its next command id, for other windows to follow. */
 export function redirectSavedSend(
   target: ComposerThreadTarget,
   id: MessageId,
@@ -5450,6 +5461,12 @@ export function settleSavedSend(target: ComposerThreadTarget, id: MessageId): vo
   if (!send) return;
   dropSavedSend(composerTargetKey(target), send);
   composerDebouncedStorage.flush();
+}
+
+/** Leaves a send that did not go out to `useSavedSends`, as if the page had reloaded. */
+export function releaseSavedSend(target: ComposerThreadTarget, id: MessageId): void {
+  const send = findSavedSend(target, id);
+  if (send) replaceSavedSend(composerTargetKey(target), id, { ...send, status: "unconfirmed" });
 }
 
 /** What a message was sent with, but never wider permissions than the user picked since. */

@@ -33,14 +33,10 @@ import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { askAboutDelivery, nextDelivery } from "./savedSends";
+import { askAboutDelivery, isAlreadyHandled, sendDelivery } from "./savedSends";
 
 // Anything else, such as no confirmation within a minute, can precede the message's arrival.
 const isServerAnswer = Schema.is(OrchestrationV2DispatchCommandError);
-
-/** What became of the message, where the server's receipt for its command says so. */
-const receiptError = (error: unknown) =>
-  isServerAnswer(error) && error.cause instanceof Error ? error.cause.name : null;
 
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
@@ -59,7 +55,7 @@ export type SideChatMessage = Pick<
   readonly delivery: SendDelivery;
   /** An earlier page or attempt used these ids, so the server may have the message. */
   readonly sentBefore: boolean;
-  /** It goes to another side chat, or under other ids; runs before it does. */
+  /** It goes to another side chat, or under another command id; runs before it does. */
   readonly onDelivery: (delivery: SendDelivery) => void;
 };
 
@@ -220,39 +216,31 @@ export function useSideChat(input: {
           return false;
         }
       }
-      const sendTurn = ({ commandId, messageId }: SendDelivery) =>
-        startThreadTurn({
-          environmentId: threadRef.environmentId,
-          input: {
-            threadId: targetThreadId,
-            commandId,
-            message: { messageId, role: "user", ...content },
-            ...(modelSelection === undefined ? {} : { modelSelection }),
-            titleSeed,
-            runtimeMode,
-            interactionMode,
-            createdAt: new Date().toISOString(),
-            // The server confirms a resent command id from its receipt, so a lost reply cannot
-            // restore a question it already accepted.
-            resendUntilAnswered: true,
-          },
-        });
-      let delivery: SendDelivery = addressed;
-      let turn = await sendTurn(delivery);
-      // An earlier attempt was rejected. Its ids can never run, and only this answer proves it.
-      while (
-        turn._tag === "Failure" &&
-        receiptError(squashAtomCommandFailure(turn)) ===
-          "OrchestratorCommandPreviouslyRejectedError"
-      ) {
-        delivery = nextDelivery(delivery);
-        onDelivery(delivery);
-        turn = await sendTurn(delivery);
-      }
+      const turn = await sendDelivery(
+        addressed,
+        (commandId) =>
+          startThreadTurn({
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: targetThreadId,
+              commandId,
+              message: { messageId: addressed.messageId, role: "user", ...content },
+              ...(modelSelection === undefined ? {} : { modelSelection }),
+              titleSeed,
+              runtimeMode,
+              interactionMode,
+              createdAt: new Date().toISOString(),
+              // The server confirms a resent command id from its receipt, so a lost reply cannot
+              // restore a question it already accepted.
+              resendUntilAnswered: true,
+            },
+          }),
+        onDelivery,
+      );
       if (turn._tag === "Failure") {
         const error = squashAtomCommandFailure(turn);
         // It ran in another side chat, which another window had started for it.
-        if (receiptError(error) === "OrchestratorCommandIdConflictError") {
+        if (isAlreadyHandled(error)) {
           discard();
           return true;
         }

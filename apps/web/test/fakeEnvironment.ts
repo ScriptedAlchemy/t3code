@@ -265,6 +265,7 @@ export interface FakeThread {
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly plans?: OrchestrationV2ThreadProjection["plans"];
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
   readonly subagents?: OrchestrationV2ThreadProjection["subagents"];
@@ -438,7 +439,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
     messages: [],
-    plans: [],
+    plans: thread.plans ?? [],
     turnItems: [...thread.items],
     checkpointScopes: [],
     checkpoints: [],
@@ -507,6 +508,16 @@ const publishSnapshots = () => {
 export function publishFakeThreads(fixtures: ReadonlyArray<FakeThread>) {
   threads = fixtures;
   publishSnapshots();
+  for (const thread of threads) {
+    const subscriber = threadSubscribers.get(thread.id);
+    if (subscriber === undefined) continue;
+    Effect.runSync(
+      Queue.offerAll(subscriber, [
+        { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
+        { kind: "synchronized" },
+      ]),
+    );
+  }
 }
 let heldCatchUp: ThreadId | null = null;
 /** Sends a thread's missed updates without the marker that ends them, until `finish`. */

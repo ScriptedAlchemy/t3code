@@ -8,6 +8,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   PlanId,
@@ -60,6 +61,7 @@ import {
   dispatchedCommands,
   dropConnection,
   installFakeEnvironment,
+  publishFakeThreads,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
@@ -740,8 +742,14 @@ async function renderSideChatDraft(
   /** A side chat an earlier start made without learning that it did. */
   unconfirmed?: FakeThread,
   beforeSend?: (threadRef: ScopedThreadRef) => void,
+  message: {
+    readonly prompt: string;
+    readonly image?: false;
+    readonly plans?: FakeThread["plans"];
+  } = { prompt: "/side what is this?" },
 ) {
-  const thread = threadWithHistory(name, 1);
+  const history = threadWithHistory(name, 1);
+  const thread = message.plans ? { ...history, plans: message.plans } : history;
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   if (unconfirmed) {
     makeUnconfirmedSideChatForks(() => window.sessionStorage).write(threadRef, {
@@ -766,9 +774,9 @@ async function renderSideChatDraft(
   );
   store.setRuntimeMode(threadRef, runtimeMode);
   store.setInteractionMode(threadRef, "plan");
-  store.setPrompt(threadRef, "/side what is this?");
+  store.setPrompt(threadRef, message.prompt);
   const file = new File([PNG], "shot.png", { type: "image/png" });
-  store.addImages(threadRef, [
+  const images: Parameters<typeof store.addImages>[1] = [
     {
       type: "image",
       id: `${name}-image`,
@@ -778,7 +786,8 @@ async function renderSideChatDraft(
       file,
       previewUrl: URL.createObjectURL(file),
     },
-  ]);
+  ];
+  if (message.image !== false) store.addImages(threadRef, images);
   beforeSend?.(threadRef);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -787,9 +796,15 @@ async function renderSideChatDraft(
   // AppRoot brings its own router.
   let app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await expect.element(page.getByRole("img", { name: "shot.png" })).not.toBeInTheDocument();
+  await page
+    .getByRole("button", { name: message.plans ? "Refine" : "Submit message", exact: true })
+    .click();
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe(""));
+  // An ordinary message shows its image in the timeline.
+  if (message.prompt.startsWith("/side"))
+    await expect.element(page.getByRole("img", { name: "shot.png" })).not.toBeInTheDocument();
   return {
+    thread,
     threadRef,
     store,
     /** Starts a page from what this one saved. `stop` ends its send first, as a reload does. */
@@ -1038,7 +1053,7 @@ it.each([
           ? [
               deliveries[0].commandId,
               deliveries[0].commandId,
-              // Any window that hears of the refusal derives the same next ids.
+              // Any window that hears of the refusal derives the same next id.
               `${deliveries[0].commandId}~1`,
             ]
           : [deliveries[0].commandId],
@@ -1046,9 +1061,7 @@ it.each([
     );
     const sent = commands("message.dispatch").at(-1)!;
     expect(sent.threadId).toBe(forkAgain!.targetThreadId);
-    expect(sent.messageId).toBe(
-      `${deliveries[0].messageId}${refused === "message.dispatch" ? "~1" : ""}`,
-    );
+    expect(sent.messageId).toBe(deliveries[0].messageId);
     // What it was sent with, not what the user picked since.
     expect(sideChatCommands()).toMatchObject([
       { type: "thread.runtime-mode.set", runtimeMode: "approval-required" },
@@ -1083,6 +1096,7 @@ it.each([
       const message = dispatchedCommands().find((command) => command.type === "message.dispatch");
       return Effect.succeed({
         runs: saved ? [{ userMessageId: message!.messageId }] : [],
+        messages: [],
         turnItems: [],
       });
     });
@@ -1199,7 +1213,7 @@ it.each([
   if (held !== null) upload.resolve();
   using _uploads = acceptAttachmentUploads(upload.promise);
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ runs: [], turnItems: [] }),
+    Effect.succeed({ runs: [], messages: [], turnItems: [] }),
   );
   let holding = true;
   await using draft = await renderSideChatDraft(
@@ -1246,7 +1260,7 @@ it.each([
 it("a /side message that got no answer goes out again as the same message", async () => {
   using _uploads = acceptAttachmentUploads();
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ runs: [], turnItems: [] }),
+    Effect.succeed({ runs: [], messages: [], turnItems: [] }),
   );
   await using draft = await renderSideChatDraft("side-unanswered", "full-access", {
     acceptCommands: true,
@@ -1293,8 +1307,8 @@ it.each([
       const policyApproval = { sourceCommandId: message!.commandId };
       return Effect.succeed(
         held
-          ? { runs: [], turnItems: [{ type: "system_notice", policyApproval }] }
-          : { runs: [{ userMessageId: message!.messageId }], turnItems: [] },
+          ? { runs: [], messages: [], turnItems: [{ type: "system_notice", policyApproval }] }
+          : { runs: [{ userMessageId: message!.messageId }], messages: [], turnItems: [] },
       );
     },
   );
@@ -1317,7 +1331,7 @@ it.each([
 it("a reload keeps both a /side message and what the user typed after it, as a new message", async () => {
   using _uploads = acceptAttachmentUploads();
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ runs: [], turnItems: [] }),
+    Effect.succeed({ runs: [], messages: [], turnItems: [] }),
   );
   let holding = true;
   await using draft = await renderSideChatDraft(
@@ -1367,7 +1381,7 @@ it.each([{ page: "offline" }, { page: "without an answer" }])(
     using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () => {
       const message = dispatchedCommands().find((command) => command.type === "message.dispatch");
       return Effect.promise(() => answer.promise).pipe(
-        Effect.as({ runs: [{ userMessageId: message!.messageId }], turnItems: [] }),
+        Effect.as({ runs: [{ userMessageId: message!.messageId }], messages: [], turnItems: [] }),
       );
     });
     let offline = false;
@@ -1413,6 +1427,7 @@ async function renderBesideSender(
   options: Parameters<typeof installFakeEnvironment>[1],
   /** A second message of the sender's. */
   other?: string,
+  first = "/side why?",
 ) {
   const thread = threadWithHistory(name, 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -1431,19 +1446,20 @@ async function renderBesideSender(
     activeProvider: null,
   } as const;
   const save = (key: string, prompt: string) => {
+    const kind = prompt.startsWith("/side") ? "side-chat" : "thread";
     const delivery = {
-      threadId: ThreadId.make(`${name}-${key}-side-chat`),
+      threadId: kind === "thread" ? thread.id : ThreadId.make(`${name}-${key}-side-chat`),
       forkCommandId: CommandId.make(`${name}-${key}-fork`),
       commandId: CommandId.make(`${name}-${key}-command`),
       messageId: MessageId.make(`${name}-${key}-message`),
     };
     sender.useComposerDraftStore.getState().setPrompt(threadRef, prompt);
     sender.useComposerDraftStore.getState().clearComposerContent(threadRef, {
-      savedSend: { kind: "side-chat", deliveries: [delivery], settings },
+      savedSend: { kind, deliveries: [delivery], settings },
     });
     return delivery;
   };
-  const delivery = save("first", "/side why?");
+  const delivery = save("first", first);
   const senderPage = Promise.withResolvers<void>();
   const lock = `t3code:saved-send:${delivery.messageId}`;
   void navigator.locks.request(lock, { mode: "shared" }, () => senderPage.promise);
@@ -1480,30 +1496,43 @@ async function renderBesideSender(
   };
 }
 
-it("a second window shows a /side message once the first no longer sends it, until that settles", async () => {
-  const asked: unknown[] = [];
-  using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, (input) => {
-    asked.push(input);
-    return Effect.succeed({ runs: [], turnItems: [] });
-  });
-  await using beside = await renderBesideSender("side-two-windows", { acceptCommands: true });
-  await vi.waitFor(async () =>
-    expect((await navigator.locks.query()).pending?.map(({ name }) => name)).toContain(beside.lock),
-  );
-  expect(asked).toEqual([]);
-  expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
-  beside.senderCloses();
-  await expect.element(page.getByText("/side why?")).toBeVisible();
-  beside.senderSettles();
-  await expect.element(page.getByText("/side why?")).not.toBeInTheDocument();
-  expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
-});
+it.each([
+  { kind: "side", text: "/side why?" },
+  { kind: "ordinary", text: "And why?" },
+])(
+  "a second window shows a $kind message once the first no longer sends it, until that settles",
+  async ({ kind, text }) => {
+    const asked: unknown[] = [];
+    using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, (input) => {
+      asked.push(input);
+      return Effect.succeed({ runs: [], messages: [], turnItems: [] });
+    });
+    await using beside = await renderBesideSender(
+      `two-windows-${kind}`,
+      { acceptCommands: true },
+      undefined,
+      text,
+    );
+    await vi.waitFor(async () =>
+      expect((await navigator.locks.query()).pending?.map(({ name }) => name)).toContain(
+        beside.lock,
+      ),
+    );
+    expect(asked).toEqual([]);
+    expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
+    beside.senderCloses();
+    await expect.element(page.getByText(text)).toBeVisible();
+    beside.senderSettles();
+    await expect.element(page.getByText(text)).not.toBeInTheDocument();
+    expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
+  },
+);
 
 it("two /side messages of one thread come back one after the other", async () => {
   const asked: unknown[] = [];
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, (input) => {
     asked.push(input);
-    return Effect.succeed({ runs: [], turnItems: [] });
+    return Effect.succeed({ runs: [], messages: [], turnItems: [] });
   });
   await using beside = await renderBesideSender(
     "side-two-messages",
@@ -1527,7 +1556,7 @@ it("typing does not ask the server again about a message that waits", async () =
   let asked = 0;
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () => {
     asked += 1;
-    return Effect.succeed({ runs: [], turnItems: [] });
+    return Effect.succeed({ runs: [], messages: [], turnItems: [] });
   });
   await using beside = await renderBesideSender(
     "side-typing",
@@ -1556,7 +1585,7 @@ it("a second window never shows a /side message that settled before it could hea
   const asked: unknown[] = [];
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, (input) => {
     asked.push(input);
-    return Effect.succeed({ runs: [], turnItems: [] });
+    return Effect.succeed({ runs: [], messages: [], turnItems: [] });
   });
   await using beside = await renderBesideSender("side-settled-unheard", { acceptCommands: true });
   beside.senderSettles({ heard: false });
@@ -1571,7 +1600,7 @@ it("a second window never shows a /side message that settled before it could hea
 
 it("a failed /side message stays away when another window settled it meanwhile", async () => {
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ runs: [], turnItems: [] }),
+    Effect.succeed({ runs: [], messages: [], turnItems: [] }),
   );
   await using beside = await renderBesideSender("side-settled-meanwhile", {
     acceptCommands: true,
@@ -1595,7 +1624,7 @@ it("a failed /side message stays away when another window settled it meanwhile",
 
 it("a /side message the server ran for another window is not sent as a new one", async () => {
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ runs: [], turnItems: [] }),
+    Effect.succeed({ runs: [], messages: [], turnItems: [] }),
   );
   await using beside = await renderBesideSender("side-already-handled", {
     acceptCommands: true,
@@ -1623,6 +1652,196 @@ it("a /side message the server ran for another window is not sent as a new one",
     ),
   );
 });
+
+const sentMessages = () =>
+  dispatchedCommands().flatMap((command) => (command.type === "message.dispatch" ? [command] : []));
+/** A sent "Ordinary message", whose reply is held. */
+const renderOrdinarySend = (name: string, options: { readonly image: boolean }) =>
+  renderSideChatDraft(
+    name,
+    "approval-required",
+    { acceptCommands: true, holdCommand: (command) => command.type === "message.dispatch" },
+    undefined,
+    undefined,
+    { prompt: "Ordinary message", ...(options.image ? {} : { image: false }) },
+  );
+/** A server that started runs for these messages. */
+const answerRuns = (messageIds: () => ReadonlyArray<string>) =>
+  answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
+    Effect.succeed({
+      runs: messageIds().map((userMessageId) => ({ userMessageId })),
+      messages: [],
+      turnItems: [],
+    }),
+  );
+const savedSends = (threadRef: ScopedThreadRef) =>
+  selectSavedSends(threadRef)(useComposerDraftStore.getState());
+
+it.each([
+  { step: "during its upload", image: true, uploads: false },
+  { step: "after its upload", image: true, uploads: true },
+  { step: "without an attachment", image: false, uploads: true },
+])("a message comes back to send once after a reload $step", async ({ image, uploads }) => {
+  const upload = Promise.withResolvers<void>();
+  if (uploads) upload.resolve();
+  using _uploads = acceptAttachmentUploads(upload.promise);
+  using _runs = answerRuns(() => []);
+  await using draft = await renderOrdinarySend(`reload-${image}-${uploads}`, { image });
+  if (uploads) await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  const [{ deliveries }] = savedSends(draft.threadRef) as [SavedSend];
+  await draft.reload(uploads ? undefined : () => upload.reject(new Error("The page is gone.")));
+  await vi.waitFor(() =>
+    expect(useComposerDraftStore.getState().getComposerDraft(draft.threadRef)).toMatchObject({
+      prompt: "Ordinary message",
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+      images: image ? [{ name: "shot.png" }] : [],
+    }),
+  );
+  expect(savedSends(draft.threadRef)).toMatchObject([{ kind: "thread", deliveries }]);
+  if (!uploads) return;
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  for (const { threadId, commandId, messageId } of sentMessages()) {
+    expect({ threadId, commandId, messageId }).toEqual(deliveries[0]);
+  }
+});
+
+it.each(["started a run", "steered a run", "waits for approval", "arrives late"])(
+  "a message does not come back after a reload when it %s",
+  async (how) => {
+    using _uploads = acceptAttachmentUploads();
+    using _records = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () => {
+      const [sent] = sentMessages();
+      return Effect.succeed({
+        runs: how === "started a run" ? [{ userMessageId: sent!.messageId }] : [],
+        messages: how === "steered a run" ? [{ id: sent!.messageId }] : [],
+        turnItems:
+          how === "waits for approval"
+            ? [{ type: "system_notice", policyApproval: { sourceCommandId: sent!.commandId } }]
+            : [],
+      });
+    });
+    await using draft = await renderOrdinarySend(`arrived-${how.replaceAll(" ", "-")}`, {
+      image: false,
+    });
+    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    await draft.reload();
+    if (how === "arrives late") {
+      await vi.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
+      const { thread } = draft;
+      const item = {
+        ...thread.items[0]!,
+        id: TurnItemId.make("late"),
+        ordinal: thread.items.at(-1)!.ordinal + 1,
+        messageId: sentMessages()[0]!.messageId,
+      };
+      await act(() => publishFakeThreads([{ ...thread, items: [...thread.items, item] }]));
+    }
+    await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
+    expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
+  },
+);
+
+it("a reload keeps both a sent message and what the user typed after it", async () => {
+  using _uploads = acceptAttachmentUploads();
+  using _runs = answerRuns(() => []);
+  await using draft = await renderOrdinarySend("reload-typed", { image: true });
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("Next draft");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
+  await draft.reload();
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft\n\nOrdinary message"),
+  );
+});
+
+it("a message whose failure the page reports beside a new draft does not come back too", async () => {
+  using _uploads = acceptAttachmentUploads();
+  using _runs = answerRuns(() => []);
+  await using draft = await renderOrdinarySend("failed-beside-draft", { image: false });
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  draft.store.setPrompt(draft.threadRef, "Next draft");
+  await rejectPendingCommand("Not now.");
+  await expect.element(page.getByText("Message not sent")).toBeVisible();
+  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
+  expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft");
+});
+
+it("a message is one run through a database error, a rejection and a retry", async () => {
+  using _uploads = acceptAttachmentUploads();
+  using _runs = answerRuns(() => []);
+  await using draft = await renderOrdinarySend("ordinary-retries", { image: false });
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  const { commandId, messageId } = sentMessages()[0]!;
+  const fail = (name: string) => {
+    const answer = new Error("Not now.");
+    answer.name = name;
+    // As a send that first makes a worktree wraps it.
+    const cause = new Error("Thread launch failed during dispatch-message.", { cause: answer });
+    cause.name = "ThreadLaunchError";
+    return rejectPendingCommand("Failed to dispatch orchestration V2 command", cause);
+  };
+  await fail("OrchestratorDispatchError");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Ordinary message"));
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  await fail("OrchestratorCommandPreviouslyRejectedError");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(3));
+  expect(sentMessages()).toMatchObject([
+    { commandId, messageId },
+    { commandId, messageId },
+    { commandId: `${commandId}~1`, messageId },
+  ]);
+});
+
+it.each([{ typed: false }, { typed: true }])(
+  "a failed answer to a plan comes back with its ids, typed text or not ($typed)",
+  async ({ typed }) => {
+    using _runs = answerRuns(() => []);
+    const name = `plan-answer-${typed}`;
+    const { id: threadId, runs } = threadWithHistory(name, 1);
+    await using draft = await renderSideChatDraft(
+      name,
+      "full-access",
+      { acceptCommands: true, holdCommand: (command) => command.type === "message.dispatch" },
+      undefined,
+      undefined,
+      {
+        prompt: "Keep it smaller",
+        image: false,
+        plans: [
+          {
+            id: PlanId.make(`${name}-plan`),
+            threadId,
+            runId: runs[0]!.id,
+            nodeId: NodeId.make(`${name}-node`),
+            kind: "proposed_plan",
+            status: "active",
+            markdown: "# Plan",
+          },
+        ],
+      },
+    );
+    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    const { commandId, messageId } = sentMessages()[0]!;
+    expect(savedSends(draft.threadRef)).toMatchObject([
+      { deliveries: [{ commandId, messageId }], draft: { prompt: "Keep it smaller" } },
+    ]);
+    if (typed) draft.store.setPrompt(draft.threadRef, "Next draft");
+    await abandonPendingCommand();
+    // Its text once went without a word when another draft had the composer.
+    await vi.waitFor(() =>
+      expect(readComposerDraftPrompt(draft.threadRef)).toBe(
+        typed ? "Next draft\n\nKeep it smaller" : "Keep it smaller",
+      ),
+    );
+    expect(savedSends(draft.threadRef)).toMatchObject([
+      { deliveries: [{ commandId, messageId }], shown: {} },
+    ]);
+  },
+);
 
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
@@ -2207,7 +2426,12 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   expect(readComposerDraftPrompt(threadRef)).toBe("");
   window.dispatchEvent(new Event("beforeunload"));
   await useComposerDraftStore.persist.rehydrate();
-  expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
+  expect(savedSends(threadRef)).toMatchObject([
+    {
+      status: "unconfirmed",
+      draft: { prompt: expect.stringContaining("Summarise the slowest steps") },
+    },
+  ]);
 });
 
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row
