@@ -587,11 +587,8 @@ export async function restoreHeldMessage(input: {
 }
 
 /**
- * Reverts the thread to before `message` and puts all the composer can hold of that message back
- * in the draft, with a warning that names the rest. Returns the restored prompt, or the error to
- * show. An error leaves the draft untouched unless the rewind may still go through: then it comes
- * with a prompt, because this is the last chance to keep the message. Rewinding to it again adds
- * only what the draft no longer holds of it.
+ * Reverts the thread to before `message` and puts back in the draft what it can hold and still
+ * lacks. An error with a prompt means the rewind may still go through, so the message was kept.
  */
 export async function rewindToMessage(input: {
   readonly message: ChatMessage;
