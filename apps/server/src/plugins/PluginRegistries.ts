@@ -50,11 +50,15 @@ const FRESH_FOR_MS = 5 * 60_000;
 const RETRY_AFTER_MS = 30_000;
 
 const Digest256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
-/** Where an installed release came from. `artifact` ties it to exactly one release on disk. */
+/**
+ * Where an installed release came from. `artifact` ties it to exactly one release on disk. It is
+ * absent while an install runs, so that a crash after activation still leaves the source.
+ */
 const InstallRecord = Schema.Struct({
   kind: PluginKind,
   pluginId: Schema.String,
-  artifact: Digest256,
+  releaseId: Schema.String,
+  artifact: Schema.optionalKey(Digest256),
   sha256: Digest256,
   registryUrl: Schema.String,
   registryName: Schema.String,

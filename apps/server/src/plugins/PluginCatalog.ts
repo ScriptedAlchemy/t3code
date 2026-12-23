@@ -30,7 +30,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
+import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as PluginRegistries from "./PluginRegistries.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
@@ -62,11 +64,18 @@ interface Installed {
   readonly artifact: string | undefined;
   readonly url: string | undefined;
   readonly provider: ProviderPluginRelease | undefined;
+  /** The plugin API and Effect versions the release was built for. */
+  readonly builtFor: string;
   readonly editors: ReadonlyArray<string>;
 }
 
 const fail = (problem: string) => new ProviderInstallationError({ problem });
 const unknownSelection = "unreadable" as const;
+
+const builtFor = (release: {
+  readonly hostApiVersion: string;
+  readonly effectVersion?: string | undefined;
+}) => `${release.hostApiVersion} ${release.effectVersion}`;
 
 const incompatible = (release: ProviderPluginRelease) => {
   try {
@@ -106,6 +115,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const features = yield* FeaturePluginInstaller.FeaturePluginInstaller;
   const registries = yield* PluginRegistries.PluginRegistries;
   const environment = yield* HostProcess.Environment;
+  const lockFile = (yield* Path.Path).join(stateDir, "plugin-changes");
+  const changes = yield* Semaphore.make(1);
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const overridden = {
     provider: environment.T3CODE_PROVIDER_PLUGINS !== undefined,
@@ -155,6 +166,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             : undefined,
           url: provider!.remotes.find(({ pluginId }) => pluginId === release.pluginId)?.source,
           provider: release,
+          builtFor: builtFor(release),
           editors: [],
         };
       }),
@@ -171,6 +183,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           artifact: lockSha256,
           url: undefined,
           provider: undefined,
+          builtFor: builtFor(release),
           editors:
             enabled && unavailable === undefined
               ? (release.contributions ?? [])
@@ -190,13 +203,17 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     };
   });
 
-  const recordOf = (records: ReadonlyArray<PluginRegistries.InstallRecord>, plugin: Installed) =>
-    records.find(
-      (record) =>
-        record.kind === plugin.kind &&
-        record.pluginId === plugin.pluginId &&
-        record.artifact === plugin.artifact,
+  const recordOf = (records: ReadonlyArray<PluginRegistries.InstallRecord>, plugin: Installed) => {
+    // A provider added by URL has no artifact, and nothing here installed it.
+    if (plugin.artifact === undefined) return undefined;
+    const own = records.filter(
+      (record) => record.kind === plugin.kind && record.pluginId === plugin.pluginId,
     );
+    return (
+      own.find((record) => record.artifact === plugin.artifact) ??
+      own.find((record) => record.artifact === undefined && record.releaseId === plugin.releaseId)
+    );
+  };
 
   /** The registry an installed release came from. The host's catalog predates install records. */
   const originOf = (
@@ -270,7 +287,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       const update =
         !listing || listing.sha256 === digest
           ? ("none" as const)
-          : listing.releaseId === plugin.releaseId
+          : // The same release rebuilt for another T3 Code version is an update, not tampering.
+            listing.releaseId === plugin.releaseId && builtFor(listing) === plugin.builtFor
             ? ("digest-changed" as const)
             : listing.problem === undefined
               ? ("available" as const)
@@ -399,10 +417,12 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         `Another kind of plugin named '${pluginId}' is installed. Remove it first.`,
       );
     }
-    const origin = current && originOf(current, recordOf(records, current), sources);
-    if (origin && origin.status.id !== registryId) {
+    const record = current && recordOf(records, current);
+    const origin = current && originOf(current, record, sources);
+    // The record also covers a registry that was removed since.
+    if (record ? record.registryUrl !== status.url : origin && origin.status.id !== registryId) {
       return yield* fail(
-        `${entry.title} was installed from ${origin.status.name}. Remove it before you install it from ${status.name}.`,
+        `${entry.title} was installed from ${origin?.status.name ?? record?.registryName}. Remove it before you install it from ${status.name}.`,
       );
     }
     const { url, sha256 } = entry;
@@ -412,7 +432,27 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         : isCompanionRelease(entry)
           ? features.enable(url, sha256, entry)
           : features.add(url, sha256, entry);
+    const source = {
+      kind: entry.kind,
+      pluginId,
+      releaseId: entry.releaseId,
+      sha256,
+      registryUrl: status.url,
+      registryName: status.name,
+      ...PluginRegistries.presentation(entry),
+    };
+    const isPending = (item: PluginRegistries.InstallRecord) =>
+      item.kind === entry.kind && item.pluginId === pluginId && item.artifact === undefined;
+    yield* registries.saveInstalls((saved) => [
+      ...saved.filter((item) => !isPending(item)),
+      source,
+    ]);
     yield* installer.pipe(
+      Effect.tapError(() =>
+        registries
+          .saveInstalls((saved) => saved.filter((item) => !isPending(item)))
+          .pipe(Effect.ignore),
+      ),
       Effect.mapError(
         ({ problem, cause }) =>
           new ProviderInstallationError({
@@ -425,22 +465,15 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       (item) => item.pluginId === pluginId && item.kind === entry.kind,
     )?.artifact;
     if (artifact === undefined) return;
-    // The plugin is installed by now. Without this record it works but is offered no updates.
+    // The plugin is installed by now, and the pending record already names its source.
     yield* registries
       .saveInstalls((saved) => [
         ...saved.filter(
           (item) =>
-            item.kind !== entry.kind || item.pluginId !== pluginId || item.artifact !== artifact,
+            !isPending(item) &&
+            (item.kind !== entry.kind || item.pluginId !== pluginId || item.artifact !== artifact),
         ),
-        {
-          kind: entry.kind,
-          pluginId,
-          artifact,
-          sha256,
-          registryUrl: status.url,
-          registryName: status.name,
-          ...PluginRegistries.presentation(entry),
-        },
+        { ...source, artifact },
       ])
       .pipe(
         Effect.catch((cause) =>
@@ -448,6 +481,18 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         ),
       );
   });
+
+  // An install decides from what is installed, so nothing may change that until it finishes. The
+  // file lock covers the CLI, which changes the same selection from another process.
+  const exclusive = <A, E, R>(change: Effect.Effect<A, E, R>) =>
+    Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () => acquireServiceSelectionLock(lockFile),
+        catch: () => fail("Another plugin change is still running. Try again when it is done."),
+      }),
+      (release) =>
+        Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
+    ).pipe(Effect.andThen(change), Effect.scoped, changes.withPermits(1));
 
   const applyPlugin = Effect.fn("PluginCatalog.applyPlugin")(function* (
     input: PluginChange,
@@ -469,11 +514,13 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       }
       case "disable": {
         const { kind, pluginId } = yield* requireInstalled(input.pluginId);
+        if (revoke) yield* revoke;
         yield* kind === "provider" ? providers.disable(pluginId) : features.disable(pluginId);
         return;
       }
       case "uninstall": {
         const { kind, pluginId } = yield* requireInstalled(input.pluginId);
+        if (revoke) yield* revoke;
         yield* kind === "provider" ? providers.uninstall(pluginId) : features.uninstall(pluginId);
         yield* registries
           .saveInstalls((saved) =>
@@ -521,7 +568,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         yield* registries.setEnabled(input.id, input.enabled);
         break;
       default:
-        yield* beforeChange(input, (revoke) => applyPlugin(input, revoke));
+        yield* exclusive(beforeChange(input, (revoke) => applyPlugin(input, revoke)));
     }
     return yield* listed;
   });

@@ -429,10 +429,10 @@ export const beforePluginChange =
     const revoke = services.access
       .disableCompanion(services.previews.endPlugin(PEEKABOO_PLUGIN_ID))
       .pipe(Effect.mapError(({ message }) => new ProviderInstallationError({ problem: message })));
-    if (change.action === "rollback") return apply(revoke).pipe(Effect.uninterruptible);
-    return (change.action === "disable" || change.action === "uninstall") &&
-      change.pluginId === PEEKABOO_PLUGIN_ID
-      ? revoke.pipe(Effect.andThen(apply()), Effect.uninterruptible)
+    return change.action === "rollback" ||
+      ((change.action === "disable" || change.action === "uninstall") &&
+        change.pluginId === PEEKABOO_PLUGIN_ID)
+      ? apply(revoke).pipe(Effect.uninterruptible)
       : apply();
   };
 
@@ -442,7 +442,7 @@ export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(fun
   services: {
     readonly installer: Pick<
       FeaturePluginInstaller.FeaturePluginInstaller["Service"],
-      "manageCompanions"
+      "manageCompanions" | "overridden"
     >;
     readonly access: PeekabooAccess["Service"];
     readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endPlugin">;
@@ -453,6 +453,8 @@ export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(fun
     (input.action === "disable" || input.action === "uninstall") &&
     input.pluginId === PEEKABOO_PLUGIN_ID
   ) {
+    // The installer refuses this change, so the saved access must stay too.
+    if (installer.overridden) return yield* installer.manageCompanions(input);
     return yield* access.disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID)).pipe(
       Effect.andThen(() => installer.manageCompanions(input)),
       Effect.uninterruptible,

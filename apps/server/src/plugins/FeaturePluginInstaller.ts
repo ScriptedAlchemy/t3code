@@ -145,6 +145,8 @@ function withFeature(
 export class FeaturePluginInstaller extends Context.Service<
   FeaturePluginInstaller,
   {
+    /** An environment variable replaces the saved selection, so every change is refused. */
+    readonly overridden: boolean;
     readonly stage: (
       source: string,
       pin: string,
@@ -789,6 +791,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   });
 
   return FeaturePluginInstaller.of({
+    overridden,
     stage,
     install,
     add,
