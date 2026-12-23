@@ -139,6 +139,8 @@ function makeTestAdapter(input: {
   readonly interruptedRunOrdinals?: ReadonlySet<number>;
   readonly cancelledRunOrdinals?: ReadonlySet<number>;
   readonly holdRunOrdinal?: number;
+  /** Holds only in this thread; every thread when omitted. */
+  readonly holdThreadId?: ThreadId;
   readonly pendingBackgroundWork?: Ref.Ref<boolean>;
   readonly subagentOnlyBackgroundWork?: boolean;
   readonly holdFirstTurn?: Deferred.Deferred<void>;
@@ -380,6 +382,7 @@ function makeTestAdapter(input: {
               );
               if (
                 turnInput.runOrdinal === (input.holdRunOrdinal ?? 1) &&
+                (input.holdThreadId ?? turnInput.threadId) === turnInput.threadId &&
                 input.holdFirstTurn !== undefined
               ) {
                 if (input.heldRunningToolCall !== undefined) {
@@ -6706,6 +6709,141 @@ describe("orchestration v2 provider switching", () => {
               "Request 3",
               "Request 4",
               "Request 6",
+            ]);
+          }),
+      );
+    }),
+  );
+
+  it.live.each([
+    ["the first turn of a fork", false, 1],
+    ["a later turn of a fork", false, 3],
+    ["a later turn of a side chat", true, 3],
+  ] as const)("moves %s with the history it inherited", ([, sideChat, turn]) =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const name = `moved-inherited-${sideChat ? "side" : "fork"}-${turn}`;
+      const forkId = ThreadId.make(`thread:${name}`);
+      yield* unverifiedReplacementHarness(
+        name,
+        [
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilities,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            rollback: "truncates",
+            holdFirstTurn: started,
+            releaseFirstTurn: release,
+            holdRunOrdinal: turn,
+            holdThreadId: forkId,
+            heldRunningToolCall: { id: TurnItemId.make("moved-inherited:tool"), toolName: "Read" },
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilities,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ],
+        ({ orchestrator, worker, dispatchRequest }) =>
+          Effect.gen(function* () {
+            const settle = (target: ThreadId) =>
+              waitForIdle(target).pipe(
+                Effect.andThen(worker.drain()),
+                Effect.andThen(orchestrator.getThreadProjection(target)),
+              );
+            const rollbackToFirst = Effect.fn("rollbackToFirst")(function* (target: ThreadId) {
+              const { checkpoints } = yield* orchestrator.getThreadProjection(target);
+              const kept = checkpoints.find(
+                ({ appRunOrdinal, status }) => appRunOrdinal === 1 && status === "ready",
+              )!;
+              yield* orchestrator.dispatch({
+                type: "checkpoint.rollback",
+                commandId: CommandId.make(`moved-inherited:rollback:${target}`),
+                threadId: target,
+                scopeId: kept.scopeId,
+                checkpointId: kept.id,
+                restoreFiles: false,
+              });
+              yield* orchestrator.streamStoredEvents.pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "run.updated" &&
+                    event.threadId === target &&
+                    event.payload.status === "rolled_back",
+                ),
+                Stream.runHead,
+              );
+              yield* worker.drain();
+            });
+            const send = (ordinal: number, modelSelection: ModelSelection, targetRunId?: RunId) =>
+              orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`moved-inherited:${ordinal}`),
+                threadId: forkId,
+                messageId: MessageId.make(`moved-inherited:${ordinal}`),
+                createdBy: "user",
+                creationSource: "web",
+                text: `Own ${ordinal}`,
+                attachments: [],
+                modelSelection,
+                dispatchMode:
+                  targetRunId === undefined
+                    ? { type: "start_immediately" }
+                    : { type: "restart_active", targetRunId },
+              });
+
+            yield* dispatchRequest(1, CODEX_MODEL_SELECTION);
+            yield* settle(threadId);
+            yield* dispatchRequest(2, CODEX_MODEL_SELECTION);
+            const source = yield* settle(threadId);
+            yield* orchestrator.dispatch({
+              type: "thread.fork",
+              commandId: CommandId.make("moved-inherited:fork"),
+              sourceThreadId: threadId,
+              targetThreadId: forkId,
+              sourcePoint: { type: "run", runId: source.runs[1]!.id },
+              ...(sideChat ? { sideChat: true } : {}),
+              createdBy: "user",
+              creationSource: "web",
+            });
+            // The fork keeps a run its source rolls back later, and drops its own.
+            yield* rollbackToFirst(threadId);
+            if (turn === 3) {
+              yield* send(1, CODEX_MODEL_SELECTION);
+              yield* settle(forkId);
+              yield* send(2, CODEX_MODEL_SELECTION);
+              yield* settle(forkId);
+              if (!sideChat) yield* rollbackToFirst(forkId);
+            }
+            yield* send(turn, CODEX_MODEL_SELECTION);
+            // The turn can only be moved once its provider turn is stored.
+            yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "turn-item.updated" && event.payload.type === "dynamic_tool",
+              ),
+              Stream.runHead,
+            );
+            const { runs } = yield* orchestrator.getThreadProjection(forkId);
+            yield* send(4, CLAUDE_MODEL_SELECTION, runs[turn - 1]!.id);
+            yield* Deferred.succeed(release, undefined);
+            yield* settle(forkId);
+
+            const moved = (yield* Ref.get(capturedTurns)).at(-1)!;
+            assert.equal(moved.driver, CLAUDE_DRIVER);
+            const own = turn === 1 ? [1, 4] : sideChat ? [1, 2, 3, 4] : [1, 3, 4];
+            assert.deepEqual(moved.text.match(/^(?:Request|Own) \d$/gm), [
+              "Request 1",
+              "Request 2",
+              ...own.map((ordinal) => `Own ${ordinal}`),
             ]);
           }),
       );
