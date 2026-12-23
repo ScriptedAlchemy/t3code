@@ -236,6 +236,7 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
     for (const update of onChange) update();
   }, Effect.uninterruptible);
   let document: Document = { values: {}, rows: [], imported: false };
+  let importProblem: string | undefined;
   const saved = yield* store
     .get(name)
     .pipe(Effect.mapError(() => "Could not read plugin settings."));
@@ -247,31 +248,43 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
     if (Option.isSome(published)) choices.push(...published.value);
   } else if (hooks?.importRows && lists[0]) {
     const list = lists[0];
-    const imported = yield* hooks.importRows(stateDir);
-    const rows = yield* Effect.forEach(imported, ({ id, values }) =>
-      editValues(list.fields, {}, values, true).pipe(
-        Effect.map((values) => ({ list: list.key, id, values })),
+    // An unreadable file must not block setup here. Nothing is saved, so the next start tries again.
+    yield* hooks.importRows(stateDir).pipe(
+      Effect.flatMap(
+        Effect.forEach(({ id, values }) =>
+          editValues(list.fields, {}, values, true).pipe(
+            Effect.map((values) => ({ list: list.key, id, values })),
+          ),
+        ),
+      ),
+      Effect.flatMap((rows) =>
+        rows.length > 0 ? save({ values: {}, rows, imported: true }) : Effect.void,
+      ),
+      Effect.catch((problem) =>
+        Effect.sync(() => {
+          importProblem = problem;
+        }),
       ),
     );
-    yield* save({ values: {}, rows, imported: rows.length > 0 });
   }
 
+  const importMessage = () => {
+    if (document.imported) return hooks?.importNotice;
+    return document.rows.length === 0 ? importProblem : undefined;
+  };
   const read = (): PluginSettings => ({
     pluginId,
-    fields:
-      document.imported && hooks?.importNotice
-        ? fields.map((field) =>
-            field === lists[0]
-              ? {
-                  ...field,
-                  description: [field.description, hooks.importNotice]
-                    .filter(Boolean)
-                    .join(" ")
-                    .slice(0, 512),
-                }
-              : field,
-          )
-        : fields,
+    fields: fields.map((field) =>
+      field === lists[0]
+        ? {
+            ...field,
+            description: [field.description, importMessage()]
+              .filter(Boolean)
+              .join(" ")
+              .slice(0, 512),
+          }
+        : field,
+    ),
     values: publicValues(scalar, document.values),
     lists: Object.fromEntries(
       lists.map((list) => [
