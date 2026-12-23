@@ -1,7 +1,15 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@t3tools/contracts";
+import {
+  threadPolicyDefaultChoice,
+  threadPolicyDefaultRows,
+} from "@t3tools/client-runtime/thread-policy-default";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  codexMcpToolApprovalKey,
+} from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -46,6 +54,7 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
+import { PluginGenerationSettings } from "./PluginGenerationSettings";
 import { SkillsLibrarySettings } from "./SkillsLibrarySettings";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
@@ -72,6 +81,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
   threads: [
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
+    "defaultThreadPolicySelection",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
@@ -227,6 +237,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const operable = useEnvironmentsWithScope(selectedTargets, AuthOrchestrationOperateScope);
   const projectSelected = selectedProjectKey !== null;
   const targets = resolveMobileSettingsTargets(
     selectedTargets,
@@ -260,6 +271,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const canWriteSettings =
     targets.length > 0 &&
     targets.every((target) => writableEnvironments.has(target.environment.environmentId));
+  const canChangeThreadType = targets.every((target) =>
+    operable.has(target.environment.environmentId),
+  );
+  // The server refuses a whole reset that would also change a thread type this session may not.
+  const resettableKeys = PAGE_PROJECT_KEYS[props.page].filter(
+    (key) => key !== "defaultThreadPolicySelection" || canChangeThreadType,
+  );
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
@@ -316,7 +334,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       )
     )
       return;
-    const writes = planMobileScopedSettingsClear(targets, PAGE_PROJECT_KEYS[props.page]);
+    const writes = planMobileScopedSettingsClear(targets, resettableKeys);
     if (writes.length === 0) return;
     writeInFlight.current = true;
     setPendingTargets(targets);
@@ -339,6 +357,15 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const runtimeModeChoices = withManagedRuntimeModeLimits(
     RUNTIME_MODE_CHOICES,
     targets.map((target) => target.environment.serverConfig.managedPolicy),
+    m,
+  );
+  const threadType = threadPolicyDefaultChoice(
+    displayTargets.map(({ environment, settings, sources }) => ({
+      label: environment.label,
+      overridden: sources.defaultThreadPolicySelection === "project",
+      serverConfig: environment.serverConfig,
+      selection: settings.defaultThreadPolicySelection,
+    })),
     m,
   );
   const disabledFor = (key: string) =>
@@ -382,7 +409,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
               <SettingsProjectOverridesSection
                 projectLabel={selectedProject?.label ?? gt`Unavailable project`}
                 hasOverrides={targets.some((target) =>
-                  PAGE_PROJECT_KEYS[props.page].some((key) => target.sources[key] === "project"),
+                  resettableKeys.some((key) => target.sources[key] === "project"),
                 )}
                 pending={pendingWrites > 0}
                 disabled={!canWriteSettings}
@@ -440,6 +467,33 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                {threadType === null ? null : (
+                  <SettingsSection
+                    title={gt`Default thread type`}
+                    footer={[managed("defaultThreadPolicySelection"), threadType.notice]
+                      .filter(Boolean)
+                      .join(" ")}
+                    trailing={
+                      pendingWrites === 0 && threadType.mixed ? (
+                        <MixedValuesLabel projectSelected={projectSelected} />
+                      ) : null
+                    }
+                  >
+                    {threadPolicyDefaultRows(threadType, {
+                      canOperate: canChangeThreadType,
+                      disabled: disabledFor("defaultThreadPolicySelection"),
+                    }).map(({ id, value, ...row }, index) => (
+                      <SettingsChoiceRow
+                        key={id}
+                        {...row}
+                        separated={index > 0}
+                        onPress={() => {
+                          if (value !== undefined) write({ defaultThreadPolicySelection: value });
+                        }}
+                      />
+                    ))}
+                  </SettingsSection>
+                )}
                 <SettingsSection
                   title={gt`Response streaming`}
                   footer={managed("responseStreamingMode")}
@@ -693,6 +747,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       <SkillsLibrarySettings environment={target} />
                     </SettingsSection>
                   ))}
+                <PluginGenerationSettings
+                  targets={displayTargets}
+                  projectSelected={projectSelected}
+                  disabled={disabledFor("pluginGeneration")}
+                  pauseDisabled={disabledFor("pausePluginGeneration")}
+                  write={write}
+                />
                 <ModelEvaluationSettings />
               </>
             ) : null}

@@ -505,7 +505,7 @@ it.effect.each([
         if (worktreeCleanup === undefined) {
           assert.isUndefined(entry);
         } else {
-          assert.deepStrictEqual(entry, { worktreeCleanup, providerInstances: {} });
+          assert.deepStrictEqual(entry, { worktreeCleanup });
         }
 
         const liveProjectId = ProjectId.make("project:still-live");
@@ -526,9 +526,7 @@ it.effect.each([
         yield* ProjectSettingsOverrideSweep.sweep;
         assert.deepStrictEqual((yield* serverSettings.getSettings).projectSettingsOverrides, {
           [liveProjectId]: { defaultAutoPull: true },
-          ...(worktreeCleanup === undefined
-            ? {}
-            : { [projectId]: { worktreeCleanup, providerInstances: {} } }),
+          ...(worktreeCleanup === undefined ? {} : { [projectId]: { worktreeCleanup } }),
         });
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
@@ -712,4 +710,42 @@ it.effect("removes uploads that only an approval proposal holds when a project i
       ["proposal-upload"],
     );
   }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect.each([true, false])(
+  "a thread that joins between the listing and the commit is never left behind (force=%s)",
+  (force) =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:late-thread");
+      const threadId = ThreadId.make("thread:late");
+      yield* seedProject(projectId);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        let joined = false;
+        const service = yield* ProjectService.make.pipe(
+          Effect.provideService(
+            EventSink.EventSinkV2,
+            EventSink.EventSinkV2.of({
+              ...eventSink,
+              commitProjectCommand: (input) =>
+                Effect.suspend(() => {
+                  if (joined) return Effect.void;
+                  joined = true;
+                  return eventSink.write({ events: [nativeThreadCreated(projectId, threadId)] });
+                }).pipe(Effect.andThen(eventSink.commitProjectCommand(input))),
+            }),
+          ),
+        );
+        const deletion = yield* Effect.exit(
+          service.delete({ commandId: CommandId.make("command:late"), projectId, force }),
+        );
+        const { thread } = yield* projections.getThreadProjection(threadId);
+        const project = yield* service.getById(projectId);
+        assert.isTrue(joined);
+        assert.equal(deletion._tag, force ? "Success" : "Failure");
+        assert.equal(thread.deletedAt !== null, force);
+        assert.equal(Option.isNone(project), force);
+      }).pipe(Effect.provide(layerServices));
+    }).pipe(Effect.provide(layerDatabase)),
 );

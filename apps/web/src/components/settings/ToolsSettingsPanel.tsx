@@ -53,10 +53,9 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
-import { FeatureCompanionsDialog } from "./FeatureCompanionsDialog";
-import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { PluginsLink } from "./PluginsLink";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
 import {
@@ -89,45 +88,44 @@ export function ToolsSettingsPanel() {
   const { environment, scope } = useSettingsScope();
   const tools = useToolsSettingsEnvironments();
   const hash = useLocation({ select: (location) => location.hash });
-  const target = tools.get(hash);
-  const eligible = target ?? [...tools.values()].flat();
+  const eligible = tools.get("mcp-servers") ?? [];
   if (eligible.length === 0) {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">
           <T>No environments available</T>
         </p>
+        {environment ? (
+          <PluginsLink environmentId={environment.environmentId}>
+            <T>Looking for feature companions or Peekaboo? They're in Plugins.</T>
+          </PluginsLink>
+        ) : null}
       </SettingsPageContainer>
     );
   }
   const projectScoped = scope.kind === "project" || scope.kind === "checkout";
-  const id = environment?.environmentId;
-  const showMcp = id !== undefined && tools.get("mcp-servers")?.includes(id);
   if (
     !environment ||
     !eligible.includes(environment.environmentId) ||
-    (projectScoped && (target !== undefined || !showMcp))
+    (projectScoped && hash === "mcp-servers")
   ) {
     return (
       <SettingsScopeNotice
         target="environment"
         eligibleEnvironmentIds={eligible}
-        {...(target && { targetId: hash })}
+        {...(hash === "mcp-servers" && { targetId: hash })}
       >
         {gt`Choose an environment with access to these tools.`}
       </SettingsScopeNotice>
     );
   }
-  const { environmentId, label } = environment;
+  const { environmentId } = environment;
   return (
     <SettingsPageContainer key={environmentId}>
-      {!projectScoped && tools.get("feature-companions")?.includes(environmentId) ? (
-        <FeatureCompanionsDialog environmentId={environmentId} environmentLabel={label} />
-      ) : null}
-      {!projectScoped && tools.get("peekaboo-access")?.includes(environmentId) ? (
-        <PeekabooAccessSettings environmentId={environmentId} environmentLabel={label} />
-      ) : null}
-      {showMcp ? <McpSections environmentId={environmentId} /> : null}
+      <McpSections environmentId={environmentId} />
+      <PluginsLink environmentId={environmentId}>
+        <T>Looking for feature companions or Peekaboo? They're in Plugins.</T>
+      </PluginsLink>
     </SettingsPageContainer>
   );
 }

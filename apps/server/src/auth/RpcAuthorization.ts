@@ -46,6 +46,7 @@ export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_RPC_SCOPES,
   [WS_METHODS.pluginsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.pluginsPreviewWatch]: AuthOrchestrationReadScope,
+  [WS_METHODS.pluginsGenerationUsage]: AuthOrchestrationReadScope,
   [WS_METHODS.projectCodeSubscribeIndex]: AuthFilesystemReadScope,
   [WS_METHODS.projectKnowledgeSearch]: AuthOrchestrationReadScope,
   // Summaries and their expanded sources are thread content.

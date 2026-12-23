@@ -572,7 +572,10 @@ export const layer: Layer.Layer<
           Effect.mapError(
             (refusal) =>
               new ThreadPolicyRegistry.ThreadPolicyResolutionError({
-                reason: refusal.reason === "unavailable" ? "unavailable" : "stale",
+                reason:
+                  refusal.reason === "unavailable" || refusal.reason === "busy"
+                    ? "unavailable"
+                    : "stale",
               }),
           ),
         );
@@ -2344,16 +2347,40 @@ export const layer: Layer.Layer<
           return { handoff, transferId, createdAt };
         },
       );
-      const recoveryHandoff = yield* Effect.cached(prepareRecoveryHandoff());
+      // Abandoning a native session for a replacement (a context transition) commits this
+      // thread's summary with the error status, before the replacement opens. While it waits,
+      // the abandoned session already holds that history, so it must not be resumed.
+      const abandonmentHandoff =
+        providerThread.status === "error"
+          ? handoffs.find(
+              (handoff) =>
+                handoff.strategy === "full_thread_summary" &&
+                handoff.delivery === undefined &&
+                handoff.toProviderThreadId === providerThread.id &&
+                handoff.fromProviderThreadIds.length === 1 &&
+                handoff.fromProviderThreadIds[0] === providerThread.id,
+            )
+          : undefined;
+      // A retried run reuses the summary it committed, so its history is built and sent once.
+      const recoveryHandoff = yield* Effect.cached(
+        abandonmentHandoff?.targetRunId === run.id && abandonmentHandoff.transferId != null
+          ? Effect.succeed({
+              handoff: abandonmentHandoff,
+              transferId: abandonmentHandoff.transferId,
+              createdAt: abandonmentHandoff.createdAt,
+            })
+          : prepareRecoveryHandoff(),
+      );
       const withRecoveryHandoff = (handoff: OrchestrationV2ContextHandoff) => {
         if (handoff === rewoundHandoff) return effectiveHandoffs;
+        const others = effectiveHandoffs.filter((candidate) => candidate.id !== handoff.id);
         // Delivery ranks later handoffs as newer history. Pending handoffs from
         // earlier runs predate this summary; handoffs for this run (provider-switch
         // delta, merge-back) are newer and must stay last.
         return [
-          ...effectiveHandoffs.filter((candidate) => candidate.targetRunId !== run.id),
+          ...others.filter((candidate) => candidate.targetRunId !== run.id),
           handoff,
-          ...effectiveHandoffs.filter((candidate) => candidate.targetRunId === run.id),
+          ...others.filter((candidate) => candidate.targetRunId === run.id),
         ];
       };
       let resumedRetryHandoff: Effect.Success<ReturnType<typeof prepareRetryHandoff>> | undefined;
@@ -2917,10 +2944,12 @@ export const layer: Layer.Layer<
             retryRunId: run.id,
           });
         }
+        const abandonedForReplacement = abandonmentHandoff !== undefined;
         const resumed = yield* Effect.result(
           uncertainDelivery ||
             (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
-            rejectedHistory
+            rejectedHistory ||
+            abandonedForReplacement
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: session.driver,
@@ -2931,7 +2960,9 @@ export const layer: Layer.Layer<
                     ? "Uncertain native history injection"
                     : nativeSessionLacksKeptTurns
                       ? "Native session holds none of the kept conversation"
-                      : "Rejected native history",
+                      : rejectedHistory
+                        ? "Rejected native history"
+                        : "Native session abandoned for a replacement",
                 }),
               )
             : session.resumeThread({
@@ -3119,9 +3150,11 @@ export const layer: Layer.Layer<
                   ? "native_session_lacks_kept_turns"
                   : rejectedHistory
                     ? "rejected_native_history"
-                    : resumed._tag === "Success"
-                      ? "handoff_budget_exhausted"
-                      : "resume_failed",
+                    : abandonedForReplacement
+                      ? "abandoned_for_replacement"
+                      : resumed._tag === "Success"
+                        ? "handoff_budget_exhausted"
+                        : "resume_failed",
           ...(transition === undefined
             ? {
                 errorTag:

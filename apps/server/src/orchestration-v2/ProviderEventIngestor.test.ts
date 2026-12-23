@@ -1395,6 +1395,86 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
+  it.effect.each(["user_message", "notification"] as const)(
+    "tells the user about a steer the agent may have, but keeps a wake pending (%s)",
+    (type) =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const threadEvent = yield* threadCreatedEvent(now);
+        const { threadId } = threadEvent;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const runId = RunId.make("run:steer-unknown");
+        const messageId = MessageId.make("message:steer-unknown");
+        const steer: OrchestrationV2TurnItem = {
+          id: idAllocator.derive.userTurnItem({ messageId }),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "pending",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          ...(type === "user_message"
+            ? {
+                type,
+                createdBy: "user",
+                creationSource: "web",
+                messageId,
+                inputIntent: "steer",
+                text: "Also check the tests.",
+                attachments: [],
+              }
+            : {
+                type,
+                source: { kind: "monitor" },
+                outcome: "completed",
+                summary: "The build finished.",
+              }),
+        };
+        yield* eventSink.write({ events: [threadEvent] });
+        const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
+          ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+            event,
+          });
+        yield* ingest({ type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: steer });
+        yield* ingest({
+          type: "steer.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          runId,
+          messageId,
+          status: "completed",
+          deliveryUnknown: true,
+        });
+        const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"]);
+        assert.deepEqual(
+          turnItems.map((item) => [item.type, item.status]),
+          type === "user_message"
+            ? [
+                ["user_message", "completed"],
+                ["system_notice", "completed"],
+              ]
+            : [["notification", "pending"]],
+        );
+      }),
+  );
+
   it.effect.each([false, true])("orders a pending steer when read (%s)", (atPromptStart) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;

@@ -76,6 +76,22 @@ describe("runtime request focus port", () => {
     expect(results).toEqual(["focused"]);
   });
 
+  it("leaves the destination open as soon as the user types elsewhere", () => {
+    const { port, results, frame } = harness();
+    const main = fakeDocument("main");
+    let typing = false;
+    port(target, main.document, {
+      isAvailable: () => true,
+      isTyping: () => typing,
+      onSettled: (r) => results.push(r),
+    });
+    frame();
+    expect(results).toEqual([]);
+    typing = true;
+    frame();
+    expect(results).toEqual(["shown"]);
+  });
+
   it.each([
     ["from a pop-out into the main window", "main", "popout"],
     ["from the main window into a pop-out", "popout", "main"],

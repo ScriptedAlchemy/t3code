@@ -24,6 +24,7 @@ import {
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import {
+  PluginHostProvider,
   workspaceResourceKey,
   type WorkspaceResource,
   type WorkspaceResourceViewProps,
@@ -1084,9 +1085,12 @@ function ScopedResource(props: WorkspaceResourceViewProps) {
 
 export function WorkspaceResourceView(props: WorkspaceResourceViewProps) {
   return (
-    <WorkspaceResourceFrame {...props}>
-      <ScopedResource key={workspaceResourceKey(props.resource)} {...props} />
-    </WorkspaceResourceFrame>
+    // A viewer can draw other plugins' file views, which must not see this panel's scope.
+    <PluginHostProvider surface={null}>
+      <WorkspaceResourceFrame {...props}>
+        <ScopedResource key={workspaceResourceKey(props.resource)} {...props} />
+      </WorkspaceResourceFrame>
+    </PluginHostProvider>
   );
 }
 

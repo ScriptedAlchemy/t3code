@@ -1,5 +1,6 @@
 import {
   ProviderDriverKind,
+  PluginSettingsFields,
   ProviderInstanceEnvironmentVariableName,
   type ProviderInstanceId,
   type ProviderPreparationPresets,
@@ -19,7 +20,24 @@ const Field = Schema.String.check(
 
 export const ProviderPreparationDeclaration = Schema.Struct({
   localId: LocalId,
-  version: Schema.Literal("1"),
+  version: Schema.Literals(["1", "2"]),
+  settings: Schema.optionalKey(
+    PluginSettingsFields.check(
+      Schema.makeFilter(
+        (fields) =>
+          new Set(fields.map(({ key }) => key)).size === fields.length &&
+          fields.every(
+            (field) =>
+              field.type !== "list" ||
+              (new Set(field.fields.map(({ key }) => key)).size === field.fields.length &&
+                field.fields.some(
+                  ({ key, type }) => type === "text" && key === field.displayNameField,
+                )),
+          ),
+        { message: "Use unique setting keys and a text field for each row name." },
+      ),
+    ),
+  ),
   driverKinds: Schema.NonEmptyArray(ProviderDriverKind).check(Schema.isMaxLength(32)),
   /** Run only for instances that select this plugin via T3CODE_PROVIDER_PREPARATION. */
   optIn: Schema.Literal(true),
@@ -30,7 +48,16 @@ export const ProviderPreparationDeclaration = Schema.Struct({
   environmentNames: Schema.Array(ProviderInstanceEnvironmentVariableName).check(
     Schema.isMaxLength(64),
   ),
-});
+}).check(
+  Schema.makeFilter(
+    (declaration) =>
+      !declaration.settings ||
+      (declaration.version === "2" &&
+        Boolean(declaration.presets) ===
+          declaration.settings.some((field) => field.type === "list")),
+    { message: "Settings require version 2 and list settings supply presets." },
+  ),
+);
 export type ProviderPreparationDeclaration = typeof ProviderPreparationDeclaration.Type;
 
 const CatalogText = Schema.NonEmptyString.check(
@@ -68,7 +95,33 @@ export const ProviderPreparationPatch = Schema.Struct({
 );
 export type ProviderPreparationPatch = typeof ProviderPreparationPatch.Type;
 
+export type ProviderPreparationValues = Readonly<Record<string, string | number | boolean>>;
+
+export interface ProviderPreparationSettings {
+  readonly values: ProviderPreparationValues;
+  readonly row?: ProviderPreparationValues;
+}
+
+export interface ProviderPreparationSettingsHooks {
+  readonly importNotice?: string;
+  /** Only called before the first save. IDs preserve existing account selections. */
+  readonly importRows?: (
+    stateDir: string,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly id: string; readonly values: ProviderPreparationValues }>,
+    string,
+    FileSystem.FileSystem | Path.Path
+  >;
+  /** Return only a public validation message, never the input. */
+  readonly validate?: (settings: ProviderPreparationSettings) => string | undefined;
+  readonly test?: (
+    settings: ProviderPreparationSettings,
+  ) => Effect.Effect<{ readonly ok: boolean; readonly message: string }, string>;
+}
+
 export interface ProviderPreparationRequest {
+  /** Server only. Secrets are resolved for the selected row at preparation time. */
+  readonly settings?: ProviderPreparationSettings;
   readonly driverKind: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
   readonly presetId?: string;
@@ -80,6 +133,7 @@ export interface ProviderPreparationRequest {
 
 export interface ProviderPreparationImplementation<R = never> {
   readonly declaration: ProviderPreparationDeclaration;
+  readonly settings?: ProviderPreparationSettingsHooks;
   /** Called once at server startup. Only publish identifiers and labels safe for all clients. */
   readonly listPresets?: (input: {
     readonly stateDir: string;

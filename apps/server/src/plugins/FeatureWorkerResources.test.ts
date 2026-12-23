@@ -4,6 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { expandFeatureWorkerResource } from "@t3tools/plugin-api/feature-installation";
 import type {
   FeatureProjectWorker,
   FeatureProjectWorkerDeclaration,
@@ -146,6 +147,33 @@ describe("verified project worker resources", () => {
     ),
   );
 
+  it.live("stages a large engine without handing it to the system in one write", () =>
+    live(
+      Effect.gen(function* () {
+        const { fs, sha, worker, add, prepare } = yield* setup();
+        const bytes = new Uint8Array(3 * 1024 * 1024 + 7).map((_, index) => index % 251);
+        const gzip = yield* add("addon", "engine.node.gz", NodeZlib.gzipSync(bytes), {
+          kind: "data",
+          gzip: { size: bytes.length, sha256: yield* sha(bytes) },
+        });
+        const whole: number[] = [];
+        const prepared = yield* prepare([gzip]).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFile: (filename, contents, options) => {
+              whole.push(contents.length);
+              return fs.writeFile(filename, contents, options);
+            },
+          }),
+        );
+        const resources = prepared.bind(worker, () => true, yield* Effect.scope);
+        const staged = yield* fs.readFile(yield* resources.dataPath("addon"));
+        expect(yield* sha(staged)).toBe(yield* sha(bytes));
+        expect(Math.max(0, ...whole)).toBeLessThan(1024 * 1024);
+      }),
+    ),
+  );
+
   it.live("rejects wrong size, digest, expansion size, and expansion digest", () =>
     live(
       Effect.gen(function* () {
@@ -165,6 +193,26 @@ describe("verified project worker resources", () => {
         ]) {
           expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("integrity");
           expect(yield* fs.readDirectory(staging)).toEqual([]);
+        }
+      }),
+    ),
+  );
+
+  it.live("stops expanding an archive at its declared size", () =>
+    live(
+      Effect.gen(function* () {
+        const { sha } = yield* setup();
+        const bytes = new Uint8Array(8 * 1024 * 1024);
+        const archive = NodeZlib.gzipSync(bytes);
+        const sha256 = yield* sha(bytes);
+        const exact = yield* expandFeatureWorkerResource(archive, { size: bytes.length, sha256 });
+        expect(exact.byteLength).toBe(bytes.length);
+        for (const size of [1, 64 * 1024, bytes.length - 1]) {
+          const error = yield* expandFeatureWorkerResource(archive, { size, sha256 }).pipe(
+            Effect.flip,
+          );
+          // zlib raises this itself, so the rest of the archive is never expanded.
+          expect(error.cause).toMatchObject({ code: "ERR_BUFFER_TOO_LARGE" });
         }
       }),
     ),
@@ -297,7 +345,15 @@ describe("verified project worker resources", () => {
           path.join(active, ".t3-stage-owner.json"),
           JSON.stringify({ pid: activePid }),
         );
-        yield* prepare([yield* add("echo", "echo.mjs", echo)]);
+        const resource = yield* add("echo", "echo.mjs", echo);
+        if (!(yield* HostProcess.isWindows)) {
+          // Other users could replace an executable staged under a shared root.
+          yield* fs.chmod(staging, 0o777);
+          expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("unavailable");
+          expect(yield* fs.exists(dead)).toBe(true);
+          yield* fs.chmod(staging, 0o700);
+        }
+        yield* prepare([resource]);
         expect(yield* fs.exists(dead)).toBe(false);
         expect(yield* fs.exists(active)).toBe(true);
         expect(yield* fs.exists(unknown)).toBe(true);

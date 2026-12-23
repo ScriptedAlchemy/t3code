@@ -2624,7 +2624,7 @@
   ],
   "192c9355c404e1c1": "Configurez un fournisseur avec connexion dans l’app dans les Paramètres web ou bureau.",
   "939fb3a63e144fe3": "Direct",
-  "c9a9af377eff09bf": "Préparation du fournisseur",
+  "68f1c6fce251985a": "Connexion",
   "2c11d08fee52b9e3": "Impossible de lire l’état de connexion.",
   "caa7d94f4b91f896": "Impossible de mettre à jour la connexion au fournisseur.",
   "87db335d17f1a59a": "Recherche des méthodes de connexion…",
@@ -2841,6 +2841,7 @@
   "2766377be360c044": "Impossible d’enregistrer les paramètres",
   "1a4a8e845b1c3a17": "Sélectionnez un projet qui a un checkout dans un environnement connecté.",
   "fcfd9931dae568c4": "Connectez un environnement pour modifier ses paramètres.",
+  "bd08a6cf3676f163": "Type de fil par défaut",
   "7baeba88b961ec4c": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
   "5f4e3704eb9ccb53": [
     "Cette connexion peut afficher les paramètres de ",
@@ -3513,6 +3514,7 @@
   "d541200967925ba0": "Non démarré",
   "9ce481a7fc9fd402": "Démarrer un autre shell pour ce fil",
   "22aa380db6f12f31": "Enregistrer de façon sécurisée",
+  "985c46316bd863b9": "Approuver le remplissage",
   "3dc0cbed875782b8": "Valeur",
   "334d39ccc4da3883": "Saisir les valeurs de façon sécurisée",
   "60bdf5a1798475b3": "Saisir de façon sécurisée",
@@ -3826,12 +3828,17 @@
     ["usage"],
     " alors que cette machine est surchargée. L’arrêter aide les autres."
   ],
+  "46012aa515c65329": "Le message est de nouveau dans la zone de saisie.",
+  "fae87e8256f924cf": "Impossible de remettre le message.",
   "8926cd2b89fd6a50": "Vérifier l’état",
   "33747ce479f9f30c": "Renvoyer la réponse",
   "b3b64259d6648e1d": "Refuser",
+  "c5dfd9f801d36d0f": "Impossible de charger le message.",
+  "ae0e864ae660cfc2": "Remettre dans la zone de saisie",
   "9100a11cdb76a1c1": "La modification de la politique a été refusée.",
   "88c02644ff20fa45": "La politique de ce fil est indisponible. Vous ne pouvez pas envoyer de messages tant que ce fil n’utilise pas une politique qui peut être chargée. Rétablissez la politique de chat intégrée pour continuer.",
   "955f4d2c69285351": "Réinitialisation de la politique en attente de confirmation",
+  "65ba74bfdd717d81": "Après la réinitialisation, les messages en attente d’approbation ne pourront plus être approuvés, mais vous pourrez les remettre dans la zone de saisie.",
   "e833de60096162c8": "Rétablir la politique de chat",
   "d26f26807ad6c638": "Réessayer la réinitialisation de la politique",
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
@@ -4052,6 +4059,7 @@
   "e83195b8efce45d6": "La discussion annexe n’est plus disponible.",
   "9f2c6d51d49ab51c": "Impossible de définir le mode d’autorisation de la discussion annexe.",
   "ca4a81232e0343af": "Impossible d’envoyer le message de la discussion annexe.",
+  "b92250a512ed4ca2": "Faites de la place dans la zone de saisie pour les pièces jointes de ce message, puis réessayez.",
   "f79e35cb72c72980": "Mettre en file d’attente",
   "106be1e8dc6f2be8": "Réorienter",
   "c09ec4b564598a2f": "Redémarrer",
@@ -5000,16 +5008,23 @@
     ["number"],
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
+  "87d318b2e20006b7": "Envoyé au site web",
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
   "ae5217891f33d8de": "Accès agent 24 h",
   "e2e8254c030c566c": "Masqué pour l’agent",
+  "49b211568dc2cce6": "Remplit ce champ une seule fois, sans envoyer le formulaire. Ensuite, le site web et l'agent peuvent lire la valeur.",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
+  "72c6b7436463f88a": "Site web",
+  "c5b4a12203e1c253": "Champ",
   "a5d0450a81e31cfa": "Collez le secret",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
+  "a731337cdb37db50": "Approuvé pour un seul remplissage dans le navigateur",
   "00a4005ffdca4a10": "Utilisé par l'agent",
   "529c1788b5185f6f": "Expiré. Demandez-en un nouveau",
+  "5481e7b1e73f1dc7": "Le délai de ce remplissage dans le navigateur est écoulé. L'agent peut refaire une demande",
   "a21e711d7c0fed69": "Révoqué. Demandez-en un nouveau",
+  "d8b429358eefa095": "La page ou la demande a changé. L'agent peut refaire une demande",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
   "5fb4815acc6947ae": "Compte",
   "8da03f673567b074": [
@@ -5020,6 +5035,30 @@
     "."
   ],
   "5f6aaaac8ca19fe2": "Saisissez une référence de secret valide.",
+  "0bad5203c9c01952": [["machine"], " n’a pas pu lire ses paramètres"],
+  "4b2d18a03a38f7fd": [["machine"], " utilise les paramètres par défaut"],
+  "6f0730c4161a1a4f": [
+    "T3 Code n’a pas pu lire ",
+    ["file"],
+    ". Sur ",
+    ["machine"],
+    ", vérifiez que le fichier peut être ouvert. D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
+  ],
+  "a18348be4ab2c6de": [
+    ["file"],
+    " a été rejeté, car ce n’est pas un objet JSON valide. Corrigez le fichier sur ",
+    ["machine"],
+    ". D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
+  ],
+  "494a6e7240dd6602": [
+    ["file"],
+    " a été rejeté, car ",
+    ["setting"],
+    " n’est pas valide. Corrigez ce paramètre sur ",
+    ["machine"],
+    ". D’ici là, vous ne pouvez pas enregistrer de paramètres. T3 Code n’a pas modifié le fichier."
+  ],
+  "a8e62e8f4041ba11": "La page a changé ou le délai est écoulé, donc rien n'a été rempli. L'agent peut refaire une demande.",
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
   "a033a865a7861bfe": ["Authentifié en tant que ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authentifié en tant que ", ["account"]],
@@ -7499,6 +7538,38 @@
   "52e0f2acd8eefc92": "Image jointe",
   "a9406cb603a18154": "Images jointes",
   "d18a37db2d462005": ["Fichier : ", ["name"]],
+  "7e964d0182e4a227": "Connectez un environnement pour voir ses extensions.",
+  "2c67898d16ecc40a": [
+    "Ces réglages ne limitent pas les extensions sur ",
+    ["environments"],
+    ". Mettez T3 Code à jour à cet endroit pour les utiliser."
+  ],
+  "b1ed4d4af0ef8fc9": "Aucune extension de vos environnements connectés n’appelle de modèle en arrière-plan.",
+  "178859c4efb64c1b": "Suspendue par l’interrupteur ci-dessus.",
+  "fcf3cfbe481eecd2": ["Suspendue sur ", ["environments"], "."],
+  "ea2b33276d923e40": [
+    ["calls"],
+    " appels sur ",
+    ["limit"],
+    " aujourd’hui. Arrêté jusqu’à minuit."
+  ],
+  "4f2e365adce4d421": [
+    ["calls"],
+    " appels sur ",
+    ["limit"],
+    " aujourd’hui, ",
+    ["tokens"],
+    " tokens. Arrêté jusqu’à minuit."
+  ],
+  "3df8676828a75095": [["calls"], " appels sur ", ["limit"], " aujourd’hui"],
+  "4e0ca1147e8feddc": [
+    ["calls"],
+    " appels sur ",
+    ["limit"],
+    " aujourd’hui, ",
+    ["tokens"],
+    " tokens"
+  ],
   "9de35f14a75f98a8": "Vous avez le contrôle",
   "643c9b87c32198a6": "L’agent a le contrôle",
   "d7e20b83b8345d80": "Un autre spectateur a le contrôle",
@@ -7992,7 +8063,8 @@
   "d4c2ae84e841347e": ["Cela retire ", ["count"], " entrées de projet regroupées."],
   "883dcb0264d65bf1": "Ces fils et tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
   "f8991a490732b907": "Tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
-  "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
+  "f0f93e6377406b2d": "Les données enregistrées par les extensions pour ce projet sont aussi supprimées. Les fichiers sur le disque sont conservés.",
+  "4fa595c89e45eb46": "Les données enregistrées par les extensions pour ce checkout sont aussi supprimées. Les fichiers sur le disque sont conservés.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
   "fc2ffe5f298d89fa": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez T3 Code.",
@@ -8057,6 +8129,8 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "4984b069e93dc2f7": "Le serveur n’a pas répondu, il n’a donc pas été redémarré.",
+  "c75197998c328a75": "Le serveur n’est pas revenu. Vérifiez T3 Code sur cette machine.",
   "806f44c2bf6a1aa6": "Outils T3 Code",
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
@@ -8136,6 +8210,24 @@
   "35d467ce9a3ccdbe": "Enregistrement de la réponse…",
   "5fa3e146fc9bf087": "Cette connexion ne permet pas d’approuver ou de refuser cette demande.",
   "be748ff005091ead": "La réponse n’a pas été acceptée. La demande a peut-être changé.",
+  "0a4087a49999bc9d": "Chat intégré",
+  "a7cf1b9a8ae7570b": "Démarre les nouveaux fils comme des discussions ordinaires.",
+  "e924b08b4c9577cc": "Valeur par défaut de la distribution",
+  "245d86d821ce389b": [
+    "La valeur par défaut de la distribution ne peut pas s’exécuter sur ",
+    ["environments"],
+    ". Les nouveaux fils qui l’utilisent y sont refusés."
+  ],
+  "f4e0ab0625ab5237": [
+    "Aucune valeur par défaut de la distribution n’est déclarée sur ",
+    ["environments"],
+    ". Les nouveaux fils qui l’utilisent y sont refusés."
+  ],
+  "c16414475330f80b": [
+    "On ne sait pas si une valeur par défaut de la distribution est déclarée sur ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Démarrage",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " en ", ["elapsed"]],
@@ -10709,6 +10801,8 @@
   ],
   "691c08f08800a319": "Fournisseur non autorisé",
   "7f6dda27bd0ba283": [["message"], " Choisissez un autre modèle."],
+  "57cd4c3d3a5351c0": "Connexion du fournisseur",
+  "1e0d054bedd42ec0": "Choisissez une connexion disponible ou revenez à Direct.",
   "06e3ce911dc8cc02": "Modèle désactivé pour ce projet",
   "daa3a3fe99993cdb": "Réactivez-le depuis le web ou le bureau, ou choisissez un autre modèle.",
   "95893f3af79e8bf9": ["Modèle ", ["provider"], " indisponible"],
@@ -12123,9 +12217,14 @@
   ],
   "97dc8d17b7903d75": "Mettre à jour",
   "29ae57a173db626e": "Aucune version plus récente n’est encore disponible.",
+  "9deae3f5c9da2159": "Utilisation des modèles par les extensions",
+  "9c2d7fd66238aff3": "Les extensions n’appellent des modèles d’elles-mêmes que si vous les activez ici. Les exécutions d’agents qu’elles lancent dans des conversations ne sont ni suspendues, ni limitées, ni comptées.",
+  "c1f16e44f347c24e": "Suspendre l’utilisation des modèles par les extensions",
+  "be39c667fb67ae87": "Arrête les appels de modèle effectués par les extensions elles-mêmes. Les titres de conversations, les messages de commit et les autres générations de texte de T3 Code continuent.",
+  "53d8068d70f65a9a": "Appeler un modèle en arrière-plan",
+  "cf9c7762c7a980e2": "Limite quotidienne d’appels",
   "4e75e24839ff0af8": ["Retirer ", ["name"], " du projet"],
   "37e80263a4e725ab": "Retirer",
-  "592a06e022fdeaaa": "Choisissez une préparation disponible ou revenez à Direct.",
   "fb3e47fd490abb12": "Effacer la recherche de fils",
   "73c444d8a301d049": "Ouvrez d’abord un formulaire de tâche planifiée.",
   "82d19e72f239570e": "Aucun fil correspondant",
@@ -12226,22 +12325,22 @@
   "ae211d5b43d0bd29": "Masque le projet dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
   "fbc4eeaff3065c7c": "Zone dangereuse",
   "728196a992e71c49": "Supprimer ce projet partout",
-  "d58cd2a76b084587": "Supprime les entrées de checkout de la machine sélectionnée et leurs fils. Les autres machines et les fichiers sur le disque ne sont pas touchés.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Supprime les entrées de checkout de la machine sélectionnée, leurs fils et les données enregistrées par les extensions. Les autres machines et les fichiers sur le disque ne sont pas touchés.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
       {
-        "one": "Supprime l’entrée de checkout et ses fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés.",
+        "one": "Supprime l’entrée de checkout, ses fils et les données enregistrées par les extensions sur chaque machine. Les fichiers sur le disque ne sont pas touchés.",
         "other": [
           "Supprime les ",
           ["count"],
-          " entrées de checkout et leurs fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés."
+          " entrées de checkout, leurs fils et les données enregistrées par les extensions sur chaque machine. Les fichiers sur le disque ne sont pas touchés."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Supprime l’entrée du projet et ses fils. Les fichiers sur le disque ne sont pas touchés.",
+  "e02c97ba72a92cc5": "Supprime l’entrée du projet, ses fils et les données enregistrées par les extensions. Les fichiers sur le disque ne sont pas touchés.",
   "f6847180c0cc3391": ["Supprimer le checkout ", ["path"]],
   "82c158f932fbb0db": "Choisissez un projet avec le filtre ci-dessus pour gérer son nom, ses checkouts et sa suppression.",
   "fa38c677c3af4f00": "Ce projet n’a aucun checkout dans les environnements connectés sélectionnés. Modifiez le filtre ci-dessus.",
@@ -12917,6 +13016,8 @@
   "195408eb265c7db4": "Fermer les fichiers",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
+  "c7b7ceb884664b8e": "Ce message contient une pièce jointe qui ne peut pas être restaurée.",
+  "0b183e0210f2132e": ["Impossible de restaurer la pièce jointe : ", ["name"]],
   "86fd51626c947328": "Mettre l’audio en pause",
   "8f9d7e25b9257659": "Relancer l’audio",
   "7304ce075cc49112": "Lire l’audio",
@@ -14613,14 +14714,8 @@
   "6d9e35f578d63286": "User",
   "9e7efc7aa9e65225": "Assistant",
   "15166c1be00d83be": "Unavailable",
-  "f6b7991d8ed034de": [
-    "Point de terminaison ",
-    ["number"],
-    " · Catalogue au démarrage (",
-    ["count"],
-    ")"
-  ],
-  "6c458125e4d8f377": "Impossible d’enregistrer la préparation du fournisseur.",
+  "d8798672f3fb2cf2": ["Adresse utilisée : ", ["number"], ". Modèles : ", ["count"]],
+  "b413ee25ac506f75": "Impossible d’enregistrer la connexion.",
   "19b5de43dfdebc14": "Tool",
   "1c8d815da2ff7a15": ["Summary ", ["id"]],
   "062c8ac9b4b2c90f": [
@@ -15282,5 +15377,6 @@
       }
     ]
   ],
-  "d4c04d023c4ba0cf": "Sessions d’aperçu"
+  "d4c04d023c4ba0cf": "Sessions d’aperçu",
+  "00ea67059da272e6": "Envoyé au site web, mais peut-être pas accepté"
 }
