@@ -1,25 +1,40 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Vite bundles this config helper before workspace dependencies can resolve.
+// oxlint-disable effecttsgo/node-builtin-import -- Rstack loads this helper before the test runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 
 const TEST_FILE = /\.(test|spec|story)\.[cm]?[jt]sx?$/;
 
-/**
- * Repo-relative paths of the test files a `vitest run` command line names, or undefined
- * unless every filter is an existing test file. Configs use it to set up only the
- * projects that own those files; undefined keeps every project.
- */
+/** Repo-relative test files for a run naming only existing files. Other runs load all projects. */
 export async function cliTestFiles(argv = process.argv, cwd = process.cwd()) {
-  const vitest = argv.findIndex((arg) => /[\\/]vitest(\.mjs)?$/.test(arg));
-  if (vitest === -1 || argv[vitest + 1] !== "run") return undefined;
-  // Loaded only for test runs so dev servers and builds skip it.
-  const { parseCLI } = await import("vite-plus/test/node");
-  const { filter, options } = parseCLI(["vitest", ...argv.slice(vitest + 1)]);
-  if (options.root !== undefined || filter.length === 0) return undefined;
+  if (argv[2] !== "test" || !["run", "list"].includes(argv[3] ?? "")) return undefined;
+  // Unknown options fall back to normal discovery so an option value can never select a project.
+  let filters: string[];
+  try {
+    filters = NodeUtil.parseArgs({
+      args: argv.slice(4),
+      allowPositionals: true,
+      options: {
+        config: { type: "string", short: "c" },
+        "test-name-pattern": { type: "string", short: "t" },
+        testNamePattern: { type: "string" },
+        reporters: { type: "string" },
+        project: { type: "string" },
+        "pool.maxWorkers": { type: "string" },
+        passWithNoTests: { type: "boolean" },
+        "pass-with-no-tests": { type: "boolean" },
+        "files-only": { type: "boolean" },
+        filesOnly: { type: "boolean" },
+      },
+    }).positionals;
+  } catch {
+    return undefined;
+  }
+  if (filters.length === 0) return undefined;
   const repoRoot = NodePath.resolve(import.meta.dirname, "../..");
   const files: string[] = [];
-  for (const arg of filter) {
-    const file = NodePath.resolve(cwd, arg.replace(/:\d+$/, ""));
+  for (const filter of filters) {
+    const file = NodePath.resolve(cwd, filter.replace(/^"(.*)"$/, "$1").replace(/:\d+$/, ""));
     if (!TEST_FILE.test(file)) return undefined;
     const info = await NodeFSP.stat(file).catch(() => undefined);
     if (!info?.isFile()) return undefined;

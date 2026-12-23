@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import { matchesTestPath, readRunSummary } from "./lib/cached-tests.ts";
-import { shardedTestFiles } from "./lib/sharded-tests.ts";
+import { listTestFiles } from "./lib/sharded-tests.ts";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 const { values, positionals } = NodeUtil.parseArgs({
@@ -38,16 +38,16 @@ if (![groupSize, concurrency].every((value) => Number.isSafeInteger(value) && va
 if (values.shard && positionals.length !== 1) {
   throw new Error("Sharding requires exactly one test project directory");
 }
-const candidates = values.shard
-  ? (await shardedTestFiles(NodePath.resolve(positionals[0]!), values.shard)).map((file) =>
-      NodePath.relative(root, file),
-    )
-  : NodeChildProcess.execFileSync(
-      "git",
-      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-    ).split("\0");
-const filters = positionals.map((path) => NodePath.relative(root, NodePath.resolve(path)));
+const project = values.shard ? NodePath.resolve(positionals[0]!) : root;
+const config = NodeFS.existsSync(NodePath.join(project, "rstack.config.ts"))
+  ? undefined
+  : NodePath.join(root, "rstack.config.ts");
+const candidates = listTestFiles(project, values.shard, config).map((file) =>
+  NodePath.relative(root, file).replaceAll("\\", "/"),
+);
+const filters = positionals.map((path) =>
+  NodePath.relative(root, NodePath.resolve(path)).replaceAll("\\", "/"),
+);
 const isSelectable = (file: string) =>
   /\.(?:test|spec|story)\.[cm]?[jt]sx?$/.test(file) &&
   !file.startsWith(".repos/") &&

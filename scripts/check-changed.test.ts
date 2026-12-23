@@ -4,8 +4,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { expect } from "vite-plus/test";
-import { afterAll, assert, describe, it } from "@effect/vitest";
+import { expect } from "@rstest/core";
+import { afterAll, assert, describe, it } from "effect-rstest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -253,7 +253,8 @@ function launcherFixture() {
       console.log('fixture stdout: ' + args[0]);
       console.error('fixture stderr: ' + args[0]);
     }
-    if (args[0] !== 'install' || !process.env.REAL_VP) process.exit(args[0] === process.env.FAIL_STEP ? 23 : 0);
+    const step = args[0] === 'exec' && args[1] === 'rs' ? args[2] : args[0];
+    if (step !== 'install' || !process.env.REAL_VP) process.exit(step === process.env.FAIL_STEP ? 23 : 0);
   `,
   );
   // Select the Windows launcher without changing the Effect runtime's host platform.

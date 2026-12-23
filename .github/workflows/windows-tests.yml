@@ -76,8 +76,6 @@ jobs:
         if: inputs.package == 'apps/server' && inputs.files != ''
         run: node native/project-memory/build.mjs
 
-      # `vp run ... test -- <files>` does not forward positional args to vitest,
-      # so file-scoped runs call `vp test run` inside the package instead.
       - name: Test
         shell: pwsh
         run: |
@@ -102,6 +100,11 @@ jobs:
           } elseif ($files -eq '') {
             vp run --filter "./$package" test
           } else {
+            $rootConfig = Join-Path (Get-Location) 'rstack.config.ts'
             Set-Location $package
-            vp test run $files.Split(' ')
+            $testArgs = @('test', 'run') + $files.Split(' ')
+            if (!(Test-Path 'rstack.config.ts')) {
+              $testArgs += @('-c', $rootConfig)
+            }
+            vp exec rs @testArgs
           }
