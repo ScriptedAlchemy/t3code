@@ -50,7 +50,9 @@ export function pluginSource(catalog: PluginCatalog | null, plugin: PluginCatalo
 /** A plugin's version and where it came from. */
 export function pluginOrigin(catalog: PluginCatalog, plugin: PluginCatalogEntry) {
   return [
-    plugin.installed?.releaseId ?? plugin.available?.releaseId,
+    plugin.update === "available" && plugin.installed && plugin.available
+      ? [plugin.installed.releaseId, plugin.available.releaseId].join(" → ")
+      : (plugin.installed?.releaseId ?? plugin.available?.releaseId),
     pluginSource(catalog, plugin),
   ].filter((part) => part !== undefined);
 }

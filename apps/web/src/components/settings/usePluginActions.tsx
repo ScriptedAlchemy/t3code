@@ -173,18 +173,72 @@ export function usePluginActions(
       run: () => run({ action: "uninstall", pluginId }),
     });
   };
-  const rollback = (kind: PluginKind) =>
+  const rollback = async (kind: PluginKind) => {
+    const result = await api.change({ action: "previewRollback", kind });
+    if (!mounted.current) return;
+    if (!result.ok) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not change plugins`,
+        description: result.message,
+      });
+      return;
+    }
+    const { rollback: target, plugins } = result.value;
+    if (!target) return;
+    const current = plugins.filter((plugin) => plugin.kind === kind && plugin.installed);
+    const ids = new Set([...current, ...target.plugins].map(({ pluginId }) => pluginId));
+    const editor = current
+      .flatMap((plugin) => plugin.composerEditors ?? [])
+      .find((item) => item.selected)?.id;
+    const describe = (release?: { releaseId: string; enabled: boolean }) =>
+      release
+        ? [release.releaseId, release.enabled ? gt`Enabled` : gt`Disabled`].join(" · ")
+        : gt`Not installed`;
     ask({
       title: kind === "provider" ? gt`Roll back provider plugins?` : gt`Roll back app plugins?`,
       description: (
-        <T>
-          This undoes the last change on <Var>{environmentLabel}</Var>, such as an install or an
-          update. It can't restore an uninstalled plugin.
-        </T>
+        <>
+          <T>
+            This undoes the last change on <Var>{environmentLabel}</Var>, such as an install or an
+            update. It can't restore an uninstalled plugin.
+          </T>
+          <ul className="mt-3 max-h-60 space-y-2 overflow-auto break-all">
+            {Array.from(ids, (id) => {
+              const plugin = current.find((item) => item.pluginId === id);
+              const before = plugin?.installed;
+              const after = target.plugins.find((item) => item.pluginId === id);
+              const sameRelease = before?.releaseId === after?.releaseId;
+              if (
+                sameRelease &&
+                before?.enabled === after?.enabled &&
+                before?.digest === after?.digest
+              )
+                return null;
+              return (
+                <li key={id}>
+                  <div className="font-medium text-foreground">{plugin?.title ?? id}</div>
+                  <div>
+                    {describe(before)} → {describe(after)}
+                  </div>
+                  {sameRelease && before?.digest !== after?.digest ? gt`Files changed` : null}
+                  {plugin && before?.enabled && !after?.enabled ? affected(plugin, null) : null}
+                </li>
+              );
+            })}
+            {editor !== target.selectedEditor ? (
+              <li>
+                <div className="font-medium text-foreground">{gt`Composer`}</div>
+                {editor ?? gt`Default`} → {target.selectedEditor ?? gt`Default`}
+              </li>
+            ) : null}
+          </ul>
+        </>
       ),
       confirm: gt`Roll back`,
-      run: () => run({ action: "rollback", kind }),
+      run: () => run({ action: "rollback", kind, revision: target.revision }),
     });
+  };
 
   const dialog = (
     <AlertDialog open={open} onOpenChange={setOpen}>

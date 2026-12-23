@@ -11,7 +11,7 @@ A plugin runs with full access to that machine. Install plugins only from publis
 1. Find the plugin under **Available** and select **Install**. The confirmation names its publisher
    and source. A plugin that can't run on this environment says why.
 2. Restart T3 Code on that machine. This stops running agents, so wait for them to finish. The
-   reminder stays on the page until you restart.
+   reminder stays on the page while a restart is needed.
 3. Open the plugin and add any options it needs, such as a server and its key. These apply without
    another restart.
 
@@ -30,8 +30,8 @@ their options too.
   if you reinstall it.
 - **Needs attention** lists app plugins that did not start, or that started after this page loaded.
   **Try again** starts one without restarting T3 Code.
-- **Update** appears when a newer version is available. Updates never install by themselves, and
-  a disabled plugin stays disabled.
+- **Update** switches to the version the source offers. Check the version shown beside yours
+  first. A source can offer an older release. A disabled plugin stays disabled.
 - **Files changed** means the source replaced the files of the version you installed. Your copy is
   not affected. Find out why before you accept the new files.
 - **Roll back**, in the menu beside **Check for updates**, undoes the last change, such as

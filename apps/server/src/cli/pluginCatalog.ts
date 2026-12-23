@@ -90,7 +90,13 @@ const formatPlugins = ({ plugins, registries }: Catalog) => {
         ...(update === "digest-changed"
           ? ["warning: the registry changed the files of this release"]
           : []),
-        ...(installed || available?.problem === undefined ? [] : [plain(available.problem)]),
+        ...(available?.problem === undefined || available.digest === installed?.digest
+          ? []
+          : [
+              installed
+                ? `${plain(available.releaseId)} ${plain(available.problem)}`
+                : plain(available.problem),
+            ]),
         `from ${plain(source)}`,
       ].join("  ");
     })

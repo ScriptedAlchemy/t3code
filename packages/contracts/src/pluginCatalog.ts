@@ -95,7 +95,7 @@ const PluginKindFlags = Schema.Struct({ provider: Schema.Boolean, feature: Schem
 export const PluginCatalog = Schema.Struct({
   registries: Schema.Array(PluginRegistryStatus),
   plugins: Schema.Array(PluginCatalogEntry),
-  /** True for every client until the server restarts. */
+  /** True when a restart is still needed to apply the saved selection. */
   restartRequired: Schema.Boolean,
   canRollback: PluginKindFlags,
   /** An environment variable replaces the saved selection, so changes are refused. */
@@ -122,7 +122,12 @@ export const PluginChangeInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("enable"), pluginId: PluginId }),
   Schema.Struct({ action: Schema.Literal("disable"), pluginId: PluginId }),
   Schema.Struct({ action: Schema.Literal("uninstall"), pluginId: PluginId }),
-  Schema.Struct({ action: Schema.Literal("rollback"), kind: PluginKind }),
+  Schema.Struct({ action: Schema.Literal("previewRollback"), kind: PluginKind }),
+  Schema.Struct({
+    action: Schema.Literal("rollback"),
+    kind: PluginKind,
+    revision: Schema.optionalKey(Schema.String),
+  }),
   /** Null restores the built-in editor. */
   Schema.Struct({
     action: Schema.Literal("setComposerEditor"),
@@ -152,6 +157,20 @@ export const PluginChangeResult = Schema.Struct({
   ...PluginCatalog.fields,
   /** Present only for `previewRegistry`, which saves nothing. */
   preview: Schema.optionalKey(PluginRegistryPreview),
+  rollback: Schema.optionalKey(
+    Schema.Struct({
+      revision: Schema.String,
+      plugins: Schema.Array(
+        Schema.Struct({
+          pluginId: PluginId,
+          releaseId: Schema.String,
+          enabled: Schema.Boolean,
+          digest: Schema.optionalKey(Sha256),
+        }),
+      ),
+      selectedEditor: Schema.optionalKey(Schema.String),
+    }),
+  ),
 });
 export type PluginChangeResult = typeof PluginChangeResult.Type;
 

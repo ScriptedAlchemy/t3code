@@ -2055,7 +2055,8 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverChangePlugins,
       onSuccess: ({ environmentId, input }, registry) =>
         Effect.suspend(() => {
-          if (input.action === "previewRegistry") return Effect.void;
+          if (input.action === "previewRegistry" || input.action === "previewRollback")
+            return Effect.void;
           registry.refresh(pluginCatalog({ environmentId, input: { installedOnly: true } }));
           return rereadPluginCatalog(registry, environmentId);
         }),
