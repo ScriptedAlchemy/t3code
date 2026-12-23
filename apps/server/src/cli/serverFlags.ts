@@ -22,6 +22,12 @@ const hostFlag = Flag.String("host").pipe(
   Flag.withDescription("Host/interface to bind (for example 127.0.0.1, 0.0.0.0, or a Tailnet IP)."),
   Flag.optional,
 );
+export const allowAccountsFlag = Flag.Boolean("allow-accounts").pipe(
+  Flag.withDefault(false),
+  Flag.withDescription(
+    "Let a provider plugin from a new source use the accounts you already saved for it.",
+  ),
+);
 export const baseDirFlag = Flag.String("base-dir").pipe(
   Flag.withDescription(
     "Explicit T3 Code data directory; runtime state is stored under userdata (equivalent to T3CODE_HOME).",

@@ -25,6 +25,9 @@ export type WorkspaceListFoldersInput = typeof WorkspaceListFoldersInput.Type;
 export const WorkspaceListFoldersResult = Schema.Struct({
   /** The repositories found inside the project folder now, then the folders someone added. */
   folders: Schema.Array(WorkspaceFolder),
+  /** Folders of the project, its root and thread worktrees included, that a plugin was refused
+   * because their `.git` points at a repository that does not name the folder back. */
+  pluginRefusedFolders: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type WorkspaceListFoldersResult = typeof WorkspaceListFoldersResult.Type;
 

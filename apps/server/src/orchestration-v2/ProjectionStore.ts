@@ -1027,9 +1027,14 @@ export interface ProjectionStoreV2Shape {
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
   readonly getThreadWorktreePaths: (options?: {
+    readonly projectId?: ProjectId;
     readonly includeArchived?: boolean;
   }) => Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly projectId: ProjectId;
+      readonly worktreePath: string;
+    }>,
     ProjectionStoreV2Error
   >;
   /**
@@ -13440,17 +13445,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
 
     const getThreadWorktreePaths: ProjectionStoreV2Shape["getThreadWorktreePaths"] = (options) =>
-      sql<{ readonly thread_id: string; readonly worktree_path: string }>`
-        SELECT thread_id,
+      sql<{
+        readonly thread_id: string;
+        readonly project_id: string;
+        readonly worktree_path: string;
+      }>`
+        SELECT thread_id, project_id,
           CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS worktree_path
         FROM orchestration_v2_projection_threads
         WHERE deleted_at IS NULL
           ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
+          ${options?.projectId === undefined ? sql`` : sql`AND project_id = ${options.projectId}`}
           AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END IS NOT NULL
       `.pipe(
         Effect.map((rows) =>
           rows.map((row) => ({
             threadId: ThreadId.make(row.thread_id),
+            projectId: ProjectId.make(row.project_id),
             worktreePath: row.worktree_path,
           })),
         ),

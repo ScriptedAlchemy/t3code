@@ -108,6 +108,7 @@ interface ListItemFields {
   readonly url: string;
   readonly author?: ActorFields | null | undefined;
   readonly headRefName: string;
+  readonly headRefOid?: string | null | undefined;
   readonly baseRefName: string;
   readonly state?: string | null | undefined;
   readonly isDraft?: boolean | undefined;
@@ -373,6 +374,7 @@ export interface GitHubPullRequestListItem {
   readonly url: string;
   readonly author: PullRequestActor | null;
   readonly headBranch: string;
+  readonly headSha?: string | null;
   readonly baseBranch: string;
   readonly state: PullRequestState;
   readonly isDraft: boolean;
@@ -392,7 +394,6 @@ export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
   readonly isCrossRepository?: boolean;
   readonly headRepositoryOwner: string | null;
   readonly headRepositoryNameWithOwner?: string | null;
-  readonly headSha?: string | null;
   readonly body: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;
@@ -857,6 +858,7 @@ function toListItem(raw: ListItemFields): GitHubPullRequestListItem {
     url: raw.url,
     author: toActor(raw.author),
     headBranch: raw.headRefName,
+    headSha: trimmed(raw.headRefOid),
     baseBranch: raw.baseRefName,
     state: toState(raw),
     isDraft: raw.isDraft ?? false,
@@ -876,7 +878,6 @@ function toListItem(raw: ListItemFields): GitHubPullRequestListItem {
 interface DetailFields extends ListItemFields {
   readonly isCrossRepository?: boolean | undefined;
   readonly headRepositoryOwner?: { readonly login: string } | null | undefined;
-  readonly headRefOid?: string | null | undefined;
   readonly body?: string | undefined;
   readonly changedFiles?: number | undefined;
   readonly closedAt?: string | null | undefined;
@@ -895,7 +896,6 @@ function toDetail(raw: DetailFields): GitHubPullRequestDetail {
       ? { isCrossRepository: raw.isCrossRepository }
       : {}),
     headRepositoryOwner: trimmed(raw.headRepositoryOwner?.login),
-    headSha: trimmed(raw.headRefOid),
     body: raw.body ?? "",
     changedFiles: raw.changedFiles ?? 0,
     mergedAt: trimmed(raw.mergedAt),

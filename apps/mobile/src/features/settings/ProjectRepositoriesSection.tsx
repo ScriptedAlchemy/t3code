@@ -1,5 +1,6 @@
 import {
   appendTrackedFolders,
+  pluginRefusedFolderMessage,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
 import {
@@ -67,6 +68,9 @@ export function ProjectRepositoriesSection(props: {
       : null,
   );
   const suggested = suggestedTrackedFolders(folders, scanQuery.data?.folders ?? []);
+  const refused = listQuery.data?.pluginRefusedFolders
+    ?.map((path) => m(pluginRefusedFolderMessage(path)))
+    .join("\n\n");
   const updateProject = useAtomCommand(projectEnvironment.update, { reportFailure: false });
   const [isSaving, setIsSaving] = useState(false);
   // A save builds on the listed folders, so it waits for the list that follows the last one.
@@ -127,7 +131,10 @@ export function ProjectRepositoriesSection(props: {
     return (
       <SettingsSection
         title={props.title}
-        footer={gt`Repositories inside this project's folder are part of it as soon as they are there.`}
+        footer={
+          refused ??
+          gt`Repositories inside this project's folder are part of it as soon as they are there.`
+        }
       >
         {null}
       </SettingsSection>
@@ -135,7 +142,7 @@ export function ProjectRepositoriesSection(props: {
   }
 
   return (
-    <SettingsSection title={props.title}>
+    <SettingsSection title={props.title} footer={refused}>
       {folders.map((folder) => (
         <ListRowLayout
           key={folder.path}

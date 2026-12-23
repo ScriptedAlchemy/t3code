@@ -46,6 +46,7 @@ export async function mountServiceClient() {
   const screen = await render(
     <AppAtomRegistryProvider>
       <HostFeatureClientProvider
+        pluginId="example/web-services"
         scope={{ environmentId, projectId: "project:services", threadId: "thread:services" }}
       >
         <Probe />

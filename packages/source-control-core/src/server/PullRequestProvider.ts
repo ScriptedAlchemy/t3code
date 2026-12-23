@@ -106,6 +106,8 @@ export interface ProviderChangeRequest {
   readonly url: string;
   readonly author: PullRequestActor | null;
   readonly headBranch: string;
+  /** Absent when the host's listing does not name the head commit. */
+  readonly headSha?: string | null;
   readonly headRepositoryNameWithOwner?: string | null;
   readonly baseBranch: string;
   readonly state: PullRequestState;
@@ -283,7 +285,6 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   /** When these fields were fetched, if the provider reuses a previous observation. */
   readonly observedAt?: number;
   readonly maintainerCanModify?: boolean;
-  readonly headSha?: string | null;
   readonly body: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;

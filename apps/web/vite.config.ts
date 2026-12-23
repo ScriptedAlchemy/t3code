@@ -9,6 +9,7 @@ import * as Hash from "effect/Hash";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { publicEnvDefine } from "./rsbuild/publicEnv";
+import { realTab } from "./test/realTabs";
 
 // Rsbuild builds and serves the app (rsbuild.config.ts). This Vitest config
 // carries just the plugins that change app source under test.
@@ -104,6 +105,7 @@ const browserTestProject = {
         pointerUp: async ({ page }) => {
           await page.mouse.up();
         },
+        realTab,
       },
     },
   },

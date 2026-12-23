@@ -15,6 +15,7 @@ import {
   RunId,
   RuntimeRequestId,
   type ThreadId,
+  ProviderTurnId,
 } from "@t3tools/contracts";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -990,13 +991,12 @@ it.effect.each([true, false])(
           exact.map(({ threadId, runId }) => ({ threadId, runId })),
           supportsExact ? [{ threadId: owner.childId, runId: owner.childRunId }] : [],
         );
-        assert.lengthOf(
-          child.turnItems.filter(
-            (item) => item.type === "system_notice" && item.title === "Precise stop unavailable",
-          ),
-          supportsExact ? 0 : 1,
+        const owned = child.runs.find((r) => r.id === owner.childRunId);
+        assert.strictEqual(owned?.status, "interrupted");
+        assert.deepEqual(
+          (yield* Ref.get(provider.genericCalls)).map(({ providerTurnId }) => providerTurnId),
+          supportsExact ? [] : [ProviderTurnId.make(`child-work:turn:${owned!.activeAttemptId}`)],
         );
-        assert.isEmpty(yield* Ref.get(provider.genericCalls));
         const finalParent = yield* orchestrator.getThreadProjection(parent.threadId);
         assert.lengthOf(finalParent.runs, 1);
         assert.include(["cancelled", "interrupted"], finalParent.runs[0]!.status);

@@ -5,7 +5,9 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2DomainEvent,
   type ProviderThreadId,
+  type OrchestrationV2Run,
   type RunAttemptId,
+  type RunId,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -19,7 +21,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -27,6 +31,12 @@ import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  isUnattendedPromptWake,
+  promptWasNeverSent,
+  unattendedPromptNotice,
+} from "./UnattendedPrompt.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   isCurrentContinuation,
   restartContinuationBlocked,
@@ -500,40 +510,74 @@ export const make = Effect.gen(function* () {
       const retryableRuns = unstartedRuns.filter(
         (run) => retryableMessageIds.has(run.userMessageId) && !unconfirmed.has(run.id),
       );
+      const isUnattended = (run: OrchestrationV2Run) =>
+        // Owned work resumes only from its exact, durable before-I/O admission wait.
+        run.policyWork === undefined &&
+        queuedMessages.some(
+          (message) =>
+            message.id === run.userMessageId &&
+            (isUnattendedPromptWake(message.id) ||
+              (!retryableMessageIds.has(message.id) &&
+                message.notification === undefined &&
+                message.delegatedCompletion === undefined &&
+                (message.scheduledTaskId !== undefined || message.creationSource === "mcp"))),
+        );
+      const stopRequested = (run: OrchestrationV2Run) =>
+        restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "read-projections",
+                threadId: projection.thread.id,
+                cause,
+              }),
+          ),
+        );
+      const storedStatuses = Effect.fnUntraced(
+        function* (run: OrchestrationV2Run) {
+          const threadId = projection.thread.id;
+          const throughSequence = yield* eventSink.latestSequence({ threadId });
+          const read = (eventType: "run.created" | "run.updated") =>
+            eventSink.stream({ threadId, afterSequence: 0, throughSequence, eventType });
+          return yield* Stream.concat(read("run.created"), read("run.updated")).pipe(
+            Stream.filterMap(({ event }) =>
+              (event.type === "run.created" || event.type === "run.updated") &&
+              event.payload.id === run.id
+                ? Result.succeed(event.payload.status)
+                : Result.failVoid,
+            ),
+            Stream.runCollect,
+          );
+        },
+        // An unreadable event invalidates the whole proof, even if an earlier page decoded.
+        Effect.orElseSucceed(() => []),
+      );
+      // Unless an unattended prompt was certainly never sent, its agent may already have it. The
+      // run ends, says why and can be resumed.
+      const uncertainStarts = new Map<RunId, OrchestrationV2Run>();
+      for (const run of unstartedRuns) {
+        const before = stored.runs.find((candidate) => candidate.id === run.id);
+        if (before === undefined || !isUnattended(run) || (yield* stopRequested(run))) continue;
+        if (!promptWasNeverSent(before, yield* storedStatuses(run)))
+          uncertainStarts.set(run.id, {
+            ...before,
+            startedAt: before.startedAt ?? before.requestedAt,
+          });
+      }
       // Nobody reviews a delegated, agent-sent or scheduled prompt, or a restart continuation, so
-      // it is sent again instead. The same run keeps its pending context handoff.
+      // one that was certainly never sent is sent now. The same run keeps its context handoff.
       const unattendedRuns = continueAfterRestart
         ? unstartedRuns.filter(
             (run) =>
-              // Owned work resumes only from its exact, durable before-I/O admission wait.
-              run.policyWork === undefined &&
-              (isCurrentContinuation(projection, run) ||
-                queuedMessages.some(
-                  (message) =>
-                    message.id === run.userMessageId &&
-                    !retryableMessageIds.has(message.id) &&
-                    message.notification === undefined &&
-                    message.delegatedCompletion === undefined &&
-                    (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
-                )),
+              !uncertainStarts.has(run.id) &&
+              ((run.policyWork === undefined && isCurrentContinuation(projection, run)) ||
+                isUnattended(run)),
           )
         : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of unattendedRuns) {
-        if (
-          restartContinuationBlocked(projection, run, now, false) ||
-          (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "read-projections",
-                  threadId: projection.thread.id,
-                  cause,
-                }),
-            ),
-          ))
-        )
+        if (restartContinuationBlocked(projection, run, now, false) || (yield* stopRequested(run)))
           continue;
         const resendCommandId = CommandId.make(`command:restart-resend:${run.id}`);
         const earlierResends = yield* outbox.listByCommandId(resendCommandId).pipe(
@@ -611,13 +655,34 @@ export const make = Effect.gen(function* () {
           });
         }
       }
-      const retryableItems =
-        retryableRuns.length === 0 && unconfirmed.size === 0
+      // History reads turn items, while summaries and automatic memory read messages independently.
+      for (const message of queuedMessages) {
+        if (
+          message.runId === null ||
+          uncertainStarts.get(message.runId)?.userMessageId !== message.id
+        )
+          continue;
+        events.push({
+          id: yield* allocateEventId(),
+          type: "message.updated",
+          threadId: projection.thread.id,
+          runId: message.runId,
+          occurredAt: now,
+          payload: { ...message, restartCut: true },
+        });
+      }
+      const promptRunIds = [
+        ...retryableRuns.map((run) => run.id),
+        ...unconfirmed,
+        ...uncertainStarts.keys(),
+      ];
+      const promptItems =
+        promptRunIds.length === 0
           ? []
           : (yield* projections
               .getThreadRecords(projection.thread.id, ["turnItems"], {
                 turnItemTypes: ["user_message"],
-                turnItemRunIds: [...retryableRuns.map((run) => run.id), ...unconfirmed],
+                turnItemRunIds: promptRunIds,
               })
               .pipe(
                 Effect.mapError(
@@ -629,8 +694,11 @@ export const make = Effect.gen(function* () {
                     }),
                 ),
               )).turnItems;
-      for (const item of retryableItems) {
-        if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
+      for (const item of promptItems) {
+        if (item.type !== "user_message") continue;
+        const cut =
+          item.runId !== null && uncertainStarts.get(item.runId)?.userMessageId === item.messageId;
+        if (!cut && !retryableMessageIds.has(item.messageId)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -640,14 +708,16 @@ export const make = Effect.gen(function* () {
           payload:
             item.runId !== null && unconfirmed.has(item.runId)
               ? cancelledItem(item, now)
-              : {
-                  ...item,
-                  inputIntent: "queued_turn",
-                  status: "pending",
-                  startedAt: null,
-                  completedAt: null,
-                  updatedAt: now,
-                },
+              : cut
+                ? { ...item, restartCut: true, updatedAt: now }
+                : {
+                    ...item,
+                    inputIntent: "queued_turn",
+                    status: "pending",
+                    startedAt: null,
+                    completedAt: null,
+                    updatedAt: now,
+                  },
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
@@ -763,6 +833,9 @@ export const make = Effect.gen(function* () {
         });
       }
       for (const run of runs) {
+        const uncertain = uncertainStarts.get(run.id);
+        // Resume takes an interrupted run, and sends its prompt when no attempt was accepted.
+        const ended = uncertain === undefined ? "cancelled" : "interrupted";
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -771,8 +844,8 @@ export const make = Effect.gen(function* () {
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
           payload: {
-            ...run,
-            status: "cancelled",
+            ...(uncertain ?? run),
+            status: ended,
             ...(run.queueHeld ? { queueHeld: false } : {}),
             queuePosition: null,
             completedAt: now,
@@ -791,7 +864,7 @@ export const make = Effect.gen(function* () {
             nodeId: attempt.rootNodeId,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...attempt, status: "cancelled", completedAt: now },
+            payload: { ...attempt, status: ended, completedAt: now },
           });
         }
         for (const node of projection.nodes.filter(
@@ -811,7 +884,7 @@ export const make = Effect.gen(function* () {
             nodeId: node.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...node, status: "cancelled", completedAt: now },
+            payload: { ...node, status: ended, completedAt: now },
           });
         }
         for (const providerTurn of projection.providerTurns.filter(
@@ -911,7 +984,6 @@ export const make = Effect.gen(function* () {
             parentItemId: null,
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
-            status: "completed",
             title: uncertainPrompt
               ? UNCONFIRMED_DELIVERY_TITLES.message
               : trigger === "startup"
@@ -920,10 +992,27 @@ export const make = Effect.gen(function* () {
             startedAt: now,
             completedAt: now,
             updatedAt: now,
-            type: "system_notice",
-            message: uncertainPrompt
-              ? `Resend your message if you still need it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
-              : detail,
+            ...(uncertain === undefined
+              ? {
+                  type: "system_notice" as const,
+                  status: "completed" as const,
+                  message: uncertainPrompt
+                    ? `Resend your message if you still need it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
+                    : detail,
+                }
+              : {
+                  // Clients fold a notice into the ended turn, but never a failure.
+                  type: "error" as const,
+                  status: "failed" as const,
+                  failure: makeProviderFailure({
+                    class: "unknown",
+                    message: unattendedPromptNotice(
+                      queuedMessages.find((message) => message.id === run.userMessageId)?.text ??
+                        "",
+                      trigger,
+                    ),
+                  }),
+                }),
           },
         });
       }
@@ -1126,6 +1215,29 @@ export const make = Effect.gen(function* () {
           processLossCount += previous.value.request.processLossCount ?? 0;
       }
       const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = [
+        ...queuedMessages.flatMap((message) =>
+          message.runId !== null &&
+          uncertainStarts.has(message.runId) &&
+          message.senderThreadId !== undefined &&
+          // A parent hears through its delegated task.
+          !(
+            projection.thread.lineage.relationshipToParent === "subagent" &&
+            message.senderThreadId === projection.thread.lineage.parentThreadId
+          )
+            ? [
+                {
+                  id: `effect:unattended-prompt:${message.runId}`,
+                  commandId,
+                  threadId: ThreadId.make(`unattended-prompt:${message.runId}`),
+                  request: {
+                    type: "unattended-prompt.report" as const,
+                    threadId: projection.thread.id,
+                    runId: message.runId,
+                  },
+                },
+              ]
+            : [],
+        ),
         ...(continuationRun
           ? [
               {

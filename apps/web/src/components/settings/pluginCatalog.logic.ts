@@ -1,4 +1,5 @@
 import type { PluginCatalog, PluginCatalogEntry, ServerProviderPlugin } from "@t3tools/contracts";
+import { visibleText } from "@t3tools/shared/displayText";
 import { parseUrl } from "@t3tools/shared/url";
 
 import { normalizeSearchText } from "~/lib/utils";
@@ -78,9 +79,21 @@ function listedByDefault(catalog: PluginCatalog, rows: ReadonlyArray<PluginCatal
   return rows.find((plugin) => isOfficialPlugin(catalog, plugin)) ?? rows[0];
 }
 
-/** Keep the direction of registry text from changing the source or warning beside it. */
-export function pluginDisplayText(text: string) {
-  return text.replace(/[\p{Bidi_Control}\p{Cc}]/gu, " ");
+/** Registry text must not hide anything, nor change the source or warning beside it. */
+export const pluginDisplayText = visibleText;
+
+/** Plugins whose code this window still runs although its server does not offer them any more. */
+export function leftoverPlugins(
+  server: ReadonlyArray<ServerProviderPlugin> | null,
+  client: ReadonlyArray<ServerProviderPlugin>,
+) {
+  return server === null
+    ? []
+    : client.filter(
+        (local) =>
+          local.available &&
+          !server.some((remote) => remote.pluginId === local.pluginId && remote.available),
+      );
 }
 
 export function pluginHomepage(homepage: string | undefined) {

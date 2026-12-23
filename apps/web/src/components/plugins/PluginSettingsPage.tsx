@@ -236,6 +236,7 @@ function SettingsPageBody({
       <Suspense>
         {target ? (
           <HostFeatureClientProvider
+            pluginId={page.pluginId}
             scope={{
               environmentId: target.environmentId,
               projectId: target.projectId,

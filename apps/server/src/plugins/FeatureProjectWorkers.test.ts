@@ -208,6 +208,8 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
   readonly resourceRoot: string;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly withThread?: boolean;
+  readonly projectFolder?: boolean;
+  readonly nestedOwner?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -215,6 +217,11 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
   const tmp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-workers-" }));
   const root = path.join(tmp, "project");
   yield* repository(root);
+  if (input.nestedOwner) {
+    const nested = path.join(root, "nested");
+    yield* repository(nested);
+    yield* createProject(ProjectId.make("project:nested-owner"), nested);
+  }
   yield* createProject(projectId, root, input.trackedFolders);
   if (input.withThread !== false) {
     yield* threads.apply(
@@ -239,6 +246,7 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
         workers: input.workers,
         evidence,
         resourceRoot: input.resourceRoot,
+        ...(input.projectFolder && { projectFolder: true }),
         state,
         isCurrent: () => true,
       })
@@ -621,6 +629,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 
 const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function* (
   maxFrameBytes: number,
+  options: {
+    readonly run?: Effect.Effect<never, never, FeatureProjectWorker>;
+    readonly projectFolder?: boolean;
+    readonly withThread?: boolean;
+    readonly nestedOwner?: boolean;
+  } = {},
 ) {
   const identity = {
     pluginId: "test/scripted-worker",
@@ -660,7 +674,14 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
       },
     ],
   };
-  return yield* setup({ identity, workers: [{ declaration, run: Effect.never }], resourceRoot });
+  return yield* setup({
+    identity,
+    workers: [{ declaration, run: options.run ?? Effect.never }],
+    resourceRoot,
+    ...(options.projectFolder && { projectFolder: true }),
+    ...(options.withThread === false && { withThread: false }),
+    ...(options.nestedOwner && { nestedOwner: true }),
+  });
 });
 
 const isInterrupted = <A, E>(exit: Exit.Exit<A, E>) =>
@@ -708,6 +729,153 @@ it.live("accepts a reply of exactly 65536 bytes before the newline and refuses o
     const over = yield* query(projectId, null, "project", "engine", 65_537).pipe(Effect.flip);
     assert.strictEqual(over.reason, "unavailable");
     assert.isNumber(yield* query(projectId, null, "project", "engine", "pid"));
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live.each([
+  "checkout folder",
+  "linked worktree",
+  "separate Git directory",
+  "task folder",
+] as const)("a worker keeps the thread but refuses a %s held by another project", (layout) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const threads = yield* ProjectionStore.ProjectionStoreV2;
+    const repositories = yield* ProjectRepositories.FeatureProjectRepositories;
+    const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
+    const { tmp, root, query, registration } = yield* scriptedWorkers(4096, {
+      projectFolder: true,
+      withThread: false,
+      run: Effect.gen(function* () {
+        yield* Queue.offer(started, yield* FeatureProjectWorker);
+        return yield* Effect.never;
+      }),
+    });
+    const worker = yield* Queue.take(started);
+    const other = path.join(tmp, "other");
+    const own = path.join(tmp, "own-worktree");
+    yield* git(root, "worktree", "add", "-b", "own", own);
+    let worktreePath: string;
+    if (layout === "checkout folder") {
+      worktreePath = path.join(other, "inside");
+      yield* git(root, "worktree", "add", "-b", "topic", worktreePath);
+    } else if (layout === "linked worktree") {
+      worktreePath = path.join(tmp, "topic");
+      yield* repository(other);
+      yield* git(other, "worktree", "add", "-b", "topic", worktreePath);
+    } else {
+      worktreePath = path.join(root, "nested");
+      const stores = path.join(other, "stores");
+      yield* fs.makeDirectory(stores, { recursive: true });
+      yield* git(
+        tmp,
+        "init",
+        "--template=",
+        "--separate-git-dir",
+        path.join(stores, "n.git"),
+        worktreePath,
+      );
+      yield* git(worktreePath, "config", "core.worktree", worktreePath);
+    }
+    for (const [id, folder] of [
+      [ThreadId.make("thread:own"), own],
+      [threadId, worktreePath],
+    ] as const) {
+      yield* threads.apply(
+        threadCreatedEvent(
+          `event:${id}`,
+          makeThread(id, DateTime.makeUnsafe(at), {
+            projectId,
+            worktreePath: folder,
+            branch: "topic",
+          }),
+        ),
+      );
+    }
+    const access = repositories.workspaceAccess(projectId, worktreePath);
+    const before = yield* access;
+    assert.isDefined(before.checkout);
+    assert.strictEqual((yield* worker.worktrees({})).items[1]?.worktreePath, worktreePath);
+    const read = query(projectId, worktreePath, "project", "engine", "pid");
+    assert.isNumber(yield* read);
+    const owner = ProjectId.make("project:other");
+    if (layout === "task folder") {
+      const projectRoot = path.join(tmp, "owner");
+      yield* fs.makeDirectory(projectRoot);
+      yield* createProject(owner, projectRoot);
+      const tasks = yield* TaskFolderStore.TaskFolderStore;
+      yield* tasks.put({
+        projectId: owner,
+        projectRoot,
+        root: other,
+        anchor: other,
+        projectPath: other,
+        projectIsWorktree: false,
+        repositories: [],
+      });
+    } else {
+      yield* createProject(owner, other);
+    }
+    const list = repositories.threadRepositories({
+      scope: { environmentId, projectId, threadId },
+      threadCheckoutOnly: false,
+      projectFolder: true,
+    });
+    const page = yield* worker.worktrees({});
+    assert.lengthOf(page.items, 2);
+    assert.strictEqual(page.items[0]?.worktreePath, own);
+    assert.isNumber(yield* query(projectId, own, "project", "engine", "pid"));
+    const outcome = Effect.match({
+      onFailure: (error: { readonly reason: string }) => error.reason,
+      onSuccess: () => "granted",
+    });
+    assert.deepEqual(
+      {
+        list: yield* list.pipe(outcome),
+        workspace: yield* access.pipe(outcome),
+        previous: yield* before.verify.pipe(outcome),
+        page: page.items[1],
+        query: yield* read.pipe(outcome),
+      },
+      {
+        list: "unavailable",
+        workspace: "unavailable",
+        previous: "unavailable",
+        page: {
+          threadId,
+          archived: false,
+          checkoutUnavailable: true,
+          worktreePath: null,
+          branch: null,
+          repositories: [],
+        },
+        query: "unavailable",
+      },
+    );
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("a scoped worker starts without another project's nested repository", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
+    const run = Effect.gen(function* () {
+      yield* Queue.offer(started, yield* FeatureProjectWorker);
+      return yield* Effect.never;
+    });
+    const { root, registration } = yield* scriptedWorkers(4096, {
+      run,
+      projectFolder: true,
+      nestedOwner: true,
+    });
+    let worker = yield* Queue.take(started);
+    while (worker.project.projectId !== projectId) worker = yield* Queue.take(started);
+    assert.deepEqual(
+      worker.project.repositories.map((entry) => entry.root),
+      [root],
+    );
     yield* Scope.close(registration, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(services)),
 );

@@ -132,7 +132,10 @@ export function focusTerminalOnNavigation(threadRef: ScopedThreadRef, terminalId
   focusTerminal(threadRef, terminalId);
 }
 
-/** Restores composer or terminal focus; explicit terminal navigation takes precedence. */
+/**
+ * Restores composer or terminal focus. Explicit terminal navigation takes precedence, and so
+ * does a request the user opened: it can take focus before this runs.
+ */
 export function restoreFocusOnThreadEnter(
   threadRef: ScopedThreadRef,
   content: { readonly root: HTMLElement; readonly focusComposer: () => void },
@@ -149,6 +152,14 @@ export function restoreFocusOnThreadEnter(
   const isTerminalElement = (element: Element) =>
     element.closest("[data-terminal-owner]") !== null ||
     Array.from(focusTargets).some((target) => target.element?.contains(element));
+  const isRequestFocused = () => {
+    const element = content.root.ownerDocument.activeElement;
+    return (
+      element !== null &&
+      content.root.contains(element) &&
+      element.closest("[data-runtime-request-id]") !== null
+    );
+  };
   const remember = () => {
     const element = content.root.ownerDocument.activeElement;
     if (!element) return;
@@ -170,7 +181,7 @@ export function restoreFocusOnThreadEnter(
     if (
       element &&
       content.root.contains(element) &&
-      element.closest('[data-workspace-area="composer"]')
+      element.closest('[data-workspace-area="composer"], [data-runtime-request-id]')
     ) {
       pendingFocus = null;
     }
@@ -223,7 +234,7 @@ export function restoreFocusOnThreadEnter(
     } else content.focusComposer();
   };
   if (requestedByHandler) remember();
-  else restore();
+  else if (!isRequestFocused()) restore();
   const reentry = { threadKey, doc: content.root.ownerDocument, restore };
   reentryTargets.add(reentry);
   return () => {

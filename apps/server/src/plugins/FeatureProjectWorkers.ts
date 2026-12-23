@@ -79,6 +79,7 @@ export interface ProjectWorkerStatus {
 
 export interface ProjectWorkersRegistration extends FeaturePluginIdentity {
   readonly workers: ReadonlyArray<FeatureProjectWorkerImplementation>;
+  readonly projectFolder?: boolean;
   /** Verified resource root; this release's files are under its `featureResourceDirectory`. */
   readonly resourceRoot: string | undefined;
   readonly state: FeatureState["Service"];
@@ -131,6 +132,23 @@ const isProjectWorkersError = Schema.is(ProjectWorkersError);
 const isProjectWorkerError = Schema.is(FeatureProjectWorkerError);
 const normalizeError = (cause: unknown) =>
   isProjectWorkersError(cause) ? cause : new ProjectWorkersError({ reason: "storage", cause });
+
+const sameWorktreePage = (
+  before: Effect.Success<ReturnType<typeof readProjectWorktrees>>,
+  after: Effect.Success<ReturnType<typeof readProjectWorktrees>>,
+) =>
+  before.complete === after.complete &&
+  before.nextThreadId === after.nextThreadId &&
+  before.rows.length === after.rows.length &&
+  before.rows.every((row, i) => {
+    const next = after.rows[i]!;
+    return (
+      next.threadId === row.threadId &&
+      next.worktreePath === row.worktreePath &&
+      next.archived === row.archived &&
+      next.branch === row.branch
+    );
+  });
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -240,7 +258,7 @@ const make = Effect.gen(function* () {
     type Entry = {
       project: ProjectStore.ProjectRow;
       readonly scope: Scope.Closeable;
-      readonly cache: WorkerCache;
+      cache?: WorkerCache;
       active: boolean;
       generation: string;
       status: ProjectWorkerStatus;
@@ -299,27 +317,12 @@ const make = Effect.gen(function* () {
     ) {
       if (!isLive()) return;
       const declaration = worker.declaration;
-      const inventory = yield* repositories.projectInventory(project);
-      // Worker inventory IDs intentionally follow logical roots. The project query IDs also
-      // bind the physical checkout and Git directories, which can change while we are offline.
-      const checkouts = yield* repositories.projectRepositories(project);
       const workerId = yield* encodeIdentity([input.pluginId, declaration.localId]);
-      const cache = yield* prepareWorkerCache({
-        cacheRoot,
-        pluginId: input.pluginId,
-        projectId: project.projectId,
-        workerLocalId: declaration.localId,
-        workspaceRoot: project.workspaceRoot,
-        projectCreatedAt: project.createdAt,
-        workerVersion: declaration.version,
-        checkoutIds: checkouts.map(({ id }) => id),
-      }).pipe(Effect.provide(files));
       const scope = yield* Scope.fork(workerScope, "sequential");
       const initial = yield* random.uuidV4();
       const entry: Entry = {
         project,
         scope,
-        cache,
         bound: yield* Deferred.make<void>(),
         active: true,
         generation: initial,
@@ -376,53 +379,95 @@ const make = Effect.gen(function* () {
           });
           const logAdmissionError = (error: { readonly _tag: string }) =>
             Effect.logDebug("Project worker admission failed", { errorType: error._tag });
-          const context: FeatureProjectWorker["Service"] = {
-            get project() {
-              return Object.freeze({
-                environmentId,
-                projectId: entry.project.projectId,
-                title: entry.project.title,
-                workspaceRoot: entry.project.workspaceRoot,
-                archived: entry.project.archivedAt !== null,
-                repositories: inventory.repositories,
-              });
-            },
-            workerId,
-            generation,
-            cache: Object.freeze({ ...cache }),
-            projectsStarted: Deferred.await(projectsStarted),
-            worktrees: Effect.fn("FeatureProjectWorker.worktrees")(
-              function* (query) {
-                if (!(yield* current))
-                  return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
-                const page = yield* readProjectWorktrees(project.projectId, query).pipe(
-                  Effect.provideService(SqlClient.SqlClient, sql),
-                );
-                const checkouts = yield* inventory.checkouts(
-                  page.rows.map((row) => row.worktreePath),
-                );
-                if (!(yield* current))
-                  return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
-                return {
-                  items: page.rows.map((row) => ({
-                    ...row,
-                    repositories: checkouts.get(row.worktreePath) ?? [],
-                  })),
-                  complete: page.complete,
-                  ...(page.nextThreadId === undefined ? {} : { nextThreadId: page.nextThreadId }),
-                };
+          // Inventory and binding share the worker's retry budget. A failed attempt must
+          // leave the startup barrier pending until a run begins or the last attempt fails.
+          const run = Effect.gen(function* () {
+            const {
+              repositories: visible,
+              checkoutIds,
+              verify,
+              checkouts,
+            } = yield* repositories.projectInventory(entry.project, input.projectFolder);
+            const cache = yield* prepareWorkerCache({
+              cacheRoot,
+              pluginId: input.pluginId,
+              projectId: project.projectId,
+              workerLocalId: declaration.localId,
+              workspaceRoot: project.workspaceRoot,
+              projectCreatedAt: project.createdAt,
+              workerVersion: declaration.version,
+              checkoutIds,
+            }).pipe(Effect.provide(files));
+            entry.cache = cache;
+            if (input.projectFolder) {
+              yield* verify;
+              if (!(yield* current))
+                return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+            }
+            if (!isCurrent())
+              return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+            const context: FeatureProjectWorker["Service"] = {
+              get project() {
+                return Object.freeze({
+                  environmentId,
+                  projectId: project.projectId,
+                  title: entry.project.title,
+                  workspaceRoot: project.workspaceRoot,
+                  archived: entry.project.archivedAt !== null,
+                  repositories: visible,
+                });
               },
-              Effect.mapError((cause) =>
-                isProjectWorkerError(cause)
-                  ? cause
-                  : new FeatureProjectWorkerError({ reason: "storage" }),
+              workerId,
+              generation,
+              cache: Object.freeze({ ...cache }),
+              projectsStarted: Deferred.await(projectsStarted),
+              worktrees: Effect.fn("FeatureProjectWorker.worktrees")(
+                function* (query) {
+                  if (!(yield* current))
+                    return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                  const readPage = readProjectWorktrees(project.projectId, query).pipe(
+                    Effect.provideService(SqlClient.SqlClient, sql),
+                  );
+                  const page = yield* readPage;
+                  const bindings = yield* checkouts(page.rows.map((row) => row.worktreePath));
+                  if (input.projectFolder && !sameWorktreePage(page, yield* readPage)) {
+                    return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                  }
+                  if (!(yield* current))
+                    return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                  return {
+                    items: page.rows.map((row) => {
+                      const repositories = bindings.get(row.worktreePath);
+                      return input.projectFolder && !repositories
+                        ? {
+                            threadId: row.threadId,
+                            archived: row.archived,
+                            checkoutUnavailable: true as const,
+                            worktreePath: null,
+                            branch: null,
+                            repositories: [],
+                          }
+                        : { ...row, repositories: repositories ?? [] };
+                    }),
+                    complete: page.complete,
+                    ...(page.nextThreadId === undefined ? {} : { nextThreadId: page.nextThreadId }),
+                  };
+                },
+                Effect.mapError((cause) =>
+                  isProjectWorkerError(cause)
+                    ? cause
+                    : new FeatureProjectWorkerError({
+                        reason:
+                          cause._tag === "FeatureProjectRepositoryError"
+                            ? "unavailable"
+                            : "storage",
+                      }),
+                ),
               ),
-            ),
-          };
-          entry.status = { ...entry.status, generation, attempt, status: "running" };
-          const result = yield* Effect.exit(
+            };
+            entry.status = { ...entry.status, generation, attempt, status: "running" };
             // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote worker's failure ABI is normalized at its host lifetime boundary.
-            worker.run.pipe(
+            return yield* worker.run.pipe(
               Effect.mapError((cause) => new WorkerCallbackError({ cause })),
               // From a fiber of its own, so the others hear of this worker once its run is under way.
               (run) => Effect.andThen(Effect.forkChild(settleStartup(key)), run),
@@ -434,6 +479,7 @@ const make = Effect.gen(function* () {
                   ? EvidenceHost.unavailableProjectEvidence("undeclared")
                   : input.evidence!.bindProject({
                       projectId: project.projectId,
+                      ...(input.projectFolder && { workspaceAccess: repositories.workspaceAccess }),
                       workerId,
                       version: declaration.evidence.version,
                       isCurrent: current.pipe(
@@ -446,9 +492,21 @@ const make = Effect.gen(function* () {
               Effect.provideServiceEffect(
                 FeatureProjectWorkerResources,
                 Effect.map(Effect.scope, (lifetime) => {
-                  const bound = prepared
-                    .get(declaration.localId)!
-                    .bind(context, isCurrent, lifetime);
+                  const bound = prepared.get(declaration.localId)!.bind(
+                    context,
+                    isCurrent,
+                    lifetime,
+                    visible.some((row) => row.checkoutUnavailable)
+                      ? Effect.fail(new FeatureResourceError({ code: "unavailable" }))
+                      : input.projectFolder
+                        ? verify.pipe(
+                            Effect.tapError(logAdmissionError),
+                            Effect.mapError(
+                              () => new FeatureResourceError({ code: "unavailable" }),
+                            ),
+                          )
+                        : Effect.void,
+                  );
                   const channel = makeWorkerQueryChannel({
                     owner: lifetime,
                     start: bound.openQuery,
@@ -462,11 +520,29 @@ const make = Effect.gen(function* () {
                     ),
                   );
                   // The project must still be the one this generation bound, before and after.
-                  entry.query = (resourceId, worktreePath, value, repositoryRoot) =>
-                    admitted.pipe(
-                      Effect.andThen(channel(resourceId, worktreePath, value, repositoryRoot)),
-                      Effect.tap(() => admitted),
-                    );
+                  entry.query = Effect.fn("FeatureProjectWorkers.queryCheckout")(
+                    function* (resourceId, worktreePath, value, repositoryRoot) {
+                      yield* admitted;
+                      const unavailable = () => new FeatureResourceError({ code: "unavailable" });
+                      const grant =
+                        input.projectFolder && repositoryRoot === undefined
+                          ? yield* repositories
+                              .workspaceAccess(project.projectId, worktreePath)
+                              .pipe(Effect.mapError(unavailable))
+                          : undefined;
+                      if (grant && !grant.checkout) return yield* unavailable();
+                      yield* admitted;
+                      const result = yield* channel(
+                        resourceId,
+                        worktreePath,
+                        value,
+                        repositoryRoot,
+                      );
+                      if (grant) yield* grant.verify.pipe(Effect.mapError(unavailable));
+                      yield* admitted;
+                      return result;
+                    },
+                  );
                   return { open: bound.open, dataPath: bound.dataPath };
                 }).pipe(Effect.tap(() => Deferred.succeed(entry.bound, undefined))),
               ),
@@ -502,8 +578,9 @@ const make = Effect.gen(function* () {
                 }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
               ),
               Effect.scoped,
-            ),
-          );
+            );
+          });
+          const result = yield* Effect.exit(run);
           if (!entry.active || !isLive() || !input.isCurrent()) break;
           const reason = Exit.isSuccess(result) ? "exited" : "failure";
           entry.status = {
@@ -566,7 +643,7 @@ const make = Effect.gen(function* () {
             removed ? "deleted" : archived ? "archived" : "workspace-changed",
           );
           entries.delete(key);
-          if (workspaceChanged)
+          if (workspaceChanged && entry.cache)
             yield* removeWorkerCache(cacheRoot, entry.cache).pipe(Effect.provide(files));
         }
         if (removed || archived) {

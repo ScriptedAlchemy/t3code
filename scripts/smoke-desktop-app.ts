@@ -333,7 +333,7 @@ try {
           },
         },
       );
-    await install(args);
+    await install([...args, "--allow-accounts"]);
     if (indexPin) {
       step = "installing the packaged index companion";
       const source = NodePath.join(resourcesDir, "feature-companion");

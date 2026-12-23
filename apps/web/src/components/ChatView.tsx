@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { DraftVersionNotices } from "./chat/DraftVersionCard";
 import { RewindCopyCards } from "./chat/RewindCopyCard";
 import {
   draftRuntimeModeLimitsInstance,
@@ -3590,6 +3591,7 @@ export default function ChatView(props: ChatViewProps) {
     onConfirmRevertStable,
     onForkFromRunStable,
     onPutBackRewindCopyStable,
+    showRestoredPrompt,
     onRestoreHeldMessageStable,
     onRevertTimelineTurnStable,
   } = useTimelineRewind({
@@ -4512,6 +4514,10 @@ export default function ChatView(props: ChatViewProps) {
                         onPutBack={onPutBackRewindCopyStable}
                       />
                     ) : null}
+                    <DraftVersionNotices
+                      target={composerDraftTarget}
+                      onShown={showRestoredPrompt}
+                    />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

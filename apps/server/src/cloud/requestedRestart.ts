@@ -1,0 +1,31 @@
+import { SERVER_EXIT_CODE_RESTART_REQUESTED } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Runtime from "effect/Runtime";
+import * as Schema from "effect/Schema";
+
+/** Completing it ends the server with the exit code that asks the desktop app to relaunch. */
+export const RequestedRestart = Context.Reference<Deferred.Deferred<void> | null>(
+  "t3/cloud/requestedRestart",
+  { defaultValue: () => null },
+);
+
+class RestartRequested extends Schema.TaggedError<RestartRequested>()("RestartRequested", {}) {
+  override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_RESTART_REQUESTED;
+  override readonly [Runtime.errorReported] = false;
+  override get message() {
+    return "A restart was requested.";
+  }
+}
+
+/** Untraced, as the span would last as long as the server. */
+export const endOnRequestedRestart = Effect.fnUntraced(function* <E, R>(
+  server: Effect.Effect<never, E, R>,
+) {
+  const requested = yield* Deferred.make<void>();
+  return yield* Effect.raceFirst(
+    server.pipe(Effect.provideService(RequestedRestart, requested)),
+    Deferred.await(requested).pipe(Effect.andThen(Effect.fail(new RestartRequested()))),
+  );
+});

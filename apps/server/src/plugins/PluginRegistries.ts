@@ -1,9 +1,4 @@
-import {
-  canonicalizeJson,
-  PluginKind,
-  type PluginRegistryPreview,
-  type PluginRegistryStatus,
-} from "@t3tools/contracts";
+import { type PluginRegistryPreview, type PluginRegistryStatus } from "@t3tools/contracts";
 import {
   FEATURE_COMPANION_MANIFEST,
   readPinnedCompanionVariant,
@@ -20,6 +15,13 @@ import {
   parsePluginRegistry,
   pluginRegistryProblem,
 } from "@t3tools/plugin-api/registry";
+import {
+  encodeSavedRegistries,
+  type InstallRecord,
+  pluginRegistriesFile,
+  readSavedRegistries,
+  type SavedRegistries,
+} from "@t3tools/plugin-api/provider-sources";
 import { validateRemoteProviderUrl } from "@t3tools/plugin-api/release";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -50,102 +52,6 @@ const MAX_REGISTRIES = 32;
 const REGISTRY_TIMEOUT = "10 seconds";
 const FRESH_FOR_MS = 5 * 60_000;
 const RETRY_AFTER_MS = 30_000;
-
-const Digest256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
-/**
- * Where an installed release came from. `artifact` ties it to exactly one release on disk. It is
- * absent while an install runs, so that a crash after activation still leaves the source. Then
- * `replaces` names the files that were active before, which this record does not describe.
- */
-const InstallRecord = Schema.Struct({
-  kind: PluginKind,
-  pluginId: Schema.String,
-  releaseId: Schema.String,
-  artifact: Schema.optionalKey(Digest256),
-  replaces: Schema.optionalKey(Digest256),
-  sha256: Digest256,
-  registryUrl: Schema.String,
-  registryName: Schema.String,
-  title: Schema.String,
-  description: Schema.String,
-  publisher: Schema.optionalKey(Schema.String),
-  homepage: Schema.optionalKey(Schema.String),
-});
-export type InstallRecord = typeof InstallRecord.Type;
-const Saved = Schema.Struct({
-  format: Schema.Literal(1),
-  officialEnabled: Schema.Boolean,
-  registries: Schema.Array(
-    Schema.Struct({ url: Schema.String, name: Schema.String, enabled: Schema.Boolean }),
-  ),
-  installs: Schema.Array(InstallRecord),
-});
-type Saved = typeof Saved.Type;
-const decodeSaved = Schema.decodeEffect(Schema.fromJsonString(Saved));
-const encodeSaved = Schema.encodeEffect(Schema.fromJsonString(Saved));
-
-const registriesFile = (path: Path.Path, stateDir: string) =>
-  path.join(stateDir, "plugin-registries.json");
-const loadSaved = Effect.fn("PluginRegistries.loadSaved")(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.readFileString(file).pipe(
-    Effect.flatMap(decodeSaved),
-    Effect.catchTags({
-      PlatformError: (error) =>
-        error.reason._tag === "NotFound"
-          ? Effect.succeed<Saved>({
-              format: 1,
-              officialEnabled: true,
-              registries: [],
-              installs: [],
-            })
-          : Effect.fail(error),
-    }),
-    Effect.mapError((cause) =>
-      fail(
-        cause._tag === "SchemaError"
-          ? "The server’s plugin-registries.json file is invalid. Repair it or restore a backup and try again."
-          : "Cannot read plugin-registries.json. Check file permissions on the server and try again.",
-        cause,
-      ),
-    ),
-  );
-});
-
-export const readInstallRecords = Effect.fn("PluginRegistries.readInstallRecords")(function* (
-  stateDir: string,
-) {
-  return (yield* loadSaved(registriesFile(yield* Path.Path, stateDir))).installs;
-});
-
-export const findInstallRecord = (
-  records: ReadonlyArray<InstallRecord>,
-  plugin: Pick<InstallRecord, "kind" | "pluginId" | "releaseId"> & { readonly artifact: string },
-) => {
-  const own = records.filter(
-    (record) => record.kind === plugin.kind && record.pluginId === plugin.pluginId,
-  );
-  return (
-    own.find((record) => record.artifact === plugin.artifact) ??
-    own.find(
-      (record) =>
-        record.artifact === undefined &&
-        record.releaseId === plugin.releaseId &&
-        record.replaces !== plugin.artifact,
-    )
-  );
-};
-
-/**
- * Who chose a release: a registry and the publisher it names, or else this server's operator, by
- * local copy or host catalog. A plugin id alone does not say who wrote the code.
- */
-export const releaseSource = (
-  record: Pick<InstallRecord, "registryUrl" | "publisher"> | undefined,
-) =>
-  record && record.registryUrl !== ""
-    ? canonicalizeJson([record.registryUrl, record.publisher ?? null])
-    : undefined;
 
 export type ListedPlugin = Omit<PluginRegistryEntry, "publisher"> & {
   readonly publisher?: string;
@@ -191,7 +97,6 @@ export class PluginRegistries extends Context.Service<
 >()("t3/plugins/PluginRegistries") {}
 
 const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
   const platform = yield* HostProcess.Platform;
@@ -199,16 +104,26 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   const environment = yield* HostProcess.Environment;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | Digest.Digest>();
   const linuxLibc = yield* HostProcess.LinuxLibc;
-  const file = registriesFile(path, stateDir);
+  const file = pluginRegistriesFile(path, stateDir);
   const officialUrl = yield* normalizeUrl(
     environment.T3CODE_PLUGIN_REGISTRY_URL?.trim() || buildRegistryUrl,
   ).pipe(Effect.orDie);
   const companionCatalog = environment.T3CODE_FEATURE_COMPANION_CATALOG;
 
-  const load = loadSaved(file).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+  const load = readSavedRegistries(stateDir).pipe(
+    Effect.mapError(({ cause }) =>
+      fail(
+        Schema.isSchemaError(cause)
+          ? "The server’s plugin-registries.json file is invalid. Repair it or restore a backup and try again."
+          : "Cannot read plugin-registries.json. Check file permissions on the server and try again.",
+        cause,
+      ),
+    ),
+    Effect.provide(services),
+  );
 
   const update = Effect.fn("PluginRegistries.update")(
-    function* <E>(change: (saved: Saved) => Effect.Effect<Saved, E>) {
+    function* <E>(change: (saved: SavedRegistries) => Effect.Effect<SavedRegistries, E>) {
       yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => acquireServiceSelectionLock(file),
@@ -224,7 +139,7 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       const saved = yield* load;
       const next = yield* change(saved);
       if (next === saved) return;
-      yield* encodeSaved(next).pipe(
+      yield* encodeSavedRegistries(next).pipe(
         Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
         Effect.mapError((cause) =>
           pluginWriteError(

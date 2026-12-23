@@ -19,6 +19,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, render } from "../../../test/render";
 import { COMPOSER_DRAFT_STORAGE_KEY, useComposerDraftStore } from "../../composerDraftStore";
+import { visibleDraftVersions } from "../../composerDraftRules";
+import { readDraftVersions } from "../../composerDraftVersions";
 import {
   eraseRewindCopies,
   eraseThreadRewindCopies,
@@ -48,10 +50,22 @@ const CODEX = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
 const store = () => useComposerDraftStore.getState();
 const draft = () => store().getComposerDraft(threadRef);
 const saveDrafts = () => window.dispatchEvent(new Event("beforeunload"));
-const savedDraft = () =>
-  JSON.parse(
+/** The newest saved version of the draft, with what the shared record keeps beside it. */
+const savedDraft = () => {
+  const [version] = visibleDraftVersions(
+    readDraftVersions(localStorage),
+    scopedThreadKey(threadRef),
+  );
+  const record = JSON.parse(
     localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) ?? '{"state":{"draftsByThreadKey":{}}}',
   ).state.draftsByThreadKey[scopedThreadKey(threadRef)];
+  return version || record ? { ...record, ...(version?.content as object) } : undefined;
+};
+/** The text of every version a user can still reach, newest first. */
+const savedTexts = () =>
+  visibleDraftVersions(readDraftVersions(localStorage), scopedThreadKey(threadRef)).map(
+    ({ content }) => (content as { prompt: string }).prompt,
+  );
 const copies = async () => {
   await refreshRewindCopies();
   return useRewindCopyStore.getState().copies;
@@ -184,7 +198,7 @@ const emptyStorage = async (): Promise<AsyncDisposable> => {
     await eraseRewindCopies(() => true);
     // Loads first, so that a draft another tab saved goes too.
     await reload();
-    useComposerDraftStore.setState({ draftsByThreadKey: {} });
+    for (const ref of [threadRef, otherRef]) store().clearDraftThread(ref, { erase: true });
     saveDrafts();
     expect(savedDraft()).toBeUndefined();
   };
@@ -443,6 +457,20 @@ describe("after the page went away", () => {
     expect(await copies()).toHaveLength(1);
   });
 
+  it("gives a file back that a second reload emptied, and adds nothing else", async () => {
+    await using _storage = await emptyStorage();
+    const copy = await closeWhileWaiting([file]);
+    await putBack(copy);
+    // Its upload never finished, so only a row for it was saved, and the copy stayed.
+    await reload();
+    expect(draft()?.files.map((each) => each.file)).toEqual([null]);
+    await putBack(copy);
+    expect(await draft()!.files[0]!.file!.text()).toBe("notes");
+    expect(draft()!.files).toHaveLength(1);
+    expect(draft()!.prompt.split(TEXT)).toHaveLength(2);
+    expect(savedTexts()).toHaveLength(1);
+  });
+
   it("goes with its thread", async () => {
     await using _storage = await emptyStorage();
     await closeWhileWaiting();
@@ -467,69 +495,46 @@ describe("after the page went away", () => {
 });
 
 describe("with another tab on the same draft", () => {
-  it("leaves its newer text alone after a successful rewind, and when putting back", async () => {
+  it("adds the message to no text, and puts it back as a version of its own", async () => {
     await using _storage = await emptyStorage();
-    store().setPrompt(otherRef, "x");
+    store().setPrompt(threadRef, "Typed here");
     saveDrafts();
     const otherTab = (await openTab()).useComposerDraftStore.getState();
-    otherTab.setPrompt(threadRef, "Typed in the other tab");
-    saveDrafts();
-
     const page = openPage();
     const rewound = page.rewind();
     await page.asked;
+    otherTab.setPrompt(threadRef, "Typed in the other tab");
+    store().setPrompt(threadRef, "Typed here, and more");
+    saveDrafts();
     page.confirm();
+    // The composer has text, so the message waits on its card.
     expect(await rewound).toEqual({ error: null });
-    saveDrafts();
-    expect(savedDraft()?.prompt).toBe("Typed in the other tab");
+    expect(draft()?.prompt).toBe("Typed here, and more");
     const [copy] = await copies();
-    expect((await putBack(copy!)).error).toContain("Reload this page");
-    saveDrafts();
-    expect(savedDraft()?.prompt).toBe("Typed in the other tab");
-
-    await reload();
-    expect((await putBack(copy!)).prompt).toBe(`Typed in the other tab\n\n${TEXT}`);
+    expect((await putBack(copy!)).prompt).toBe(TEXT);
+    expect(draft()?.prompt).toBe(TEXT);
+    expect(savedTexts().toSorted()).toEqual(
+      [TEXT, "Typed here, and more", "Typed in the other tab"].toSorted(),
+    );
     await vi.waitFor(async () => expect(await copies()).toEqual([]));
   });
 
-  it("notices that tab's text even after this one saved another draft", async () => {
+  it("writes one version when two tabs put the same message back", async () => {
     await using _storage = await emptyStorage();
-    store().setPrompt(otherRef, "x");
+    const copy = await closeWhileWaiting();
+    await putBack(copy);
+    expect(savedTexts()).toEqual([TEXT]);
+    // The copy is still listed in the other tab, which shows other text by now.
+    await saveRewindCopy(copy, rewindCopyErasures()).catch(() => undefined);
+    store().setPrompt(threadRef, "Edited since");
     saveDrafts();
-    const otherTab = (await openTab()).useComposerDraftStore.getState();
-    otherTab.setPrompt(threadRef, "Typed in the other tab");
-    saveDrafts();
-    store().setPrompt(otherRef, "y");
-    saveDrafts();
-    const page = openPage();
-    const rewound = page.rewind();
-    await page.asked;
-    page.confirm();
-    await rewound;
-    expect(savedDraft()?.prompt).toBe("Typed in the other tab");
-  });
-
-  it("does not take a draft saved with its fields in another order for newer text", async () => {
-    await using _storage = await emptyStorage();
-    store().setPrompt(threadRef, "Typed before");
-    store().setPrompt(otherRef, "x");
-    saveDrafts();
-    const saved = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!);
-    const drafts = saved.state.draftsByThreadKey;
-    const key = scopedThreadKey(threadRef);
-    drafts[key] = Object.fromEntries(Object.entries(drafts[key]).toReversed());
-    localStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(saved));
-    const tab = await openTab();
-    tab.useComposerDraftStore.getState().setPrompt(otherRef, "y");
-    saveDrafts();
-    expect(tab.changeComposerDraftUnlessNewer(threadRef, () => "changed")).toEqual({
-      value: "changed",
-    });
+    await putBack(copy);
+    expect(savedTexts()).toEqual(["Edited since"]);
   });
 
   it.each([
-    ["put back", TEXT],
-    ["discarded", undefined],
+    ["put back", [TEXT]],
+    ["discarded", []],
   ])(
     "writes nothing when the user %s the message elsewhere while this page slept",
     async (action, left) => {
@@ -545,8 +550,7 @@ describe("with another tab on the same draft", () => {
       page.confirm();
       expect(await rewound).toEqual({ error: null });
       saveDrafts();
-      expect(draft()).toBeNull();
-      expect(savedDraft()?.prompt).toBe(left);
+      expect(savedTexts()).toEqual(left);
       expect(await copies()).toEqual([]);
     },
   );
@@ -594,14 +598,16 @@ describe("with another tab on the same draft", () => {
         if ("interactionMode" in choice) other.setInteractionMode(threadRef, "plan");
         if ("runtimeMode" in choice) other.setRuntimeMode(threadRef, "approval-required");
         saveDrafts();
-        expect(savedDraft()).toMatchObject({ prompt: before, ...choice });
+        expect(savedDraft()).toMatchObject(choice);
         const page = openPage();
         const rewound = page.rewind();
         await page.asked;
         page.confirm();
-        const prompt = before === "" ? TEXT : `${before}\n\n${TEXT}`;
-        expect(await rewound).toEqual({ error: null, prompt });
-        expect(draft()).toMatchObject({ prompt, ...choice });
+        // Beside text that is there already, the message waits on its card.
+        const isEmpty = before === "";
+        expect(await rewound).toEqual({ error: null, ...(isEmpty && { prompt: TEXT }) });
+        const prompt = isEmpty ? TEXT : before;
+        // A choice shows here after a reload. Until then this tab sends what it shows.
         expect(savedDraft()).toMatchObject({ prompt, ...choice });
         await reload();
         store().clearDraftThread(threadRef);
