@@ -1518,6 +1518,34 @@ describe("feature command retries from a T3 thread", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  it.effect("does not queue a second job for a pre-upgrade session receipt", () =>
+    Effect.gen(function* () {
+      const { call, count, revision } = yield* serveCommandTools();
+      const registry = yield* makeRegistry;
+      const old = yield* threadAgent(registry);
+      // The old dispatcher used the same key for a thread and a client with this session ID.
+      const legacy = callerWith("full-access", old.thread.providerSessionId);
+      const command = { commandId: "deploy" };
+      const client = callerWith("full-access", "client:standalone");
+      expect(yield* call("queue", command, legacy)).toMatchObject({ revision: 1 });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE plugin_domain_commands SET receipt_json = json_remove(receipt_json, '$.callerVersion')`;
+      expect(yield* call("save", { commandId: "shared" }, client)).toMatchObject({ revision: 2 });
+      yield* registry.revokeThread(threadId);
+      const restarted = yield* threadAgent(registry);
+      expect(yield* call("queue", command, restarted)).toMatchObject({ code: "command-conflict" });
+      expect(yield* count("orchestration_v2_effect_outbox")).toBe(1);
+      expect(yield* revision).toBe(2);
+      expect(yield* call("save", { commandId: "shared" }, restarted)).toMatchObject({
+        revision: 3,
+      });
+      expect(yield* call("queue", { commandId: "new" }, restarted)).toMatchObject({ revision: 4 });
+      expect(yield* call("queue", { commandId: "new" }, restarted)).toMatchObject({
+        replayed: true,
+      });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
   it.effect("checks access again before replaying a thread agent's retry", () =>
     Effect.gen(function* () {
       const { call, setRuntimeMode } = yield* serveCommandTools();
