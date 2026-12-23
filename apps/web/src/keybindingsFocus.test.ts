@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import type { KeybindingCommand } from "@t3tools/contracts";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "./keybindings";
@@ -7,8 +7,8 @@ import * as editableFocus from "./lib/editableFocus";
 function setupFocus() {
   const editor = new EventTarget();
   const other = new EventTarget();
-  vi.stubGlobal("document", { activeElement: editor });
-  const focus = vi
+  rs.stubGlobal("document", { activeElement: editor });
+  const focus = rs
     .spyOn(editableFocus, "isEditableFocused")
     .mockImplementation((target) => target === editor);
   return {
@@ -16,7 +16,7 @@ function setupFocus() {
     other,
     [Symbol.dispose]() {
       focus.mockRestore();
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     },
   };
 }

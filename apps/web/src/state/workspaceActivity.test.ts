@@ -5,11 +5,11 @@ import { EnvironmentId, NodeId, ProjectId, ThreadId, TurnItemId } from "@t3tools
 import type { ActivityScope, ActivitySnapshot } from "@t3tools/plugin-api/ui";
 import * as DateTime from "effect/DateTime";
 import { AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { workspaceActivityAtom } from "./workspaceActivity";
 
-const detail = await vi.hoisted(async () => {
+const detail = await rs.hoisted(async () => {
   const { Atom } = await import("effect/reactivity");
   const { scopedThreadKey } = await import("@t3tools/client-runtime/environment");
   const quiet = Atom.family((_key: string) =>
@@ -20,18 +20,18 @@ const detail = await vi.hoisted(async () => {
   );
   const sequence = Atom.family((_key: string) => Atom.make(0));
   return {
-    quietThreadAtom: vi.fn((ref: Parameters<typeof scopedThreadKey>[0]) =>
+    quietThreadAtom: rs.fn((ref: Parameters<typeof scopedThreadKey>[0]) =>
       quiet(scopedThreadKey(ref)),
     ),
-    statusAtom: vi.fn((ref: Parameters<typeof scopedThreadKey>[0]) => status(scopedThreadKey(ref))),
-    sequenceAtom: vi.fn((ref: Parameters<typeof scopedThreadKey>[0]) =>
+    statusAtom: rs.fn((ref: Parameters<typeof scopedThreadKey>[0]) => status(scopedThreadKey(ref))),
+    sequenceAtom: rs.fn((ref: Parameters<typeof scopedThreadKey>[0]) =>
       sequence(scopedThreadKey(ref)),
     ),
   };
 });
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Replace only the connection-backed thread details; exercise the real atom family and registry lifecycle.
-vi.mock("./threads", () => ({ environmentThreadDetails: detail }));
+rs.mock("./threads", () => ({ environmentThreadDetails: detail }));
 
 const labels: PluginActivityLabels = {
   agent: "Agent",

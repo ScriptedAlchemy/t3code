@@ -1,5 +1,5 @@
 import { PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   createPreviewExtensionActions,
@@ -22,18 +22,18 @@ function fixture(renderer: PreviewExtensionState["renderer"] = "native") {
     ready: true,
   };
   const native = {
-    navigate: vi.fn(async (_id: string, _url: string) => {}),
-    reload: vi.fn(async (_id: string) => {}),
+    navigate: rs.fn(async (_id: string, _url: string) => {}),
+    reload: rs.fn(async (_id: string) => {}),
   };
   const stream = {
-    navigate: vi.fn((_url: string) => true),
-    reload: vi.fn(() => true),
-    withControl: vi.fn(async (signal: AbortSignal, run: () => boolean) => !signal.aborted && run()),
+    navigate: rs.fn((_url: string) => true),
+    reload: rs.fn(() => true),
+    withControl: rs.fn(async (signal: AbortSignal, run: () => boolean) => !signal.aborted && run()),
   };
   const lifetime = new AbortController();
   const listeners = new Set<() => void>();
-  const deniesNavigation = vi.fn((_url: string) => false);
-  const onNavigate = vi.fn();
+  const deniesNavigation = rs.fn((_url: string) => false);
+  const onNavigate = rs.fn();
   const actions = createPreviewExtensionActions(binding, () => state, {
     native,
     streamed: () => stream,

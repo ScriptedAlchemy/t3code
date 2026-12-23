@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   composerTargetKey,
@@ -30,7 +30,7 @@ describe("async attachment references", () => {
       let liveTargetKey = composerTargetKey(targetA);
       const promptRef = { current: "Draft A original" };
       const editor = { text: promptRef.current, caret: 4 };
-      const insertReferences = vi.fn(() => {
+      const insertReferences = rs.fn(() => {
         const next = ensureInlineContextReferences(promptRef.current, [
           imageContextReference(image),
         ]);

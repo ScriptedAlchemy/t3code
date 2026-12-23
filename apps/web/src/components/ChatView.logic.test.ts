@@ -57,7 +57,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { RpcClientError } from "effect/rpc";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
@@ -486,17 +486,19 @@ describe("waitForRevertedMessage", () => {
       ],
     } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
     const state = Atom.make({ data: Option.some(projection) });
-    vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(state as never);
+    rs.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(state as never);
     return { state, projection };
   }
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    rs.restoreAllMocks();
+  });
 
   it("restores the rewound message's mentions, terminal excerpts and review comments as a draft of their own", async () => {
     const { state, projection } = projectionAtom();
     // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
-    vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
-    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+    rs.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
+    rs.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
     } as never);
     useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
@@ -641,11 +643,11 @@ describe("waitForRevertedMessage", () => {
     function setup() {
       const { state, projection } = projectionAtom();
       // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
-      vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
-      vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+      rs.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
+      rs.spyOn(session, "readPreparedConnection").mockReturnValue({
         httpBaseUrl: "http://localhost",
       } as never);
-      const toast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      const toast = rs.spyOn(toastManager, "add").mockReturnValue("toast");
       useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
       const confirm = async () => {
         appAtomRegistry.set(state, {
@@ -663,7 +665,7 @@ describe("waitForRevertedMessage", () => {
         return AsyncResult.success(undefined);
       };
       const revert =
-        vi.fn<Parameters<typeof rewindToMessage>[0]["revertThreadCheckpoint"]>(confirm);
+        rs.fn<Parameters<typeof rewindToMessage>[0]["revertThreadCheckpoint"]>(confirm);
       const rewind = (
         text: string,
         records: ReadonlyArray<ComposerContextRecord> = [],
@@ -802,19 +804,19 @@ describe("waitForRevertedMessage", () => {
     });
 
     it("the message when the server never confirms, since it may still rewind", async () => {
-      vi.useFakeTimers();
+      rs.useFakeTimers();
       try {
         const { rewind, revert } = setup();
         revert.mockResolvedValue(AsyncResult.success(undefined));
         const result = rewind("Check the build");
-        await vi.advanceTimersByTimeAsync(120_000);
+        await rs.advanceTimersByTimeAsync(120_000);
         expect(await result).toEqual({
           error: "Timed out waiting for the thread to rewind.",
           prompt: "Check the build",
         });
         expect(draft()?.prompt).toBe("Check the build");
       } finally {
-        vi.useRealTimers();
+        rs.useRealTimers();
       }
     });
 
@@ -860,14 +862,14 @@ describe("waitForRevertedMessage", () => {
     });
 
     it("one copy when the user rewinds again after a timeout, or a second once it was edited", async () => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       try {
         const { rewind, revert } = setup();
         revert.mockResolvedValue(AsyncResult.success(undefined));
         const timedOut = async () => {
           const result = rewind("Check the build", [], { withFile: true });
-          await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
-          await vi.advanceTimersByTimeAsync(120_000);
+          await rs.waitFor(() => expect(rs.getTimerCount()).toBeGreaterThan(0));
+          await rs.advanceTimersByTimeAsync(120_000);
           return result;
         };
         await timedOut();
@@ -881,7 +883,7 @@ describe("waitForRevertedMessage", () => {
         expect(draft()?.prompt).toBe("Check the build twice");
         expect(draft()?.files).toHaveLength(1);
       } finally {
-        vi.useRealTimers();
+        rs.useRealTimers();
       }
     });
 
@@ -927,7 +929,7 @@ describe("waitForRevertedMessage", () => {
   ] as const)(
     "waits for the retained rollback suffix when the edited message and run are paged out (%s provider, %s, ordinal %d)",
     async (providerIdentity, projectionSource, turnCount) => {
-      vi.useFakeTimers();
+      rs.useFakeTimers();
       const { state, projection } = projectionAtom();
       const latestRunId = RunId.make("latest-run-9");
       const latestRun = {
@@ -976,7 +978,7 @@ describe("waitForRevertedMessage", () => {
       );
 
       try {
-        await vi.advanceTimersByTimeAsync(0);
+        await rs.advanceTimersByTimeAsync(0);
         expect(outcome).toBe("pending");
 
         appAtomRegistry.set(state, {
@@ -998,12 +1000,12 @@ describe("waitForRevertedMessage", () => {
             ),
           }),
         });
-        await vi.advanceTimersByTimeAsync(0);
+        await rs.advanceTimersByTimeAsync(0);
         expect(outcome).toBe("reverted");
         await waiting;
       } finally {
-        vi.clearAllTimers();
-        vi.useRealTimers();
+        rs.clearAllTimers();
+        rs.useRealTimers();
       }
     },
   );

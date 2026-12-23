@@ -11,7 +11,7 @@ import {
 import { projectKnowledgeContextRecord } from "@t3tools/client-runtime/projectKnowledge";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { submitQueuedRunEdit } from "./useQueuedRunEdit";
 import {
   DraftId,
@@ -85,7 +85,7 @@ describe("queued message file edits", () => {
       selections: [{ kind: "fact", factId: ProjectFactId.make("fact"), revision: 1 }],
       maxBytes: 48000,
     });
-    const editQueuedRun = vi.fn().mockResolvedValue({ _tag: "Success", value: undefined });
+    const editQueuedRun = rs.fn().mockResolvedValue({ _tag: "Success", value: undefined });
     const error = await submitQueuedRunEdit({
       environmentId,
       draftTarget: editTarget,

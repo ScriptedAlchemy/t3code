@@ -9,7 +9,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
 import {
@@ -39,7 +39,7 @@ import {
   startEnvironmentDeviceWatches,
 } from "./agentOpenedPreviews";
 
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   readEnvironmentSupportsServerBrowser: () => true,
 }));
 
@@ -621,7 +621,7 @@ describe("startEnvironmentDeviceWatches", () => {
     ).pipe(Atom.keepAlive);
 
     const active = new Set<EnvironmentId>();
-    const watchEnvironment = vi.fn((environmentId: EnvironmentId) => {
+    const watchEnvironment = rs.fn((environmentId: EnvironmentId) => {
       active.add(environmentId);
       return () => {
         active.delete(environmentId);
@@ -862,7 +862,7 @@ describe("startEnvironmentDeviceWatches", () => {
 
     let activeWatches = 0;
     let nextSnapshot: DeviceServiceState = deviceState({ sessions: [session] });
-    const watchEnvironment = vi.fn((environmentId: EnvironmentId) => {
+    const watchEnvironment = rs.fn((environmentId: EnvironmentId) => {
       activeWatches += 1;
       let stopped = false;
       // Mirrors `appAtomRegistry.subscribe(..., { immediate: true })` firing before returning.
@@ -957,7 +957,7 @@ describe("startEnvironmentDeviceWatches", () => {
     ).pipe(Atom.keepAlive);
 
     const active = new Set<EnvironmentId>();
-    const watchEnvironment = vi.fn((environmentId: EnvironmentId) => {
+    const watchEnvironment = rs.fn((environmentId: EnvironmentId) => {
       active.add(environmentId);
       return () => {
         active.delete(environmentId);

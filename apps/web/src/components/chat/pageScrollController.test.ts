@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test } from "@rstest/core";
 
 import { getTimelinePageScrollKey } from "./pageScrollController";
 

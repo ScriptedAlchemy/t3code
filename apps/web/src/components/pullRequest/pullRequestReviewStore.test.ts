@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { type PendingReviewComment, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { createMemoryStorage } from "../../lib/storage";
@@ -37,19 +37,19 @@ describe("pull request review drafts", () => {
 
   // regression: #42078 line comments and the summary were lost when the window reloaded
   it("keeps unsubmitted line comments, the summary and a comment across a reload", async () => {
-    vi.stubGlobal("localStorage", createMemoryStorage());
-    vi.useFakeTimers();
-    vi.resetModules();
+    rs.stubGlobal("localStorage", createMemoryStorage());
+    rs.useFakeTimers();
+    rs.resetModules();
     try {
       const before = await import("./pullRequestReviewStore");
       before.usePullRequestReviewStore.getState().addComment("review-a", comment("drafted"));
       before.usePullRequestReviewStore.getState().setSummary("review-a", "Drafted summary");
       before.usePullRequestReviewStore.getState().setCommentBody("review-a", "Drafted comment");
-      await vi.runAllTimersAsync();
+      await rs.runAllTimersAsync();
 
-      vi.resetModules();
+      rs.resetModules();
       const after = await import("./pullRequestReviewStore");
-      await vi.runAllTimersAsync();
+      await rs.runAllTimersAsync();
 
       expect(after.usePullRequestReviewStore.getState().drafts["review-a"]).toEqual([
         comment("drafted"),
@@ -61,21 +61,21 @@ describe("pull request review drafts", () => {
         "Drafted comment",
       );
     } finally {
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
-      vi.resetModules();
+      rs.useRealTimers();
+      rs.unstubAllGlobals();
+      rs.resetModules();
     }
   });
 
   it("syncs review drafts across tabs without overwriting another tab's saves", async () => {
     const storageKey = "t3code:pull-request-review-drafts:v1";
     const sharedStorage = createMemoryStorage();
-    vi.stubGlobal("localStorage", sharedStorage);
-    vi.stubGlobal("window", new EventTarget());
-    vi.resetModules();
+    rs.stubGlobal("localStorage", sharedStorage);
+    rs.stubGlobal("window", new EventTarget());
+    rs.resetModules();
     try {
       const thisTab = await import("./pullRequestReviewStore");
-      vi.resetModules();
+      rs.resetModules();
       const otherTab = await import("./pullRequestReviewStore");
 
       otherTab.usePullRequestReviewStore.getState().addComment("review-b", comment("from-b"));
@@ -104,8 +104,8 @@ describe("pull request review drafts", () => {
       }).toEqual({ drafts: {}, summaries: {}, commentBodies: {} });
       expect(sharedStorage.getItem(storageKey)).toBeNull();
     } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
+      rs.unstubAllGlobals();
+      rs.resetModules();
     }
   });
 });

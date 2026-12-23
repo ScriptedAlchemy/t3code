@@ -1,5 +1,5 @@
 import { toHtml } from "hast-util-to-html";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { wordsHast } from "~/markdown/wordsHast";
 import { splitMarkdownBlocks, splitMarkdownStreamBlocks } from "./markdownStreamBlocks";

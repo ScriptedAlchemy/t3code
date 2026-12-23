@@ -6,7 +6,7 @@ import {
   ThreadId,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import type {
   SidebarProjectGroupMember,
@@ -150,7 +150,9 @@ describe("fixed-time scheduled tasks", () => {
 });
 
 describe("one-time scheduled tasks", () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    rs.unstubAllEnvs();
+  });
 
   it("round-trips the run time through the local date-time input", () => {
     const runAt = "2026-11-03T17:00:42.000Z";
@@ -163,7 +165,7 @@ describe("one-time scheduled tasks", () => {
   });
 
   it("rejects a time skipped by daylight saving", () => {
-    vi.stubEnv("TZ", "America/Los_Angeles");
+    rs.stubEnv("TZ", "America/Los_Angeles");
     const draft = taskToDraft({
       ...legacyTask,
       schedule: { type: "once", runAt: "2027-03-14T18:00:00.000Z" },
@@ -172,7 +174,7 @@ describe("one-time scheduled tasks", () => {
   });
 
   it("keeps the saved offset when an edit stays in an hour that repeats", () => {
-    vi.stubEnv("TZ", "America/Los_Angeles");
+    rs.stubEnv("TZ", "America/Los_Angeles");
     // 01:30 PST, the second 01:30 on 2026-11-01.
     const draft = taskToDraft({
       ...legacyTask,

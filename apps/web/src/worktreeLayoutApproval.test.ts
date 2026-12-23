@@ -7,12 +7,12 @@ import {
   type ManagedPolicySummary,
   type WorktreeLayoutCommand,
 } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 const environmentId = EnvironmentId.make("environment:layout");
 const projectId = ProjectId.make("project:layout");
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   scopes: new Set<string>(),
   commands: [] as WorktreeLayoutCommand[] | null,
   policy: undefined as ManagedPolicySummary | undefined,
@@ -20,8 +20,8 @@ const state = vi.hoisted(() => ({
   approved: [] as unknown[],
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
-  ...(await original()),
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
+  ...actual1Runtime,
   runAtomCommand: (async (_registry: unknown, command: string, value: { input: unknown }) => {
     if (command === "read") {
       return state.commands === null
@@ -35,14 +35,14 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   }) as never,
   squashAtomCommandFailure: ((result: { cause: unknown }) => result.cause) as never,
 }));
-vi.mock(
+rs.mock(
   import("./state/filesystem"),
   () =>
     ({
       filesystemEnvironment: { readLayoutCommands: "read", approveLayoutCommands: "approve" },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("./state/session"),
   () =>
     ({
@@ -50,14 +50,14 @@ vi.mock(
         state.scopes.has(scope),
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("./state/presentation"),
   () =>
     ({
       environmentPresentations: { serverConfigsAtom: "server-configs" },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("./rpc/atomRegistry"),
   () =>
     ({
@@ -71,6 +71,9 @@ import {
   respondToWorktreeLayoutApproval,
   subscribeWorktreeLayoutApprovalHost,
 } from "./worktreeLayoutApproval";
+import * as actual1Runtime from "@t3tools/client-runtime/state/runtime" with {
+  rstest: "importActual",
+};
 
 const create: WorktreeLayoutCommand = {
   kind: "create",
@@ -85,7 +88,7 @@ const remove: WorktreeLayoutCommand = {
 const ensure = () =>
   ensureWorktreeLayoutApproved({ environmentId, projectId, projectTitle: "Shop" });
 const untilAsked = () =>
-  vi.waitFor(() => expect(readWorktreeLayoutApprovalState().open).toBe(true));
+  rs.waitFor(() => expect(readWorktreeLayoutApprovalState().open).toBe(true));
 /** Answers the request on screen, as the dialog's buttons do. */
 const respond = (approved: boolean) =>
   respondToWorktreeLayoutApproval(readWorktreeLayoutApprovalState().request!.id, approved);
@@ -156,7 +159,7 @@ describe("worktree layout approval before a worktree thread starts", () => {
     state.commands = [{ ...create, command: "./scripts/other.sh" }];
     const second = ensure();
     await expect(first).resolves.toEqual({ status: "cancelled" });
-    await vi.waitFor(() => expect(readWorktreeLayoutApprovalState().request).not.toBe(shown));
+    await rs.waitFor(() => expect(readWorktreeLayoutApprovalState().request).not.toBe(shown));
 
     respondToWorktreeLayoutApproval(shown.id, true);
     expect(readWorktreeLayoutApprovalState().open).toBe(true);

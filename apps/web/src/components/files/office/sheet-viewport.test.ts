@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { cachedViewport, retainCachedViewport } from "./sheet-viewport";
 
 it.each([

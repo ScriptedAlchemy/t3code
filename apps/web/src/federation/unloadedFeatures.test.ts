@@ -1,5 +1,5 @@
 import type { BrowserFeatureSelection } from "@t3tools/plugin-api/browser-selection";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, rs } from "@rstest/core";
 
 import { readUnloadedFeatures, rememberLoadedFeatures } from "./unloadedFeatures";
 
@@ -25,15 +25,17 @@ const selection = (...ids: string[]): BrowserFeatureSelection => ({
   })),
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  rs.unstubAllGlobals();
+});
 
 it("names the plugins that started after this page read the server's list", async () => {
   rememberLoadedFeatures(selection("example/early"));
-  vi.stubGlobal("fetch", () =>
+  rs.stubGlobal("fetch", () =>
     Promise.resolve(Response.json(selection("example/early", "example/late", "example/off"))),
   );
   expect(await readUnloadedFeatures()).toEqual(new Set(["example/late@one"]));
 
-  vi.stubGlobal("fetch", () => Promise.resolve(new Response(null, { status: 204 })));
+  rs.stubGlobal("fetch", () => Promise.resolve(new Response(null, { status: 204 })));
   expect(await readUnloadedFeatures()).toEqual(new Set());
 });

@@ -1,7 +1,7 @@
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { prepareMarkdownChunk, splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { wordsHast } from "~/markdown/wordsHast";
 import {
   chunkedMarkdownFragmentIds,

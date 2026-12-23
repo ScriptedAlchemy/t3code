@@ -14,7 +14,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { DraftId, type SavedSend } from "./composerDraftStore";
 import type { SavedDraftVersion } from "./composerDraftSync";
@@ -33,19 +33,19 @@ const project = (machine: EnvironmentId) => scopeProjectRef(machine, ProjectId.m
 let storage: ReturnType<typeof createMemoryStorage>;
 beforeEach(() => {
   storage = createMemoryStorage();
-  vi.stubGlobal("localStorage", storage);
-  vi.stubGlobal("window", new EventTarget());
-  vi.useFakeTimers();
+  rs.stubGlobal("localStorage", storage);
+  rs.stubGlobal("window", new EventTarget());
+  rs.useFakeTimers();
 });
 afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.resetModules();
+  rs.useRealTimers();
+  rs.unstubAllGlobals();
+  rs.resetModules();
 });
 
 const openTab = async (session = createMemoryStorage()): Promise<Tab> => {
-  vi.resetModules();
-  vi.stubGlobal("sessionStorage", session);
+  rs.resetModules();
+  rs.stubGlobal("sessionStorage", session);
   return import("./composerDraftStore");
 };
 const store = (tab: Tab) => tab.useComposerDraftStore.getState();
@@ -53,7 +53,7 @@ const text = (tab: Tab, target: typeof threadRef | DraftId = threadRef) =>
   store(tab).getComposerDraft(target)?.prompt ?? "";
 const sends = (tab: Tab, target: typeof threadRef | DraftId = threadRef) =>
   tab.selectSavedSends(target)(store(tab));
-const save = () => vi.advanceTimersByTimeAsync(300);
+const save = () => rs.advanceTimersByTimeAsync(300);
 /** Every open tab learns what the others wrote. */
 const hear = () => window.dispatchEvent(Object.assign(new Event("storage"), { key: null }));
 
@@ -89,7 +89,7 @@ const offered = async () =>
   (await import("./composerDraftSync")).useDraftVersionStore.getState().offered[key];
 /** As with a menu open, when nothing may change under the user. */
 const setInUse = (isInUse: boolean) =>
-  vi.stubGlobal("document", { querySelector: () => (isInUse ? {} : null) });
+  rs.stubGlobal("document", { querySelector: () => (isInUse ? {} : null) });
 const id = (name: string) => MessageId.make(name);
 const startDraft = (tab: Tab) =>
   store(tab).setProjectDraftThreadId(project(here), draftId, { threadId: newThread.threadId });
@@ -224,17 +224,17 @@ describe("a page that dies after any single write to the browser's storage", () 
     copy();
     for (const method of ["setItem", "removeItem"] as const) {
       const write = storage[method] as (...input: string[]) => void;
-      vi.spyOn(storage, method).mockImplementation((...input: string[]) => {
+      rs.spyOn(storage, method).mockImplementation((...input: string[]) => {
         write(...input);
         copy();
       });
     }
     await step(tab);
-    vi.restoreAllMocks();
+    rs.restoreAllMocks();
     for (const entries of copies) {
       storage = createMemoryStorage();
       for (const [name, value] of entries) storage.setItem(name, value);
-      vi.stubGlobal("localStorage", storage);
+      rs.stubGlobal("localStorage", storage);
       // A page of the app before this waits with these, instead of offering them at once.
       expect(storedVersions().filter(({ content, sending }) => content.sent && !sending)).toEqual(
         [],
@@ -307,9 +307,9 @@ describe("what a message was sent with", () => {
     // Each reads before the other writes.
     const stale = Array.from({ length: storage.length }, (_, index) => storage.key(index)!);
     store(b).setRuntimeMode(threadRef, "approval-required");
-    const keys = vi.spyOn(storage, "key").mockImplementation((index) => stale[index] ?? null);
-    const read = vi.spyOn(storage, "length", "get").mockReturnValue(stale.length);
-    vi.advanceTimersByTime(10);
+    const keys = rs.spyOn(storage, "key").mockImplementation((index) => stale[index] ?? null);
+    const read = rs.spyOn(storage, "length", "get").mockReturnValue(stale.length);
+    rs.advanceTimersByTime(10);
     const next = { ...deliver("message"), commandId: CommandId.make("message-command~1") };
     a.redirectSavedSend(id("message"), [next]);
     keys.mockRestore();
@@ -422,7 +422,7 @@ describe("a message that came back", () => {
     tab.returnSavedSend(id("second"));
     expect(text(tab)).toBe("");
     setInUse(false);
-    await vi.advanceTimersByTimeAsync(500);
+    await rs.advanceTimersByTimeAsync(500);
     expect(text(tab)).toBe("Second");
   });
 
@@ -550,7 +550,7 @@ describe("a message that came back", () => {
     const { a, b } = await shownInTwo();
     send(a, "message");
     // Each read storage before the other wrote.
-    const stale = vi.spyOn(b.draftSync, "sync").mockReturnValue(null);
+    const stale = rs.spyOn(b.draftSync, "sync").mockReturnValue(null);
     send(b, "message");
     stale.mockRestore();
     hear();
@@ -609,7 +609,7 @@ describe("a message that came back", () => {
 
   it("is not found again beside the edit of it by a page that opens before it is removed", async () => {
     const tab = await returned();
-    const remove = vi.spyOn(storage, "removeItem").mockImplementation(() => {});
+    const remove = rs.spyOn(storage, "removeItem").mockImplementation(() => {});
     store(tab).setPrompt(threadRef, "Message, edited");
     await save();
     remove.mockRestore();
@@ -624,7 +624,7 @@ describe("a message that came back", () => {
     store(a).setPrompt(threadRef, "Next");
     await save();
     const b = await openTab();
-    await vi.advanceTimersByTimeAsync(120_000);
+    await rs.advanceTimersByTimeAsync(120_000);
     hear();
     const { useDraftVersionStore } = await import("./composerDraftSync");
     expect(useDraftVersionStore.getState().offered).toEqual({});
@@ -675,7 +675,7 @@ describe("a message that came back", () => {
   });
 
   const block = () =>
-    vi.spyOn(storage, "setItem").mockImplementation(() => {
+    rs.spyOn(storage, "setItem").mockImplementation(() => {
       throw new DOMException("full", "QuotaExceededError");
     });
 
@@ -735,7 +735,7 @@ describe("a message that came back", () => {
     const tab = await openTab();
     store(tab).setPrompt(threadRef, "Message");
     send(tab, "message");
-    vi.spyOn(storage, "key").mockImplementation(() => {
+    rs.spyOn(storage, "key").mockImplementation(() => {
       throw new DOMException("blocked", "SecurityError");
     });
     tab.returnFailedSend(id("message"));

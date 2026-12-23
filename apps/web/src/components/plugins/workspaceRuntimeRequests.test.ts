@@ -7,7 +7,7 @@ import {
   type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   focusRuntimeRequest,
@@ -37,8 +37,8 @@ function setupFocus() {
   const document = {} as Document;
   const window = { document } as Window;
   const destination = { window, otherWindow: false, inPanel: false };
-  const focus = vi.fn<RuntimeRequestFocusController>();
-  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  const focus = rs.fn<RuntimeRequestFocusController>();
+  rs.stubGlobal("CSS", { escape: (value: string) => value });
   return {
     input: {
       target,
@@ -46,14 +46,14 @@ function setupFocus() {
       destination,
       focus,
       signal: controller.signal,
-      open: vi.fn(),
-      onUnavailable: vi.fn(),
+      open: rs.fn(),
+      onUnavailable: rs.fn(),
     },
     controller,
     lifecycle: () => focus.mock.calls[0]![2],
     [Symbol.dispose]() {
       controller.abort();
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     },
   };
 }
@@ -168,8 +168,8 @@ describe("runtime request focus", () => {
   it("removes the abort listener and ignores late focus results after cancellation", async () => {
     using fixture = setupFocus();
     const { signal } = fixture.input;
-    using addListener = vi.spyOn(signal, "addEventListener");
-    using removeListener = vi.spyOn(signal, "removeEventListener");
+    using addListener = rs.spyOn(signal, "addEventListener");
+    using removeListener = rs.spyOn(signal, "removeEventListener");
     const result = focusRuntimeRequest({ ...fixture.input, isAvailable: () => true });
     expect(addListener).toHaveBeenCalledOnce();
     const listener = addListener.mock.calls[0]![1];

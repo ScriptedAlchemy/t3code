@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2";
 import JSZip from "jszip";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   importOpenVsxThemeExtension,
@@ -32,13 +32,13 @@ function extensionDetail(overrides: Record<string, unknown> = {}) {
 }
 
 afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
+  rs.useRealTimers();
+  rs.unstubAllGlobals();
 });
 
 describe("Open VSX themes", () => {
   it("searches theme extensions and keeps only supported open-source licenses", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = rs.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/-/search?")) {
         return new Response(
@@ -157,7 +157,7 @@ describe("Open VSX themes", () => {
       }
       return new Response(JSON.stringify(extensionDetail()), { status: 200 });
     });
-    vi.stubGlobal("fetch", fetchMock);
+    rs.stubGlobal("fetch", fetchMock);
 
     const results = await searchOpenVsxThemes("  dracula  ");
 
@@ -280,9 +280,9 @@ describe("Open VSX themes", () => {
       version: "1.0.0",
       vsixUrl: `${ASSET_ROOT}/demo.theme-1.0.0.vsix`,
     };
-    vi.stubGlobal(
+    rs.stubGlobal(
       "fetch",
-      vi.fn(async (input: string | URL | Request) => {
+      rs.fn(async (input: string | URL | Request) => {
         const url = String(input);
         if (url === extension.manifestUrl) {
           return new Response(JSON.stringify(manifest), { status: 200 });
@@ -392,9 +392,9 @@ describe("Open VSX themes", () => {
       version: "1.0.0",
       vsixUrl: `${ASSET_ROOT}/demo.theme-1.0.0.vsix`,
     };
-    vi.stubGlobal(
+    rs.stubGlobal(
       "fetch",
-      vi.fn(async (input: string | URL | Request) => {
+      rs.fn(async (input: string | URL | Request) => {
         const url = String(input);
         if (url === extension.manifestUrl) {
           return new Response(

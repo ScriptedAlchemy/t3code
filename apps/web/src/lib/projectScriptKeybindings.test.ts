@@ -1,5 +1,5 @@
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { keybindingValueForCommand } from "./projectScriptKeybindings";
 

@@ -1,6 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { reopenClosedView } from "./reopenClosedView";
@@ -120,7 +120,7 @@ describe("rightPanelStore", () => {
     useRightPanelStore.getState().closeSurface(refA, surface.id);
     const closed = useClosedViewStore.getState().entries[0]!;
     unhost();
-    const openPreview = vi.fn();
+    const openPreview = rs.fn();
     expect(await reopenClosedView(closed, { openPreview, workspaceAvailable: false })).toBe(true);
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)).toEqual(
       surface,
@@ -152,7 +152,7 @@ describe("rightPanelStore", () => {
     await reloadRightPanelStore();
     useRightPanelStore.getState().closeSurface(refA, first.id);
     const entry = useClosedViewStore.getState().entries[0]!;
-    const openPreview = vi.fn();
+    const openPreview = rs.fn();
     expect(await reopenClosedView(entry, { openPreview, workspaceAvailable: false })).toBe(true);
     expect(openPreview).not.toHaveBeenCalled();
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)).toEqual(

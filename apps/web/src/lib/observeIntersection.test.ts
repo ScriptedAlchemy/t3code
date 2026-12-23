@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { observeIntersection } from "./observeIntersection";
 
@@ -29,9 +29,9 @@ class FakeIntersectionObserver {
 
 function setup() {
   FakeIntersectionObserver.instances = [];
-  vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
+  rs.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
   return {
-    [Symbol.dispose]: () => vi.unstubAllGlobals(),
+    [Symbol.dispose]: () => rs.unstubAllGlobals(),
   };
 }
 
@@ -42,8 +42,8 @@ describe("observeIntersection", () => {
     using _globals = setup();
     const first = element("first");
     const second = element("second");
-    const onFirst = vi.fn();
-    const onSecond = vi.fn();
+    const onFirst = rs.fn();
+    const onSecond = rs.fn();
 
     const stopFirst = observeIntersection(first, onFirst, { rootMargin: "160px 0px" });
     const stopSecond = observeIntersection(second, onSecond, { rootMargin: "160px 0px" });

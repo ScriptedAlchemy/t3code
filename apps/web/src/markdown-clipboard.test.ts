@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   serializeRenderedMarkdownFragment,
@@ -166,11 +166,11 @@ function renderedCodeBlock(lines: ReadonlyArray<string>): FakeElement {
 
 describe("serializeRenderedMarkdownFragment", () => {
   beforeEach(() => {
-    vi.stubGlobal("Node", { TEXT_NODE, ELEMENT_NODE });
+    rs.stubGlobal("Node", { TEXT_NODE, ELEMENT_NODE });
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it.each([
@@ -409,11 +409,11 @@ describe("copying a table as HTML", () => {
   const html = (table: FakeElement) => serializeTableElementToHtml(table as unknown as Element);
 
   beforeEach(() => {
-    vi.stubGlobal("Node", { TEXT_NODE, ELEMENT_NODE });
+    rs.stubGlobal("Node", { TEXT_NODE, ELEMENT_NODE });
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   /** Structure only: every style attribute is reduced to its text alignment. */
@@ -459,11 +459,11 @@ describe("copying a table as CSV", () => {
     new FakeElement("TD").append(...children);
 
   beforeEach(() => {
-    vi.stubGlobal("Node", { TEXT_NODE, ELEMENT_NODE });
+    rs.stubGlobal("Node", { TEXT_NODE, ELEMENT_NODE });
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it("separates line breaks and block edges, and leaves out hidden elements", () => {

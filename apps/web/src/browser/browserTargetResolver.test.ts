@@ -1,11 +1,11 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const readPreparedConnection = vi.fn();
-const env = vi.hoisted(() => ({ isElectron: false }));
+const readPreparedConnection = rs.fn();
+const env = rs.hoisted(() => ({ isElectron: false }));
 
-vi.mock("~/state/session", () => ({ readPreparedConnection }));
-vi.mock("~/env", () => env);
+rs.mock("~/state/session", () => ({ readPreparedConnection }));
+rs.mock("~/env", () => env);
 
 describe("browser target resolver", () => {
   beforeEach(() => readPreparedConnection.mockReset());

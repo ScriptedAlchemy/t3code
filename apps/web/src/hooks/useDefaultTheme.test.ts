@@ -1,15 +1,15 @@
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
-const server = vi.hoisted(() => ({
+const server = rs.hoisted(() => ({
   settings: null as unknown as import("effect/reactivity").Atom.Writable<ServerSettings>,
   configs: null as unknown as import("effect/reactivity").Atom.Writable<
     ReadonlyMap<string, { readonly settings: ServerSettings }>
   >,
 }));
-vi.mock(import("../state/server"), async () => {
-  const { Atom } = await import("effect/reactivity");
-  const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts");
+rs.mock(import("../state/server"), () => {
+  const { Atom } = effectReactivity;
+  const { DEFAULT_SERVER_SETTINGS } = t3toolsContracts;
   server.settings = Atom.make<ServerSettings>(DEFAULT_SERVER_SETTINGS);
   server.configs = Atom.make<ReadonlyMap<string, { readonly settings: ServerSettings }>>(new Map());
   const nightfall = {
@@ -26,12 +26,12 @@ vi.mock(import("../state/server"), async () => {
   } as never;
 });
 // Client settings as a queue of updates, like the real store: each runs on the settings saved so far.
-const client = vi.hoisted(() => ({
+const client = rs.hoisted(() => ({
   settings: { sidebarRowLayout: {} as object, sidebarRowLayoutSetAt: "" },
   queue: Promise.resolve(),
   fail: false,
 }));
-vi.mock(
+rs.mock(
   import("./useSettings"),
   () =>
     ({
@@ -46,8 +46,8 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(import("../state/primaryEnvironment"), async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../state/primaryEnvironment"), () => {
+  const { Atom } = effectReactivity;
   return { localEnvironmentIdAtom: Atom.make<string | null>("env-1") } as never;
 });
 
@@ -60,6 +60,8 @@ import {
   startDefaultThemeAdoption,
 } from "./useDefaultTheme";
 import { getThemeSnapshot, refreshTheme } from "./useTheme";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
 
 const BASE = {
   environmentId: "env-1",
@@ -81,7 +83,7 @@ describe("adopting both defaults together", () => {
     setItem?: (store: Map<string, string>, key: string, value: string) => void,
   ) => {
     const store = new Map<string, string>([[THEME_APPEARANCE_MODE_STORAGE_KEY, "light"]]);
-    vi.stubGlobal("window", {
+    rs.stubGlobal("window", {
       addEventListener: () => {},
       removeEventListener: () => {},
       localStorage: {
@@ -108,7 +110,7 @@ describe("adopting both defaults together", () => {
       return { theme, appearanceMode };
     } finally {
       stop();
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   };
 

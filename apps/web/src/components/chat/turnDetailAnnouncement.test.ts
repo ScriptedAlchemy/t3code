@@ -1,5 +1,5 @@
 import { MessageId, RunId, type ScreenReaderAnnouncements } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";
 import {

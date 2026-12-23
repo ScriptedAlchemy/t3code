@@ -1,6 +1,6 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
 import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { isComposerSubmissionBlocked, submitComposerDraft } from "./composerSubmission";
 
@@ -26,7 +26,7 @@ describe("submitComposerDraft", () => {
     let draft = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1);
     let validationMessage: string | null = null;
     const dispatchedDrafts: string[] = [];
-    const preventDefault = vi.fn();
+    const preventDefault = rs.fn();
 
     const submit = () => {
       const result = submitComposerDraft({
@@ -57,7 +57,7 @@ describe("submitComposerDraft", () => {
   });
 
   it("does not finish submission when the send boundary rejects composed provider input", () => {
-    const preventDefault = vi.fn();
+    const preventDefault = rs.fn();
 
     const result = submitComposerDraft({
       prompt: "Sendable raw draft",
@@ -73,8 +73,8 @@ describe("submitComposerDraft", () => {
   it.each(["unavailable", "throws"])(
     "blocks a provider turn when the required extension %s, while permitting question answers",
     (failure) => {
-      const onSend = vi.fn();
-      const validate = vi.fn(() => {
+      const onSend = rs.fn();
+      const validate = rs.fn(() => {
         if (failure === "throws") throw new Error("The selected policy failed.");
         return { decision: "reject", message: "The selected policy is unavailable." } as const;
       });
@@ -112,7 +112,7 @@ describe("submitComposerDraft", () => {
 
   it("validates detached text with its captured origin and an immutable current snapshot", () => {
     const validated: ComposerIntent[] = [];
-    const onSend = vi.fn();
+    const onSend = rs.fn();
     const extension = {
       snapshot: extensionSnapshot,
       dispatchMode: "queue" as const,
@@ -161,7 +161,7 @@ describe("submitComposerDraft", () => {
   it("validates an attachment that finished compressing since the last render", () => {
     const attachmentsInDraft = 1;
     const validatedCounts: number[] = [];
-    const onSend = vi.fn();
+    const onSend = rs.fn();
     const extension = {
       snapshot: { ...extensionSnapshot, attachmentCount: 0 },
       registry: {
@@ -188,8 +188,8 @@ describe("submitComposerDraft", () => {
   });
 
   it("keeps the host input limit authoritative before extension validation", () => {
-    const validate = vi.fn(() => ({ decision: "allow" }) as const);
-    const onSend = vi.fn();
+    const validate = rs.fn(() => ({ decision: "allow" }) as const);
+    const onSend = rs.fn();
     const result = submitComposerDraft({
       prompt: "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1),
       submissionTarget: "provider-turn",
