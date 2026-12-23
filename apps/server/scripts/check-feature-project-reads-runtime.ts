@@ -417,13 +417,15 @@ const check = Effect.gen(function* () {
   const store = path.join(directory, "store");
   yield* fs.rename(link, store);
   yield* fs.writeFileString(link, `gitdir: ${store}\n`);
+  const separate = yield* read({ root: true });
+  yield* git(root, "--git-dir", store, "config", "core.worktree", plain);
   const unproven = yield* read({ root: true });
-  yield* git(root, "config", "core.worktree", root);
+  yield* git(root, "--git-dir", store, "config", "core.worktree", root);
   const repaired = yield* read({ root: true });
   yield* assert("a folder its repository does not name is called unproven until repaired", () => {
     NodeAssert.deepStrictEqual(
-      [proven, unproven, repaired].map((result) => result.root),
-      ["read", "unproven-checkout", "read"],
+      [proven, separate, unproven, repaired].map((result) => result.root),
+      ["read", "read", "unproven-checkout", "read"],
     );
     NodeAssert.deepStrictEqual(unproven.worktrees, {
       worktrees: [],
@@ -460,7 +462,7 @@ const check = Effect.gen(function* () {
     ),
   );
   yield* Console.log(
-    "Emitted project reads passed: shared SDK identity, linked worktree listing and worker query, open pull requests with one host read, a plain project folder, undeclared release, missing file access, path and replaced ids, an unreadable repository, an unproven folder and its repair, archived project, and disable.",
+    "Emitted project reads passed: shared SDK identity, linked worktree listing and worker query, open pull requests with one host read, a plain project folder, undeclared release, missing file access, path and replaced ids, an unreadable repository, a separate Git directory, a wrong worktree and its repair, archived project, and disable.",
   );
 });
 

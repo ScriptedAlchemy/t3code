@@ -181,12 +181,13 @@ const fixture = Effect.gen(function* () {
   const worktreeRoot = path.join(tmp, "linked");
 
   return {
-    /** Leaves Git working in the folder while nothing in the repository names it. */
+    /** A separate Git directory that explicitly names a different worktree. */
     separate: (root: string) =>
       Effect.gen(function* () {
         const store = path.join(tmp, "store-" + path.basename(root));
         yield* fs.rename(path.join(root, ".git"), store);
         yield* fs.writeFileString(path.join(root, ".git"), `gitdir: ${store}\n`);
+        yield* runGit(root, "--git-dir", store, "config", "core.worktree", tmp);
       }).pipe(Effect.orDie),
     /** Points the folder at the store that `separate` left behind for another one. */
     pointAtStoreOf: (root: string, other: string) =>

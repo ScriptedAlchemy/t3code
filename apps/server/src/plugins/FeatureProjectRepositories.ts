@@ -819,7 +819,10 @@ const make = Effect.gen(function* () {
       for (const original of new Set(others.nestedClaims)) {
         if (listed.has(original)) continue;
         const stat = yield* fs.lstat(path.join(original, ".git")).pipe(Effect.option);
-        if (Option.isSome(stat) && stat.value.type === "File")
+        if (
+          Option.isSome(stat) &&
+          (stat.value.type === "File" || stat.value.type === "SymbolicLink")
+        )
           sources.push({ original, name: "", primary: false, discovered: true, stale: true });
       }
     }

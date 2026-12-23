@@ -137,7 +137,7 @@ const make = Effect.gen(function* () {
     const root = yield* directory(folder);
     const dotGit = path.join(root.path, ".git");
     const stat = yield* fs.lstat(dotGit).pipe(Effect.mapError(asUnavailable));
-    if (stat.type === "Directory") {
+    if (stat.type === "Directory" || stat.type === "SymbolicLink") {
       const common = yield* directory(dotGit);
       return { root, common, gitDirectory: common };
     }

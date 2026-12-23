@@ -314,17 +314,52 @@ it.live("a surrounding checkout grants remote reads only for a tracked subfolder
     const sub = at("primary", "sub");
     yield* fs.makeDirectory(sub);
     const project = yield* makeProject(sub);
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const issues = (scoped: boolean, gitDirectory?: string) =>
+      readOpenIssues(
+        project,
+        projects,
+        {
+          list: (_query, proof) => {
+            expect(proof?.gitDirectory).toBe(gitDirectory);
+            return Effect.succeed({
+              entries: [],
+              errors: [],
+              viewers: {},
+              nextCursors: {},
+              trackers: [
+                {
+                  tracker: IssueTrackerKind.make("linear"),
+                  host: "tracker.example",
+                  projectCount: 1,
+                  capabilities: null,
+                  configured: true,
+                  detail: null,
+                },
+              ],
+            });
+          },
+        },
+        repositories,
+        Effect.succeed(true),
+        scoped,
+      );
     yield* fs.writeFileString(at("primary", "sub", "file"), "tracked");
     for (const scoped of [true, false]) {
       const plain = yield* repositories.readableFolders(project, true, scoped);
       expect(plain.folders.get(sub)).toEqual({ key: expect.any(String), gitDirectory: undefined });
       expect(plain.complete).toBe(true);
+      expect(yield* issues(scoped)).toMatchObject({ issues: [], partial: false });
     }
     yield* git(root, "add", "sub/file");
     yield* commit(root);
     for (const scoped of [true, false]) {
       const current = yield* repositories.readableFolders(project, true, scoped);
       expect(current.folders.get(sub)?.gitDirectory).toBe(at("primary", ".git"));
+      expect(yield* issues(scoped, at("primary", ".git"))).toMatchObject({
+        issues: [],
+        partial: false,
+      });
     }
   }).pipe(Effect.provide(testLayer)),
 );
@@ -708,7 +743,7 @@ const replaceListing = (
     Layer.provideMerge(dependencies),
   );
 
-it.live.each(["separate", "linked", "submodule"] as const)(
+it.live.each(["separate", "linked", "submodule", "symlink"] as const)(
   "finds the used worktree of a hidden %s repository without listing siblings",
   (mode) =>
     Effect.gen(function* () {
@@ -723,7 +758,10 @@ it.live.each(["separate", "linked", "submodule"] as const)(
       } else {
         yield* fs.makeDirectory(hidden);
         yield* git(hidden, "init", "--template=", "--separate-git-dir", at("store"));
-        yield* git(hidden, "config", "core.worktree", hidden);
+        if (mode === "symlink") {
+          yield* fs.remove(at("primary", "theirs", ".git"));
+          yield* fs.symlink(at("store"), at("primary", "theirs", ".git"));
+        }
         yield* commit(hidden);
       }
       for (const name of ["mine", "unused"])
@@ -732,7 +770,7 @@ it.live.each(["separate", "linked", "submodule"] as const)(
         root,
         [],
         primaryProjectId,
-        mode === "linked" ? [] : [hidden],
+        mode === "linked" || mode === "symlink" ? [] : [hidden],
       );
       yield* makeProject(hidden, [], otherProjectId);
       yield* threadReads(primaryProjectId, root, at("mine"));
