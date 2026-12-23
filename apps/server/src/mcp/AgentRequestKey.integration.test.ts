@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -7,6 +8,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -23,6 +25,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -47,7 +50,17 @@ const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("Runs here never reach a provider"),
 };
-const makeLayer = () => {
+/** Its runs do start, so a message can join one. */
+const runningAdapter = () =>
+  McpToolkitSupport.makeScriptedProviderAdapter({
+    instanceId,
+    driver: adapter.driver,
+    model: modelSelection.model,
+    cwd: process.cwd(),
+    capabilities: CodexProviderCapabilities,
+    turns: [],
+  });
+const makeLayer = (provider = adapter) => {
   const database = SqlitePersistence.layerMemory;
   return Layer.mergeAll(
     McpHttpServer.layerOrchestratorToolkit,
@@ -62,7 +75,7 @@ const makeLayer = () => {
         prefix: "t3-request-key-",
         manualScheduling: true,
         databaseLayer: database,
-        adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([provider]),
         providerRegistry: ProviderRegistryMock.layer([
           {
             instanceId,
@@ -470,6 +483,247 @@ describe("an agent's request key", () => {
       // Another thread's agent, or a client, never shares these keys.
       accepted(yield* call("t3_thread_send", { message: "From a client" }, client));
     }).pipe(Effect.provide(makeLayer())),
+  );
+});
+
+/** Sends, and waits until the provider runs the turn, so later messages can join it. */
+const startTurn = Effect.fn("startTurn")(function* <A, E>(send: Effect.Effect<A, E>) {
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const afterSequence = yield* sink.latestSequence();
+  const sent = yield* send;
+  yield* worker.drain();
+  yield* sink.stream({ afterSequence }).pipe(
+    Stream.filter(
+      ({ event }) =>
+        event.type === "provider-turn.updated" &&
+        event.threadId === "thread:target" &&
+        event.payload.status === "running",
+    ),
+    Stream.runHead,
+    Effect.timeout("20 seconds"),
+    Effect.orDie,
+  );
+  return sent;
+});
+const resultSchema = (field: string) => ({
+  type: "object",
+  properties: { [field]: { type: "boolean" } },
+  required: [field],
+});
+
+describe("a request key for a message that joins another run", () => {
+  const agent = threadAgent("session-1");
+
+  it.live.each([{ outputSchema: resultSchema("ok") }, { freshContext: true }, {}])(
+    "a delivered steer replays in a run another send opened with %j",
+    (settings) =>
+      Effect.gen(function* () {
+        const { call, threadId, textsOf } = yield* setup();
+        const task = { message: "Task", clientRequestId: "task", ...settings };
+        const opened = yield* startTurn(call("t3_thread_send", task, agent));
+        accepted(opened);
+        const steer = (args: Record<string, unknown> = {}) =>
+          call("t3_thread_send", { message: "Also this", ...args }, agent);
+        const first = yield* steer();
+        assert.deepInclude(first.value, { delivery: "steered", runId: opened.value.runId });
+        const again = yield* steer();
+        accepted(again);
+        assert.deepInclude(again.value, { delivery: "steered", runId: opened.value.runId });
+        // It never got settings of its own, even where the run it joined has them.
+        for (const other of [
+          { outputSchema: resultSchema("ok") },
+          { freshContext: true },
+          { mode: "restart" },
+          { message: "Other" },
+        ])
+          refused(yield* steer(other), different);
+        assert.deepEqual(yield* textsOf(threadId), ["Task", "Also this"]);
+      }).pipe(Effect.scoped, Effect.provide(makeLayer(runningAdapter()))),
+  );
+
+  it.live("a queued message replays after it was moved into another send's run", () =>
+    Effect.gen(function* () {
+      const { orchestrator, call, threadId, textsOf } = yield* setup();
+      const outputSchema = resultSchema("ok");
+      const opened = yield* startTurn(
+        call("t3_thread_send", { message: "Task", clientRequestId: "task", outputSchema }, agent),
+      );
+      const queue = (args: Record<string, unknown> = {}) =>
+        call("t3_thread_send", { message: "Later", mode: "queue", ...args }, agent);
+      const queued = yield* queue();
+      assert.equal(queued.value.delivery, "queued", queued.text);
+      yield* orchestrator.dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("promote"),
+        threadId,
+        queuedRunId: RunId.make(queued.value.runId as string),
+        targetRunId: RunId.make(opened.value.runId as string),
+      });
+      const again = yield* queue();
+      accepted(again);
+      assert.deepInclude(again.value, { delivery: "steered", runId: opened.value.runId });
+      refused(yield* queue({ outputSchema }), different);
+      assert.deepEqual(yield* textsOf(threadId), ["Task", "Later"]);
+    }).pipe(Effect.scoped, Effect.provide(makeLayer(runningAdapter()))),
+  );
+
+  it.effect("a send that opened its run replays only with its own result schema", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const send = (outputSchema?: object) =>
+        call("t3_thread_send", { message: "Task", ...(outputSchema && { outputSchema }) }, agent);
+      const first = yield* send(resultSchema("ok"));
+      accepted(first);
+      assert.deepEqual((yield* send(resultSchema("ok"))).value, first.value);
+      refused(yield* send(resultSchema("other")), different);
+      refused(yield* send(), different);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a launch replays only with its own result schema", () =>
+    Effect.gen(function* () {
+      const { call, forget } = yield* setup();
+      const launch = (clientRequestId: string, outputSchema?: object) =>
+        call(
+          "t3_thread_launch",
+          { message: "Task", clientRequestId, ...(outputSchema && { outputSchema }) },
+          agent,
+        );
+      for (const [key, own, other] of [
+        ["plain", undefined, resultSchema("ok")],
+        ["result", resultSchema("ok"), undefined],
+      ] as const) {
+        const first = yield* launch(key, own);
+        accepted(first);
+        refused(yield* launch(key, other), different);
+        yield* forget(ThreadId.make(first.value.threadId as string));
+        refused(yield* launch(key, other), different);
+        assert.equal((yield* launch(key, own)).value.runId, first.value.runId);
+      }
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect.each(["a file", "no sender"] as const)(
+    "a send never answers for the same text with %s under its IDs",
+    (difference) =>
+      Effect.gen(function* () {
+        const { orchestrator, call, threadId } = yield* setup();
+        const id = "mcp:thread%3Athread%3Acaller:thread-send:key";
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:${id}`),
+          threadId,
+          messageId: MessageId.make(`message:${id}`),
+          text: "Same",
+          ...(difference === "a file" ? { senderThreadId: callerId } : {}),
+          attachments:
+            difference === "a file"
+              ? [
+                  {
+                    type: "image",
+                    id: ChatAttachmentId.make("shot"),
+                    name: "shot.png",
+                    mimeType: "image/png",
+                    sizeBytes: 1,
+                  },
+                ]
+              : [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        refused(yield* call("t3_thread_send", { message: "Same" }, agent), different);
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("an interrupt whose events are gone answers from the request it left on its run", () =>
+    Effect.gen(function* () {
+      const { call, userSend, forget, state } = yield* setup();
+      const sink = yield* EventSink.EventSinkV2;
+      yield* userSend("Working");
+      const interrupt = call("t3_thread_interrupt", {}, agent);
+      const first = yield* interrupt;
+      assert.equal(first.value.status, "interrupt_requested", first.text);
+      yield* forget();
+      const run = (yield* state).runs[0]!;
+      // The provider has not confirmed yet, so the run is still active.
+      yield* sink.write({
+        events: [
+          {
+            type: "run.updated",
+            id: EventId.make("still-stopping"),
+            threadId: run.threadId,
+            runId: run.id,
+            occurredAt: yield* DateTime.now,
+            payload: { ...run, status: "running", completedAt: null },
+          },
+        ],
+      });
+      assert.deepEqual((yield* interrupt).value, first.value);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("the key that cancelled a queued run never answers for the active one", () =>
+    Effect.gen(function* () {
+      const { call, userSend, state } = yield* setup();
+      yield* userSend("Working");
+      const queued = yield* call(
+        "t3_thread_send",
+        { message: "Later", mode: "queue", clientRequestId: "queue" },
+        agent,
+      );
+      const cancelled = yield* call("t3_thread_interrupt", { runId: queued.value.runId }, agent);
+      accepted(cancelled);
+      refused(yield* call("t3_thread_interrupt", {}, agent), different);
+      assert.deepEqual(
+        (yield* state).runs.map(({ status }) => status),
+        ["starting", "cancelled"],
+      );
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect.each([
+    ["completed", {}],
+    ["completed", { stop: true }],
+    ["interrupted", {}],
+    ["interrupted", { stop: true }],
+  ] as const)(
+    "after a session whose run was %s, interrupt %j stops only what it should",
+    ([status, args]) =>
+      Effect.gen(function* () {
+        const { orchestrator, call, userSend, state } = yield* setup();
+        const sink = yield* EventSink.EventSinkV2;
+        const interrupt = Effect.gen(function* () {
+          const issuedAt = DateTime.toEpochMillis(yield* DateTime.now);
+          return yield* call("t3_thread_interrupt", args, { ...agent, issuedAt });
+        });
+        yield* userSend("One");
+        const first = yield* interrupt;
+        assert.equal(first.value.status, "interrupt_requested", first.text);
+        yield* TestClock.adjust("1 minute");
+        const now = yield* DateTime.now;
+        const run = (yield* orchestrator.getThreadProjection(callerId)).runs[0]!;
+        yield* sink.write({
+          events: [
+            {
+              type: "run.updated",
+              id: EventId.make("caller-ended"),
+              threadId: callerId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status, startedAt: run.requestedAt, completedAt: now },
+            },
+          ],
+        });
+        yield* userSend("More work", { to: callerId });
+        yield* userSend("Two");
+        yield* TestClock.adjust("1 minute");
+        const later = yield* interrupt;
+        const runs = (yield* state).runs;
+        assert.equal(runs[1]!.status, status === "completed" ? "interrupted" : "starting");
+        assert.equal(later.value.runId, runs[status === "completed" ? 1 : 0]!.id, later.text);
+      }).pipe(Effect.provide(makeLayer())),
   );
 });
 

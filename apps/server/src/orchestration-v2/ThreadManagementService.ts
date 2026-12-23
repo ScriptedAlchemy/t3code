@@ -751,12 +751,22 @@ export const sameSend = (
   stored.attachments.length === requested.attachments.length &&
   stored.senderThreadId === requested.senderThreadId;
 
-const sameRunRequest = (
-  run: Pick<OrchestrationV2Run, "freshContext" | "outputSchema">,
-  requested: Pick<ThreadManagementSendInput, "freshContext" | "outputSchema">,
-) =>
-  (run.freshContext === true) === (requested.freshContext === true) &&
-  stableStringify(run.outputSchema ?? null) === stableStringify(requested.outputSchema ?? null);
+/**
+ * Whether a send asked for the settings its message got. Only the send that opened a run set them:
+ * a message with settings of its own never joins another run.
+ */
+export const sameRunRequest = (
+  run: Pick<OrchestrationV2Run, "userMessageId" | "freshContext" | "outputSchema">,
+  requested: Pick<ThreadManagementSendInput, "freshContext" | "outputSchema"> & {
+    readonly messageId: MessageId;
+  },
+) => {
+  const got: Partial<typeof run> = run.userMessageId === requested.messageId ? run : {};
+  return (
+    (got.freshContext === true) === (requested.freshContext === true) &&
+    stableStringify(got.outputSchema ?? null) === stableStringify(requested.outputSchema ?? null)
+  );
+};
 
 /** The run a stored interrupt, stop or queue removal reached. */
 const interruptedRunId = (storedEvents: StoredEvents) =>
@@ -1200,9 +1210,10 @@ const make = Effect.gen(function* () {
         ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
           candidate.type === "user_message" && candidate.messageId === input.messageId,
       ) ?? null;
-    // A steer that restarted its turn replaced the run's attempt.
+    // A steer that restarted its turn replaced the run's attempt. A queued message moved into
+    // another run since also made an attempt, for the run it left.
     const restartedTurn = dispatched.storedEvents.some(
-      ({ event }) => event.type === "run-attempt.created",
+      ({ event }) => event.type === "run-attempt.created" && event.payload.runId === run?.id,
     );
     // A schedule's IDs name one firing, whose prompt its user may edit before a recovery.
     if (replayed && input.scheduledTaskId === undefined) {
@@ -1849,7 +1860,13 @@ const make = Effect.gen(function* () {
     if (dispatched.replayed !== true) return requested;
     const reachedId = interruptedRunId(dispatched.storedEvents);
     const reached = runs.find((run) => run.id === reachedId);
-    if (reached !== undefined && (input.runId === undefined || reached.id === input.runId))
+    if (
+      reached !== undefined &&
+      // Cancelling a queued run always names it, so without a run this asks for the active one.
+      (input.runId === undefined
+        ? (yield* receiptCommandType(input.commandId)) !== "queued-run.cancel"
+        : reached.id === input.runId)
+    )
       return reached;
     if (dispatched.storedEvents.length === 0) {
       // Maintenance can drop the first call's events. The request it recorded stays on its run.

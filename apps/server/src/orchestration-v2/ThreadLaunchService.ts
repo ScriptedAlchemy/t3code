@@ -1801,6 +1801,12 @@ const make = Effect.gen(function* () {
               first === undefined && sentMessage !== undefined ? "unknown" : "different",
               threadId,
             );
+          const createdRun = accepted.storedEvents.find(
+            ({ event }) => event.type === "run.created",
+          )?.event;
+          const run = createdRun?.type === "run.created" ? createdRun.payload : sentRun;
+          if (run !== undefined && !ThreadManagement.sameRunRequest(run, initialMessage))
+            return yield* keyReused("different", threadId);
         }
         messageSequence = accepted.sequence;
         const runCreated = accepted.storedEvents.find(
