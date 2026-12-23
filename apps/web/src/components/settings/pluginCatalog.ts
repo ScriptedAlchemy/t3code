@@ -64,6 +64,8 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
   const run = async <A, E>(key: string, work: Promise<AtomCommandResult<A, E>>) => {
     setPending(key);
     const result = await work;
+    // Another client may already have changed the plugin that this action targeted.
+    if (result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)) query.refresh();
     setPending(null);
     return toResult(result);
   };
