@@ -82,20 +82,39 @@ An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when em
 
 ## Package a provider for offline use
 
-Use a T3 source checkout with [dependencies installed](./00_development.md) at the release you plan to support. The packer marks bundles as portable across all supported platforms. Use it for platform-independent JavaScript providers only.
+Use the `t3` command from the release you plan to support. The packer marks bundles as portable across all supported platforms. Use it for platform-independent JavaScript providers only.
 
 Put `provider.json`, `node/`, and `web/` in one directory. In the descriptor, set the entries to `./node/mf-manifest.json` and `./web/mf-manifest.json`. The packer skips `mf-stats.json` and dotfiles in both targets. Remove other private files before packaging. T3 serves the packaged contents of `web/` to clients.
 
-Run these commands from the T3 repository root to try the reference provider. For your own provider, use your build directory in the second command. Choose a new output directory.
+Run these commands from the T3 repository root to try the reference provider. For your own provider, you need only the second command with your build directory. Choose a new output directory.
 
 ```sh
 vp run --filter @t3tools/provider-fixture build:federation
-node scripts/pack-provider-plugin.ts examples/provider-fixture/dist/federation ./store
+t3 plugins pack examples/provider-fixture/dist/federation ./store
 ```
 
-The packer checks the files and manifests for both targets and prints the SHA-256 digest of `lock.json`. It does not run the plugin. Install the package in a test environment and confirm that the server and browser load the declared exports. An `enabled` status alone only confirms selection.
+The packer runs the installer's checks for both targets and prints the SHA-256 digest of `lock.json` with the install command. It does not run the plugin. Install the package in a test environment and confirm that the server and browser load the declared exports. An `enabled` status alone only confirms selection.
 
 Send the whole output directory to the operator. Share the digest through a separate trusted channel.
+
+`t3 plugins pack` also packages features. Put the release in `feature.json` instead of `provider.json`. A format 29 release needs a build for each platform, so list them all in one `feature.json`. Each `files` value names a subdirectory that contains that platform's `node/`, `web/` and `resources/`. Linux variants also need `libc`, either `glibc` or `musl`.
+
+```json
+{
+  "variants": [
+    { "platform": "darwin", "architecture": "arm64", "files": "darwin-arm64", "release": {} },
+    {
+      "platform": "linux",
+      "libc": "glibc",
+      "architecture": "x64",
+      "files": "linux-x64",
+      "release": {}
+    }
+  ]
+}
+```
+
+Replace each empty `release` with the full release for that platform.
 
 ## Install a local distribution
 
@@ -138,7 +157,7 @@ import { defineFeatureOperation } from "t3_api/feature";
 import { read } from "tools/read";
 ```
 
-T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/contracts` for `@t3tools/contracts` or `t3_api/<name>` for the target's shared `@t3tools/plugin-api/<name>` modules. A provider can import `t3_api/release`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
+T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
 
 Build `example_tools` with an expose named `./read`. Put its manifest, entry and chunks in `tools/` beside the importing manifest and include them in the same target's inventory. Each `./` path resolves from the manifest that declares it. Give every container a unique name. Local installs reject cycles, external child URLs, missing exports and files outside the verified tree.
 
@@ -366,6 +385,43 @@ A panel can open a pending request in its own thread or a descendant in Activity
 For an unloaded owner, `actions.canOpenResource` indicates that the host can attempt a lookup. Opening checks the live session and `orchestration:read`. The host verifies both threads belong to the project before and after loading the owner, then checks that the exact approval or question is still pending.
 
 The host reveals the existing composer controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
+
+### Keep a scene across panels, pages and projects
+
+A page or panel that draws an expensive scene can avoid rebuilding it when the user moves. Both features are optional. Hosts that predate them ignore the flag and omit the prop, so the plugin must still work after an ordinary remount. The UI API version is unchanged.
+
+- `presentation` is the same opaque object for a release's `workspace.panel` and `navigation.page` in one window and environment. Use it as a `WeakMap` key to hand a renderer from the mount that closes to the one that opens. Clear all project data from the renderer first. The host replaces the object when the session, its permissions, the registration or the release generation changes, and about a minute after the last surface closes. A thread pop-out receives none.
+- `retainAcrossProjects: true` on the executable `navigation.page` contribution keeps the component mounted when only the project changes. The release manifest does not change. The host refuses the old project's client as soon as the route moves, then delivers the new `scope`, client, `projectNavigation` and `actions` in one render. Reads still in flight resolve as `cancelled`.
+
+A retained component keeps its own React state. Drop everything read from the previous project when `scope.projectId` changes, and call `useFeatureClient()` in render instead of storing the client. Thread-scoped pages, search results, a replaced checkout, a lost permission, a reload and a disabled plugin still unmount the page. [Page contract](../../packages/plugin-api/src/ui.ts)
+
+### Use the host from any component
+
+A component below a `navigation.page`, `settings.page` or `workspace.panel` can call hooks instead of taking those surfaces' props. The hooks return what the surface's own props hold, with the same limits.
+
+```tsx
+import * as T3 from "@t3tools/plugin-api/ui";
+
+function OpenElsewhere({ source }: { source: T3.WorkspaceSourceLocation }) {
+  const { projectId } = T3.usePluginScope();
+  const projects = T3.usePluginProjectNavigation()?.getSnapshot() ?? [];
+  const actions = T3.usePluginActions();
+  const listed = projects.some((project) => project.projectId === source.projectId);
+  if (!actions?.openSource || !listed) return null;
+  return (
+    <button onClick={() => void actions.openSource?.(source)}>
+      {source.projectId === projectId ? "Open" : "Open from another project"}
+    </button>
+  );
+}
+```
+
+Keep `@t3tools/plugin-api/ui` in `shared` with `import: false`, as [the sharing configuration](../../packages/plugin-api/src/uiSharing.ts) does. A nested remote can import the same instance from `t3_api/ui`. Do not add an `exposes` entry to the host for this: Module Federation gives an exposed module its own runtime, so a plugin would get a second copy with its own React contexts.
+
+- `openSource` and `openRuntimeRequest` accept a `projectId` from the current `projectNavigation` snapshot. The file or thread opens over the plugin page, which stays mounted, and closing it returns focus. The title names the other project. A later `openSource` or `openRuntimeRequest` replaces one that is still opening, which then resolves as `inactive`. From a panel, a request opens in the side panel, and the release must declare project execution evidence. Other projects are refused with `scope-mismatch`.
+- What a hook returned stops working when the plugin, its release, the session, the permission, the project or the page visit ends. Call the hooks in render rather than storing their results.
+- A hook throws outside those three surfaces. That includes a file view that another plugin's panel displays.
+- An older host lacks the hooks. Check `"usePluginScope" in T3` before rendering a component that calls them, and pass props instead. A host with the hooks also opens other projects' files and requests.
 
 ## Scoped feature queries
 

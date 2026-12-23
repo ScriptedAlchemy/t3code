@@ -95,6 +95,9 @@ describe("installed federation manifests", () => {
     expect(() => flat("@t3tools/plugin-api/feature-unshared")).toThrow("does not provide");
     check("feature-server", "feature");
     check("release", "provider");
+    check("provider-host", "provider");
+    check("UNKNOWN", "feature");
+    expect(() => check("feature-release", "feature")).toThrow("does not provide");
     expect(() => check("feature-server", "provider")).toThrow("does not provide");
     expect(() => check("feature-client", "feature")).toThrow("does not provide");
   });
@@ -221,6 +224,16 @@ describe("nested remote registration", () => {
           entry,
         })),
         shareStrategy: "loaded-first",
+        plugins: [
+          {
+            name: "outside-route",
+            beforeRegisterRemote(args) {
+              if (args.remote.name === app.federationContainerName)
+                Object.assign(args.remote, { entry: "https://example.test/mf-manifest.json" });
+              return args;
+            },
+          },
+        ],
       });
       expect(plugin.options.remotes[0]).toMatchObject({ entry: new URL(child.entry, entry).href });
       expect(await plugin.loadRemote("t3_api/feature")).toBe(Feature);
