@@ -235,9 +235,10 @@ export class FeaturePluginInstaller extends Context.Service<
       pluginId: string,
     ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
     /** Checking companions hashes large files. Skip it when only the selection matters. */
-    readonly status: (options?: {
-      readonly checkCompanions?: false;
-    }) => Effect.Effect<Status | undefined, ProviderInstallationError>;
+    readonly status: (
+      selection?: "active" | "previous",
+      options?: { readonly checkCompanions?: false },
+    ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
     /** `revokePeekaboo` replaces deleting the saved access when a rollback drops Peekaboo. */
     readonly manageCompanions: (
       input: FeatureSelectionInput,
@@ -815,10 +816,10 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
 
   const status: FeaturePluginInstaller["Service"]["status"] = Effect.fn(
     "FeaturePluginInstaller.status",
-  )(function* (options) {
+  )(function* (selection = "active", options) {
     const activation = yield* readFeatureActivation(root);
-    if (!activation) return undefined;
-    const current = yield* inspect(activation.active);
+    if (activation?.[selection] === undefined) return undefined;
+    const current = yield* inspect(activation[selection]);
     const canRollback = activation.previous !== undefined;
     return options?.checkCompanions === false
       ? { ...describe(current, canRollback), companions: [] }

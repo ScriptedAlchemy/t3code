@@ -128,7 +128,17 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         digest: second.pin,
         enabled: false,
       });
+      const { rollback } = yield* change({ action: "previewRollback", kind: "feature" });
+      expect(rollback?.plugins).toEqual([
+        { pluginId, releaseId: first.releaseId, digest: first.pin, enabled: false },
+      ]);
       yield* change({ action: "enable", pluginId });
+      const stale = yield* change({
+        action: "rollback",
+        kind: "feature",
+        revision: rollback!.revision,
+      }).pipe(Effect.flip);
+      expect(stale.message).toContain("selection changed");
       publish(official, [listing(first, "v1")]);
       yield* list(true);
       yield* change({ action: "install", registryId: "official", pluginId });

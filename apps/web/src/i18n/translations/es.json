@@ -15873,6 +15873,7 @@
   "e62cedcbcdbafc75": "Clave de gestión",
   "f1b3d0634ec035cb": "Etiqueta (opcional)",
   "b35256ca61016104": "Añadir origen",
+  "166240ed155efa18": "Pega la dirección de un registro. En este servidor, los plugins de proveedores se configuran fuera de T3 Code.",
   "52814dd6f7d0a15c": "Añadir hub",
   "27b770d3402abfa2": "Avanzado",
   "2f0c483a5aea8b35": "Ilustración",
@@ -18314,14 +18315,6 @@
   "965f8441ae89f0ab": ["Comando de actualización de ", ["provider"], " copiado"],
   "f8629709823c09c4": "Ejecútalo en una terminal cuando quieras actualizar.",
   "1dab73615bc88ab3": ["No se pudo copiar el comando de actualización de ", ["provider"]],
-  "f6b7991d8ed034de": [
-    "Punto de conexión ",
-    ["number"],
-    " · Catálogo al iniciar (",
-    ["count"],
-    ")"
-  ],
-  "c9a9af377eff09bf": "Preparación del proveedor",
   "939fb3a63e144fe3": "Directo",
   "d756b352c0ab8b98": "Incompatible",
   "cefb1c0307768675": "No compatible",
@@ -18340,7 +18333,6 @@
   "9cd256a649ccf009": "Acceso al uso",
   "8b47a54db7cec7b7": ["Acceso al uso de ", ["provider"]],
   "35ec87449559ba42": "Configuración",
-  "592a06e022fdeaaa": "Elige una preparación disponible o vuelve a Directo.",
   "7785b9c923092c58": "Entorno de ejecución",
   "245c4473a9c5c88f": "Modelos",
   "e141c49816ed7a1f": "Anulado para este proyecto",
@@ -21490,7 +21482,6 @@
   "5984818f07f6decd": "Animaciones de captura",
   "7d8c4fc69eb08bd8": "agentes cli codex claude cursor grok fx kiro opencode antigravity google iniciar sesión cerrar sesión instalar suscripción instancias autenticación clave de api modelos configuración binario ruta directorio de configuración codex_home shadow home endpoint argumentos variables de entorno nombre visible color de acento personalizado favorito oculto compactación automática sesiones nativas importar reanudar",
   "000e6726bcc5cd18": "Plugins de proveedores",
-  "063c0a75b33c3277": "cuenta de proveedor ruta perfil punto de conexión catálogo de modelos",
   "c7d523a8080278d1": "Proveedores de uso",
   "5adabd515ad931c3": "fuentes de uso CLIProxyAPI proxy de CLI hub cuota suscripción límites gestión clave añadir quitar",
   "9064800223f7e641": "Generadores de texto",
@@ -25232,13 +25223,6 @@
     " se quitó o se desactivó, así que este plugin no recibe actualizaciones."
   ],
   "1d38bde35353a290": "Este plugin se instaló desde archivos locales, así que no recibe actualizaciones.",
-  "9bf319ae7073bfff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ejecuta este plugin, pero esta app no lo ha cargado. Recarga la app. Si no funciona, instala el plugin en el equipo que sirve la app."
-  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -25287,6 +25271,7 @@
   "bd2be494b5da8bae": "Revertir plugins de proveedor",
   "75e83ec1bf2d15a1": "Revertir plugins de la app",
   "547f8d12b12244c7": "Aún no hay plugins. Instala uno de la lista de abajo.",
+  "38323dafff7d21f9": "No hay plugins instalados.",
   "13ac2fbb458c0977": [
     "Puede que falten plugins porque no se pudo leer ",
     {
@@ -25299,6 +25284,7 @@
   "24cada65426a0921": "Ningún plugin coincide con tu búsqueda.",
   "f1a065bd59e1b9d1": "No hay nada más que instalar de tus fuentes.",
   "d1e66e25f20838ea": "Activa una fuente abajo para ver los plugins que puedes instalar.",
+  "2c89e66a52ff2d70": "No hay fuentes activadas.",
   "d8ad38c1c8f74552": [
     "Dónde busca ",
     {
@@ -25330,7 +25316,6 @@
     },
     " para terminar"
   ],
-  "2d23211033f92df6": "Los cambios en los plugins se aplican tras el reinicio. Reiniciar detiene los agentes en ejecución.",
   "2324ba2b5457fce4": "Los plugins de proveedor se definen fuera de T3 Code",
   "2517dab3e0e80993": "Los plugins de la app se definen fuera de T3 Code",
   "6bf133e5b806bd4f": [
@@ -25362,7 +25347,6 @@
   "2c21739e2683ac5c": "Los cambios se aplican sin reiniciar. Las sesiones en curso conservan los ajustes con los que empezaron.",
   "3d82e47755a19e14": ["¿Quitar ", ["name"], "?"],
   "ecea0195303bda42": "Probando…",
-  "5fca58d0700744a3": ["Añadir a ", ["list"]],
   "b019f1079e9ff531": "Conservar el valor guardado",
   "5eaa72a3526a18c0": "Quitar el valor guardado",
   "9f8b5fb5ba56ac5b": "Esta conexión no puede gestionar proveedores, así que no puede ver las opciones de este plugin.",
@@ -25388,7 +25372,6 @@
     }
   ],
   "c34332a1e7a3c9f6": "Probar",
-  "3c8e21f3f4d4908d": ["Esta app y ", ["environment"], " no coinciden"],
   "3a75efb959ba0044": "Usar el editor de este plugin",
   "110d9fd444230a9b": [["editor"], " reemplaza el editor de mensajes integrado."],
   "6bc328c8a4ced96e": "Reemplaza el editor de mensajes integrado.",
@@ -25396,7 +25379,6 @@
   "0b44371e5853ce19": "Estas cuentas se añaden y se cambian en Proveedores.",
   "1453b02a6b39e44e": "Cada cuenta elige su propia conexión en Proveedores.",
   "9ae7dc472548fd0b": "Conecta un entorno para ver sus plugins.",
-  "8c56199a15cd9899": "Cargando plugin…",
   "2cde15126a347782": [
     "Este plugin no está instalado en ",
     {
@@ -25472,5 +25454,49 @@
       "v": "v"
     },
     ", como una instalación o una actualización. No puede restaurar un plugin desinstalado."
+  ],
+  "40a88370dc955bd5": "Se interrumpió la conexión. Cuando vuelvas a conectarte, comprueba el plugin antes de intentarlo de nuevo.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no obtiene este plugin de la fuente de este enlace, pero otra fuente lo ofrece."
+  ],
+  "772b45760857f50f": "Mostrar la otra entrada",
+  "d8798672f3fb2cf2": ["Usando la dirección ", ["number"], ". Modelos: ", ["count"]],
+  "68f1c6fce251985a": "Conexión",
+  "1e0d054bedd42ec0": "Elige una conexión disponible o vuelve a Directo.",
+  "78acdd2e648a1a3f": "Elige la conexión de un plugin o deja Directo para usar el inicio de sesión de esta cuenta.",
+  "645a80bd3e6aefd6": "Recarga para usar este plugin aquí",
+  "57cd4c3d3a5351c0": "Conexión del proveedor",
+  "9366c706e6e4abde": "cuenta de proveedor ruta perfil punto de conexión catálogo de modelos preparación proxy",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ejecuta este plugin, pero esta app no lo ha cargado. Si recargar no funciona, instala el plugin en el equipo que sirve la app."
+  ],
+  "99d0664a2e0b92a1": "Los cambios en los plugins se aplican tras el reinicio. Cierra por completo la app de T3 Code en ese equipo y vuelve a abrirla, o reinicia su servidor si funciona sin la app. Reiniciar detiene los agentes en ejecución.",
+  "0eaff39ddd09585f": "Cargando plugin…",
+  "6aab57afadf6f153": "Antes de instalar",
+  "ecd547300ae54f58": "Reinicio necesario",
+  "24217a4efe22ecb1": "Nueva entrada",
+  "0cca44fa7b306a41": [
+    "Los plugins pueden leer, cambiar y ejecutar todo lo que T3 Code puede en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Instala solo los de quienes confíes."
+  ],
+  "2445c58bd3dfb945": [
+    "El plugin se inicia después de reiniciar T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Si tiene opciones, se configuran en esta página."
   ]
 }
