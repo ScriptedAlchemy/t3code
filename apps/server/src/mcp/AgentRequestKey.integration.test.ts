@@ -560,7 +560,8 @@ describe("a request key for delegated work and links", () => {
             for (const result of [sent, task, created]) accepted(result);
             return [sent.value.messageId, task.value.taskId, created.value.threads];
           });
-        const first = yield* work(yield* session("a"));
+        const earlier = yield* session("a");
+        const first = yield* work(earlier);
         yield* TestClock.adjust("1 minute");
         const now = yield* DateTime.now;
         const run = (yield* orchestrator.getThreadProjection(callerId)).runs[0]!;
@@ -577,6 +578,8 @@ describe("a request key for delegated work and links", () => {
           ],
         });
         yield* userSend("More work", { to: callerId });
+        // One session can span runs, and its keys stay its own.
+        assert.deepEqual(yield* work(earlier), first);
         yield* TestClock.adjust("1 minute");
         const later = yield* session("b");
         const second = yield* work(later);

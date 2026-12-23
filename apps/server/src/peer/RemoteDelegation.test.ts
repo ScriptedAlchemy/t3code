@@ -1800,14 +1800,17 @@ it.effect("rejects reusing a recorded delegation key for another linked environm
       expect(changed.isError).toBe(true);
       expect(JSON.stringify(changed.content)).toContain("clientRequestId");
       expect(yield* Ref.get(secondThread.launchCount)).toBe(0);
-      const other = yield* a.call("delegate_task", {
-        task: "Run something else on the box.",
-        target: { environmentId: box.environmentId, providerInstanceId: instanceId },
-        mode: "async",
-        clientRequestId: "suite-on-box",
-      });
-      expect(other.isError).toBe(true);
-      expect(JSON.stringify(other.content)).toContain("already used for a different request");
+      for (const other of [{ task: "Run something else on the box." }, { title: "Other" }]) {
+        const refused = yield* a.call("delegate_task", {
+          task: "Run the full suite on the box.",
+          target: { environmentId: box.environmentId, providerInstanceId: instanceId },
+          mode: "async",
+          clientRequestId: "suite-on-box",
+          ...other,
+        });
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused.content)).toContain("already used for a different request");
+      }
       expect(yield* Ref.get(firstThread.launchCount)).toBe(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
