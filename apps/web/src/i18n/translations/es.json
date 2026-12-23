@@ -18077,7 +18077,6 @@
   "6d08f0285e2bbf34": "Añadir carpeta",
   "b7820a37d8ff1918": "Los repositorios dentro de esta carpeta forman parte del proyecto en cuanto están ahí. Añade una carpeta para incorporar uno de otro lugar.",
   "111a44209dc6e701": "Quitar",
-  "c0136052f5cb8fe1": "Esta dirección usa HTTP, así que la clave se envía sin cifrar. Cualquiera en la red entre los dos equipos puede leerla.",
   "62fe78f40530ddd8": "Abrir Plugins",
   "693ea2b78c273b2a": "Instalados",
   "92ef720987bc2a06": "Buscar plugins",
@@ -18767,9 +18766,9 @@
   "3d82e47755a19e14": ["¿Quitar ", ["name"], "?"],
   "ecea0195303bda42": "Probando…",
   "5fca58d0700744a3": ["Añadir a ", ["list"]],
-  "1f32e116266bab27": "Guardar sin cifrado",
   "9f8b5fb5ba56ac5b": "Esta conexión no puede gestionar proveedores, así que no puede ver las opciones de este plugin.",
   "b25d6fd3d9160ea9": "Cargando opciones…",
+  "8021e4b9e176560d": "Podrás configurar estas opciones tras el reinicio.",
   "6e42e145376d55d4": "Añadir",
   "e4fadfb523ff5708": "Aún no hay nada. Añade un elemento para empezar a usar este plugin.",
   "0863bd3e6f0a3123": [

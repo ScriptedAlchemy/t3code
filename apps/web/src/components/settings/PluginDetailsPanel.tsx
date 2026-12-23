@@ -514,6 +514,7 @@ function ProviderPluginOptions({
           environmentId={environmentId}
           api={settingsApi}
           active={plugin.installed.enabled}
+          restartRequired={restartRequired}
           actions={actions}
           accountsUsing={accountsUsing}
         />

@@ -19534,7 +19534,6 @@
   "6d08f0285e2bbf34": "Dodaj folder",
   "b7820a37d8ff1918": "Repozytoria w tym folderze są częścią projektu, gdy tylko się w nim znajdą. Dodaj folder, aby sprowadzić jeden z innego miejsca.",
   "111a44209dc6e701": "Usuń",
-  "c0136052f5cb8fe1": "Ten adres używa HTTP, więc klucz jest wysyłany bez szyfrowania. Może go odczytać każdy w sieci między tymi komputerami.",
   "62fe78f40530ddd8": "Otwórz Wtyczki",
   "693ea2b78c273b2a": "Zainstalowane",
   "92ef720987bc2a06": "Szukaj wtyczek",
@@ -20226,9 +20225,9 @@
   "3d82e47755a19e14": ["Usunąć ", ["name"], "?"],
   "ecea0195303bda42": "Testowanie…",
   "5fca58d0700744a3": ["Dodaj do: ", ["list"]],
-  "1f32e116266bab27": "Zapisz bez szyfrowania",
   "9f8b5fb5ba56ac5b": "To połączenie nie może zarządzać dostawcami, więc nie widzi opcji tej wtyczki.",
   "b25d6fd3d9160ea9": "Wczytywanie opcji…",
+  "8021e4b9e176560d": "Te opcje ustawisz po ponownym uruchomieniu.",
   "6e42e145376d55d4": "Dodaj",
   "e4fadfb523ff5708": "Nic tu jeszcze nie ma. Dodaj pozycję, aby zacząć używać tej wtyczki.",
   "0863bd3e6f0a3123": [

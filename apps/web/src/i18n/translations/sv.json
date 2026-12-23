@@ -17977,7 +17977,6 @@
   "6d08f0285e2bbf34": "Lägg till mapp",
   "b7820a37d8ff1918": "Repon i den här mappen ingår i projektet så snart de finns där. Lägg till en mapp för att ta med ett från en annan plats.",
   "111a44209dc6e701": "Ta bort",
-  "c0136052f5cb8fe1": "Adressen använder HTTP, så nyckeln skickas utan kryptering. Alla på nätverket mellan de två datorerna kan läsa den.",
   "62fe78f40530ddd8": "Öppna Plugins",
   "693ea2b78c273b2a": "Installerade",
   "92ef720987bc2a06": "Sök plugins",
@@ -18651,9 +18650,9 @@
   "3d82e47755a19e14": ["Ta bort ", ["name"], "?"],
   "ecea0195303bda42": "Testar…",
   "5fca58d0700744a3": ["Lägg till i ", ["list"]],
-  "1f32e116266bab27": "Spara utan kryptering",
   "9f8b5fb5ba56ac5b": "Den här anslutningen kan inte hantera leverantörer och kan därför inte se pluginets alternativ.",
   "b25d6fd3d9160ea9": "Läser in alternativ…",
+  "8021e4b9e176560d": "Du kan ange de här alternativen efter omstarten.",
   "6e42e145376d55d4": "Lägg till",
   "e4fadfb523ff5708": "Inget här än. Lägg till något för att börja använda pluginet.",
   "0863bd3e6f0a3123": [

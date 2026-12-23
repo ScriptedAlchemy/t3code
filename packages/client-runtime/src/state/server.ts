@@ -1354,6 +1354,8 @@ export function createServerEnvironmentAtoms<R, E>(
     label: "environment-data:server:plugin-catalog",
     tag: WS_METHODS.serverListPlugins,
     execute: (input) => requestGuarded(WS_METHODS.serverListPlugins, input),
+    // Accounts start and stop using a plugin in Providers, and a change here names them first.
+    staleTimeMs: 0,
   });
   const pluginSettings = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:plugin-settings",

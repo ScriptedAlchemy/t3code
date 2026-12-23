@@ -30,7 +30,6 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import type { PluginSettingsEdit, usePluginSettings } from "./pluginCatalog";
-import { sendsSecretUnencrypted } from "./pluginCatalog.logic";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import type { PluginActions } from "./usePluginActions";
@@ -45,6 +44,7 @@ export function PluginSettingsForm({
   environmentId,
   api,
   active,
+  restartRequired,
   actions,
   accountsUsing,
 }: {
@@ -52,6 +52,8 @@ export function PluginSettingsForm({
   readonly api: SettingsApi;
   /** A disabled plugin keeps its options, shown but not editable. */
   readonly active: boolean;
+  /** A plugin the server has not loaded yet has no options to read. */
+  readonly restartRequired: boolean;
   readonly actions: PluginActions;
   readonly accountsUsing: (rowId: string) => ReadonlyArray<string>;
 }) {
@@ -70,7 +72,13 @@ export function PluginSettingsForm({
     return (
       <SettingsSection id="plugin-options" title={gt`Options`}>
         <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-          {api.error ? <span role="alert">{api.error}</span> : <T>Loading options…</T>}
+          {!api.error ? (
+            <T>Loading options…</T>
+          ) : restartRequired ? (
+            <T>You can set these options after the restart.</T>
+          ) : (
+            <span role="alert">{api.error}</span>
+          )}
         </p>
       </SettingsSection>
     );
@@ -375,7 +383,9 @@ function ListRow({
     <SettingsRow
       title={rowName(field, row)}
       description={
-        typeof detail === "string" ? <span className="break-all">{detail}</span> : undefined
+        typeof detail === "string" ? (
+          <span className="break-all whitespace-pre-line">{detail}</span>
+        ) : undefined
       }
       status={
         <>
@@ -463,7 +473,6 @@ function RowForm({
       );
     return value === undefined || String(value).trim() === "";
   });
-  const unencrypted = sendsSecretUnencrypted(field.fields, values);
   const submit = async () => {
     setSaving(true);
     setError(null);
@@ -555,14 +564,6 @@ function RowForm({
               </div>
             );
           })}
-          {unencrypted ? (
-            <p role="alert" className="text-sm text-warning-foreground">
-              <T>
-                This address uses HTTP, so the key is sent without encryption. Anyone on the network
-                between the two machines can read it.
-              </T>
-            </p>
-          ) : null}
           {error ? (
             <p role="alert" className="text-sm text-destructive">
               {error}
@@ -575,7 +576,7 @@ function RowForm({
           <T>Cancel</T>
         </Button>
         <Button type="submit" disabled={saving || missing || !secretsReady}>
-          {saving ? gt`Saving…` : unencrypted ? gt`Save without encryption` : gt`Save`}
+          {saving ? gt`Saving…` : gt`Save`}
         </Button>
       </DialogFooter>
     </form>

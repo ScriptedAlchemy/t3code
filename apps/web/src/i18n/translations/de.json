@@ -18157,7 +18157,6 @@
   "6d08f0285e2bbf34": "Ordner hinzufügen",
   "b7820a37d8ff1918": "Repositorys in diesem Ordner gehören zum Projekt, sobald sie dort liegen. Füge einen Ordner hinzu, um eines von woanders einzubinden.",
   "111a44209dc6e701": "Entfernen",
-  "c0136052f5cb8fe1": "Diese Adresse verwendet HTTP, daher wird der Schlüssel unverschlüsselt gesendet. Jeder im Netzwerk zwischen den beiden Rechnern kann ihn lesen.",
   "62fe78f40530ddd8": "Plugins öffnen",
   "693ea2b78c273b2a": "Installiert",
   "92ef720987bc2a06": "Plugins suchen",
@@ -18820,9 +18819,9 @@
   "3d82e47755a19e14": [["name"], " entfernen?"],
   "ecea0195303bda42": "Wird getestet…",
   "5fca58d0700744a3": ["Zu ", ["list"], " hinzufügen"],
-  "1f32e116266bab27": "Ohne Verschlüsselung speichern",
   "9f8b5fb5ba56ac5b": "Diese Verbindung darf keine Anbieter verwalten und kann die Optionen dieses Plugins daher nicht sehen.",
   "b25d6fd3d9160ea9": "Optionen werden geladen…",
+  "8021e4b9e176560d": "Du kannst diese Optionen nach dem Neustart festlegen.",
   "6e42e145376d55d4": "Hinzufügen",
   "e4fadfb523ff5708": "Noch nichts vorhanden. Füge einen Eintrag hinzu, um dieses Plugin zu nutzen.",
   "0863bd3e6f0a3123": [

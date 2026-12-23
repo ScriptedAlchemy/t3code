@@ -18168,7 +18168,6 @@
   "6d08f0285e2bbf34": "Ajouter un dossier",
   "b7820a37d8ff1918": "Les dépôts situés dans ce dossier font partie du projet dès qu’ils s’y trouvent. Ajoutez un dossier pour en intégrer un situé ailleurs.",
   "111a44209dc6e701": "Supprimer",
-  "c0136052f5cb8fe1": "Cette adresse utilise HTTP : la clé est envoyée sans chiffrement. Toute personne sur le réseau entre les deux machines peut la lire.",
   "62fe78f40530ddd8": "Ouvrir Plugins",
   "693ea2b78c273b2a": "Installés",
   "92ef720987bc2a06": "Rechercher des plugins",
@@ -18862,9 +18861,9 @@
   "3d82e47755a19e14": ["Retirer ", ["name"], " ?"],
   "ecea0195303bda42": "Test en cours…",
   "5fca58d0700744a3": ["Ajouter à ", ["list"]],
-  "1f32e116266bab27": "Enregistrer sans chiffrement",
   "9f8b5fb5ba56ac5b": "Cette connexion ne peut pas gérer les fournisseurs et ne voit donc pas les options de ce plugin.",
   "b25d6fd3d9160ea9": "Chargement des options…",
+  "8021e4b9e176560d": "Vous pourrez définir ces options après le redémarrage.",
   "6e42e145376d55d4": "Ajouter",
   "e4fadfb523ff5708": "Rien pour l’instant. Ajoutez un élément pour commencer à utiliser ce plugin.",
   "0863bd3e6f0a3123": [

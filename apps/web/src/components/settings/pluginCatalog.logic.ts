@@ -1,11 +1,4 @@
-import type {
-  PluginCatalog,
-  PluginCatalogEntry,
-  PluginSettingsScalarField,
-  PluginSettingsValue,
-  ServerProviderPlugin,
-} from "@t3tools/contracts";
-import { isLoopbackHost } from "@t3tools/shared/preview";
+import type { PluginCatalog, PluginCatalogEntry, ServerProviderPlugin } from "@t3tools/contracts";
 
 import { normalizeSearchText } from "~/lib/utils";
 
@@ -69,20 +62,6 @@ export function findCatalogPlugin(catalog: PluginCatalog, pluginId: string) {
 /** A pasted `provider.json` adds that one plugin; any other address is read as a registry. */
 export function isProviderReleaseUrl(url: string) {
   return URL.parse(url)?.pathname.endsWith("/provider.json") === true;
-}
-
-/** Whether saving would send a secret to another machine over plain HTTP. */
-export function sendsSecretUnencrypted(
-  fields: ReadonlyArray<PluginSettingsScalarField>,
-  values: Readonly<Record<string, PluginSettingsValue | null>>,
-) {
-  if (!fields.some((field) => field.type === "secret" && values[field.key])) return false;
-  return fields.some((field) => {
-    const value = values[field.key];
-    if (field.type !== "text" || typeof value !== "string") return false;
-    const url = URL.parse(value.trim());
-    return url?.protocol === "http:" && !isLoopbackHost(url.hostname);
-  });
 }
 
 /** Why this app and the environment can't use a provider plugin together, when their releases differ. */

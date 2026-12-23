@@ -14,6 +14,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
+import { deriveProviderInstanceEntry } from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -43,6 +44,15 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
   const query = useEnvironmentQuery(
     serverEnvironment.pluginCatalog({ environmentId, input: PLUGIN_LIST_INPUT }),
   );
+  const providers = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.providers,
+  );
+  // The server sends an unnamed account's ID; show the name the rest of the app gives it.
+  const nameOf = (instanceId: string, name: string) => {
+    const provider = providers?.find((entry) => entry.instanceId === instanceId);
+    return provider ? deriveProviderInstanceEntry(provider).displayName : name;
+  };
   const canChange = useAtomValue(serverEnvironment.changePlugins.permissionAtom(environmentId));
   const refresh = useAtomCommand(serverEnvironment.refreshPlugins, { reportFailure: false });
   const change = useAtomCommand(serverEnvironment.changePlugins, { reportFailure: false });
@@ -55,7 +65,16 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
     return toResult(result);
   };
   return {
-    catalog: query.data,
+    catalog: query.data && {
+      ...query.data,
+      plugins: query.data.plugins.map((plugin) => ({
+        ...plugin,
+        usedBy: plugin.usedBy.map(({ instanceId, name }) => ({
+          instanceId,
+          name: nameOf(instanceId, name),
+        })),
+      })),
+    },
     error: query.error,
     retry: query.refresh,
     canChange,

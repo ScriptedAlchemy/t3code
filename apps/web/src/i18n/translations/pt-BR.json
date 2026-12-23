@@ -18115,7 +18115,6 @@
   "6d08f0285e2bbf34": "Adicionar pasta",
   "b7820a37d8ff1918": "Os repositórios dentro desta pasta fazem parte do projeto assim que estão lá. Adicione uma pasta para trazer um de outro lugar.",
   "111a44209dc6e701": "Remover",
-  "c0136052f5cb8fe1": "Este endereço usa HTTP, então a chave é enviada sem criptografia. Qualquer pessoa na rede entre as duas máquinas pode lê-la.",
   "62fe78f40530ddd8": "Abrir Plugins",
   "693ea2b78c273b2a": "Instalados",
   "92ef720987bc2a06": "Buscar plugins",
@@ -18792,9 +18791,9 @@
   "3d82e47755a19e14": ["Remover ", ["name"], "?"],
   "ecea0195303bda42": "Testando…",
   "5fca58d0700744a3": ["Adicionar a ", ["list"]],
-  "1f32e116266bab27": "Salvar sem criptografia",
   "9f8b5fb5ba56ac5b": "Esta conexão não pode gerenciar provedores, então não pode ver as opções deste plugin.",
   "b25d6fd3d9160ea9": "Carregando opções…",
+  "8021e4b9e176560d": "Você poderá definir estas opções após a reinicialização.",
   "6e42e145376d55d4": "Adicionar",
   "e4fadfb523ff5708": "Nada aqui ainda. Adicione um item para começar a usar este plugin.",
   "0863bd3e6f0a3123": [
