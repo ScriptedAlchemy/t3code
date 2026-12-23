@@ -798,7 +798,7 @@ node apps/server/scripts/check-feature-transaction-runtime.ts
 (cd apps/web && vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx)
 ```
 
-The Node check loads both releases into the host with temporary SQLite storage. It verifies command replay, rejects a changed payload and a different session, then simulates a lost worker claim. It reopens the database without the plugin and restores the release to finish the task. The browser test loads the emitted default and compact composer controls. It checks that Attach still works with a focused draft and an image, then simulates a lost reply, denied access and a command conflict before a successful retry.
+The Node check loads both releases into the host with temporary SQLite storage. It verifies command replay, rejects a changed payload and a different session, then simulates a lost worker claim. It reopens the database without the plugin and restores the release to finish the task. A sibling thread then reads the project record that the first task saved. The check also calls the example's `remember` command tool over MCP, covering read-only access, stale revisions and replay after reopening. The browser test loads the emitted default and compact composer controls. It checks that Attach still works with a focused draft and an image, then simulates a lost reply, denied access and a command conflict before a successful retry.
 
 To try the action, follow the paired release steps above. Select both plugins before you start the web app and server.
 
@@ -809,6 +809,20 @@ export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts 
 In an existing thread, type a draft, attach an image, and choose **Post notice**. Look for **Transaction 1 committed** and **Transaction 1 completed**. The draft and attachment stay in place. If the result is uncertain, choose **Retry notice**. The client reuses the command ID with a fresh request ID. It keeps that ID across thread navigation until confirmation. Reloading the page clears the in-memory ID. To turn off the example, omit `--transaction` and restart both processes with the new selection.
 
 The packaged Linux job builds with both `--transaction` and `--scoring`. Its transaction launch adds `--feature-transaction-smoke` to `--federated-grok --composer-plugins --feature-plugins`. In the `available` artifact directory, inspect `transaction-before.png`, `transaction-after.png`, `feature-transaction.json`, and `feature-transaction-trace.json`. Expect two attributed notices, two journal events, two receipts, revision 2, and one successful task on attempt 1. The missing and mismatched server checks run without the transaction flag.
+
+#### Keep records for a project
+
+A format 23 or later release can declare `projectStorage` collections. The host stores their records per plugin and project, so every thread in the project reads the same ones. They remain in the host database when the plugin is disabled. Deleting the project blocks access without erasing them.
+
+Every write names the collection revision it read, and a stale revision is refused. A command returns its writes in `projectWrites`. They commit with its state and receipt, or not at all. A task can also write through `FeatureProjectStorageWriter` while it holds its lease. That write commits before the task finishes, so a retry must reuse the same mutation ID and changes. The example's `settled` collection uses a task and `notes` uses a command.
+
+#### Offer a command as an agent tool
+
+A format 24 or later release can list a domain command in `tools` with `access: "command"`. T3 serves it over MCP.
+
+- **Retry ID:** The caller supplies a `commandId`. The same caller gets the saved result by repeating that ID with the same input. Changed input is refused, and a new ID requests a new change. `expectedRevision` optionally refuses the call if the plugin's state for that thread has moved on.
+- **Effects:** A `data` command may change only the plugin's own state and project records. T3 refuses its plan if it posts notices, queues tasks or asks for any other host action. Declare `host` for those.
+- **Access:** Read-only MCP clients and linked environments cannot run command tools. A `data` command needs write access to the thread it targets. A `host` command needs full access.
 
 ### Run the index progress example
 

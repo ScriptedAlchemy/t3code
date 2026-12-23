@@ -5,6 +5,11 @@ import {
   type FeatureDomainImplementation,
 } from "@t3tools/plugin-api/feature-domain";
 import {
+  FeatureProjectStorage,
+  FeatureProjectStorageError,
+  FeatureProjectStorageWriter,
+} from "@t3tools/plugin-api/feature-project-storage";
+import {
   FeatureInvocation,
   implementFeatureOperation,
   type ServerFeaturePlugin,
@@ -18,12 +23,21 @@ import {
   transactionCommand,
   transactionDomain,
   transactionIdentity,
+  transactionNoteRead,
+  transactionNotes,
   transactionRead,
+  transactionRemember,
+  transactionSettled,
+  transactionSettledRead,
   transactionTask,
 } from "./transactionMetadata.ts";
 
 const decodeState = Schema.decodeUnknownSync(TransactionState);
 const decodeStateEffect = Schema.decodeUnknownEffect(TransactionState);
+const SettledRecord = Schema.Struct({ count: Schema.Int, threadId: Schema.String });
+const NoteRecord = Schema.Struct({ note: Schema.String });
+const decodeNote = Schema.decodeUnknownEffect(NoteRecord);
+const NOTE_KEY = "current";
 
 const domain: FeatureDomainImplementation = {
   declaration: transactionDomain,
@@ -61,6 +75,23 @@ const domain: FeatureDomainImplementation = {
         result: { count },
       });
     }),
+    implementFeatureDomainCommand(transactionRemember, ({ command, snapshot }) =>
+      Result.succeed({
+        state: snapshot.state,
+        events: [],
+        intents: [],
+        jobs: [],
+        projectWrites: [
+          {
+            collectionId: transactionNotes.localId,
+            mutationId: "remember",
+            expectedRevision: command.projectRevision,
+            changes: [{ type: "put", key: NOTE_KEY, value: { note: command.note } }],
+          },
+        ],
+        result: { note: command.note },
+      }),
+    ),
   ],
   events: [
     {
@@ -77,10 +108,23 @@ const domain: FeatureDomainImplementation = {
     defineFeatureTask({
       ...transactionTask,
       payload: Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThan(0)) }),
-      error: Schema.Never,
+      error: FeatureProjectStorageError,
       run: Effect.fn("TransactionFixture.settle")(function* (payload) {
         const context = yield* FeatureTaskContext;
         const state = yield* decodeStateEffect(context.snapshot.state).pipe(Effect.orDie);
+        const reader = yield* FeatureProjectStorage;
+        const writer = yield* FeatureProjectStorageWriter;
+        const { taskId, scope } = context.claim;
+        const { revision } = yield* reader.read(transactionSettled.localId, taskId);
+        // This commits before the task settles. A retried attempt reuses the mutation ID and
+        // identical changes, so the host returns the first receipt instead of writing again.
+        yield* writer.commit(transactionSettled.localId, {
+          mutationId: "settled",
+          expectedRevision: revision,
+          changes: [
+            { type: "put", key: taskId, value: { count: payload.count, threadId: scope.threadId } },
+          ],
+        });
         return {
           state: { ...state, completed: state.completed + 1 },
           events: [
@@ -110,6 +154,10 @@ export const featurePlugin = {
   ...transactionIdentity,
   target: "node",
   domains: [domain],
+  projectStorage: [
+    { declaration: transactionSettled, schema: SettledRecord, migrations: [] },
+    { declaration: transactionNotes, schema: NoteRecord, migrations: [] },
+  ],
   activate: Effect.succeed([
     implementFeatureOperation(
       transactionRead,
@@ -117,6 +165,24 @@ export const featurePlugin = {
         const invocation = yield* FeatureInvocation;
         const context = yield* invocation.readThreadContext;
         return { threadTitle: context.threadTitle };
+      }),
+    ),
+    implementFeatureOperation(
+      transactionSettledRead,
+      Effect.fn("TransactionFixture.readSettled")(function* () {
+        const storage = yield* FeatureProjectStorage;
+        const { revision, records } = yield* storage.list(transactionSettled.localId, {});
+        return { revision, records };
+      }),
+    ),
+    implementFeatureOperation(
+      transactionNoteRead,
+      Effect.fn("TransactionFixture.readNote")(function* () {
+        const storage = yield* FeatureProjectStorage;
+        const { revision, record } = yield* storage.read(transactionNotes.localId, NOTE_KEY);
+        if (record === null) return { revision, note: null };
+        const { note } = yield* decodeNote(record.value).pipe(Effect.orDie);
+        return { revision, note };
       }),
     ),
   ]),
