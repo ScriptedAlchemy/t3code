@@ -80,7 +80,7 @@ export async function sendSideMessage(input: {
     commandId: shown?.commandId ?? CommandId.make(uuidv4()),
     messageId: shown?.messageId ?? MessageId.make(uuidv4()),
   });
-  const { sentSideMessages: _messages, ...draft } = sideSendDraft(live);
+  const { sentSideMessages: _messages, freshContext: _clear, ...draft } = sideSendDraft(live);
   let ids = makeIds(shown, reusable);
   let message: SentSideMessage = { ...ids, status: "sending", draft: { ...draft, ...settings } };
   if (!(await saveBeforeSending(draftKey, message).catch(() => false))) {

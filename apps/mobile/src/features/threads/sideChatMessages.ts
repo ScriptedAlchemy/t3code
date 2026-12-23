@@ -96,7 +96,8 @@ export async function sideChatHasMessage(
   }
 }
 
-// Two screens can show the same thread. Share the answer until the last reader disconnects.
+// A second screen shares in-flight reads, but can check again after an unanswered one.
+const RETRY_DELAYS_MS = [1_200, 4_000];
 const lookups = new Map<
   string,
   {
@@ -131,33 +132,47 @@ export function useSentSideMessages(
       return () => clearTimeout(timer);
     }
     const key = JSON.stringify([draftKey, message.messageId]);
-    const controller = new AbortController();
-    const lookup = lookups.get(key) ?? {
-      readers: 0,
-      controller,
-      result: sideChatHasMessage({ environmentId, threadId }, message, controller),
-    };
-    lookups.set(key, lookup);
-    lookup.readers++;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let current = true;
-    void lookup.result.then((arrived) => {
-      if (!current) return;
-      settleSentSideMessage(
-        draftKey,
-        message.messageId,
-        typeof arrived === "string" ? false : arrived,
-        undefined,
-        arrived === false
-          ? () => discard({ environmentId, threadId: message.targetThreadId })
-          : undefined,
-      );
-    });
+    let release: (() => void) | undefined;
+    const check = (index: number) => {
+      const controller = new AbortController();
+      const lookup = lookups.get(key) ?? {
+        readers: 0,
+        controller,
+        result: sideChatHasMessage({ environmentId, threadId }, message, controller),
+      };
+      lookups.set(key, lookup);
+      lookup.readers++;
+      release = () => {
+        if (--lookup.readers === 0) {
+          if (lookups.get(key) === lookup) lookups.delete(key);
+          lookup.controller.abort();
+        }
+      };
+      void lookup.result.then((arrived) => {
+        if (!current) return;
+        release?.();
+        release = undefined;
+        settleSentSideMessage(
+          draftKey,
+          message.messageId,
+          typeof arrived === "string" ? false : arrived,
+          undefined,
+          arrived === false
+            ? () => discard({ environmentId, threadId: message.targetThreadId })
+            : undefined,
+        );
+        const delay = RETRY_DELAYS_MS[index];
+        if (arrived === null && delay !== undefined)
+          timer = setTimeout(() => check(index + 1), delay);
+      });
+    };
+    check(0);
     return () => {
       current = false;
-      if (--lookup.readers === 0) {
-        lookups.delete(key);
-        lookup.controller.abort();
-      }
+      clearTimeout(timer);
+      release?.();
     };
   }, [draftKey, environmentId, threadId, connected, message, discard]);
 }

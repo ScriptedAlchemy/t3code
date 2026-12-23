@@ -220,6 +220,7 @@ import {
   flushComposerDrafts,
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
+  mergeComposerDraftContent,
   migrateLegacyNewTaskDraft,
   modelOptionMemoryAtom,
   releaseUnusedComposerAttachmentFiles,
@@ -2289,7 +2290,14 @@ describe("a /side message while its side chat starts", () => {
       const denied = (commandType: string, commandId: CommandId) =>
         AsyncResult.failure(
           Cause.fail(
-            new OrchestrationV2DispatchCommandError({ commandType, commandId, message: "refused" }),
+            new OrchestrationV2DispatchCommandError({
+              commandType,
+              commandId,
+              message: "refused",
+              cause: Object.assign(new Error("refused"), {
+                name: "OrchestratorCommandPreviouslyRejectedError",
+              }),
+            }),
           ),
         );
       let accepted = 0;
@@ -2364,10 +2372,42 @@ describe("a /side message while its side chat starts", () => {
       if (reason === "unknown") {
         expect(messages()).toMatchObject([old]);
         expect(discard).not.toHaveBeenCalled();
-      } else if (reason !== "fork") expect(discard).toHaveBeenCalledWith(old.targetThreadId);
+      } else expect(discard).toHaveBeenCalledWith(old.targetThreadId);
       await flushComposerDrafts();
     },
   );
+
+  it("ignores a late replacement when a different message owns the draft", async () => {
+    write();
+    const first = await send();
+    first.finish(true);
+    await first.done;
+    setComposerDraftText(draftKey, "/side other");
+    const other = await send();
+    const before = appAtomRegistry.get(composerDraftsAtom);
+    expect(await first.attempt.replaceIds()).toBe(false);
+    expect(appAtomRegistry.get(composerDraftsAtom)).toBe(before);
+    other.finish(true);
+    await other.done;
+  });
+
+  it("merges signed-out text ahead of a shown question without dropping its IDs", async () => {
+    const env = EnvironmentId.make("environment-1");
+    setComposerDraftText(draftKey, "archived");
+    await archiveCloudComposerDrafts("owner", new Set([env]), [env]);
+    write();
+    const first = await send();
+    first.finish(false);
+    await first.done;
+    await restoreCloudComposerDrafts("owner");
+    expect(messages()).toMatchObject([{ ...first.attempt.ids, status: "unconfirmed" }]);
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, false);
+    expect(draft().text).toBe("archived\n\n" + text);
+    await mergeComposerDraftContent(draftKey, { text: "share", attachments: [] });
+    expect(messages()).toEqual([]);
+    await kill();
+    expect(draft().text).toContain("share");
+  });
 
   it("discards a verified empty side chat only when its question is edited", async () => {
     write();
@@ -2479,7 +2519,8 @@ describe("a /side message while its side chat starts", () => {
     const id = messages()[0]!.messageId;
     settleSentSideMessage(draftKey, id, null);
     expect(draft().runtimeMode).toBeUndefined();
-    expect(sideSendDraft(draft())).toMatchObject({ ...previous, freshContext: true });
+    expect(sideSendDraft(draft())).toMatchObject(previous);
+    expect(sideSendDraft(draft()).freshContext).toBeUndefined();
     expect(sideSendDraft(draft(), "approval-required").runtimeMode).toBe("approval-required");
     updateComposerDraftSettings(draftKey, {
       runtimeMode: "approval-required",

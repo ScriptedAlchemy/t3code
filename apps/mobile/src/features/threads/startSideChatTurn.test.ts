@@ -2,13 +2,15 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  OrchestrationV2DispatchCommandError,
   ProviderInstanceId,
   ThreadId,
   type ProviderInteractionMode,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { startSideChatTurn, readSideMessage, startSavedSideChat } from "./startSideChatTurn";
 
@@ -123,6 +125,26 @@ it("finds the original user item beyond the latest page and after deletion, reje
       }),
     ),
   ).toBe("used");
+  const projection = { thread: { id: ids.targetThreadId }, runs: [], turnItems: [] };
+  const other = ThreadId.make("other");
+  expect(
+    await readSideMessage(
+      ids,
+      async () => null,
+      async () => ({
+        ...projection,
+        runs: [{ threadId: other, userMessageId: null }],
+        turnItems: [{ threadId: other, type: "user_message" }],
+      }),
+    ),
+  ).toBe(false);
+  expect(
+    await readSideMessage(
+      ids,
+      async () => null,
+      async () => ({ ...projection, thread: { ...projection.thread, deletedAt: "deleted" } }),
+    ),
+  ).toBe("missing");
   const lookup = async (threadId: ThreadId, itemId: string) =>
     threadId === "side" && itemId === "turn-item:message:message%3Aid" ? item : null;
   expect(await readSideMessage(ids, lookup, async () => null)).toBe(true);
@@ -186,7 +208,6 @@ it("uses the chosen permissions after a failed mode change and checks receipts b
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
         runtimeMode: "full-access",
         interactionMode: "plan",
-        freshContext: true,
       },
       hasMessage: async () => arrived,
       forkSideChat: async () => {
@@ -210,7 +231,7 @@ it("uses the chosen permissions after a failed mode change and checks receipts b
       },
       startTurn: async ({ input }) => {
         seen.push(input.commandId ?? "missing");
-        expect(input.freshContext).toBe(true);
+        expect(input.freshContext).toBeUndefined();
         return success();
       },
     });
@@ -222,4 +243,157 @@ it("uses the chosen permissions after a failed mode change and checks receipts b
   expect(seen).toEqual([]);
   expect(await retry(false)).toBeNull();
   expect(seen).toEqual(["full-access", "plan", "send"]);
+});
+
+const wire = Schema.fromJsonString(OrchestrationV2DispatchCommandError);
+const rejected = "OrchestratorCommandPreviouslyRejectedError";
+const savedIds = {
+  targetThreadId: ThreadId.make("side"),
+  forkCommandId: CommandId.make("fork"),
+  commandId: CommandId.make("send"),
+  messageId: MessageId.make("message"),
+};
+function dispatchFailure(commandType: string, commandId: CommandId, name: string) {
+  const cause = new Error("Command was previously rejected");
+  cause.name = name;
+  const encoded = Schema.encodeSync(wire)(
+    new OrchestrationV2DispatchCommandError({
+      commandId,
+      commandType,
+      message: cause.message,
+      cause,
+    }),
+  );
+  return AsyncResult.failure(Cause.fail(Schema.decodeSync(wire)(encoded)));
+}
+
+function retryCommands() {
+  const source = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("parent") };
+  const success = async () => AsyncResult.success(undefined);
+  const settings = {
+    runtimeMode: "approval-required",
+    interactionMode: "plan",
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "model" },
+    freshContext: true,
+  } as const;
+  return {
+    source,
+    settings,
+    message: { text: "question", attachments: [], titleSeed: "question" },
+    title: "Side chat",
+    attempt: { ids: savedIds, sentBefore: true, replaceIds: vi.fn(async () => false) },
+    discard: vi.fn(),
+    hasMessage: async () => false,
+    forkSideChat: success,
+    setRuntimeMode: success,
+    setInteractionMode: success,
+    startTurn: vi.fn(success),
+    loadSideChat: async (id: ThreadId) => ({
+      id,
+      lineage: { parentThreadId: source.threadId, sideChat: true },
+      latestRun: null,
+      latestUserMessageAt: null,
+    }),
+  };
+}
+
+it.each([
+  ["fork", "OrchestratorDispatchError"],
+  ["message", "OrchestratorDispatchError"],
+  ["fork", "ServerRuntimeStartupError"],
+  ["message", "ServerRuntimeStartupError"],
+] as const)("keeps an accepted question's IDs after %s replay returns %s", async (step, name) => {
+  const commands = retryCommands();
+  const fork = step === "fork";
+  const response = dispatchFailure(
+    fork ? "thread.fork" : "message.dispatch",
+    fork ? savedIds.forkCommandId : savedIds.commandId,
+    name,
+  );
+  const result = await startSavedSideChat<unknown>({
+    ...commands,
+    hasMessage: async () => (fork ? null : false),
+    ...(fork ? { forkSideChat: async () => response } : { startTurn: async () => response }),
+  });
+  expect(result?.step).toBe(step);
+  expect(commands.attempt.replaceIds).not.toHaveBeenCalled();
+  expect(commands.discard).not.toHaveBeenCalled();
+  expect(await startSavedSideChat({ ...commands, hasMessage: async () => true })).toBeNull();
+  expect(commands.startTurn).not.toHaveBeenCalled();
+});
+
+it("reuses an empty fork after a temporary receipt failure and ignores a parent's pending clear", async () => {
+  const commands = retryCommands();
+  await startSavedSideChat({
+    ...commands,
+    forkSideChat: async () =>
+      dispatchFailure("thread.fork", savedIds.forkCommandId, "OrchestratorDispatchError"),
+  });
+  expect(commands.attempt.replaceIds).not.toHaveBeenCalled();
+  expect(commands.discard).not.toHaveBeenCalled();
+  expect(await startSavedSideChat(commands)).toBeNull();
+  expect(commands.startTurn).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        threadId: savedIds.targetThreadId,
+        commandId: savedIds.commandId,
+      }),
+    }),
+  );
+  expect(commands.startTurn).toHaveBeenCalledWith(
+    expect.objectContaining({ input: expect.not.objectContaining({ freshContext: true }) }),
+  );
+});
+
+it("only replaces a replay with a matching rejection, never a first send, mode error or another command", async () => {
+  const commands = retryCommands();
+  const wrong = CommandId.make("unrelated");
+  const denied = async () => dispatchFailure("thread.fork", savedIds.forkCommandId, rejected);
+  const unwrapped = Object.assign(new Error("failed"), {
+    commandId: savedIds.forkCommandId,
+    commandType: "thread.fork",
+    cause: { name: rejected },
+  });
+  for (const override of [
+    { forkSideChat: async () => dispatchFailure("thread.fork", wrong, rejected) },
+    { startTurn: async () => dispatchFailure("message.dispatch", wrong, rejected) },
+    { forkSideChat: async () => AsyncResult.failure(Cause.fail(unwrapped)) },
+    { forkSideChat: denied, attempt: { ...commands.attempt, sentBefore: false } },
+    { setInteractionMode: denied },
+    { setRuntimeMode: denied },
+  ]) {
+    expect(await startSavedSideChat<unknown>({ ...commands, ...override })).not.toBeNull();
+    expect(commands.attempt.replaceIds).not.toHaveBeenCalled();
+    expect(commands.discard).not.toHaveBeenCalled();
+  }
+});
+
+it("checks the receipt again after replay and refuses a shell from another parent", async () => {
+  const commands = retryCommands();
+  for (const answer of [true, "missing", "used"] as const) {
+    let first = true;
+    const result = await startSavedSideChat({
+      ...commands,
+      hasMessage: async () => {
+        if (first) {
+          first = false;
+          return false;
+        }
+        return answer;
+      },
+    });
+    if (answer === true) expect(result).toBeNull();
+    else expect(commands.attempt.replaceIds).toHaveBeenCalledOnce();
+    commands.attempt.replaceIds.mockClear();
+  }
+  expect(
+    await startSavedSideChat({
+      ...commands,
+      loadSideChat: async (id) => ({
+        ...(await commands.loadSideChat(id)),
+        lineage: { parentThreadId: ThreadId.make("other"), sideChat: true },
+      }),
+    }),
+  ).toEqual({ step: "unavailable" });
+  expect(commands.startTurn).not.toHaveBeenCalled();
 });

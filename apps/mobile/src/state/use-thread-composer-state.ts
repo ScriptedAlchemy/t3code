@@ -765,7 +765,6 @@ export function useThreadComposerState(input: {
           runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
           interactionMode: sendInteractionMode,
           modelSelection,
-          ...(draft.freshContext ? { freshContext: true } : {}),
         };
         const started = await sendSideMessage({
           draftKey: threadKey,

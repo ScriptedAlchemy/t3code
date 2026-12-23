@@ -31,7 +31,6 @@ export type SideChatSettings = {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly modelSelection: ModelSelection;
-  readonly freshContext?: boolean;
 };
 
 type Command<Input, E> = (request: {
@@ -86,7 +85,6 @@ export async function startSideChatTurn<E>(input: {
       // The server confirms a resent command id from its receipt, so a lost reply cannot
       // restore a question it already accepted.
       resendUntilAnswered: true,
-      ...(input.settings.freshContext ? { freshContext: true } : {}),
     },
   });
   return result._tag === "Failure" ? ({ step: "message", result } as const) : null;
@@ -103,6 +101,11 @@ type SideChatShell = {
 export type SideMessageReceipt = boolean | null | "missing" | "used";
 
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
+// Schema.Defect keeps the server error's name across RPC, but drops its tagged fields.
+// A generic dispatch error can be returned even after the message was committed.
+const isStoredRejection = Schema.is(
+  Schema.Struct({ name: Schema.Literal("OrchestratorCommandPreviouslyRejectedError") }),
+);
 
 /** A retry may replace a refused command or a verified absent question on an unusable fork, once. */
 export async function startSavedSideChat<E>(input: {
@@ -170,8 +173,9 @@ export async function startSavedSideChat<E>(input: {
     if (!failure || failure.step === "unavailable") return failure;
     const { targetThreadId, forkCommandId, commandId } = attempt.ids;
     if (failure.step !== "replace") {
+      if (!retry || failure.step === "permissions" || failure.step === "mode") return failure;
       const error = Cause.squash(failure.result.cause);
-      if (!isDispatchError(error)) return failure;
+      if (!isDispatchError(error) || !isStoredRejection(error.cause)) return failure;
       if (
         failure.step === "fork" &&
         (error.commandType !== "thread.fork" || error.commandId !== forkCommandId)
@@ -182,9 +186,8 @@ export async function startSavedSideChat<E>(input: {
         (error.commandType !== "message.dispatch" || error.commandId !== commandId)
       )
         return failure;
-      if (failure.step !== "fork") input.discard(targetThreadId);
-      if (!retry || failure.step === "permissions" || failure.step === "mode") return failure;
-    } else input.discard(targetThreadId);
+    }
+    input.discard(targetThreadId);
     if (!(await attempt.replaceIds())) return unavailable;
     retry = false;
   }
