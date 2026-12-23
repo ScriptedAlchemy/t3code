@@ -9,6 +9,7 @@ export type DraftVersionStorage = Pick<
 const newId = () => crypto.getRandomValues(new Uint32Array(4)).join("-");
 
 const VERSION_PREFIX = "t3code:composer-draft:v1:";
+const ROOM_KEY = "t3code:composer-draft-room";
 const ERASED_PREFIX = "t3code:composer-draft-erased:";
 /** A page that slept longer than this may write back what was erased meanwhile. */
 const ERASED_MARK_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
@@ -66,17 +67,14 @@ export function saveDraftVersion(
   const text = JSON.stringify(version);
   try {
     storage.setItem(VERSION_PREFIX + id, text);
-  } catch (error) {
-    // A nearly full storage has room for one of them. Put the old one back if that fails too.
-    const texts = replaces.map((each) => [each, storage.getItem(VERSION_PREFIX + each)] as const);
-    if (texts.length === 0) throw error;
+  } catch {
+    // A nearly full storage has room for one of them. Other pages hear of a removal at once, so
+    // first see that there is room for the difference. This throws when there is not.
+    const old = replaces.map((each) => storage.getItem(VERSION_PREFIX + each) ?? "").join("");
+    storage.setItem(ROOM_KEY, "x".repeat(Math.max(0, text.length - old.length + 100)));
+    storage.removeItem(ROOM_KEY);
     for (const each of replaces) storage.removeItem(VERSION_PREFIX + each);
-    try {
-      storage.setItem(VERSION_PREFIX + id, text);
-    } catch {
-      for (const [each, old] of texts) if (old) storage.setItem(VERSION_PREFIX + each, old);
-      throw error;
-    }
+    storage.setItem(VERSION_PREFIX + id, text);
   }
   parsed.set(VERSION_PREFIX + id, version);
   for (const each of replaces) storage.removeItem(VERSION_PREFIX + each);

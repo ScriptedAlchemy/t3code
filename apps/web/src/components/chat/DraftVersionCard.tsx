@@ -44,7 +44,7 @@ export function DraftVersionNotices(props: {
       {version ? (
         <div className="mb-2">
           <KeptMessageCard
-            key={version.startedAt}
+            key={version.id}
             title={gt`Another version of this draft`}
             note={gt`From another tab, or from a message that was not sent. Using it keeps the text you have here.`}
             message={{

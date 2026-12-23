@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { openDraftTab } from "../test/draftTab";
 import { visibleDraftVersions } from "./composerDraftRules";
@@ -34,16 +34,19 @@ it("two real tabs that type in the same threads at once lose none of 800 changes
       ),
     ),
   );
-  const versions = readDraftVersions(localStorage);
-  const texts = threads.map((threadId) =>
-    visibleDraftVersions(versions, scopedThreadKey({ environmentId, threadId })).map(
-      ({ content }) => (content as { prompt: string }).prompt,
-    ),
-  );
-  const lost = texts.flatMap((kept, index) =>
-    [`A${index}.`, `B${index}.`].filter((words) => !kept.some((text) => text.includes(words))),
-  );
-  expect(lost).toEqual([]);
-  // Otherwise the tabs never met, and this proved nothing.
-  expect(texts.filter((kept) => kept.length > 1).length).toBeGreaterThan(0);
+  // What another process wrote last reaches this page a little later.
+  await vi.waitFor(() => {
+    const versions = readDraftVersions(localStorage);
+    const texts = threads.map((threadId) =>
+      visibleDraftVersions(versions, scopedThreadKey({ environmentId, threadId })).map(
+        ({ content }) => (content as { prompt: string }).prompt,
+      ),
+    );
+    const lost = texts.flatMap((kept, index) =>
+      [`A${index}.`, `B${index}.`].filter((words) => !kept.some((text) => text.includes(words))),
+    );
+    expect(lost).toEqual([]);
+    // Otherwise the tabs never met, and this proved nothing.
+    expect(texts.filter((kept) => kept.length > 1).length).toBeGreaterThan(0);
+  });
 });

@@ -4986,9 +4986,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               return { sendingDraftsByThreadKey: rest };
             });
           // A sent message must not wait for the next save to leave the browser's storage.
-          const remove = () => draftSync.clear(threadKey);
-          remove();
-          options?.keepSavedUntil?.then(release, release).then(remove);
+          draftSync.clear(threadKey, true);
+          options?.keepSavedUntil?.then(release, release).then(() => draftSync.clear(threadKey));
         },
         clearComposerPromptAndImages: (threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";

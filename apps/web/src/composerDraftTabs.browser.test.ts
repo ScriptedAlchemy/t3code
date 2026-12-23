@@ -207,6 +207,51 @@ describe("a message whose attachments are still uploading", () => {
   });
 });
 
+/** What the app's send does, here for a message without attachments. */
+const sendAtOnce = `store.clearComposerContent(ref, { keepSavedUntil: Promise.resolve() });
+  await new Promise((resolve) => setTimeout(resolve, 50));`;
+
+describe("a message that could not be sent", () => {
+  it("is offered itself, not what was typed while its file uploaded", async () => {
+    const { a } = await openTwo("First message");
+    await a.run(`const sent = new Promise((resolve) => { app.finish = resolve; });
+      store.clearComposerContent(ref, { keepSavedUntil: sent });`);
+    await a.type("Second message");
+    await a.save();
+    await a.run(`app.finish(); await new Promise((resolve) => setTimeout(resolve, 50));
+      app.draftSync.offerSent(key);`);
+    expect(await a.text()).toBe("Second message");
+    expect(saved()).toEqual(["First message", "Second message"]);
+  });
+
+  it("does not bring back an earlier one when it was too big to save", async () => {
+    const { a } = await openTwo("Yes, delete it");
+    await a.run(sendAtOnce);
+    await a.type(`Too big ${"x".repeat(6_000_000)}`);
+    await a.save();
+    await a.run(sendAtOnce);
+    await a.type("Next message");
+    await a.run("app.draftSync.offerSent(key);");
+    expect(saved()).toEqual(["Next message"]);
+  });
+});
+
+it("another version waits until the message being sent has uploaded", async () => {
+  const { a, b } = await openTwo("Fix the build");
+  await Promise.all([a.type("With a file"), b.type("From B")]);
+  await Promise.all([a.save(), b.save()]);
+  await soon(async () => expect(await a.offered()).toBe("From B"));
+  const useOther =
+    "return app.draftSync.showOther(key, app.useDraftVersionStore.getState().offered[key].id);";
+  await a.run(`const sent = new Promise((resolve) => { app.finish = resolve; });
+    store.clearComposerContent(ref, { keepSavedUntil: sent });`);
+  expect(await a.run(useOther)).toBe("attachments");
+  await a.run("app.finish();");
+  await soon(async () => expect(saved()).toEqual(["From B"]));
+  expect(await a.run(useOther)).toBeNull();
+  expect(await a.text()).toBe("From B");
+});
+
 it("two tabs with one new thread keep both texts, and a thread to send them in", async () => {
   const { a, b } = await openTwo();
   const start = `const id = app.DraftId.make("new-thread");
@@ -259,6 +304,30 @@ describe("a draft erased in one real tab", () => {
     expect(saved()).toEqual(["After that"]);
   });
 });
+
+it.each([
+  ["thread", "is open", "store.clearDraftThread(ref, { erase: true });"],
+  ["thread", "fell asleep", "store.clearDraftThread(ref, { erase: true });"],
+  ["environment", "is open", "app.clearComposerDraftsEnvironment(ref.environmentId);"],
+  ["environment", "fell asleep", "app.clearComposerDraftsEnvironment(ref.environmentId);"],
+])(
+  "a draft erased with its %s stays erased when a tab that %s was just typed in",
+  async (...row) => {
+    const [, state, erase] = row;
+    const { a, b } = await openTwo("Fix the build");
+    await b.type("Typed just before");
+    if (state === "fell asleep") await b.act("freeze");
+    await a.run(erase);
+    if (state === "fell asleep") await b.act("wake");
+    // B heard of the mark, which comes last. Its own page knows first whether it wrote anything back.
+    await soon(async () => expect(await b.text()).toBe(""));
+    await b.save();
+    const left =
+      "return Object.keys(localStorage).filter((each) => each.includes('composer-draft:v1:'));";
+    expect(await b.run(left)).toEqual([]);
+    await soon(async () => expect([await a.run(left), await a.text()]).toEqual([[], ""]));
+  },
+);
 
 describe("the browser's storage", () => {
   const image = (id: string, size: number) => ({
@@ -325,6 +394,35 @@ describe("the browser's storage", () => {
     expect(await isUnsaved(a)).toBe(false);
     expect(saved()).toEqual(["Short", long]);
   });
+
+  it.each(["is nearly full", "takes nothing"])(
+    "leaves the other tab's text alone when it %s and a save fails",
+    async (state) => {
+      const { a, b } = await openTwo("Saved before");
+      using _full = await fill(state === "takes nothing" ? 100_000 : 0, a, b);
+      if (state === "takes nothing")
+        await b.run(
+          "Storage.prototype.setItem = () => { throw new DOMException('', 'QuotaExceededError'); };",
+        );
+      await b.type(`Too long ${"x".repeat(20_000)}`);
+      // Every change the other tab hears of counts, also one that is taken back at once.
+      await a.run(`app.seen = new Set();
+        app.useComposerDraftStore.subscribe((state) =>
+          app.seen.add(state.draftsByThreadKey[key]?.prompt ?? ""));`);
+      await b.save();
+      expect(await isUnsaved(b)).toBe(true);
+      // A hears of B's changes in their order, so of this one last.
+      await b.run("localStorage.removeItem('fill');");
+      await soon(async () =>
+        expect(await a.run("return localStorage.getItem('fill');")).toBeNull(),
+      );
+      expect(await a.text()).toBe("Saved before");
+      expect(
+        await a.run("return [...app.seen].filter((text) => text !== 'Saved before');"),
+      ).toEqual([]);
+      expect(saved()).toEqual(["Saved before"]);
+    },
+  );
 
   it("has drafts of the version before, which are read once and not lost", async () => {
     await closeDraftTabs();

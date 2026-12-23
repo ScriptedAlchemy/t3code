@@ -215,7 +215,7 @@ On web and desktop, unsent text is saved in the browser as you type, with its at
 - **Use this version** puts it in the composer. The text you had stays, as the other version.
 - **Discard** deletes it, after a question. If there are more, the next one appears.
 
-Once you send a message, no other tab can send the same draft again. If you press Send in a tab that did not know yet, nothing is sent: the composer shows what is there now and says so. A message that could not be sent returns to the composer, or above it if you typed on.
+Once you send a message, its draft is gone from your other tabs too. If you press Send in a tab that did not know yet, nothing is sent: the composer shows what is there now and says so. A message that could not be sent returns to the composer, or above it if you typed on.
 
 If browser storage is full or blocked, T3 Code says that the draft is not saved. Keep the page open until there is room again.
 

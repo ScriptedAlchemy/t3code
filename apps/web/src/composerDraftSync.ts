@@ -69,7 +69,7 @@ export function createDraftSync(host: {
   /** The id for a draft's next version, when it must be the same in every page. */
   const nextIds = new Map<string, string>();
   /** What was last sent from here, to offer again if that failed after the user typed on. */
-  const sentContents = new Map<string, Content>();
+  const sentContents = new Map<string, Content | undefined>();
   let seenMarks = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -155,6 +155,9 @@ export function createDraftSync(host: {
             host.belongsToEnvironment(key, EnvironmentId.make(scope.slice(prefix.length)))),
       );
       if (!isErased) continue;
+      // Hearing of the removal before the mark, this page may have saved its text again.
+      const id = shownDrafts.get(key)?.id;
+      if (id) removeDraftVersion(storage, id);
       host.show(key, undefined);
       shownDrafts.delete(key);
       sentContents.delete(key);
@@ -182,7 +185,7 @@ export function createDraftSync(host: {
     const version = saveDraftVersion(storage, {
       draftKey: key,
       content,
-      startedAt: shown?.id ? shown.startedAt : undefined,
+      startedAt: shown?.startedAt,
       after: after ? [after] : [],
       ...(id !== undefined && { id }),
       ...(session && { session }),
@@ -237,6 +240,7 @@ export function createDraftSync(host: {
           save(key, content!);
         } catch {
           unsaved.add(key);
+          setShown(key, { id: null, startedAt: Date.now(), ...shownDrafts.get(key) });
         }
       } else if (step.type === "remove") {
         const id = shownDrafts.get(key)?.id;
@@ -260,7 +264,7 @@ export function createDraftSync(host: {
   /** Whether what the composer shows is saved, so that it can show something else. */
   const canLeave = (key: string) => {
     sync();
-    if (host.hasLocalAttachments(key)) return "attachments" as const;
+    if (host.hasLocalAttachments(key) || host.isBeingSent(key)) return "attachments" as const;
     return useDraftVersionStore.getState().unsaved.has(key) ? ("unsaved" as const) : null;
   };
 
@@ -285,11 +289,12 @@ export function createDraftSync(host: {
       sync();
     },
     /** Removes the version of a draft that was sent or cleared, unless it is still being sent. */
-    clear: (key: string) => {
+    clear: (key: string, isNew = false) => {
       const shown = shownDrafts.get(key);
-      if (shown?.content) sentContents.set(key, shown.content);
+      const content = readContents()[key] ?? shown?.content;
+      if (isNew) sentContents.set(key, content);
       // Never saved, so there is nothing to remove. The composer still stays empty from now on.
-      else if (!readContents()[key]) setNothingShown(key, shown?.after);
+      if (!content) setNothingShown(key, shown?.after);
       sync();
     },
     /** Removes every page's versions of some drafts, or of an environment's. */
