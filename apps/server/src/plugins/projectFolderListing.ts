@@ -161,6 +161,7 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
   const list = Effect.fn("ProjectFolderListing.list")(function* (
     root: Directory,
     isWithheld: (folder: Directory) => boolean,
+    withheldCount = 0,
   ) {
     const deadline = (yield* Clock.currentTimeMillis) + TIME_LIMIT_MS;
     const files: Array<FolderListing["files"][number]> = [];
@@ -190,25 +191,44 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
           continue;
         }
         const read = yield* Effect.tryPromise({
-          try: (signal) => entriesOf(expected, budget, signal),
+          try: (signal) => entriesOf(expected, budget + withheldCount, signal),
           catch: asUnavailable,
         }).pipe(Effect.orElseSucceed(() => undefined));
         if (read === undefined) {
           partial = true;
           continue;
         }
-        budget -= read.entries.length;
-        const names = new Set(read.entries.map((entry) => entry.name));
-        const hasGit = read.entries.some((entry) => entry.name.toLowerCase() === ".git");
+        // Allow room for each possible withheld root, then charge only entries in view.
+        const directories = read.entries.filter(
+          (entry) => entry.isDirectory() && isPrintable(entry.name) && !isPrivateName(entry.name),
+        );
+        const withheld = new Set(
+          withheldCount === 0
+            ? []
+            : yield* Effect.filter(
+                directories,
+                (entry) =>
+                  directory(path.join(expected, entry.name)).pipe(
+                    Effect.map(isWithheld),
+                    Effect.orElseSucceed(() => false),
+                  ),
+                { concurrency: 8 },
+              ),
+        );
+        const included = read.entries.filter((entry) => !withheld.has(entry));
+        const entries = included.slice(0, budget);
+        budget -= entries.length;
+        const names = new Set(entries.map((entry) => entry.name));
+        const hasGit = entries.some((entry) => entry.name.toLowerCase() === ".git");
         if (relative !== "" && (hasGit || BARE_REPOSITORY.every((name) => names.has(name)))) {
           continue;
         }
-        if (!read.complete) {
+        if (!read.complete || entries.length < included.length) {
           truncated = true;
           // The unread rest could hold the `.git` that makes these another repository's files.
           if (relative !== "") continue;
         }
-        const visible = read.entries
+        const visible = entries
           .filter((entry) => !isPrivateName(entry.name))
           .toSorted((a, b) => (a.name < b.name ? -1 : 1));
         const room = limits.files - files.length;

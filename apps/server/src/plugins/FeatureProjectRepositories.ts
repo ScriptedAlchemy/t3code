@@ -518,7 +518,10 @@ const make = Effect.gen(function* () {
     });
     /** The folder the answers above are about, to compare with the one a caller reads. */
     const identityOf = (folder: string) => located(folder).pipe(Effect.flatMap(identify));
-    return { contains, usesWorktree, identityOf, startsAt };
+    const withheldCount = [...new Set([...owners.keys(), ...followers.keys()])].filter(
+      startsAt,
+    ).length;
+    return { contains, usesWorktree, identityOf, startsAt, withheldCount };
   });
 
   const repositorySources = Effect.fn("FeatureProjectRepositories.repositorySources")(function* (
@@ -799,6 +802,7 @@ const make = Effect.gen(function* () {
       ...decideProjectAccess(projectFolder, project, observed),
       hidden: observed.filter((entry) => entry.foreign),
       startsAt: (identity: string) => others?.startsAt(identity) ?? false,
+      withheldCount: others?.withheldCount ?? 0,
     };
   });
   type ProjectAccess = Effect.Success<ReturnType<typeof projectAccess>>;
@@ -860,11 +864,15 @@ const make = Effect.gen(function* () {
       const decision = yield* projectAccess(project, true);
       const visible = new Map(listedRepositories(decision).map(({ id, root }) => [root, id]));
       const met = new Map<string, boolean>();
-      const listing = yield* plainFolder.list(root, (folder) => {
-        const theirs = decision.startsAt(folder.identity);
-        met.set(folder.identity, theirs);
-        return theirs && !visible.has(folder.path);
-      });
+      const listing = yield* plainFolder.list(
+        root,
+        (folder) => {
+          const theirs = decision.startsAt(folder.identity);
+          met.set(folder.identity, theirs);
+          return theirs && !visible.has(folder.path);
+        },
+        decision.withheldCount,
+      );
       yield* plainFolder.verify(project.workspaceRoot, root);
       const now = yield* verifyAccess(project, decision);
       for (const [folder, theirs] of met) {
@@ -1387,7 +1395,10 @@ const make = Effect.gen(function* () {
   ) {
     if (projectFolder && (yield* plainFolder.isPersonal(yield* directory(project.workspaceRoot))))
       return yield* unavailable();
-    const access = yield* projectAccess(project, projectFolder);
+    const options = { enclosing: projectFolder };
+    const access = yield* projectAccess(project, projectFolder, options);
+    if (projectFolder && access.visible.some(({ entry, missed }) => entry.primary && missed))
+      return yield* unavailable();
     const registered = access.repositories.map(({ entry, source }) => ({
       entry,
       source,
@@ -1397,7 +1408,9 @@ const make = Effect.gen(function* () {
         root: source.root.path,
       }),
     }));
-    const verify = projectFolder ? verifyAccess(project, access).pipe(Effect.asVoid) : Effect.void;
+    const verify = projectFolder
+      ? verifyAccess(project, access, options).pipe(Effect.asVoid)
+      : Effect.void;
     const checkouts = Effect.fn("FeatureProjectRepositories.projectInventory.checkouts")(function* (
       worktreePaths: ReadonlyArray<string | null>,
     ) {

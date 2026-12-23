@@ -185,10 +185,15 @@ const fixture = Effect.gen(function* () {
   const listWithin = (
     limits: Partial<typeof FOLDER_LIMITS>,
     isWithheld: (folder: string) => boolean = () => false,
+    withheldCount = 0,
   ) =>
     Effect.gen(function* () {
       const listing = yield* makeProjectFolderListing(directory, { ...FOLDER_LIMITS, ...limits });
-      return yield* listing.list(yield* directory(root), (folder) => isWithheld(folder.path));
+      return yield* listing.list(
+        yield* directory(root),
+        (folder) => isWithheld(folder.path),
+        withheldCount,
+      );
     }).pipe(Effect.provide(context), Effect.provide(services));
   return {
     context,
@@ -313,11 +318,15 @@ it.live("does not read a folder that cannot prove its repository as a plain one"
 it.live("refuses the home folder, the folders around it and application data", () =>
   withFixture((built) =>
     Effect.gen(function* () {
-      const { fs, inside, read, root } = built;
+      const { fs, inside, read, root, repositories } = built;
       const refused = ["home", "home/Library/Mail", "home/.config/tool", "home/AppData/Roaming"];
       for (const name of refused) {
         yield* fs.makeDirectory(inside(name), { recursive: true });
         const project = yield* makeProject(inside(name), ProjectId.make(`project:${name}`));
+        expect(yield* Effect.isFailure(repositories.projectInventory(project, true))).toBe(true);
+        expect(yield* Effect.isFailure(repositories.workspaceAccess(project.projectId, null))).toBe(
+          true,
+        );
         expect([name, yield* Effect.isFailure(read(project))]).toEqual([name, true]);
       }
       const around = yield* makeProject(inside(), ProjectId.make("project:around-home"));
@@ -620,6 +629,13 @@ it.live("does not call the list cut off when only a withheld folder is past a li
       expect((yield* listWithin({ depth: 1 })).truncated).toBe(true);
       const withheld = yield* listWithin({ depth: 1 }, (folder) => hidden.has(folder));
       expect(withheld.truncated).toBe(false);
+      // Only notes.md counts when every subfolder is withheld.
+      const capped = yield* listWithin({ entries: 1 }, (folder) => folder !== root, 4);
+      expect(capped).toMatchObject({
+        truncated: false,
+        partial: false,
+        files: [{ path: "notes.md" }],
+      });
     }),
   ),
 );
