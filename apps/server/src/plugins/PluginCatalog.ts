@@ -152,7 +152,12 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const reason = (
       status: { readonly unavailable: ReadonlyArray<{ pluginId: string; reason: string }> },
       id: string,
-    ) => status.unavailable.find(({ pluginId }) => pluginId === id)?.reason;
+    ) => {
+      const failure = status.unavailable.find(({ pluginId }) => pluginId === id);
+      return failure
+        ? `${failure.reason} Check for updates or reinstall from a trusted source.`
+        : undefined;
+    };
     const plugins: ReadonlyArray<Installed> = [
       ...(provider?.plugins ?? []).map(({ enabled, release }): Installed => {
         const { entry } = release.artifacts.web;
