@@ -65,12 +65,11 @@ const describe = (verified: Verified, canRollback: boolean) => ({
 });
 type Status = ReturnType<typeof describe>;
 
-const toClientPlugins = (status: Status | undefined, requests: ReadonlyArray<AccountRequest>) =>
+const toClientPlugins = (status: Status | undefined) =>
   (status?.plugins ?? []).map(({ enabled, release }) => {
     const { pluginId, releaseId, title, description } = release;
     const remote = status?.remotes.find((entry) => entry.pluginId === pluginId);
     const unavailable = status?.unavailable.find((entry) => entry.pluginId === pluginId);
-    const request = requests.find((entry) => entry.pluginId === pluginId);
     return {
       pluginId,
       releaseId,
@@ -79,22 +78,6 @@ const toClientPlugins = (status: Status | undefined, requests: ReadonlyArray<Acc
       ...(description !== undefined ? { description } : {}),
       ...(remote ? { origin: new URL(remote.source).origin } : {}),
       ...(unavailable ? { unavailable: unavailable.reason } : {}),
-      ...(request
-        ? {
-            accountRequest: {
-              source: request.source.key,
-              origin: request.source.origin,
-              accounts: request.accounts,
-              ...(request.source.publisher === undefined
-                ? {}
-                : { publisher: request.source.publisher }),
-              ...(request.source.registry === undefined
-                ? {}
-                : { registry: request.source.registry }),
-              ...(request.source.url === undefined ? {} : { url: request.source.url }),
-            },
-          }
-        : {}),
     };
   });
 
@@ -121,6 +104,15 @@ export class ProviderPluginInstaller extends Context.Service<
     readonly enable: (pluginId: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly disable: (pluginId?: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly rollback: () => Effect.Effect<Status, ProviderInstallationError>;
+    /** The installed plugins that wait until the user lets them use saved accounts. */
+    readonly accountRequests: Effect.Effect<
+      ReadonlyArray<AccountRequest>,
+      ProviderInstallationError
+    >;
+    readonly allowAccounts: (input: {
+      readonly pluginId: string;
+      readonly source: string;
+    }) => Effect.Effect<void, ProviderInstallationError>;
     readonly manage: (
       input: ProviderPluginManagementInput,
     ) => Effect.Effect<ProviderPluginManagementResult, ProviderInstallationError>;
@@ -367,7 +359,13 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
           yield* requireComplete(distribution, pluginId);
           const activation = yield* readProviderActivation(root);
           const current = activation && (yield* inspect(activation.active));
-          const local = yield* composeLocal(current?.local, pluginId, distribution);
+          const local = yield* composeLocal(current?.local, pluginId, {
+            ...distribution,
+            requestedSelection: {
+              ...distribution.requestedSelection,
+              plugins: [{ ...added, enabled: expected?.keepDisabled !== true }],
+            },
+          });
           const remotes = (current?.remotes ?? []).filter(
             ({ release }) => release.pluginId !== pluginId,
           );
@@ -549,7 +547,6 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
         if (selection) yield* allowProviderAccounts(stateDir, selection, input);
       }),
     );
-    return yield* status();
   }, Effect.provide(context));
 
   const manage = Effect.fn("ProviderPluginInstaller.manage")(function* (
@@ -557,14 +554,10 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
   ) {
     yield* Effect.annotateCurrentSpan({ "provider_plugins.action": input.action });
     const operation =
-      input.action === "add"
-        ? add(input.url)
-        : input.action === "allowAccounts"
-          ? allowAccounts(input)
-          : { status, disable, rollback }[input.action]();
+      input.action === "add" ? add(input.url) : { status, disable, rollback }[input.action]();
     const saved = yield* operation;
     return {
-      plugins: toClientPlugins(saved, yield* accountRequests),
+      plugins: toClientPlugins(saved),
       canRollback: saved?.canRollback ?? false,
       overridden: (yield* HostProcess.Environment).T3CODE_PROVIDER_PLUGINS !== undefined,
     };
@@ -579,6 +572,8 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     enable,
     disable,
     rollback,
+    accountRequests,
+    allowAccounts,
     manage,
   });
 });

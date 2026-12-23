@@ -1,0 +1,173 @@
+import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
+import type {
+  EnvironmentId,
+  PluginChangeInput,
+  PluginSettingsChangeInput,
+  PluginSettingsChangeResult,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useGT, useMessages } from "gt-react";
+import { useState } from "react";
+
+import { deriveProviderInstanceEntry } from "../../providerInstances";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+
+export type PluginResult<A> =
+  | { readonly ok: true; readonly value: A }
+  | { readonly ok: false; readonly message: string };
+
+/** Turns a finished command into its value or a message written for the user. */
+export function useCommandResult() {
+  const gt = useGT();
+  const m = useMessages();
+  return <A, E>(result: AtomCommandResult<A, E>): PluginResult<A> =>
+    result._tag === "Success"
+      ? { ok: true, value: result.value }
+      : {
+          ok: false,
+          message:
+            errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+            gt`The environment request failed.`,
+        };
+}
+
+const PLUGIN_LIST_INPUT = {};
+
+/** The plugins on one environment and the changes this connection may make to them. */
+export function usePluginCatalog(environmentId: EnvironmentId) {
+  const query = useEnvironmentQuery(
+    serverEnvironment.pluginCatalog({ environmentId, input: PLUGIN_LIST_INPUT }),
+  );
+  const providers = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.providers,
+  );
+  // The server sends an unnamed account's ID; show the name the rest of the app gives it.
+  const nameOf = (instanceId: string, name: string) => {
+    const provider = providers?.find((entry) => entry.instanceId === instanceId);
+    return provider ? deriveProviderInstanceEntry(provider).displayName : name;
+  };
+  const canChange = useAtomValue(serverEnvironment.changePlugins.permissionAtom(environmentId));
+  const refresh = useAtomCommand(serverEnvironment.refreshPlugins, { reportFailure: false });
+  const change = useAtomCommand(serverEnvironment.changePlugins, { reportFailure: false });
+  const toResult = useCommandResult();
+  const [pending, setPending] = useState<string | null>(null);
+  const run = async <A, E>(key: string, work: Promise<AtomCommandResult<A, E>>) => {
+    setPending(key);
+    const result = await work;
+    setPending(null);
+    return toResult(result);
+  };
+  return {
+    catalog: query.data && {
+      ...query.data,
+      plugins: query.data.plugins.map((plugin) => ({
+        ...plugin,
+        usedBy: plugin.usedBy.map(({ instanceId, name }) => ({
+          instanceId,
+          name: nameOf(instanceId, name),
+        })),
+        ...(plugin.accountRequest && {
+          accountRequest: {
+            ...plugin.accountRequest,
+            accounts: plugin.accountRequest.accounts.map((name) => nameOf(name, name)),
+          },
+        }),
+      })),
+    },
+    error: query.error,
+    retry: query.refresh,
+    isLoading: query.isPending,
+    canChange,
+    /** The change in flight, so its control can show progress and the others can wait. */
+    pending,
+    checkForUpdates: () => run("refresh", refresh({ environmentId, input: { refresh: true } })),
+    change: (input: PluginChangeInput, key?: string) =>
+      run(key ?? input.action, change({ environmentId, input })),
+  };
+}
+
+type WithoutPlugin<Input> = Input extends unknown ? Omit<Input, "pluginId"> : never;
+export type PluginSettingsEdit = WithoutPlugin<PluginSettingsChangeInput>;
+
+/** What one provider plugin declares and has saved. */
+export function usePluginSettings(environmentId: EnvironmentId, pluginId: string) {
+  // Reading needs the same grant as changing, so a connection without it asks for nothing.
+  const canChange = useAtomValue(
+    serverEnvironment.changePluginSettings.permissionAtom(environmentId),
+  );
+  const query = useEnvironmentQuery(
+    canChange ? serverEnvironment.pluginSettings({ environmentId, input: { pluginId } }) : null,
+  );
+  const change = useAtomCommand(serverEnvironment.changePluginSettings, { reportFailure: false });
+  const toResult = useCommandResult();
+  return {
+    settings: query.data,
+    error: query.error,
+    canChange,
+    change: async (edit: PluginSettingsEdit): Promise<PluginResult<PluginSettingsChangeResult>> =>
+      toResult(
+        await change({ environmentId, input: { ...edit, pluginId } as PluginSettingsChangeInput }),
+      ),
+  };
+}
+
+export interface PluginSearchEntry {
+  readonly pluginId: string;
+  readonly title: string;
+  readonly terms: ReadonlyArray<string>;
+}
+
+const NO_ENTRIES: ReadonlyArray<PluginSearchEntry> = [];
+
+/** The installed plugins of one environment, with the labels of the options they declare. */
+const pluginSearchEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): ReadonlyArray<PluginSearchEntry> => {
+    const catalog = AsyncResult.getOrElse(
+      get(serverEnvironment.pluginCatalog({ environmentId, input: PLUGIN_LIST_INPUT })),
+      () => null,
+    );
+    const canReadSettings = get(serverEnvironment.pluginSettings.permissionAtom(environmentId));
+    return (catalog?.plugins ?? []).flatMap((plugin) => {
+      if (!plugin.installed) return [];
+      const settings =
+        plugin.hasSettings && !plugin.accountRequest && canReadSettings
+          ? AsyncResult.getOrElse(
+              get(
+                serverEnvironment.pluginSettings({
+                  environmentId,
+                  input: { pluginId: plugin.pluginId },
+                }),
+              ),
+              () => null,
+            )
+          : null;
+      const labels = (settings?.fields ?? []).flatMap((field) =>
+        field.type === "list"
+          ? [field.label, ...field.fields.map(({ label }) => label)]
+          : [field.label],
+      );
+      return [
+        {
+          pluginId: plugin.pluginId,
+          title: plugin.title,
+          terms: [plugin.description, plugin.pluginId, ...labels],
+        },
+      ];
+    });
+  }).pipe(Atom.withLabel(`web-plugin-search:${environmentId}`)),
+);
+const noPluginSearchEntriesAtom = Atom.make(NO_ENTRIES);
+
+export function usePluginSearchEntries(environmentId: EnvironmentId | null) {
+  return useAtomValue(
+    environmentId === null ? noPluginSearchEntriesAtom : pluginSearchEntriesAtom(environmentId),
+  );
+}

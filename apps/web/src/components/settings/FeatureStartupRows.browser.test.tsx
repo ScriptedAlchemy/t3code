@@ -5,7 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { FeatureStartupRows } from "./FeatureCompanionsDialog";
+import { FeatureStartupRows } from "./FeatureStartupRows";
 import { featureKey } from "../../federation/unloadedFeatures";
 
 const plugin = (

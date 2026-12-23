@@ -782,6 +782,8 @@ export function SettingsPageContainer({
   const targetId = hash.replace(/^#/, "") || null;
   const clearTargetHash = () => {
     void navigate({
+      // Without it the account or page a link chose is dropped along with the hash.
+      search: true,
       hash: "",
       replace: true,
       resetScroll: false,

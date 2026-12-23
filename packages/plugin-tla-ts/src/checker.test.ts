@@ -55,3 +55,42 @@ it.effect("keeps verdicts and slow models for the next worker and ignores a corr
     expect(JSON.parse(yield* fs.readFileString(stored)).results).toContainEqual(slow);
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))),
 );
+
+it.effect("checks the slow model that has waited longest first", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const cache = yield* fs.makeTempDirectoryScoped();
+    const stored = path.join(cache, "results.json");
+    yield* fs.makeDirectory(path.join(root, "tla"));
+    for (const name of ["a", "b"])
+      yield* fs.writeFileString(path.join(root, "tla", `${name}.tla.ts`), `let ${name} = 0;\n`);
+    const checkAll = Effect.gen(function* () {
+      const checker = yield* makeChecker;
+      yield* checker.restore(cache);
+      const report = yield* checker.check(root).pipe(
+        Effect.repeat({
+          until: ({ models }) => models.every(({ status }) => status !== "pending"),
+        }),
+      );
+      return report.models;
+    }).pipe(Effect.scoped);
+
+    const models = yield* checkAll;
+    const { checker } = JSON.parse(yield* fs.readFileString(stored));
+    const results = models.toReversed().map(({ name, revision }) => ({
+      name,
+      revision,
+      status: "inconclusive",
+      reason: "timeout",
+      states: 0,
+      depth: 0,
+    }));
+    yield* fs.writeFileString(stored, JSON.stringify({ checker, results }));
+    yield* checkAll;
+    // Results are stored in the order the checks finished.
+    const { results: finished } = JSON.parse(yield* fs.readFileString(stored));
+    expect(finished.map(({ name }: { name: string }) => name)).toEqual(["b.tla.ts", "a.tla.ts"]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))),
+);

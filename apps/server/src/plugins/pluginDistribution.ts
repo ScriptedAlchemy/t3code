@@ -19,6 +19,8 @@ export interface ExpectedRelease {
     readonly registryName: string;
     readonly publisher?: string;
   };
+  /** The installed release is turned off, and an update must not turn it on. */
+  readonly keepDisabled?: boolean;
 }
 
 // `C:\store` parses as a URL, so only an explicit `scheme://` selects a publisher.

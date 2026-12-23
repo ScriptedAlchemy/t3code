@@ -74,7 +74,7 @@ const formatRegistries = ({ registries }: Catalog) =>
 const formatPlugins = ({ plugins, registries }: Catalog) => {
   if (plugins.length === 0) return "No plugins.";
   return plugins
-    .map(({ pluginId, title, registryId, installed, available, update }) => {
+    .map(({ pluginId, title, registryId, installed, available, update, accountRequest }) => {
       const source =
         registries.find(({ id }) => id === registryId)?.name ??
         (installed?.source?.type === "registry"
@@ -87,6 +87,7 @@ const formatPlugins = ({ plugins, registries }: Catalog) => {
         installed
           ? `${installed.releaseId} ${installed.unavailable === undefined ? (installed.enabled ? "enabled" : "disabled") : `unavailable (${plain(installed.unavailable)})`}`
           : "not installed",
+        ...(accountRequest ? ["waits until you allow it to use your accounts"] : []),
         ...(update === "available" ? [`update: ${available?.releaseId}`] : []),
         ...(update === "digest-changed"
           ? ["warning: the registry changed the files of this release"]

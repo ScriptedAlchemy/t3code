@@ -41,6 +41,7 @@ import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as PluginRegistries from "./PluginRegistries.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
+import type { AccountRequest } from "./providerAccounts.ts";
 import { preparationMarker } from "./providerPreparationSelection.ts";
 
 type PluginChange = Exclude<
@@ -81,6 +82,18 @@ const builtFor = (release: {
   readonly hostApiVersion: string;
   readonly effectVersion?: string | undefined;
 }) => `${release.hostApiVersion} ${release.effectVersion}`;
+
+const accountRequestEntry = ({
+  source: { key, origin, publisher, registry, url },
+  accounts,
+}: AccountRequest): PluginCatalogEntry["accountRequest"] => ({
+  source: key,
+  origin,
+  ...(publisher === undefined ? {} : { publisher }),
+  ...(registry === undefined ? {} : { registry }),
+  ...(url === undefined ? {} : { url }),
+  accounts,
+});
 
 const incompatible = (release: ProviderPluginRelease) => {
   try {
@@ -141,13 +154,18 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     provider: canonicalizeJson(running.provider ?? saved.provider),
     feature: canonicalizeJson(running.feature ?? saved.feature),
   };
+  // Nothing asks about plugins that an environment variable chose.
+  const accountRequests = overridden.provider ? Effect.succeed([]) : providers.accountRequests;
+  const heldAtStart = yield* accountRequests.pipe(Effect.orElseSucceed(() => []));
   let restartRequired = false;
-  const checkRestart = Effect.gen(function* () {
+  const checkRestart = Effect.fnUntraced(function* (requests: ReadonlyArray<AccountRequest>) {
     const now = yield* savedSelections;
     // Sticky, because undoing a change does not undo what it stopped in the running server.
     restartRequired ||=
       (!overridden.provider && canonicalizeJson(now.provider) !== loaded.provider) ||
-      (!overridden.feature && canonicalizeJson(now.feature) !== loaded.feature);
+      (!overridden.feature && canonicalizeJson(now.feature) !== loaded.feature) ||
+      // Allowed since, but this server started without it.
+      heldAtStart.some((held) => !requests.some(({ pluginId }) => pluginId === held.pluginId));
     return restartRequired;
   });
 
@@ -259,10 +277,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     options = {},
   ) {
     const { refresh, settings } = options;
-    const [sources, records, installed] = yield* Effect.all([
+    const [sources, records, installed, requests] = yield* Effect.all([
       registries.read({ refresh }),
       registries.installs,
       readInstalled(),
+      accountRequests,
     ]);
     const joined = installed.plugins.map((plugin) => {
       const record = recordOf(records, plugin);
@@ -304,10 +323,23 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         source,
         digest,
         update,
+        request:
+          plugin.kind === "provider"
+            ? requests.find(({ pluginId }) => pluginId === plugin.pluginId)
+            : undefined,
       };
     });
     const installedRows = joined.map(
-      ({ plugin, record, origin, listing, source, digest, update }): PluginCatalogEntry => ({
+      ({
+        plugin,
+        record,
+        origin,
+        listing,
+        source,
+        digest,
+        update,
+        request,
+      }): PluginCatalogEntry => ({
         pluginId: plugin.pluginId,
         kind: plugin.kind,
         ...PluginRegistries.presentation(
@@ -339,6 +371,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
               })),
             }
           : {}),
+        ...(request ? { accountRequest: accountRequestEntry(request) } : {}),
       }),
     );
     const shown = new Set(joined.flatMap(({ listing }) => (listing ? [listing] : [])));
@@ -361,7 +394,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             })),
         ),
       ],
-      restartRequired: yield* checkRestart,
+      restartRequired: yield* checkRestart(requests),
       canRollback: installed.canRollback,
       overridden,
     };
@@ -431,6 +464,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const { url, sha256 } = entry;
     const expected = {
       ...entry,
+      keepDisabled: current?.enabled === false,
       changesSource: releaseSource(record) !== releaseSource({ ...entry, registryUrl: status.url }),
       registry: {
         registryUrl: status.url,
@@ -549,6 +583,10 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           : features.enableInstalled(pluginId);
         return;
       }
+      case "allowAccounts":
+        yield* requireEditable("provider");
+        yield* providers.allowAccounts(input);
+        return;
       case "disable": {
         const { kind, pluginId } = yield* requireInstalled(input.pluginId);
         if (revoke) yield* revoke;

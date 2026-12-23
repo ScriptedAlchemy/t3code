@@ -4,9 +4,9 @@
 
 Register a remote only if you trust the publisher and its artifact hosts. The plugin runs with the privileges of the T3 server and browser. The publisher can change the code at the same URLs after registration.
 
-In **Settings → Providers**, select the environment and click **Plugins** next to **Add provider**. Paste the publisher’s `provider.json` URL and click **Add plugin**. Restart T3 Code on that machine, then reload any connected browsers. Use **Add provider** to create an account. For a plugin that prepares existing accounts, open the account and choose a profile under **Provider preparation**.
+In **Settings → Plugins**, select the environment, click **Add source**, and paste the publisher’s `provider.json` URL. Restart T3 Code on that machine, then reload any connected browsers. Use **Add provider** to create an account. For a plugin that prepares existing accounts, open the account and choose a profile under **Provider preparation**.
 
-The Plugins dialog lists the saved releases. **Disable all** and **Roll back** act on the entire selection. Each change takes effect after restart. The dialog requires permission to operate terminals, manage providers, and maintain the selected environment. Managing another environment changes its saved plugins. To load the corresponding client on your desktop, add the same release to its local environment.
+The page lists the saved releases. **Roll back** acts on the entire selection. Each change takes effect after restart. Changing plugins requires permission to operate terminals, manage providers, and maintain the selected environment. Managing another environment changes its saved plugins. To load the corresponding client on your desktop, add the same release to its local environment.
 
 To try the [fixture](../../examples/provider-fixture), run these commands from the repository root with the [development toolchain](./00_development.md) and dependencies installed. Leave the fixture server running.
 
@@ -15,7 +15,7 @@ vp run --filter @t3tools/provider-fixture build:federation
 vp run --filter @t3tools/provider-fixture serve:federation
 ```
 
-Paste the printed URL into **Plugins** or run the printed `add` command in another terminal, then check the selection. For your own plugin, substitute its release URL.
+Paste the printed URL into **Add source** or run the printed `add` command in another terminal, then check the selection. For your own plugin, substitute its release URL.
 
 ```sh
 t3 plugins add http://127.0.0.1:3102/provider.json
@@ -118,7 +118,7 @@ Publish each release at versioned artifact URLs and keep previous files availabl
 
 These commands work without contacting the publisher.
 
-Accounts are saved by provider type, so a plugin from another registry, publisher, address or local copy could otherwise use an existing account and its key. T3 does not load such a plugin until the user allows it. In **Settings → Providers → Plugins**, choose **Allow accounts** and restart. On the command line, `get`, `add`, `install`, `enable` and `rollback` refuse and change nothing until you pass `--allow-accounts`. Refusing deletes nothing. Updates from the same registry and publisher do not ask. Uninstalling ends the permission. This protects against a changed source, not against a plugin you allowed: provider code runs inside the server.
+Accounts are saved by provider type, so a plugin from another registry, publisher, address or local copy could otherwise use an existing account and its key. T3 does not load such a plugin until the user allows it. In **Settings → Plugins** it is marked **Needs confirmation**. Open it, choose **Allow accounts** and restart. On the command line, `get`, `add`, `install`, `enable` and `rollback` refuse and change nothing until you pass `--allow-accounts`. Refusing deletes nothing. Updates from the same registry and publisher do not ask. Uninstalling ends the permission. This protects against a changed source, not against a plugin you allowed: provider code runs inside the server.
 
 - `t3 plugins status` checks the saved selection and local files. It cannot confirm remote availability or tell you what a running process has loaded.
 - `t3 plugins disable <plugin-id>` pauses one local or remote plugin and all its drivers. Use the plugin ID from `t3 plugins status`, for example `t3/reference-provider`.
@@ -330,7 +330,7 @@ Every launch opens a copied historical thread database, confirms the seeded thre
 
 Screenshots of the saved account and the available Add flow, plus JSON asset, settings, and server-trace evidence, are uploaded as `federated-provider-packaged-linux`. The smoke modes are `--federated-grok`, `--federated-grok --grok-server-unavailable`, `--federated-provider-fixture`, and `--federated-provider-fixture --provider-release-mismatch`. The smoke helper owns the fixture artifact server on port `3102`; keep the Grok server on port `3101` running separately.
 
-Build the fixture before running these checks against a stock package. The packaged CLI installs fixture v2 locally in the first check and adds a publisher URL in the second. Each launch uses a new temporary home. The remote check verifies live web requests, desktop script policy and the Plugins dialog. CI uploads the evidence as `federated-provider-stock-linux`.
+Build the fixture before running these checks against a stock package. The packaged CLI installs fixture v2 locally in the first check and adds a publisher URL in the second. Each launch uses a new temporary home. The remote check verifies live web requests, desktop script policy and the Plugins page. CI uploads the evidence as `federated-provider-stock-linux`.
 
 ```sh
 node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --installed-provider-fixture
@@ -517,7 +517,7 @@ Open a saved thread and choose **Insert thread context**. The project and thread
 
 To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. To add or update the verified companion, run `t3 plugins feature enable <directory> --manifest-sha256 <digest>` with the same digest. Other installed features stay selected. The host refuses unsupported capabilities before loading any code from the release.
 
-To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host, and disable or uninstall the ones it has installed. The plugin list shows them as a read-only registry.
+To offer approved companions in **Settings → Plugins**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host, and disable or uninstall the ones it has installed. The plugin list shows them as a read-only registry.
 
 ```json
 [
@@ -618,6 +618,19 @@ node apps/server/scripts/check-policy-composition.ts
 It covers approvals, a missing plugin and its return, in both plugin orders. It also kills four hosts with `SIGKILL` and reopens their database. Three kills follow a SQLite commit and come before the worker or caller gets a result. The fourth lands while a worker holds leases on decisions it has not committed. The next host must wait for those leases to expire, reclaim each once and refuse the dead worker's claims.
 
 A killed process is not a power loss. Provider workers stay off and the check ends runs itself, so it proves nothing about live delivery. The check sets the host clock to reach a lease's expiry, so it does not measure real waiting.
+
+### Wait for every project's worker
+
+A worker sees only its own project. When one has to hear from the others first, for example before it takes something they share, wait for `projectsStarted` in its `run`:
+
+```ts
+const { projectsStarted } = yield * FeatureProjectWorker;
+if (projectsStarted) yield * projectsStarted;
+```
+
+It succeeds once this plugin's workers have begun for every project T3 had at start-up. Archived projects count for a worker that declares `includeArchived`. Projects T3 will not start are not waited for, and projects added later do not reopen the wait. "Begun" means the worker's `run` is under way, not that it has finished reading its data. A worker that began and then failed counts as begun. Let each worker report its own readiness after that.
+
+It fails with `unavailable` when a worker could not begin after all its attempts, or when start-up failed or ended. Then not everyone is there, and T3 does not say who is missing. An older host has no such member, so keep a fallback.
 
 ### Project worker evidence
 

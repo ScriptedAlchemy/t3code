@@ -145,7 +145,7 @@ const describeSource = ({ origin, publisher, registry, url }: ProviderSource) =>
 
 /** Shown on each held account. */
 export const heldAccountReason = ({ title, source }: AccountRequest) =>
-  `Needs your permission under Settings > Providers > Plugins. ${plain(title)} now comes from ${describeSource(source)}, so T3 Code keeps this account from it until you allow it.`;
+  `Needs your permission under Settings > Plugins. ${plain(title)} now comes from ${describeSource(source)}, so T3 Code keeps this account from it until you allow it.`;
 
 /** The plugins T3 must not load. Runs once per start, before any plugin code. */
 export const holdUnapprovedProviders = Effect.fn("ProviderAccounts.holdUnapproved")(function* (

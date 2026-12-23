@@ -117,13 +117,14 @@ const setup = Effect.gen(function* () {
     FeaturePluginInstaller.layer(stateDir),
   ).pipe(Layer.provide(faulty));
   const services = PluginCatalog.layer(stateDir).pipe(Layer.provideMerge(installers));
-  const { catalog, providers } = yield* Effect.all({
+  const open = Effect.all({
     catalog: PluginCatalog.PluginCatalog,
     providers: ProviderPluginInstaller.ProviderPluginInstaller,
   }).pipe(
     Effect.provide(services),
     Effect.provideService(HostProcess.Environment, { T3CODE_PLUGIN_REGISTRY_URL: official }),
   );
+  const { catalog, providers } = yield* open;
 
   const pack = Effect.fnUntraced(function* (
     releaseId: string,
@@ -256,17 +257,25 @@ const setup = Effect.gen(function* () {
     );
     return { loaded: loadedReleases, keys, reason, page };
   });
+  /** What the installed row of the Plugins page asks. */
+  const waiting = online(catalog.list()).pipe(
+    Effect.map(({ plugins }) => plugins.find(({ installed }) => installed)?.accountRequest),
+  );
   const answer = Effect.gen(function* () {
-    const { plugins } = yield* providers.manage({ action: "status" });
-    const request = plugins[0]?.accountRequest;
+    const request = yield* waiting;
     expect(request).toBeDefined();
-    yield* providers.manage({ action: "allowAccounts", pluginId, source: request!.source });
+    yield* online(catalog.change({ action: "allowAccounts", pluginId, source: request!.source }));
+    expect(yield* waiting).toBeUndefined();
     return request!;
   });
   const state = (name: string) => path.join(stateDir, name);
   return {
     fs,
     state,
+    /** A server that starts now, and whether its page asks for a restart. */
+    needsRestart: Effect.map(open, (server) =>
+      Effect.map(online(server.catalog.list()), ({ restartRequired }) => restartRequired),
+    ),
     providers,
     pack,
     publish,
@@ -316,20 +325,21 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
         expect((yield* t.start).reason).toContain(
           "Fixture provider now comes from Somebody else in community.example.test",
         );
-        yield* t.providers
-          .manage({ action: "allowAccounts", pluginId, source: "something else" })
+        yield* t
+          .change({ action: "allowAccounts", pluginId, source: "something else" })
           .pipe(Effect.flip);
         yield* t.held;
+        const needsRestart = yield* t.needsRestart;
+        expect(yield* needsRestart).toBe(false);
         expect(yield* t.answer).toMatchObject({
           publisher: "Somebody else",
           registry: "community.example.test",
           url: community,
           accounts: ["Work"],
         });
+        // That server still runs without the plugin.
+        expect(yield* needsRestart).toBe(true);
         yield* t.uses("other");
-        expect((yield* t.providers.manage({ action: "status" })).plugins[0]).not.toHaveProperty(
-          "accountRequest",
-        );
       }).pipe(Effect.scoped),
   );
 

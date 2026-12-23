@@ -588,7 +588,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           expected,
         });
         const current = before ?? (activation && (yield* inspect(activation.active)));
-        const entry = { format: 2 as const, lockSha256: pin, enabled: true };
+        const entry = {
+          format: 2 as const,
+          lockSha256: pin,
+          enabled: expected?.keepDisabled !== true,
+        };
         const { pluginId } = variant.release;
         const pointer = current ? withFeature(current, pluginId, entry) : entry;
         return yield* installSelection(pointer, activation, current, {
@@ -643,9 +647,18 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             verifyFeatureArtifact,
           );
           const current = before ?? (activation && (yield* inspect(activation.active)));
-          const pointer = current
-            ? withFeature(current, pluginId, distribution.pointer)
+          const added = expected?.keepDisabled
+            ? {
+                ...distribution.pointer,
+                environment: {
+                  T3CODE_FEATURE_PLUGINS: yield* encodeSelection({
+                    format: 1,
+                    plugins: [{ enabled: false, release }],
+                  }),
+                },
+              }
             : distribution.pointer;
+          const pointer = current ? withFeature(current, pluginId, added) : added;
           return yield* installSelection(pointer, activation, current, {
             changed: pluginId,
             changesSource: expected?.changesSource,
