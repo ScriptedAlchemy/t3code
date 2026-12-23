@@ -31,6 +31,8 @@ their options too.
 - **Needs attention** lists app plugins that did not start, or that started after this page loaded.
   Some need setup on the machine that runs T3 Code. Select **Website** to see what a plugin needs,
   then restart T3 Code. **Try again** starts one without a restart.
+- **Model use** appears if a plugin can call a model in the background. Turn that on or off, or set a
+  daily limit.
 - **Update** appears when a newer version is available. Updates never install by themselves, and
   a disabled plugin stays disabled.
 - **Files changed** means the source replaced the files of the version you installed. Your copy is
