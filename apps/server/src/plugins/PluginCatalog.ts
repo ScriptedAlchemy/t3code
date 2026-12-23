@@ -17,6 +17,7 @@ import {
   featureInstallationRoot,
   providerInstallationRoot,
   readFeatureActivation,
+  readFeatureCompanionPins,
   readFeaturePin,
   readProviderActivation,
   readProviderPin,
@@ -79,7 +80,7 @@ interface Installed {
   readonly url: string | undefined;
   readonly provider: ProviderPluginRelease | undefined;
   /** The plugin API and Effect versions the release was built for. */
-  readonly builtFor: string;
+  readonly builtFor: BuiltFor;
   readonly editors: ReadonlyArray<string>;
 }
 
@@ -105,10 +106,14 @@ function selectionKey(
   return canonicalizeJson(pin);
 }
 
-const builtFor = (release: {
+interface BuiltFor {
   readonly hostApiVersion: string;
+  /** A release without its own server code can leave this out. A registry names it anyway. */
   readonly effectVersion?: string | undefined;
-}) => `${release.hostApiVersion} ${release.effectVersion}`;
+}
+const sameBuildTarget = (listing: BuiltFor, installed: BuiltFor) =>
+  listing.hostApiVersion === installed.hostApiVersion &&
+  (installed.effectVersion === undefined || listing.effectVersion === installed.effectVersion);
 
 const incompatible = (release: ProviderPluginRelease) => {
   try {
@@ -164,11 +169,17 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const savedSelections = Effect.all({
     provider: readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
     feature: readFeaturePin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
+    companions: featureInstallationRoot(stateDir).pipe(
+      Effect.flatMap(readFeatureCompanionPins),
+      Effect.map((pins) => Object.fromEntries(pins)),
+      Effect.orElseSucceed(() => unknownSelection),
+    ),
   }).pipe(Effect.provide(files));
   const saved = yield* savedSelections;
   const loaded = {
     provider: selectionKey(running.provider ?? saved.provider),
     feature: selectionKey(running.feature ?? saved.feature),
+    companions: canonicalizeJson(saved.companions),
   };
   const checkRestart = Effect.fn("PluginCatalog.checkRestart")(function* (
     plugins: ReadonlyArray<Installed>,
@@ -179,15 +190,22 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       (!overridden.provider && selectionKey(now.provider) !== loaded.provider) ||
       (!overridden.feature &&
         (selectionKey(now.feature) !== loaded.feature ||
+          canonicalizeJson(now.companions) !== loaded.companions ||
           (running.companionDisabled?.() === true &&
             plugins.some(({ pluginId, enabled }) => pluginId === PEEKABOO_PLUGIN_ID && enabled))))
     );
   });
 
-  const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* (previous?: PluginKind) {
+  const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* (
+    previous?: PluginKind,
+    checkCompanions = false,
+  ) {
     const selection = previous ? "previous" : "active";
     const provider = previous === "feature" ? undefined : yield* providers.status(selection);
-    const feature = previous === "provider" ? undefined : yield* features.status(selection);
+    const feature =
+      previous === "provider"
+        ? undefined
+        : yield* features.status(selection, checkCompanions ? {} : { checkCompanions });
     const reason = (
       status: { readonly unavailable: ReadonlyArray<{ pluginId: string; reason: string }> },
       id: string,
@@ -215,12 +233,13 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             : undefined,
           url: provider!.remotes.find(({ pluginId }) => pluginId === release.pluginId)?.source,
           provider: release,
-          builtFor: builtFor(release),
+          builtFor: release,
           editors: [],
         };
       }),
       ...(feature?.plugins ?? []).map(({ enabled, release, lockSha256 }): Installed => {
         const unavailable = reason(feature!, release.pluginId);
+        const companion = feature!.companions.find(({ pluginId }) => pluginId === release.pluginId);
         return {
           kind: "feature",
           pluginId: release.pluginId,
@@ -228,11 +247,12 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           title: undefined,
           description: undefined,
           enabled: enabled || unavailable !== undefined,
-          unavailable,
+          unavailable:
+            unavailable ?? (companion && FeaturePluginInstaller.companionProblem(companion)),
           artifact: lockSha256,
           url: undefined,
           provider: undefined,
-          builtFor: builtFor(release),
+          builtFor: release,
           editors:
             unavailable === undefined
               ? (release.contributions ?? [])
@@ -302,7 +322,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const [sources, records, installed] = yield* Effect.all([
       registries.read({ refresh }),
       registries.installs,
-      readInstalled(),
+      readInstalled(undefined, true),
     ]);
     const joined = installed.plugins.map((plugin) => {
       const record = recordOf(records, plugin);
@@ -331,7 +351,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         !listing || listing.sha256 === digest
           ? ("none" as const)
           : // The same release rebuilt for another T3 Code version is an update, not tampering.
-            listing.releaseId === plugin.releaseId && builtFor(listing) === plugin.builtFor
+            listing.releaseId === plugin.releaseId && sameBuildTarget(listing, plugin.builtFor)
             ? ("digest-changed" as const)
             : listing.problem === undefined
               ? ("available" as const)
