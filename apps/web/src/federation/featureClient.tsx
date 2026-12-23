@@ -504,10 +504,14 @@ function webServiceOwner(
       };
 }
 
-function useWithheldServices(container: WebServiceContainer, owner: WebServiceOwner | null) {
+function useServiceStatus(
+  container: WebServiceContainer,
+  owner: WebServiceOwner | null,
+  status: "blocked" | "withheld",
+) {
   return useSyncExternalStore(
     container.subscribe,
-    () => owner && container.withheld(owner),
+    () => owner && container[status](owner),
     () => null,
   );
 }
@@ -515,7 +519,7 @@ function useWithheldServices(container: WebServiceContainer, owner: WebServiceOw
 export function hasRequiredWebServices(scope: HostFeatureScope, pluginId: string) {
   const session = connectedSession(readConnection(EnvironmentId.make(scope.environmentId)));
   const owner = webServiceOwner(scope, session);
-  return owner !== null && getWebServiceContainer().withheld(owner)?.has(pluginId) === false;
+  return owner !== null && getWebServiceContainer().blocked(owner)?.has(pluginId) === false;
 }
 
 export function useComposerWebServices(scope: HostFeatureScope) {
@@ -527,7 +531,7 @@ export function useComposerWebServices(scope: HostFeatureScope) {
   const owner = webServiceOwner(scope, session);
   // A validator-only composer has no rendered plugin surface to retain its providers.
   useRetainWebServices(container, container.hasServiceValidators ? owner : null);
-  return useWithheldServices(container, owner);
+  return useServiceStatus(container, owner, "withheld");
 }
 
 function useRetainWebServices(container: WebServiceContainer, owner: WebServiceOwner | null) {
@@ -555,8 +559,8 @@ function WebServiceScope(props: {
 }) {
   const { container, owner } = props;
   useRetainWebServices(container, owner);
-  const withheld = useWithheldServices(container, owner);
-  return <WebServiceAdmission value={withheld}>{props.children}</WebServiceAdmission>;
+  const blocked = useServiceStatus(container, owner, "blocked");
+  return <WebServiceAdmission value={blocked}>{props.children}</WebServiceAdmission>;
 }
 
 export function HostFeatureClientProvider(props: {

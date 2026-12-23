@@ -370,6 +370,8 @@ To try the plain-text editor in the staged example, set `selectedEditor` to `t3/
 
 The synchronous `composer.intent.validate` hook checks new drafts before dispatch, including drafts submitted to the queue and dictation that finishes after navigation. A missing required validator, an exception, or an asynchronous result blocks the send and keeps the draft. Pending answers, Resume with an empty draft, and dispatch of previously queued work stay under host control.
 
+A client plugin can provide services to other client plugins. The host starts each provider when a view opens, after the providers it declares as dependencies. Providers that do not depend on each other have no guaranteed start order, so declare every service a provider needs. Each plugin has 10 seconds to start its services, not counting the wait for its dependencies. After that, calls to it return `unavailable`, plugins that require it are reported as unavailable, and the host closes whatever it had opened. It starts again once the last view of that thread or project closes and a new one opens.
+
 To return to the stock composer, unset `T3CODE_UI_PLUGINS` and rebuild the browser or restart the development server. The provider installer and installed release selection are independent of this build setting. Native mobile clients do not load browser UI plugins.
 
 After staging, run the browser check separately from ordinary tests.

@@ -1,6 +1,7 @@
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
+  FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   fitsPluginOperation,
@@ -131,7 +132,6 @@ import {
 
 export type { FeatureToolBinding } from "./FeatureToolDispatch.ts";
 
-export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 const MAX_DESCENDANT_DEPTH = 16;
 const MAX_DELEGATION_LINKS = 1024;
 
