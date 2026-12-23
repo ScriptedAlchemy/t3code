@@ -45,6 +45,7 @@ function dispatchWasNotAccepted(
     case "OrchestratorSteerBlockedByQuestionError":
     case "ThreadManagementProviderInstanceDisabledError":
     case "ThreadManagementWorktreeRestoreError":
+    case "ThreadManagementRequestKeyReusedError":
       return true;
     default:
       return false;

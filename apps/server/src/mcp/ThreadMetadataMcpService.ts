@@ -158,14 +158,9 @@ const make = Effect.gen(function* () {
       action: input.action,
       requestKey,
     });
+    const command = metadataCommand({ commandId: updateCommandId, threadId, update: input });
     const dispatched = yield* threadManagement
-      .dispatch(
-        metadataCommand({
-          commandId: updateCommandId,
-          threadId,
-          update: input,
-        }),
-      )
+      .dispatch(command)
       .pipe(
         Effect.mapError((error) =>
           failure(
@@ -178,6 +173,13 @@ const make = Effect.gen(function* () {
       (stored) => stored.event.type === "thread.metadata-updated",
     );
     // Retries may find stored events compacted away; answer from the projection.
+    const reused = (firstRequest: "different" | "unknown") => {
+      const error = new ThreadManagementService.ThreadManagementRequestKeyReusedError({
+        commandId: updateCommandId,
+        firstRequest,
+      });
+      return failure("invalid_request", error.message);
+    };
     const thread =
       metadataEvent?.event.type === "thread.metadata-updated"
         ? metadataEvent.event.payload
@@ -190,6 +192,13 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} metadata update completed without a resultant state.`,
       );
     }
+    if (
+      dispatched.replayed === true &&
+      (command.title === undefined
+        ? thread.titleRegeneration?.requestId !== updateCommandId
+        : thread.title !== command.title)
+    )
+      return yield* reused(metadataEvent === undefined ? "unknown" : "different");
     return resultFromThread({
       action: input.action,
       commandId: updateCommandId,

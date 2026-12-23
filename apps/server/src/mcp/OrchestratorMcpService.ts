@@ -327,6 +327,7 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
         `${error.message} Send with mode: "auto" or "queue" to start a new turn there.`,
       );
     case "ThreadManagementRunOutputRejectedError":
+    case "ThreadManagementRequestKeyReusedError":
       return failure("invalid_request", error.message);
     case "ThreadManagementThreadNotInterruptibleError":
       return failure("thread_not_interruptible", error.message);
@@ -4458,8 +4459,12 @@ const make = Effect.gen(function* () {
         const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-stop" });
         const reason = agentStopReason(input.reason);
         // The cause goes to the log; the caller learns only that the stop failed.
-        const stopFailed = (error: unknown) =>
-          Effect.logWarning("orchestrator-mcp.thread-stop-failed", {
+        const stopFailed = (error: unknown) => {
+          if (isThreadManagementError(error)) {
+            if (error._tag === "ThreadManagementRequestKeyReusedError")
+              return Effect.fail(threadManagementFailure(error));
+          }
+          return Effect.logWarning("orchestrator-mcp.thread-stop-failed", {
             threadId: input.threadId,
             error,
           }).pipe(
@@ -4469,6 +4474,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        };
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
         const stopped = yield* Effect.gen(function* () {
           const stopped = yield* threadManagement.dispatch({
@@ -4477,6 +4483,21 @@ const make = Effect.gen(function* () {
             threadId: input.threadId,
             reason,
           });
+          if (stopped.replayed === true) {
+            const sameKind =
+              (yield* threadManagement.receiptCommandType(commandId)) === "thread.stop";
+            // Maintenance can drop the first stop's events, and with them whether it reached a run.
+            const forgotten =
+              stopped.storedEvents.length === 0 &&
+              ThreadManagementService.latestActiveRun(
+                yield* threadManagement.getThreadRecords(input.threadId, ["runs"]),
+              ) !== undefined;
+            if (!sameKind || forgotten)
+              return yield* new ThreadManagementService.ThreadManagementRequestKeyReusedError({
+                commandId,
+                firstRequest: sameKind ? "unknown" : "different",
+              });
+          }
           yield* threadManagement.stopDelegatedTasks({
             threadId: input.threadId,
             commandId,

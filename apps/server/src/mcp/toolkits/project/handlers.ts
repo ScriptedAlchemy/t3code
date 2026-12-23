@@ -66,12 +66,14 @@ import {
   resolveProjectId,
   unavailable,
 } from "../../threadAccess.ts";
+import { ThreadManagementRequestKeyReusedError } from "../../../orchestration-v2/ThreadManagementService.ts";
 import { requestIdentity } from "../../requestIdentity.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
+const isRequestKeyReused = Schema.is(ThreadManagementRequestKeyReusedError);
 
 function projectFailure(error: Project.ProjectServiceError) {
   if (error._tag === "ProjectOperationError") return unavailable();
@@ -711,7 +713,9 @@ const launchesThread = McpToolAccess.startsThreads(
           // The administrator's ceiling or the thread policy refused; say so rather than "unavailable".
           if (
             error._tag === "ThreadLaunchError" &&
-            (isAboveCeilingError(error.cause) || isThreadPolicyRefusal(error.cause))
+            (isAboveCeilingError(error.cause) ||
+              isThreadPolicyRefusal(error.cause) ||
+              isRequestKeyReused(error.cause))
           ) {
             return new OrchestratorMcpFailure({
               code: "invalid_request",
