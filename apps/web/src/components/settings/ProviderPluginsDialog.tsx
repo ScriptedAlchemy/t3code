@@ -26,6 +26,42 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 
+type AccountRequest = NonNullable<
+  ProviderPluginManagementResult["plugins"][number]["accountRequest"]
+>;
+
+/** A new source may not use accounts that already exist until the user agrees. */
+export function ProviderAccountRequest({
+  request: { accounts, origin, publisher, registry, url },
+  busy,
+  onAllow,
+}: {
+  readonly request: AccountRequest;
+  readonly busy: boolean;
+  readonly onAllow: () => void;
+}) {
+  const gt = useGT();
+  const names = accounts.join(", ");
+  return (
+    <div className="mt-1 grid justify-items-start gap-1 text-xs">
+      <p>
+        {gt`This plugin comes from a new source. T3 Code does not run it or give it your existing accounts until you allow it.`}
+      </p>
+      <div className="grid gap-0.5 break-words text-muted-foreground">
+        {publisher ? <p>{gt`Publisher: ${{ publisher }}`}</p> : null}
+        {registry ? <p>{gt`Registry: ${{ registry }}`}</p> : null}
+        {url ? <p className="break-all">{url}</p> : null}
+        {origin === "local" ? <p>{gt`Installed from a local copy.`}</p> : null}
+        {origin === "unknown" ? <p>{gt`T3 Code cannot tell where this copy came from.`}</p> : null}
+        {names ? <p>{gt`Accounts: ${{ names }}`}</p> : null}
+      </div>
+      <Button size="xs" variant="outline" className="mt-1" disabled={busy} onClick={onAllow}>
+        {gt`Allow accounts`}
+      </Button>
+    </div>
+  );
+}
+
 export function ProviderPluginsDialog({
   environmentId,
   environmentLabel,
@@ -151,14 +187,30 @@ export function ProviderPluginsDialog({
                           ) : null}
                           <p className="break-all text-xs text-muted-foreground">
                             {plugin.title ? `${plugin.pluginId} · ` : ""}
-                            {plugin.releaseId} · {plugin.origin ?? gt`Local`}
+                            {plugin.releaseId}
+                            {plugin.accountRequest ? "" : ` · ${plugin.origin ?? gt`Local`}`}
                           </p>
                           {plugin.unavailable ? (
                             <p className="text-xs text-destructive">{plugin.unavailable}</p>
                           ) : null}
+                          {plugin.accountRequest ? (
+                            <ProviderAccountRequest
+                              request={plugin.accountRequest}
+                              busy={busy}
+                              onAllow={() =>
+                                void run({
+                                  action: "allowAccounts",
+                                  pluginId: plugin.pluginId,
+                                  source: plugin.accountRequest!.source,
+                                })
+                              }
+                            />
+                          ) : null}
                         </div>
                         {plugin.unavailable ? (
                           <Badge variant="error">{gt`Unavailable`}</Badge>
+                        ) : plugin.accountRequest ? (
+                          <Badge variant="warning">{gt`Needs confirmation`}</Badge>
                         ) : plugin.enabled ? (
                           <Badge variant="success">{gt`Enabled`}</Badge>
                         ) : (

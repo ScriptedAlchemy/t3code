@@ -32,6 +32,7 @@ import {
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import { ProviderAccountMode } from "../src/plugins/providerAccounts.ts";
 import * as ProviderPluginInstaller from "../src/plugins/ProviderPluginInstaller.ts";
 import * as ProviderPluginSource from "../src/plugins/ProviderPluginSource.ts";
 import * as ProviderDriverCatalog from "../src/provider/ProviderDriverCatalog.ts";
@@ -297,7 +298,10 @@ const checkInstallation = Effect.fn("checkProviderFederation.installation")(func
       () => NodeAssert.equal(preserved._tag, "Failure"),
       "Keeping remotes must refuse to replace an unreadable selection.",
     );
-    const recovered = yield* installer.install(second.store);
+    // Nothing says which source the unreadable selection had, so its saved account needs an answer.
+    const recovered = yield* installer
+      .install(second.store)
+      .pipe(Effect.provideService(ProviderAccountMode, "allow"));
     yield* assert(
       () => NodeAssert.equal(recovered.lockSha256, second.lockSha256),
       "Installing without a pin must use the distribution's declared lock.",

@@ -425,6 +425,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       changesSource:
         PluginRegistries.releaseSource(record) !==
         PluginRegistries.releaseSource({ ...entry, registryUrl: status.url }),
+      registry: {
+        registryUrl: status.url,
+        registryName: status.name,
+        ...(entry.publisher === undefined ? {} : { publisher: entry.publisher }),
+      },
     };
     const installer: Effect.Effect<unknown, ProviderInstallationError> =
       entry.kind === "provider"

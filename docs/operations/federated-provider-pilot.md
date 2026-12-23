@@ -118,6 +118,8 @@ Publish each release at versioned artifact URLs and keep previous files availabl
 
 These commands work without contacting the publisher.
 
+Accounts are saved by provider type, so a plugin from another registry, publisher, address or local copy could otherwise use an existing account and its key. T3 does not load such a plugin until the user allows it. In **Settings → Providers → Plugins**, choose **Allow accounts** and restart. On the command line, `get`, `add`, `install`, `enable` and `rollback` refuse and change nothing until you pass `--allow-accounts`. Refusing deletes nothing. Updates from the same registry and publisher do not ask. Uninstalling ends the permission. This protects against a changed source, not against a plugin you allowed: provider code runs inside the server.
+
 - `t3 plugins status` checks the saved selection and local files. It cannot confirm remote availability or tell you what a running process has loaded.
 - `t3 plugins disable <plugin-id>` pauses one local or remote plugin and all its drivers. Use the plugin ID from `t3 plugins status`, for example `t3/reference-provider`.
 - `t3 plugins enable <plugin-id>` reactivates the saved release without fetching a new descriptor. Use `add` to refresh a remote release instead.

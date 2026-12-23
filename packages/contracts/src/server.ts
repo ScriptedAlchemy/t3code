@@ -1652,6 +1652,12 @@ export const ProviderPluginManagementInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("add"), url: Schema.String }),
   Schema.Struct({ action: Schema.Literal("disable") }),
   Schema.Struct({ action: Schema.Literal("rollback") }),
+  /** Answers a plugin's `accountRequest`. `source` repeats what the user was shown. */
+  Schema.Struct({
+    action: Schema.Literal("allowAccounts"),
+    pluginId: Schema.String,
+    source: Schema.String,
+  }),
 ]);
 export type ProviderPluginManagementInput = typeof ProviderPluginManagementInput.Type;
 
@@ -1665,6 +1671,17 @@ export const ProviderPluginManagementResult = Schema.Struct({
       description: Schema.optionalKey(Schema.String),
       origin: Schema.optionalKey(Schema.String),
       unavailable: Schema.optionalKey(Schema.String),
+      /** This plugin comes from a source the user has not let use accounts that already exist. */
+      accountRequest: Schema.optionalKey(
+        Schema.Struct({
+          source: Schema.String,
+          origin: Schema.Literals(["registry", "url", "local", "unknown"]),
+          publisher: Schema.optionalKey(Schema.String),
+          registry: Schema.optionalKey(Schema.String),
+          url: Schema.optionalKey(Schema.String),
+          accounts: Schema.Array(Schema.String),
+        }),
+      ),
     }),
   ),
   canRollback: Schema.Boolean,

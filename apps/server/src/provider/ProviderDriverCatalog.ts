@@ -1,5 +1,6 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import type { ServerProviderPlugin } from "@t3tools/contracts";
+import { readProviderPin } from "@t3tools/plugin-api/installation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,6 +11,7 @@ import * as ServerConfig from "../config.ts";
 import { serveInstalledNode } from "../plugins/installedNodeArtifacts.ts";
 import * as ProviderPluginSource from "../plugins/ProviderPluginSource.ts";
 import type { PreparedProviderInputs } from "../plugins/providerPreparation.ts";
+import { heldAccountReason, holdUnapprovedProviders } from "../plugins/providerAccounts.ts";
 import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 import { restoreProviderSecretFields } from "../settingsSecrets.ts";
@@ -28,6 +30,8 @@ export class ProviderDriverCatalog extends Context.Reference<{
   >;
   readonly preparedInputs?: PreparedProviderInputs;
   readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
+  /** Why accounts of a type wait for the user before their plugin may run. */
+  readonly heldAccounts?: ReadonlyMap<string, string>;
 }>("t3/provider/ProviderDriverCatalog", {
   defaultValue: () => ({ drivers: BUILT_IN_DRIVERS, usageDrivers: BUILT_IN_USAGE_DRIVERS }),
 }) {}
@@ -38,7 +42,24 @@ export const layer = Layer.unwrap(
     if (selection) {
       const owners = yield* reserveProviderOwnership(selection);
       restoreProviderSecretFields(owners);
-      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const { stateDir, providerActivation } = yield* ServerConfig.ServerConfig;
+      const pointer = yield* providerActivation === undefined
+        ? readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => "unreadable" as const))
+        : Effect.succeed(providerActivation);
+      // The launch environment and the app's own packaged plugins are not the user's installs.
+      const requests =
+        installation === undefined || pointer === "none"
+          ? []
+          : yield* holdUnapprovedProviders(stateDir, {
+              pointer: pointer === "unreadable" ? undefined : pointer,
+              plugins: selection.plugins,
+            });
+      for (const { pluginId, source } of requests) {
+        yield* Effect.logWarning("Provider plugin waits for permission to use saved accounts", {
+          pluginId,
+          source: source.key,
+        });
+      }
       const presetSource = { stateDir, fs: yield* FileSystem.FileSystem, path: yield* Path.Path };
       return Layer.effect(
         ProviderDriverCatalog,
@@ -51,10 +72,21 @@ export const layer = Layer.unwrap(
             undefined,
             owners,
             presetSource,
+            new Set(requests.map(({ pluginId }) => pluginId)),
           );
           // What a loaded artifact declared about its secrets must survive a later cold start.
           yield* reserveProviderOwnership(selection, catalog.owners);
-          return catalog;
+          const active = new Set<string>(catalog.drivers.map(({ driverKind }) => driverKind));
+          return {
+            ...catalog,
+            heldAccounts: new Map(
+              requests.flatMap((request) =>
+                request.driverKinds
+                  .filter((kind) => !active.has(kind))
+                  .map((kind) => [kind, heldAccountReason(request)] as const),
+              ),
+            ),
+          };
         }),
       );
     }

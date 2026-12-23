@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import {
@@ -36,12 +37,24 @@ import {
   requireExpectedRelease,
 } from "./pluginDistribution.ts";
 import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
+import {
+  type AccountRequest,
+  allowProviderAccounts,
+  changeProviderSelection,
+  pendingAccountRequests,
+  type ProviderSelectionSource,
+} from "./providerAccounts.ts";
 import { validateProviderOwnership } from "./providerOwnership.ts";
 import { fetchRemoteRelease } from "./remoteProviderRelease.ts";
 
 const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(ProviderPluginSelection));
 
 type Verified = Effect.Success<ReturnType<typeof verifyProviderInstallation>>;
+
+const sourceOf = (verified: Verified): ProviderSelectionSource => ({
+  pointer: verified.pointer,
+  plugins: verified.requestedSelection.plugins,
+});
 
 const describe = (verified: Verified, canRollback: boolean) => ({
   canRollback,
@@ -52,11 +65,12 @@ const describe = (verified: Verified, canRollback: boolean) => ({
 });
 type Status = ReturnType<typeof describe>;
 
-const toClientPlugins = (status: Status | undefined) =>
+const toClientPlugins = (status: Status | undefined, requests: ReadonlyArray<AccountRequest>) =>
   (status?.plugins ?? []).map(({ enabled, release }) => {
     const { pluginId, releaseId, title, description } = release;
     const remote = status?.remotes.find((entry) => entry.pluginId === pluginId);
     const unavailable = status?.unavailable.find((entry) => entry.pluginId === pluginId);
+    const request = requests.find((entry) => entry.pluginId === pluginId);
     return {
       pluginId,
       releaseId,
@@ -65,6 +79,22 @@ const toClientPlugins = (status: Status | undefined) =>
       ...(description !== undefined ? { description } : {}),
       ...(remote ? { origin: new URL(remote.source).origin } : {}),
       ...(unavailable ? { unavailable: unavailable.reason } : {}),
+      ...(request
+        ? {
+            accountRequest: {
+              source: request.source.key,
+              origin: request.source.origin,
+              accounts: request.accounts,
+              ...(request.source.publisher === undefined
+                ? {}
+                : { publisher: request.source.publisher }),
+              ...(request.source.registry === undefined
+                ? {}
+                : { registry: request.source.registry }),
+              ...(request.source.url === undefined ? {} : { url: request.source.url }),
+            },
+          }
+        : {}),
     };
   });
 
@@ -143,18 +173,48 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     });
   });
 
+  const select = Effect.fn("ProviderPluginInstaller.select")(function* (
+    activation: Effect.Success<ReturnType<typeof readProviderActivation>>,
+    next: Verified | undefined,
+    save: Effect.Effect<
+      void,
+      ProviderInstallationError | PlatformError.PlatformError,
+      FileSystem.FileSystem | Path.Path
+    >,
+    options: {
+      readonly pluginId?: string | undefined;
+      readonly expected?: ExpectedRelease | undefined;
+    } = {},
+  ) {
+    const current =
+      activation && (yield* inspect(activation.active).pipe(Effect.orElseSucceed(() => undefined)));
+    yield* changeProviderSelection({
+      ...options,
+      stateDir,
+      current: current && sourceOf(current),
+      next: next && sourceOf(next),
+      save,
+    });
+  });
+
   const replaceWith = Effect.fn("ProviderPluginInstaller.replaceWith")(function* (
     pointer: ProviderInstallPointer,
     activation: Effect.Success<ReturnType<typeof readProviderActivation>>,
     pluginId?: string,
+    expected?: ExpectedRelease,
   ) {
     const verified = yield* inspect(pointer);
     yield* requireComplete(verified, pluginId);
-    if (activation && canonicalizeJson(activation.active) === canonicalizeJson(pointer)) {
-      return describe(verified, activation.previous !== undefined);
-    }
-    yield* activate(pointer, activation?.active);
-    return describe(verified, activation !== undefined);
+    const unchanged =
+      activation && canonicalizeJson(activation.active) === canonicalizeJson(pointer);
+    // An unchanged selection still lets the command line allow a plugin that waits.
+    yield* select(
+      activation,
+      verified,
+      unchanged ? Effect.void : activate(pointer, activation?.active),
+      { pluginId, expected },
+    );
+    return describe(verified, unchanged ? activation.previous !== undefined : !!activation);
   });
 
   const installRemote = Effect.fn("ProviderPluginInstaller.installRemote")(function* (url: string) {
@@ -314,7 +374,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
           const pointer = selectionPointer(local?.pointer, remotes);
           if (!local || !pointer) return yield* Effect.die("A selection has the added plugin.");
           yield* stageDistribution(local, verifyProviderArtifact);
-          return yield* replaceWith(pointer, activation, pluginId);
+          return yield* replaceWith(pointer, activation, pluginId, expected);
         }),
       );
     },
@@ -365,7 +425,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
             ? previous
             : undefined;
         const remaining = active && (yield* inspect(active));
-        yield* active ? activate(active, restorable) : deactivate;
+        yield* select(activation, remaining, active ? activate(active, restorable) : deactivate);
         for (const inventorySha256 of removed) {
           if (kept.has(inventorySha256)) continue;
           // The selection no longer names these files, so a failed delete only leaves them behind.
@@ -441,7 +501,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
               };
         if (enabled) return yield* replaceWith(pointer, activation, pluginId);
         const disabled = yield* inspect(pointer);
-        yield* activate(pointer, current.pointer);
+        yield* select(activation, disabled, activate(pointer, current.pointer));
         return describe(disabled, true);
       }),
     );
@@ -462,10 +522,34 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
         }
         const previous = yield* inspect(activation.previous);
         yield* requireComplete(previous);
-        yield* activate(previous.pointer, activation.active);
+        yield* select(activation, previous, activate(previous.pointer, activation.active));
         return describe(previous, true);
       }),
     );
+  }, Effect.provide(context));
+
+  const savedSelection = Effect.gen(function* () {
+    const activation = yield* readProviderActivation(root);
+    return activation && sourceOf(yield* inspect(activation.active));
+  });
+  const accountRequests = savedSelection.pipe(
+    Effect.flatMap((selection) =>
+      selection ? pendingAccountRequests(stateDir, selection) : Effect.succeed([]),
+    ),
+    Effect.provide(context),
+  );
+  const allowAccounts = Effect.fn("ProviderPluginInstaller.allowAccounts")(function* (input: {
+    readonly pluginId: string;
+    readonly source: string;
+  }) {
+    yield* exclusive(
+      "allow accounts for",
+      Effect.gen(function* () {
+        const selection = yield* savedSelection;
+        if (selection) yield* allowProviderAccounts(stateDir, selection, input);
+      }),
+    );
+    return yield* status();
   }, Effect.provide(context));
 
   const manage = Effect.fn("ProviderPluginInstaller.manage")(function* (
@@ -473,10 +557,14 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
   ) {
     yield* Effect.annotateCurrentSpan({ "provider_plugins.action": input.action });
     const operation =
-      input.action === "add" ? add(input.url) : { status, disable, rollback }[input.action]();
+      input.action === "add"
+        ? add(input.url)
+        : input.action === "allowAccounts"
+          ? allowAccounts(input)
+          : { status, disable, rollback }[input.action]();
     const saved = yield* operation;
     return {
-      plugins: toClientPlugins(saved),
+      plugins: toClientPlugins(saved, yield* accountRequests),
       canRollback: saved?.canRollback ?? false,
       overridden: (yield* HostProcess.Environment).T3CODE_PROVIDER_PLUGINS !== undefined,
     };

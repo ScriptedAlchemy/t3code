@@ -13,9 +13,10 @@ import {
 } from "../plugins/bundledFeatureCompanions.ts";
 import * as FeaturePluginInstaller from "../plugins/FeaturePluginInstaller.ts";
 import { packPluginBuild } from "../plugins/packPlugin.ts";
+import { ProviderAccountMode } from "../plugins/providerAccounts.ts";
 import * as ProviderPluginInstaller from "../plugins/ProviderPluginInstaller.ts";
 import { pluginCatalogCommands, resolveStateDir } from "./pluginCatalog.ts";
-import { baseDirFlag } from "./serverFlags.ts";
+import { allowAccountsFlag, baseDirFlag } from "./serverFlags.ts";
 
 const description = "Package, install and manage locally trusted plugins.";
 const lockSha256Flag = Flag.String("lock-sha256").pipe(
@@ -50,11 +51,13 @@ function formatStatus(status: Status | undefined) {
 
 const run = Effect.fn("plugins.run")(function* (
   configuredBaseDir: Option.Option<string>,
+  allowAccounts: boolean,
   use: (installer: Installer) => Effect.Effect<Status | undefined, ProviderInstallationError>,
 ) {
   const stateDir = yield* resolveStateDir(configuredBaseDir);
   const result = yield* Effect.flatMap(ProviderPluginInstaller.ProviderPluginInstaller, use).pipe(
     Effect.provide(ProviderPluginInstaller.layer(stateDir)),
+    Effect.provideService(ProviderAccountMode, allowAccounts ? "allow" : "refuse"),
     Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
   );
   yield* Console.log(formatStatus(result));
@@ -64,12 +67,15 @@ const add = Command.make("add", {
   url: Argument.String("url").pipe(
     Argument.withDescription("Provider release descriptor URL from a trusted publisher."),
   ),
+  allowAccounts: allowAccountsFlag,
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
     "Add or update a live provider from a release URL. Keep other providers. Restart T3 Code to load it.",
   ),
-  Command.withHandler(({ url, baseDir }) => run(baseDir, (installer) => installer.add(url))),
+  Command.withHandler(({ url, allowAccounts, baseDir }) =>
+    run(baseDir, allowAccounts, (installer) => installer.add(url)),
+  ),
 );
 
 const install = Command.make("install", {
@@ -81,13 +87,14 @@ const install = Command.make("install", {
     Flag.withDefault(false),
     Flag.withDescription("Keep registered remote providers when replacing the local distribution."),
   ),
+  allowAccounts: allowAccountsFlag,
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
     "Replace the provider selection with a local store or a live provider release URL. Restart T3 Code to load it.",
   ),
-  Command.withHandler(({ source, lockSha256, keepRemotes, baseDir }) =>
-    run(baseDir, (installer) =>
+  Command.withHandler(({ source, lockSha256, keepRemotes, allowAccounts, baseDir }) =>
+    run(baseDir, allowAccounts, (installer) =>
       installer.install(source, Option.getOrUndefined(lockSha256), { keepRemotes }),
     ),
   ),
@@ -95,18 +102,19 @@ const install = Command.make("install", {
 
 const status = Command.make("status", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Show the installed provider selection."),
-  Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.status())),
+  Command.withHandler(({ baseDir }) => run(baseDir, false, (installer) => installer.status())),
 );
 
 const enable = Command.make("enable", {
   pluginId: Argument.String("plugin-id").pipe(
     Argument.withDescription("Installed provider plugin ID."),
   ),
+  allowAccounts: allowAccountsFlag,
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription("Enable one installed provider plugin. Restart T3 Code to apply."),
-  Command.withHandler(({ pluginId, baseDir }) =>
-    run(baseDir, (installer) => installer.enable(pluginId)),
+  Command.withHandler(({ pluginId, allowAccounts, baseDir }) =>
+    run(baseDir, allowAccounts, (installer) => installer.enable(pluginId)),
   ),
 );
 
@@ -121,13 +129,18 @@ const disable = Command.make("disable", {
     "Disable provider plugins and retain their accounts. Restart T3 Code to apply.",
   ),
   Command.withHandler(({ pluginId, baseDir }) =>
-    run(baseDir, (installer) => installer.disable(Option.getOrUndefined(pluginId))),
+    run(baseDir, false, (installer) => installer.disable(Option.getOrUndefined(pluginId))),
   ),
 );
 
-const rollback = Command.make("rollback", { baseDir: baseDirFlag }).pipe(
+const rollback = Command.make("rollback", {
+  allowAccounts: allowAccountsFlag,
+  baseDir: baseDirFlag,
+}).pipe(
   Command.withDescription("Restore the previous provider selection."),
-  Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.rollback())),
+  Command.withHandler(({ allowAccounts, baseDir }) =>
+    run(baseDir, allowAccounts, (installer) => installer.rollback()),
+  ),
 );
 
 function formatFeatureStatus(status: FeatureStatus | undefined) {
