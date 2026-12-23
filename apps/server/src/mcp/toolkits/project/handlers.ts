@@ -343,15 +343,25 @@ const launchesThread = McpToolAccess.startsThreads(
             code: "thread_not_found",
             message: "The original thread was deleted.",
           });
-        if (!previous.preparation || thread.worktreePath !== null)
+        if (!previous.preparation || thread.worktreePath !== null) {
+          const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
+          if (input.notifyOnCompletion === true && caller !== undefined && previous.runId != null)
+            yield* notifyWhenLaunchEnds({
+              callerId: caller.id,
+              threadId: thread.id,
+              projectId: thread.projectId,
+              runId: previous.runId,
+              link,
+            });
           return {
             threadId: thread.id,
-            link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
+            link,
             projectId: thread.projectId,
             modelSelection: thread.modelSelection,
             runId: previous.runId ?? null,
             status: runs.find((r) => r.id === previous.runId)?.status ?? null,
           };
+        }
       }
       // A retry with the same key replays the first launch: the ids derive
       // from the caller and the key, and the launch service replays a
@@ -850,6 +860,32 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         return launched;
       }).pipe(Effect.orElseSucceed(() => launched)),
+    (_input, environmentId, ids) =>
+      Effect.gen(function* () {
+        const { caller } = yield* loadCaller();
+        const { runId, threadId, projectId } = ids;
+        if (
+          _input.notifyOnCompletion !== true ||
+          caller === undefined ||
+          runId == null ||
+          threadId == null ||
+          projectId === undefined
+        )
+          return;
+        yield* notifyWhenLaunchEnds(
+          {
+            callerId: caller.id,
+            threadId,
+            projectId,
+            runId,
+            link: undefined,
+          },
+          environmentId,
+        );
+      }).pipe(
+        Effect.asVoid,
+        Effect.orElseSucceed(() => undefined),
+      ),
   ),
   t3_thread_import: McpToolAccess.startsThreads(
     (input) => input,

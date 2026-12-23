@@ -17,6 +17,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -31,6 +33,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -1039,6 +1042,80 @@ describe("a request key for delegated work and links", () => {
         assert.equal(retry.value.status, "cancelled");
         assert.equal(yield* task(), "cancelled");
       }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.live("a launch retry arms its completion notice again and delivers one", () =>
+    Effect.gen(function* () {
+      const { call, orchestrator, textsOf } = yield* setup();
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const attempts = yield* Ref.make(0);
+      const tried = yield* Queue.unbounded<string>();
+      const dispatched = yield* Queue.unbounded<string>();
+      const wrapped = ThreadManagement.ThreadManagementService.of({
+        ...threads,
+        dispatch: (command) =>
+          command.type === "message.dispatch" &&
+          command.commandId.startsWith("server:launch-notice:")
+            ? Ref.modify(attempts, (count) => [count, count + 1] as const).pipe(
+                Effect.tap(() => Queue.offer(tried, command.commandId)),
+                Effect.flatMap((count) =>
+                  count === 0
+                    ? Effect.die("first notice lost")
+                    : threads
+                        .dispatch(command)
+                        .pipe(Effect.tap(() => Queue.offer(dispatched, command.commandId))),
+                ),
+              )
+            : threads.dispatch(command),
+      });
+      const launch = () =>
+        call(
+          "t3_thread_launch",
+          { message: "Work", notifyOnCompletion: true, clientRequestId: "notice" },
+          threadAgent("session-1"),
+        ).pipe(Effect.provideService(ThreadManagement.ThreadManagementService, wrapped));
+      const first = yield* launch();
+      accepted(first);
+      const launchedId = ThreadId.make(first.value.threadId as string);
+      const runId = first.value.runId as RunId;
+      const sink = yield* EventSink.EventSinkV2;
+      const run = (yield* orchestrator.getThreadProjection(launchedId)).runs.find(
+        (candidate) => candidate.id === runId,
+      )!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            type: "run.updated",
+            id: EventId.make("notice-run-ended"),
+            threadId: launchedId,
+            runId,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      assert.isTrue(Option.isSome(yield* Queue.take(tried).pipe(Effect.timeoutOption("1 second"))));
+      replayed(yield* launch());
+      assert.isTrue(Option.isSome(yield* Queue.take(tried).pipe(Effect.timeoutOption("1 second"))));
+      assert.isTrue(
+        Option.isSome(yield* Queue.take(dispatched).pipe(Effect.timeoutOption("1 second"))),
+      );
+      replayed(yield* launch());
+      assert.isTrue(Option.isSome(yield* Queue.take(tried).pipe(Effect.timeoutOption("1 second"))));
+      assert.isTrue(
+        Option.isSome(yield* Queue.take(dispatched).pipe(Effect.timeoutOption("1 second"))),
+      );
+      replayed(yield* launch());
+      assert.isTrue(Option.isSome(yield* Queue.take(tried).pipe(Effect.timeoutOption("1 second"))));
+      assert.isTrue(
+        Option.isSome(yield* Queue.take(dispatched).pipe(Effect.timeoutOption("1 second"))),
+      );
+      const notices = (yield* textsOf(callerId)).filter((text) =>
+        text.startsWith("The thread you launched"),
+      );
+      assert.lengthOf(notices, 1);
+    }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect("an empty worktree launch retries setup on its existing thread", () => {
