@@ -91,7 +91,7 @@ export function PluginModelUse({
     <SettingsSection
       id="plugin-models"
       title={gt`Model use`}
-      description={gt`Agent runs it starts in threads are not limited or counted here.`}
+      description={gt`Agent runs the plugin starts in threads are not limited or counted here.`}
       headerAction={
         <Button
           size="xs"

@@ -56,11 +56,12 @@ import {
   PluginNotices,
   PluginStateBadge,
 } from "./PluginNotices";
-import { PluginSettingsForm } from "./PluginSettingsForm";
+import { PluginOptionNames, PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginToolApprovals } from "./PluginToolApprovals";
 import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
 import {
   findCatalogPlugin,
+  getsNoUpdates,
   isOfficialPlugin,
   PEEKABOO_PLUGIN_ID,
   pluginDisplayText,
@@ -74,7 +75,7 @@ import {
   SettingsSearchTarget,
   SettingsSection,
 } from "./settingsLayout";
-import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
+import { installKey, usePluginActions, waitWhile, type PluginActions } from "./usePluginActions";
 import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
 
 type InstalledPlugin = PluginCatalogEntry & {
@@ -209,7 +210,8 @@ function PluginDetails(props: ScopedProps) {
           catalog={catalog}
           plugin={{ ...plugin, installed: plugin.installed }}
           actions={actions}
-          disabled={api.pending !== null || !api.canChange || catalog.overridden[plugin.kind]}
+          busy={api.pending !== null}
+          disabled={!api.canChange || catalog.overridden[plugin.kind]}
         />
       ) : pluginId === PEEKABOO_PLUGIN_ID ? (
         // Access outlives the plugin, so it can still be turned off here.
@@ -276,7 +278,8 @@ function PluginSummary({
   const gt = useGT();
   const { installed, available } = plugin;
   const homepage = pluginHomepage(plugin.homepage);
-  const locked = api.pending !== null || catalog.overridden[plugin.kind];
+  const busy = api.pending !== null;
+  const locked = catalog.overridden[plugin.kind];
   const installing = api.pending === installKey(plugin);
   const from = installed?.source;
   const facts = [
@@ -284,17 +287,22 @@ function PluginSummary({
     ...pluginOrigin(catalog, plugin),
   ].filter((fact) => fact !== null);
   return (
-    <SettingsSearchTarget id="plugin-summary" className="space-y-4 rounded-xl outline-none">
+    <SettingsSearchTarget
+      id="plugin-summary"
+      className="space-y-4 rounded-xl wrap-anywhere outline-none"
+    >
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-3 sm:px-4">
         <div className="min-w-0 flex-1 basis-64 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <PluginIcon kind={plugin.kind} />
-            <h2 className="text-lg font-semibold">{plugin.title}</h2>
+            <div className="flex items-center gap-2">
+              <PluginIcon kind={plugin.kind} />
+              <h2 className="text-lg font-semibold">{plugin.title}</h2>
+            </div>
             {isOfficialPlugin(catalog, plugin) ? <OfficialBadge /> : null}
             <PluginStateBadge plugin={plugin} />
           </div>
           <p className="text-pretty text-sm">{plugin.description}</p>
-          <p className="flex flex-wrap items-center gap-x-2 break-all text-xs text-muted-foreground">
+          <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
             {facts.join(" · ")}
             {homepage ? (
               <Button
@@ -317,7 +325,7 @@ function PluginSummary({
                   size="sm"
                   variant="ghost-muted"
                   disabled={locked}
-                  onClick={() => actions.uninstall(plugin)}
+                  {...waitWhile(busy, () => actions.uninstall(plugin))}
                 >
                   <T>Uninstall</T>
                 </Button>
@@ -325,15 +333,19 @@ function PluginSummary({
                   size="sm"
                   variant="outline"
                   disabled={locked}
-                  onClick={() =>
-                    installed.enabled ? actions.disable(plugin) : actions.enable(plugin)
-                  }
+                  {...waitWhile(busy, () =>
+                    installed.enabled ? actions.disable(plugin) : actions.enable(plugin),
+                  )}
                 >
                   {installed.enabled ? gt`Disable` : gt`Enable`}
                 </Button>
               </>
             ) : available && available.problem === undefined ? (
-              <Button size="sm" disabled={locked} onClick={() => actions.install(plugin)}>
+              <Button
+                size="sm"
+                disabled={locked}
+                {...waitWhile(busy, () => actions.install(plugin))}
+              >
                 {installing ? gt`Installing…` : gt({ context: "verb, installs a plugin" })`Install`}
               </Button>
             ) : null}
@@ -359,7 +371,7 @@ function PluginSummary({
           {plugin.update === "digest-changed" ? <TriangleAlertIcon /> : null}
           <AlertTitle>
             {plugin.update === "digest-changed"
-              ? gt`The files of this release changed`
+              ? gt`The files of this version changed`
               : gt`Version ${{ version: available.releaseId }} is available`}
           </AlertTitle>
           {plugin.update === "digest-changed" ? (
@@ -376,7 +388,7 @@ function PluginSummary({
                 size="xs"
                 variant="outline"
                 disabled={locked || available.problem !== undefined}
-                onClick={() => actions.update(plugin)}
+                {...waitWhile(busy, () => actions.update(plugin))}
               >
                 {installing
                   ? gt`Updating…`
@@ -393,7 +405,7 @@ function PluginSummary({
           <T>Added from an address. Its publisher can change the code there at any time.</T>
         </p>
       ) : null}
-      {installed && (from?.type === "registry" ? from.detached : from?.type === "local") ? (
+      {getsNoUpdates(plugin) ? (
         <p className="px-3 text-xs text-muted-foreground sm:px-4">
           {from?.type === "registry" ? (
             <T>
@@ -424,10 +436,11 @@ function InstalledPluginOptions(
     readonly catalog: PluginCatalog;
     readonly plugin: InstalledPlugin;
     readonly actions: PluginActions;
+    readonly busy: boolean;
     readonly disabled: boolean;
   },
 ) {
-  const { catalog, plugin, actions, disabled, environment } = props;
+  const { catalog, plugin, actions, busy, disabled, environment } = props;
   const gt = useGT();
   const pages = useSettingsPages().filter((page) => page.pluginId === plugin.pluginId);
   const mismatch = pluginReleaseMismatch(
@@ -460,9 +473,9 @@ function InstalledPluginOptions(
               </T>
             ) : (
               <T>
-                <Var>{environment.label}</Var> runs release <Var>{mismatch.serverRelease}</Var> and
+                <Var>{environment.label}</Var> runs version <Var>{mismatch.serverRelease}</Var> and
                 this app has <Var>{mismatch.appRelease}</Var>. Its accounts stay unavailable until
-                both use the same release.
+                both use the same version.
               </T>
             )}
           </AlertDescription>
@@ -493,6 +506,7 @@ function InstalledPluginOptions(
                 <Switch
                   checked={selected}
                   disabled={disabled || !enabled}
+                  readOnly={busy}
                   aria-label={gt`Use this plugin's editor`}
                   onCheckedChange={(next) =>
                     void actions.run({ action: "setComposerEditor", id: next ? id : null })
@@ -694,7 +708,7 @@ function ProviderPluginOptions({
   });
   return (
     <>
-      {plugin.hasSettings ? (
+      {!plugin.hasSettings ? null : settingsApi.canChange ? (
         <PluginSettingsForm
           environmentId={environmentId}
           api={settingsApi}
@@ -703,7 +717,13 @@ function ProviderPluginOptions({
           actions={actions}
           accountsUsing={accountsUsing}
         />
-      ) : null}
+      ) : (
+        <PluginOptionNames
+          environmentId={environmentId}
+          pluginId={pluginId}
+          active={plugin.installed.enabled}
+        />
+      )}
       <SettingsSection
         id="plugin-accounts"
         title={gt`Accounts`}
@@ -769,7 +789,7 @@ function ProviderPluginOptions({
           plugin.usedBy.map(({ instanceId, name }) => (
             <SettingsRow
               key={instanceId}
-              className="relative hover:bg-accent/30"
+              className="relative pe-9 wrap-anywhere hover:bg-accent/30 sm:pe-10"
               title={
                 <Link
                   to="/settings/providers"
@@ -779,10 +799,11 @@ function ProviderPluginOptions({
                   className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
                 >
                   {name}
+                  <ChevronRightIcon
+                    aria-hidden
+                    className="absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:end-4"
+                  />
                 </Link>
-              }
-              control={
-                <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               }
             />
           ))

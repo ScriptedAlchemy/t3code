@@ -8063,7 +8063,8 @@
   "d4c2ae84e841347e": ["Cela retire ", ["count"], " entrées de projet regroupées."],
   "883dcb0264d65bf1": "Ces fils et tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
   "f8991a490732b907": "Tous les fils archivés sont supprimés de T3 Code. Les sessions du fournisseur sont conservées.",
-  "bebcd316dae945d9": "Cela retire uniquement les entrées de projet, pas les fichiers sur le disque.",
+  "f0f93e6377406b2d": "Les données enregistrées par les extensions pour ce projet sont aussi supprimées. Les fichiers sur le disque sont conservés.",
+  "4fa595c89e45eb46": "Les données enregistrées par les extensions pour ce checkout sont aussi supprimées. Les fichiers sur le disque sont conservés.",
   "35dbd4fa0d95b57e": "Les autres entrées de ce projet regroupé ne sont pas affectées.",
   "0e54bead1984a4c7": "Cette action est irréversible.",
   "fc2ffe5f298d89fa": "Cette session d’environnement n’est plus valide (invalid_credential). Actualisez la page ou quittez et rouvrez T3 Code.",
@@ -8212,7 +8213,21 @@
   "0a4087a49999bc9d": "Chat intégré",
   "a7cf1b9a8ae7570b": "Démarre les nouveaux fils comme des discussions ordinaires.",
   "e924b08b4c9577cc": "Valeur par défaut de la distribution",
-  "d491007c7a99a079": "Valeur par défaut de la distribution (non déclarée par ce serveur)",
+  "245d86d821ce389b": [
+    "La valeur par défaut de la distribution ne peut pas s’exécuter sur ",
+    ["environments"],
+    ". Les nouveaux fils qui l’utilisent y sont refusés."
+  ],
+  "f4e0ab0625ab5237": [
+    "Aucune valeur par défaut de la distribution n’est déclarée sur ",
+    ["environments"],
+    ". Les nouveaux fils qui l’utilisent y sont refusés."
+  ],
+  "c16414475330f80b": [
+    "On ne sait pas si une valeur par défaut de la distribution est déclarée sur ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Démarrage",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " en ", ["elapsed"]],
@@ -12310,22 +12325,22 @@
   "ae211d5b43d0bd29": "Masque le projet dans les sélecteurs de projet. Les fils et les fichiers sont conservés.",
   "fbc4eeaff3065c7c": "Zone dangereuse",
   "728196a992e71c49": "Supprimer ce projet partout",
-  "d58cd2a76b084587": "Supprime les entrées de checkout de la machine sélectionnée et leurs fils. Les autres machines et les fichiers sur le disque ne sont pas touchés.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Supprime les entrées de checkout de la machine sélectionnée, leurs fils et les données enregistrées par les extensions. Les autres machines et les fichiers sur le disque ne sont pas touchés.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
       {
-        "one": "Supprime l’entrée de checkout et ses fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés.",
+        "one": "Supprime l’entrée de checkout, ses fils et les données enregistrées par les extensions sur chaque machine. Les fichiers sur le disque ne sont pas touchés.",
         "other": [
           "Supprime les ",
           ["count"],
-          " entrées de checkout et leurs fils sur chaque machine. Les fichiers sur le disque ne sont pas touchés."
+          " entrées de checkout, leurs fils et les données enregistrées par les extensions sur chaque machine. Les fichiers sur le disque ne sont pas touchés."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Supprime l’entrée du projet et ses fils. Les fichiers sur le disque ne sont pas touchés.",
+  "e02c97ba72a92cc5": "Supprime l’entrée du projet, ses fils et les données enregistrées par les extensions. Les fichiers sur le disque ne sont pas touchés.",
   "f6847180c0cc3391": ["Supprimer le checkout ", ["path"]],
   "82c158f932fbb0db": "Choisissez un projet avec le filtre ci-dessus pour gérer son nom, ses checkouts et sa suppression.",
   "fa38c677c3af4f00": "Ce projet n’a aucun checkout dans les environnements connectés sélectionnés. Modifiez le filtre ci-dessus.",

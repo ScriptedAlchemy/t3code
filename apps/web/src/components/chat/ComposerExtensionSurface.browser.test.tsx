@@ -8,16 +8,16 @@ import {
 } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
 import { useLayoutEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
+import { composerLayoutRelease } from "../../../test/uiReleases.ts";
 import { act, render } from "../../../test/render";
 import { ComposerControl } from "./ComposerControl";
 
 it("revokes a removed composer contribution without revoking the host or active siblings", async () => {
   const release: UiPluginRelease = {
-    ...composerLayoutRelease(),
+    ...composerLayoutRelease,
     contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
   };
   const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };
@@ -188,7 +188,7 @@ it("revokes a removed composer contribution without revoking the host or active 
 
 it("gives the host ActionButton the host controller and plugin children their own lease", async () => {
   const release: UiPluginRelease = {
-    ...composerLayoutRelease(),
+    ...composerLayoutRelease,
     contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
   };
   const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };

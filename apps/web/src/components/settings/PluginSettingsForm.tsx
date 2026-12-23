@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   isSecretReference,
   MAX_PLUGIN_SETTINGS_TEXT_LENGTH,
@@ -13,6 +14,7 @@ import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useId, useState } from "react";
 
+import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -33,7 +35,7 @@ import { toastManager } from "../ui/toast";
 import type { PluginSettingsEdit, usePluginSettings } from "./pluginCatalog";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-import type { PluginActions } from "./usePluginActions";
+import { waitWhile, type PluginActions } from "./usePluginActions";
 
 type SettingsApi = ReturnType<typeof usePluginSettings>;
 type ListField = Extract<PluginSettingsField, { readonly type: "list" }>;
@@ -50,6 +52,67 @@ const omitKey = <Value,>(record: Readonly<Record<string, Value>>, key: string) =
   const { [key]: _omitted, ...rest } = record;
   return rest;
 };
+
+/**
+ * What a connection that can't manage providers sees instead of the options: the names that every
+ * account's connection picker already lists. Being listed doesn't mean the server answers.
+ */
+export function PluginOptionNames({
+  environmentId,
+  pluginId,
+  active,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly pluginId: string;
+  readonly active: boolean;
+}) {
+  const gt = useGT();
+  const plugin = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    config?.providerPlugins?.find((entry) => entry.pluginId === pluginId),
+  );
+  // Presets repeat for each group of providers that can use them.
+  const names = new Map(
+    plugin?.preparationPresets?.flatMap(({ choices }) =>
+      choices.map(({ id, label }) => [id, label] as const),
+    ),
+  );
+  return (
+    <SettingsSection
+      id="plugin-options"
+      title={gt`Options`}
+      description={
+        names.size > 0
+          ? gt`This connection can't manage providers, so you see only names. T3 Code hasn't tested them.`
+          : undefined
+      }
+    >
+      {names.size === 0 ? (
+        <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
+          {plugin?.available ? (
+            <T>This connection can't manage providers, so it can't see this plugin's options.</T>
+          ) : (
+            <T>
+              This plugin isn't running. This connection can't manage providers, so it can't see
+              this plugin's options.
+            </T>
+          )}
+        </p>
+      ) : (
+        [...names].map(([id, name]) => (
+          <SettingsRow
+            key={id}
+            title={name}
+            control={
+              <span className="text-xs text-muted-foreground">
+                {active ? gt`Available to accounts` : gt`Disabled`}
+              </span>
+            }
+          />
+        ))
+      )}
+    </SettingsSection>
+  );
+}
 
 /** The options a provider plugin declares. The host draws, saves and tests them. */
 export function PluginSettingsForm({
@@ -72,15 +135,6 @@ export function PluginSettingsForm({
   const gt = useGT();
   const { settings } = api;
   const [tests, setTests] = useState<Readonly<Record<string, RowTest>>>({});
-  if (!api.canChange) {
-    return (
-      <SettingsSection id="plugin-options" title={gt`Options`}>
-        <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-          <T>This connection can't manage providers, so it can't see this plugin's options.</T>
-        </p>
-      </SettingsSection>
-    );
-  }
   if (!settings) {
     return (
       <SettingsSection id="plugin-options" title={gt`Options`}>
@@ -143,7 +197,11 @@ export function PluginSettingsForm({
               key={field.key}
               id={`plugin-option-${field.key}`}
               title={field.label}
-              description={field.description}
+              description={
+                field.description ? (
+                  <span id={`plugin-option-${field.key}-description`}>{field.description}</span>
+                ) : undefined
+              }
               control={
                 <ScalarControl
                   environmentId={environmentId}
@@ -190,6 +248,7 @@ function ScalarControl({
   readonly onSave: (value: PluginSettingsInputValue) => void;
 }) {
   const sources = useSecretSources(environmentId);
+  const descriptionId = field.description ? `plugin-option-${field.key}-description` : undefined;
   switch (field.type) {
     case "boolean":
       return (
@@ -197,6 +256,7 @@ function ScalarControl({
           checked={value === true}
           disabled={disabled}
           aria-label={field.label}
+          aria-describedby={descriptionId}
           onCheckedChange={onSave}
         />
       );
@@ -211,6 +271,7 @@ function ScalarControl({
             configured={isSavedSecret(value)}
             disabled={disabled}
             aria-label={field.label}
+            aria-describedby={descriptionId}
             onCommit={(next) => onSave(next === "" ? null : next)}
             onSecretChange={(secret) => onSave(secret ?? null)}
           />
@@ -231,6 +292,7 @@ function ScalarControl({
             placeholder={field.placeholder}
             disabled={disabled}
             label={field.label}
+            aria-describedby={descriptionId}
             onCommit={(next) => onSave(next.trim() === "" ? null : next)}
           />
         );
@@ -246,6 +308,7 @@ function ScalarControl({
           placeholder={field.type === "text" ? field.placeholder : undefined}
           disabled={disabled}
           aria-label={field.label}
+          aria-describedby={descriptionId}
           onCommit={(next) => {
             if (next.trim() === "") onSave(null);
             else if (field.type === "text") onSave(next);
@@ -266,6 +329,7 @@ function DraftTextarea({
   readonly label: string;
   readonly placeholder: string | undefined;
   readonly disabled: boolean;
+  readonly "aria-describedby": string | undefined;
   readonly onCommit: (value: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
@@ -315,13 +379,16 @@ function ListSection({
   const gt = useGT();
   const [editing, setEditing] = useState<{ readonly row: ListRowValue | null } | null>(null);
   const [open, setOpen] = useState(false);
+  const [addedFirst, setAddedFirst] = useState(false);
+  const sectionId = `plugin-option-${field.key}`;
   const edit = (row: ListRowValue | null) => {
     setEditing({ row });
+    setAddedFirst(false);
     setOpen(true);
   };
   return (
     <SettingsSection
-      id={`plugin-option-${field.key}`}
+      id={sectionId}
       title={field.label}
       description={
         field.description ??
@@ -373,6 +440,7 @@ function ListSection({
                 confirm: gt`Remove`,
                 destructive: true,
                 providerSetting: true,
+                focusAfter: sectionId,
                 run: () => onRemove(row.rowId),
               });
             }}
@@ -380,7 +448,11 @@ function ListSection({
         ))
       )}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogPopup className="max-w-lg">
+        <DialogPopup
+          className="max-w-lg"
+          // The first row replaces the empty state, and the button that opened this with it.
+          {...(addedFirst ? { finalFocus: () => document.getElementById(sectionId) } : {})}
+        >
           {editing ? (
             <RowForm
               key={editing.row?.rowId ?? "new"}
@@ -388,6 +460,7 @@ function ListSection({
               field={field}
               row={editing.row}
               change={change}
+              onSaved={() => setAddedFirst(rows.length === 0)}
               onClose={() => setOpen(false)}
             />
           ) : null}
@@ -422,6 +495,7 @@ function ListRow({
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
+  const name = rowName(field, row);
   // Another client can also change the row.
   const current = test?.row === row ? test : undefined;
   const summary = field.fields.find(
@@ -430,7 +504,8 @@ function ListRow({
   const detail = canEdit && summary ? row.values[summary.key] : undefined;
   return (
     <SettingsRow
-      title={rowName(field, row)}
+      className="wrap-anywhere"
+      title={name}
       description={
         typeof detail === "string" ? (
           <span className="break-all whitespace-pre-line">{detail}</span>
@@ -469,17 +544,27 @@ function ListRow({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={current?.result === null}
-                onClick={onTest}
+                aria-label={gt`Test ${{ name }}`}
+                {...waitWhile(current?.result === null, onTest)}
               >
                 {current?.result === null ? <Spinner /> : null}
                 <T context="verb, checks a connection">Test</T>
               </Button>
             ) : null}
-            <Button size="xs" variant="ghost-muted" onClick={onEdit}>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-label={gt`Edit ${{ name }}`}
+              onClick={onEdit}
+            >
               <T>Edit</T>
             </Button>
-            <Button size="xs" variant="ghost-muted" onClick={onRemove}>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-label={gt`Remove ${{ name }}`}
+              onClick={onRemove}
+            >
               <T>Remove</T>
             </Button>
           </>
@@ -494,12 +579,14 @@ function RowForm({
   field,
   row,
   change,
+  onSaved,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly field: ListField;
   readonly row: ListRowValue | null;
   readonly change: SettingsApi["change"];
+  readonly onSaved: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -548,8 +635,10 @@ function RowForm({
       return;
     }
     setSaving(false);
-    if (result.ok) onClose();
-    else setError(result.message);
+    if (result.ok) {
+      onSaved();
+      onClose();
+    } else setError(result.message);
   };
   return (
     <form
@@ -561,12 +650,14 @@ function RowForm({
     >
       <DialogHeader>
         <DialogTitle>{row ? gt`Edit ${{ name: rowName(field, row) }}` : gt`New entry`}</DialogTitle>
-        {field.description ? <DialogDescription>{field.description}</DialogDescription> : null}
       </DialogHeader>
       <DialogPanel>
-        <div className="grid gap-4">
+        <div className="grid gap-4 wrap-anywhere">
+          {/* Scrolls with the fields: beside an on-screen keyboard there is no room to pin it. */}
+          {field.description ? <DialogDescription>{field.description}</DialogDescription> : null}
           {field.fields.map((entry, index) => {
             const id = `${formId}-${entry.key}`;
+            const descriptionId = entry.description ? `${id}-description` : undefined;
             const value = values[entry.key];
             return (
               <div key={entry.key} className="grid gap-1.5">
@@ -575,6 +666,7 @@ function RowForm({
                   <Switch
                     id={id}
                     checked={value === true}
+                    aria-describedby={descriptionId}
                     onCheckedChange={(next) => set(entry.key, next)}
                   />
                 ) : entry.type === "secret" ? (
@@ -586,6 +678,8 @@ function RowForm({
                       environmentId={environmentId}
                       sources={sources}
                       aria-label={entry.label}
+                      aria-required={entry.required}
+                      aria-describedby={descriptionId}
                       placeholder={entry.placeholder}
                       configured={value !== null && hasSavedSecret(row?.values[entry.key])}
                       value={
@@ -615,6 +709,8 @@ function RowForm({
                   <Textarea
                     id={id}
                     autoFocus={index === 0}
+                    aria-required={entry.required}
+                    aria-describedby={descriptionId}
                     spellCheck={false}
                     placeholder={entry.placeholder}
                     value={typeof value === "string" ? value : ""}
@@ -626,6 +722,8 @@ function RowForm({
                     type={entry.type === "number" ? "number" : "text"}
                     autoFocus={index === 0}
                     autoComplete="off"
+                    aria-required={entry.required}
+                    aria-describedby={descriptionId}
                     spellCheck={false}
                     placeholder={entry.type === "text" ? entry.placeholder : undefined}
                     min={entry.type === "number" ? entry.minimum : undefined}
@@ -643,7 +741,9 @@ function RowForm({
                   />
                 )}
                 {entry.description ? (
-                  <p className="text-xs text-muted-foreground">{entry.description}</p>
+                  <p id={descriptionId} className="text-xs text-muted-foreground">
+                    {entry.description}
+                  </p>
                 ) : null}
               </div>
             );
@@ -659,7 +759,11 @@ function RowForm({
         <Button type="button" variant="outline" onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" disabled={saving || missing || !secretsReady}>
+        <Button
+          type="submit"
+          disabled={missing || !secretsReady}
+          aria-disabled={saving || undefined}
+        >
           {saving ? gt`Saving…` : gt`Save`}
         </Button>
       </DialogFooter>
