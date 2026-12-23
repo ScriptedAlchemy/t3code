@@ -587,7 +587,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const rollbackTarget = Effect.fn("PluginCatalog.rollbackTarget")(function* (kind: PluginKind) {
     yield* requireEditable(kind);
     const revision = yield* rollbackRevision(kind);
-    const { plugins, selectedEditor } = yield* readInstalled(kind);
+    const { plugins, savedEditor } = yield* readInstalled(kind);
     if (!plugins.length) return yield* fail("There is no previous plugin selection to restore.");
     const records = yield* registries.installs;
     return {
@@ -601,7 +601,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           ...(digest ? { digest } : {}),
         };
       }),
-      ...(selectedEditor ? { selectedEditor } : {}),
+      ...(savedEditor ? { selectedEditor: savedEditor } : {}),
     };
   });
 
