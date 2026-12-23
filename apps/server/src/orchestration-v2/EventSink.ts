@@ -157,6 +157,12 @@ const CurrentProviderBatch = Context.Reference<ProviderBatchPublication | undefi
   "t3/orchestration-v2/EventSink/CurrentProviderBatch",
   { defaultValue: () => undefined },
 );
+/** The server owns `nativeHistory`; a write that does not change it leaves the field out. */
+export const withoutNativeHistory = ({
+  nativeHistory: _nativeHistory,
+  ...thread
+}: OrchestrationV2ProviderThread): Omit<OrchestrationV2ProviderThread, "nativeHistory"> => thread;
+
 // Projecting `provider-thread.updated` also rewrites its app thread's row.
 const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
   events.flatMap((event) =>

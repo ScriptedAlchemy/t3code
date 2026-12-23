@@ -3081,7 +3081,6 @@ describe("AcpAdapter", () => {
         forceNewNativeThread: true,
       });
       assert.notEqual(replacement.nativeThreadRef?.nativeId, original.nativeThreadRef?.nativeId);
-      assert.deepEqual(replacement.nativeHistory, nativeHistory);
       assert.equal(replacement.id, original.id);
       assert.equal(replacement.nativeMetadata?.itemIdentityVersion, 2);
       yield* acp.harness.session.startTurn(yield* acp.turnInputFor(replacement, "turn 2", 2));

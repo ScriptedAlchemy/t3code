@@ -222,7 +222,12 @@ import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
-import { type EffectCancellation, EventSinkV2, type SettledChild } from "./EventSink.ts";
+import {
+  type EffectCancellation,
+  EventSinkV2,
+  type SettledChild,
+  withoutNativeHistory,
+} from "./EventSink.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -8155,7 +8160,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: restartProviderThread.driver,
         providerInstanceId: input.modelSelection.instanceId,
         occurredAt: now,
-        payload: restartProviderThread,
+        payload: withoutNativeHistory(restartProviderThread),
       });
     }
     if (restartHandoff !== null) {
@@ -10109,7 +10114,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           providerInstanceId: modelSelection.instanceId,
           occurredAt: now,
-          payload: queuedProviderThread,
+          payload: withoutNativeHistory(queuedProviderThread),
         });
       }
       yield* emitEvent({
@@ -10597,7 +10602,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: adapter.driver,
         providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
-        payload: providerThread,
+        payload: withoutNativeHistory(providerThread),
       });
       if (legacyImportHandoff !== null) {
         yield* emitEvent({
@@ -11580,7 +11585,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: modelSelection.instanceId,
       occurredAt: now,
-      payload: providerThread,
+      payload: withoutNativeHistory(providerThread),
     });
     if (portableForkHandoff !== null) {
       yield* emitEvent({
@@ -15832,7 +15837,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: providerThread.driver,
         providerInstanceId: providerThread.providerInstanceId,
         occurredAt: input.now,
-        payload: {
+        payload: withoutNativeHistory({
           ...providerThread,
           status:
             providerThread.status === "active" &&
@@ -15842,7 +15847,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : providerThread.status,
           pendingBackgroundTasks: [],
           updatedAt: input.now,
-        },
+        }),
       });
     }
   });
@@ -15959,7 +15964,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* emitEvent({
         ...base,
         type: "provider-thread.updated",
-        payload: { ...providerThread, status: "idle", updatedAt: input.now },
+        payload: withoutNativeHistory({ ...providerThread, status: "idle", updatedAt: input.now }),
       });
     }
     for (const message of input.projection.messages) {

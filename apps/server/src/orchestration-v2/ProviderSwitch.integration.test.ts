@@ -2746,8 +2746,7 @@ describe("orchestration v2 provider switching", () => {
   const legacyReplacementEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
     events.flatMap((event): OrchestrationV2DomainEvent[] => {
       if (event.type === "provider-thread.updated") {
-        const { nativeHistory: _history, ...payload } = event.payload;
-        return [{ ...event, payload }];
+        return [{ ...event, payload: { ...event.payload, nativeHistory: null } }];
       }
       if (
         event.type !== "context-transfer.updated" ||
@@ -2777,6 +2776,7 @@ describe("orchestration v2 provider switching", () => {
   const replacementFixture = Effect.fnUntraced(function* (
     name: string,
     failResumeOnce: Ref.Ref<boolean>,
+    failForcedNativeThreadOnce: Ref.Ref<boolean>,
     capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   ) {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2923,6 +2923,7 @@ describe("orchestration v2 provider switching", () => {
       worker,
       orchestrator,
       eventSink,
+      failForcedNativeThreadOnce,
     };
   });
   const withReplacement = <E, R>(
@@ -2945,6 +2946,7 @@ describe("orchestration v2 provider switching", () => {
         const cwd = yield* checkpointWorkspace(name);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const failResumeOnce = yield* Ref.make(false);
+        const failForcedNativeThreadOnce = yield* Ref.make(false);
         const nativeThreadGeneration = yield* Ref.make(0);
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(
           [
@@ -2957,6 +2959,7 @@ describe("orchestration v2 provider switching", () => {
                 responseByRunOrdinal: {},
                 capturedTurns,
                 failResumeOnce,
+                failForcedNativeThreadOnce,
                 nativeThreadGeneration,
                 rollback,
                 ...(brokenRun === undefined ? {} : { brokenRunOrdinals: new Set([brokenRun]) }),
@@ -2979,7 +2982,12 @@ describe("orchestration v2 provider switching", () => {
             },
           },
         );
-        yield* replacementFixture(name, failResumeOnce, capturedTurns).pipe(
+        yield* replacementFixture(
+          name,
+          failResumeOnce,
+          failForcedNativeThreadOnce,
+          capturedTurns,
+        ).pipe(
           Effect.flatMap(body),
           Effect.scoped,
           Effect.provide(
@@ -3274,6 +3282,61 @@ describe("orchestration v2 provider switching", () => {
         assert.notInclude(prompt!.text, "response for run 2");
         assert.notInclude(prompt!.text, "response for run 3");
       }),
+    ),
+  );
+
+  it.live("keeps an empty replacement marker when its retry cannot open a session", () =>
+    withReplacement(
+      "empty-replacement-open-failure",
+      ({
+        eventSink,
+        failForcedNativeThreadOnce,
+        loseSession,
+        read,
+        send,
+        startWorker,
+        turns,
+        worker,
+      }) =>
+        Effect.gen(function* () {
+          yield* loseSession;
+          const before = (yield* read).providerThreads[0]!;
+          const source = before.nativeThreadRef!.nativeId!;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("empty-replacement-open-failure:early"),
+                type: "provider-thread.updated",
+                threadId,
+                driver: before.driver,
+                providerInstanceId: before.providerInstanceId,
+                occurredAt: before.updatedAt,
+                payload: {
+                  ...before,
+                  status: "idle",
+                  handoffIds: [],
+                  updatedAt: before.updatedAt,
+                  nativeThreadRef: { ...before.nativeThreadRef!, nativeId: "empty-replacement" },
+                  nativeHistory: { origin: source, replacing: source },
+                },
+              },
+            ],
+          });
+          yield* Ref.set(failForcedNativeThreadOnce, true);
+          yield* send("Request second");
+          yield* worker.drain();
+          const failed = (yield* read).providerThreads[0]!;
+          assert.equal(failed.status, "error");
+          assert.deepEqual(failed.nativeHistory, { origin: source, replacing: source });
+          assert.equal(failed.nativeThreadRef?.nativeId, "empty-replacement");
+          yield* startWorker;
+          yield* waitForIdle(threadId);
+          yield* worker.drain();
+          const [, second] = yield* turns;
+          assert.equal(second!.nativeThreadId, "empty-replacement");
+          assert.include(second!.text, "Request first");
+          assert.include(second!.text, "claudeAgent response for run 1");
+        }),
     ),
   );
 

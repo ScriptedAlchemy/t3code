@@ -1004,8 +1004,9 @@ export const layer: Layer.Layer<
           completedAt,
           checkpointScopeId: input.checkpointScope.id,
         };
+        const { nativeHistory: _nativeHistory, ...providerThread } = input.providerThread;
         const finalizedProviderThread: OrchestrationV2ProviderThread = {
-          ...input.providerThread,
+          ...providerThread,
           status: finalProviderThreadStatus(input.terminal.threadDisposition),
           updatedAt: completedAt,
         };

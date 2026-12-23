@@ -449,7 +449,11 @@ function continuedHistory(
 
 function replacementHistory(thread: OrchestrationV2ProviderThread) {
   const replacing = thread.nativeThreadRef?.nativeId;
-  return replacing == null ? null : { origin: thread.nativeHistory?.origin ?? null, replacing };
+  if (replacing == null) return null;
+  const existing = thread.nativeHistory;
+  // An empty replacement keeps the session it is replacing, so a failed open can be retried.
+  if (existing?.replacing !== undefined && existing.replacing !== replacing) return existing;
+  return { origin: existing?.origin ?? null, replacing };
 }
 
 function replacementState(
@@ -928,7 +932,7 @@ export const layer: Layer.Layer<
             : [
                 {
                   type: "provider-thread.updated" as const,
-                  payload: input.providerThreadUpdate,
+                  payload: EventSink.withoutNativeHistory(input.providerThreadUpdate),
                 },
               ]),
         ] as const;
@@ -3381,6 +3385,7 @@ export const layer: Layer.Layer<
         const nativeHistory = replacementHistory(providerThread);
         if (
           providerThread.nativeHistory?.replacing !== nativeHistory?.replacing ||
+          providerThread.status !== "error" ||
           transitionRecords !== undefined
         ) {
           const abandonedAt = yield* DateTime.now;

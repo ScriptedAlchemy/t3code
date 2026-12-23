@@ -1468,6 +1468,28 @@ it.layer(layerRollbackHistory.pipe(Layer.provideMerge(SqlitePersistence.layerMem
       }),
     );
 
+    it.effect("keeps the origin of the session a rollback rewinds before a restart", () =>
+      Effect.gen(function* () {
+        const history = yield* seedRollbackHistory({ restartedAtRun: 4 });
+        const row = (yield* history.store.getThreadRecords(history.threadId, ["providerThreads"]))
+          .providerThreads[0]!;
+        yield* history.store.apply({
+          id: EventId.make("rollback-origin-before"),
+          type: "provider-thread.updated",
+          threadId: history.threadId,
+          driver: row.driver,
+          providerInstanceId: row.providerInstanceId,
+          occurredAt: history.now,
+          payload: { ...row, nativeHistory: { origin: "native-after-restart" } },
+        });
+        yield* history.rollback(2);
+        const after = (yield* history.store.getThreadRecords(history.threadId, ["providerThreads"]))
+          .providerThreads[0]!;
+        assert.equal(after.nativeThreadRef?.nativeId, "native-before-restart");
+        assert.deepEqual(after.nativeHistory, { origin: "native-before-restart" });
+      }),
+    );
+
     it.effect("skips a pending rollback once the thread is deleted", () =>
       Effect.gen(function* () {
         const history = yield* seedRollbackHistory();

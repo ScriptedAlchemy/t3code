@@ -1047,12 +1047,12 @@ export const make = Effect.gen(function* () {
           driver: providerThread.driver,
           providerInstanceId: providerThread.providerInstanceId,
           occurredAt: now,
-          payload: {
+          payload: EventSink.withoutNativeHistory({
             ...providerThread,
             status: needsIdle ? "idle" : providerThread.status,
             pendingBackgroundTasks: [],
             updatedAt: now,
-          },
+          }),
         });
       }
       for (const session of projection.providerSessions.filter(

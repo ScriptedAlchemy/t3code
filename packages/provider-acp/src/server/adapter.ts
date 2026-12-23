@@ -13704,7 +13704,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       ? {
                           ...created,
                           id: threadInput.existingProviderThread.id,
-                          nativeHistory: threadInput.existingProviderThread.nativeHistory,
                         }
                       : { ...created, contextUsage };
                   yield* Ref.update(providerThreadByNativeSessionId, (current) =>
