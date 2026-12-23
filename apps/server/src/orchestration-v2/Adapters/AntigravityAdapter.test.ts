@@ -2065,10 +2065,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             nativeItemRef: null,
             parentItemId: null,
             ordinal: 0,
-            status: "completed",
+            status: "pending",
             title: null,
             startedAt: now,
-            completedAt: now,
+            completedAt: null,
             updatedAt: now,
             type: "user_message",
             createdBy: "user",
@@ -2153,7 +2153,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.include(finals, secondSteerAnswer);
         assert.deepStrictEqual(
           steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
-          [],
+          [[secondSteerId, "completed", false]],
         );
       }).pipe(Effect.provide(layerSession)),
     );

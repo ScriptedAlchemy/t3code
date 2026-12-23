@@ -3541,7 +3541,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                       ),
                     );
               if (outcome === "complete_delivered") {
-                return;
+                return yield* emitProviderEvent({
+                  type: "steer.updated",
+                  driver: CursorAgentSdk.CURSOR_PROVIDER,
+                  threadId: turnInput.threadId,
+                  runId: turnInput.runId,
+                  messageId: turnInput.message.messageId,
+                  status: "completed",
+                });
               }
               return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                 driver: CursorAgentSdk.CURSOR_PROVIDER,

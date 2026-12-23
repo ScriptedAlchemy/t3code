@@ -2563,7 +2563,22 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "leaves an unread steer pending for the next turn when Pi exits",
+    "reports a failed Pi stdin write without claiming a refusal",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.failPromptWrites();
+      const messageId = yield* turn.steer("Change course");
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
+        messageId,
+        deliveryUnknown: true,
+      });
+    }),
+  );
+
+  piTest(
+    "never claims a queued steer was read when Pi exits",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
       const turn = yield* beginTurn(thread, fake);
@@ -2596,6 +2611,7 @@ describe("PiAdapter", () => {
           ? fake.emit(pi.promptAck({ id: prompt["id"], success: false, error: "Refused" }))
           : fake.closeStdout;
         const event = yield* harness.awaitEventOf("steer.updated");
+        assert.equal(event.declined === true, outcome === "refuses it");
         assert.deepEqual(
           [event.messageId, event.status, event.deliveryUnknown === true],
           [messageId, ...expected],
