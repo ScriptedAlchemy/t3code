@@ -1144,7 +1144,17 @@ describe("rendered Markdown relative images", () => {
 });
 
 describe("source file highlight quoting", () => {
+  async function keepSelectionWindowFocused() {
+    // The toolbar dismisses on window blur, which another browser test can trigger.
+    await commands2.sendCdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+    return {
+      [Symbol.asyncDispose]: () =>
+        commands2.sendCdp("Emulation.setFocusEmulationEnabled", { enabled: false }),
+    };
+  }
+
   it("quotes a multi-line highlighted selection into the composer and opens comment form from the floating toolbar", async () => {
+    await using _focus = await keepSelectionWindowFocused();
     using _settings = setup();
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -1169,7 +1179,14 @@ describe("source file highlight quoting", () => {
     };
 
     await using screen = await render(
-      <div style={{ height: 500, width: 800, display: "flex", flexDirection: "column" }}>
+      <div
+        style={{
+          height: 500,
+          width: "min(800px, 100vw)",
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
         {filePreview("src/sample.ts", null, null, quoteThread)}
       </div>,
     );
@@ -1182,7 +1199,7 @@ describe("source file highlight quoting", () => {
       });
     const root = await findRoot();
     const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
-    await asLocator(firstLine).click();
+    await asLocator(firstLine).click({ position: { x: 12, y: 8 } });
     await rs.waitFor(() => {
       expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
       expect(root.querySelector("[data-caret]")).not.toBeNull();
@@ -1222,7 +1239,9 @@ describe("source file highlight quoting", () => {
 
     // Highlight again and click Comment -> inline form exposes zero-note Quote action.
     const commentRoot = await findRoot();
-    await asLocator(commentRoot.querySelector<HTMLElement>('[data-line="1"]')!).click();
+    await asLocator(commentRoot.querySelector<HTMLElement>('[data-line="1"]')!).click({
+      position: { x: 12, y: 8 },
+    });
     await rs.waitFor(() => {
       expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
       expect(commentRoot.querySelector("[data-caret]")).not.toBeNull();
@@ -1260,6 +1279,7 @@ describe("source file highlight quoting", () => {
   });
 
   it("dismisses the floating toolbar on Escape and when the file reloads from disk", async () => {
+    await using _focus = await keepSelectionWindowFocused();
     using _settings = setup();
     const style = document.createElement("style");
     style.textContent = appCss;

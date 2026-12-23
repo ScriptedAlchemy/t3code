@@ -764,6 +764,10 @@ describe("MessagesTimeline work rows", () => {
       expect(screen.text()).toContain("4 active agents");
       expect(screen.buttons("Open Subagent")).toHaveLength(0);
     });
+    // The timeline records disclosures on scroll. This short list can collapse without scrolling.
+    await act(() => {
+      props.listRef.current!.getScrollableNode()!.dispatchEvent(new Event("scroll"));
+    });
 
     await screen.rerender(timeline(fork));
     await expect.element(work).toHaveAttribute("aria-expanded", "true");

@@ -1550,6 +1550,15 @@ it("a reload keeps a /side message beside what the user typed after it, still th
   await page.getByTestId("composer-editor").click();
   await insertText("Next draft");
   await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
+  await rs.waitFor(() => {
+    const versions = visibleDraftVersions(
+      readDraftVersions(localStorage),
+      scopedThreadKey(draft.threadRef),
+    );
+    expect(versions).toContainEqual(
+      expect.objectContaining({ content: expect.objectContaining({ prompt: "Next draft" }) }),
+    );
+  });
   await draft.reload();
   holding = false;
   await expect.element(otherVersion.getByText("/side what is this?")).toBeVisible(LATE);

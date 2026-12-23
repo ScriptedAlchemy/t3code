@@ -113,11 +113,11 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   await pressKeys("{ArrowDown}{ArrowDown}{ArrowDown}");
   const speed = screen.getByRole("button", { name: "Speed: Standard" });
   await expect.element(speed).toBeFocused();
-  await expect.element(page.getByRole("menuitemradio")).not.toBeAttached();
+  await expect.element(page.getByRole("menuitemradio")).toHaveCount(0);
   await pressKeys("{ArrowRight}");
   await expect.element(page.getByRole("menuitemradio", { name: "Standard" })).toBeFocused();
   await pressKeys("{ArrowLeft}");
-  await expect.element(page.getByRole("menuitemradio")).not.toBeAttached();
+  await expect.element(page.getByRole("menuitemradio")).toHaveCount(0);
   await expect.element(speed).toBeFocused();
 
   await screen.getByText("Auto-approve tools").click();
@@ -128,7 +128,7 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
   await screen.getByRole("button", { name: "Session Mode: Bypass Permissions" }).click();
   await page.getByRole("menuitemradio", { name: "Plan" }).click();
   await expect.element(screen.getByRole("button", { name: "Session Mode: Plan" })).toBeAttached();
-  await expect.element(page.getByRole("menuitemradio")).not.toBeAttached();
+  await expect.element(page.getByRole("menuitemradio")).toHaveCount(0);
 });
 
 it("moves between effort and option rows with arrow keys in a thread pop-out", async () => {
