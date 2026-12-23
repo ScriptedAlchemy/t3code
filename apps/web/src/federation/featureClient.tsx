@@ -612,7 +612,7 @@ function WebServiceScope(props: {
 }
 
 export function HostFeatureClientProvider(props: {
-  readonly pluginId?: string;
+  readonly pluginId: string;
   readonly scope: HostFeatureScope;
   /** A contribution's registration. Withdrawing it revokes the client before React unmounts it. */
   readonly isCurrent?: (() => boolean) | undefined;
