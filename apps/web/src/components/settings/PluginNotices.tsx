@@ -79,10 +79,14 @@ export function PluginStateBadge({ plugin }: { readonly plugin: PluginCatalogEnt
   const gt = useGT();
   if (!plugin.installed) return null;
   if (plugin.installed.unavailable) return <Badge variant="error">{gt`Unavailable`}</Badge>;
-  if (!plugin.installed.enabled) return <Badge variant="outline">{gt`Disabled`}</Badge>;
-  if (plugin.update === "digest-changed")
-    return <Badge variant="warning">{gt`Files changed`}</Badge>;
-  return null;
+  return (
+    <>
+      {!plugin.installed.enabled ? <Badge variant="outline">{gt`Disabled`}</Badge> : null}
+      {plugin.update === "digest-changed" ? (
+        <Badge variant="warning">{gt`Files changed`}</Badge>
+      ) : null}
+    </>
+  );
 }
 
 export function OfficialBadge() {

@@ -41,7 +41,9 @@ export function pluginLists(catalog: PluginCatalog, query: string) {
 export function pluginOrigin(catalog: PluginCatalog, plugin: PluginCatalogEntry) {
   const source = plugin.installed?.source;
   return [
-    plugin.installed?.releaseId ?? plugin.available?.releaseId,
+    plugin.update === "available" && plugin.installed && plugin.available
+      ? [plugin.installed.releaseId, plugin.available.releaseId].join(" → ")
+      : (plugin.installed?.releaseId ?? plugin.available?.releaseId),
     source?.type === "url"
       ? source.url
       : (catalog.registries.find(({ id }) => id === plugin.registryId)?.name ??

@@ -247,7 +247,13 @@ function PluginSummary({
           {available.problem}
         </Notice>
       ) : null}
-      {installed && plugin.update !== "none" && available ? (
+      {installed && available?.problem && available.digest !== installed.digest ? (
+        <Alert variant="warning">
+          <TriangleAlertIcon />
+          <AlertTitle>{available.releaseId}</AlertTitle>
+          <AlertDescription>{available.problem}</AlertDescription>
+        </Alert>
+      ) : installed && plugin.update !== "none" && available ? (
         <Alert variant={plugin.update === "digest-changed" ? "warning" : "default"}>
           {plugin.update === "digest-changed" ? <TriangleAlertIcon /> : null}
           <AlertTitle>
@@ -262,8 +268,6 @@ function PluginSummary({
                 not changed.
               </T>
             </AlertDescription>
-          ) : available.problem ? (
-            <AlertDescription>{available.problem}</AlertDescription>
           ) : null}
           {api.canChange ? (
             <AlertAction>
