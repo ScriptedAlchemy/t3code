@@ -44,7 +44,7 @@ class BuildError extends Schema.TaggedError<BuildError>()("TlaBuildError", {
 }) {}
 const buildError = (cause: unknown) => new BuildError({ cause });
 
-const bundleWorker = (outfile: string) =>
+const bundleWorker = (outdir: string) =>
   Effect.tryPromise({
     catch: buildError,
     try: () => {
@@ -52,13 +52,16 @@ const bundleWorker = (outfile: string) =>
         "@typescript/typescript6",
       );
       return build({
-        entryPoints: [NodeURL.fileURLToPath(new URL("../src/worker.ts", import.meta.url))],
+        entryPoints: ["worker", "thread"].map((name) =>
+          NodeURL.fileURLToPath(new URL(`../src/${name}.ts`, import.meta.url)),
+        ),
         bundle: true,
         platform: "node",
         format: "esm",
         minify: true,
         target: "node22",
-        outfile,
+        outdir,
+        outExtension: { ".js": ".mjs" },
         logLevel: "warning",
         external: ["bun:jsc"],
         banner: {
@@ -136,7 +139,7 @@ export const buildCompanion = Effect.gen(function* () {
   const tla = path.dirname(
     path.dirname(yield* path.fromFileUrl(new URL(import.meta.resolve("tla")))),
   );
-  yield* bundleWorker(path.join(resources, WORKER_FILE));
+  yield* bundleWorker(path.join(resources, "dist"));
   for (const file of ["js-tla-runtime.json", "js-tla-runtime.streams"]) {
     yield* fs.copyFile(path.join(tla, "dist", file), path.join(resources, "dist", file));
   }

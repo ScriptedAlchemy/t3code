@@ -1,3 +1,4 @@
+export * from "./browserCredential.ts";
 export * from "./baseSchemas.ts";
 export * from "./externalHistory.ts";
 export * from "./canonicalDigest.ts";

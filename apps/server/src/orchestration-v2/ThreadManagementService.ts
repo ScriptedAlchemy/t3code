@@ -477,6 +477,7 @@ export interface ThreadManagementServiceShape {
   }) => Effect.Effect<OrchestrationV2GetTurnItemResult, Orchestrator.OrchestratorV2Error>;
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
   readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
+  readonly hasPendingPolicyApproval: Orchestrator.OrchestratorV2["Service"]["hasPendingPolicyApproval"];
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
   readonly hasUnreadSteer: Orchestrator.OrchestratorV2["Service"]["hasUnreadSteer"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
@@ -485,6 +486,7 @@ export interface ThreadManagementServiceShape {
   readonly rebindThreadPolicy: Orchestrator.OrchestratorV2["Service"]["rebindThreadPolicy"];
   readonly recoverThreadPolicy: Orchestrator.OrchestratorV2["Service"]["recoverThreadPolicy"];
   readonly listThreadPolicyApprovals: Orchestrator.OrchestratorV2["Service"]["listThreadPolicyApprovals"];
+  readonly getThreadPolicyApprovalMessage: Orchestrator.OrchestratorV2["Service"]["getThreadPolicyApprovalMessage"];
   readonly respondThreadPolicyApproval: Orchestrator.OrchestratorV2["Service"]["respondThreadPolicyApproval"];
   readonly recoverThreadPolicyApproval: Orchestrator.OrchestratorV2["Service"]["recoverThreadPolicyApproval"];
   readonly getThreadProjection: (
@@ -2430,6 +2432,7 @@ const make = Effect.gen(function* () {
       },
     ),
     getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
+    hasPendingPolicyApproval: orchestrator.hasPendingPolicyApproval,
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
     hasUnreadSteer: orchestrator.hasUnreadSteer,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
@@ -2439,6 +2442,7 @@ const make = Effect.gen(function* () {
     rebindThreadPolicy: orchestrator.rebindThreadPolicy,
     recoverThreadPolicy: orchestrator.recoverThreadPolicy,
     listThreadPolicyApprovals: orchestrator.listThreadPolicyApprovals,
+    getThreadPolicyApprovalMessage: orchestrator.getThreadPolicyApprovalMessage,
     respondThreadPolicyApproval: orchestrator.respondThreadPolicyApproval,
     recoverThreadPolicyApproval: orchestrator.recoverThreadPolicyApproval,
     getCheckpointContext,

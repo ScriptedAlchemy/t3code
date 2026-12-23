@@ -1,0 +1,624 @@
+import { useAtomValue } from "@effect/atom-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import {
+  getProviderPluginClients,
+  isProviderPreparationLocked,
+} from "@t3tools/client-runtime/provider-plugins";
+import {
+  readProviderPreparationSelection,
+  type EnvironmentId,
+  type PluginCatalog,
+  type PluginCatalogEntry,
+  type PluginInstalledRelease,
+  type ProjectId,
+  type ServerProvider,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { T, useGT, Var } from "gt-react";
+import { ChevronRightIcon, ExternalLinkIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { ensureLocalApi } from "~/localApi";
+
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import type { EnvironmentPresentation } from "../../state/environments";
+import { useManagedPolicy } from "../../state/managedPolicy";
+import { serverEnvironment } from "../../state/server";
+import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { PageUnavailable } from "../plugins/PluginPageSurface";
+import { PluginSettingsPage } from "../plugins/PluginSettingsPage";
+import { useSettingsPages } from "../plugins/pluginPageSettings";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
+import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Switch } from "../ui/switch";
+import { FeatureStartupSection } from "./FeatureStartupRows";
+import { readCodexSetupMode } from "./CodexSetupSection.logic";
+import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
+import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
+import { PluginSettingsForm } from "./PluginSettingsForm";
+import { usePluginCatalog, usePluginSettings } from "./pluginCatalog";
+import {
+  findCatalogPlugin,
+  isOfficialPlugin,
+  PEEKABOO_PLUGIN_ID,
+  pluginOrigin,
+  pluginReleaseMismatch,
+} from "./pluginCatalog.logic";
+import {
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSearchTarget,
+  SettingsSection,
+} from "./settingsLayout";
+import { useSettingsScope } from "./SettingsScopeContext";
+import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
+import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
+
+type InstalledPlugin = PluginCatalogEntry & {
+  readonly installed: PluginInstalledRelease;
+};
+
+interface PluginDetailsProps {
+  readonly pluginId: string;
+  /** The registry whose listing to show while the plugin is not installed. */
+  readonly source: string | undefined;
+  /** The plugin's settings page a link names. It alone gets the thread and result below. */
+  readonly page: string | undefined;
+  readonly projectId: ProjectId | undefined;
+  readonly threadId: ThreadId | undefined;
+  readonly resultKey: string | undefined;
+}
+
+export function PluginDetailsPanel(props: PluginDetailsProps) {
+  const { environment } = useSettingsScope();
+  if (!environment) {
+    return (
+      <SettingsPageContainer>
+        <p className="px-3 text-sm text-muted-foreground sm:px-4">
+          <T>Connect an environment to see its plugins.</T>
+        </p>
+      </SettingsPageContainer>
+    );
+  }
+  return (
+    <SettingsPageContainer>
+      {environment.serverConfig?.environment.capabilities.pluginCatalog === true ? (
+        <PluginDetails {...props} environment={environment} />
+      ) : (
+        // An older server can't describe the plugin, but its options still belong here.
+        <PluginOptions {...props} environment={environment} />
+      )}
+    </SettingsPageContainer>
+  );
+}
+
+type ScopedProps = PluginDetailsProps & { readonly environment: EnvironmentPresentation };
+
+function PluginDetails(props: ScopedProps) {
+  const { pluginId, environment } = props;
+  const { environmentId, label } = environment;
+  const api = usePluginCatalog(environmentId);
+  const actions = usePluginActions(api, label);
+  const { catalog } = api;
+  if (!catalog) {
+    return api.error ? (
+      <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
+    ) : (
+      <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
+        <T>Loading plugin…</T>
+      </p>
+    );
+  }
+  const plugin = findCatalogPlugin(catalog, pluginId, props.source);
+  if (!plugin) {
+    return (
+      <>
+        <PluginNotices catalog={catalog} canChange={api.canChange} environmentLabel={label} />
+        <p className="px-3 text-sm text-muted-foreground sm:px-4">
+          <T>
+            This plugin isn't installed on <Var>{label}</Var>, and none of its sources list it.
+          </T>
+        </p>
+        <PluginOptions {...props} />
+      </>
+    );
+  }
+  return (
+    <>
+      <PluginNotices
+        catalog={catalog}
+        canChange={api.canChange}
+        environmentLabel={label}
+        kind={plugin.kind}
+      />
+      <PluginSummary
+        catalog={catalog}
+        plugin={plugin}
+        api={api}
+        actions={actions}
+        environmentLabel={label}
+      />
+      <FeatureStartupSection environmentId={environmentId} catalog={catalog} pluginId={pluginId} />
+      {plugin.installed ? (
+        <InstalledPluginOptions
+          {...props}
+          catalog={catalog}
+          plugin={{ ...plugin, installed: plugin.installed }}
+          actions={actions}
+          disabled={api.pending !== null || !api.canChange || catalog.overridden[plugin.kind]}
+        />
+      ) : pluginId === PEEKABOO_PLUGIN_ID ? (
+        // Access outlives the plugin, so it can still be turned off here.
+        <PluginOptions {...props} />
+      ) : null}
+      {actions.dialog}
+    </>
+  );
+}
+
+function PluginSummary({
+  catalog,
+  plugin,
+  api,
+  actions,
+  environmentLabel,
+}: {
+  readonly catalog: PluginCatalog;
+  readonly plugin: PluginCatalogEntry;
+  readonly api: ReturnType<typeof usePluginCatalog>;
+  readonly actions: PluginActions;
+  readonly environmentLabel: string;
+}) {
+  const gt = useGT();
+  const { installed, available, homepage } = plugin;
+  const locked = api.pending !== null || catalog.overridden[plugin.kind];
+  const installing = api.pending === installKey(plugin);
+  const from = installed?.source;
+  const facts = [
+    plugin.publisher ? gt`By ${{ publisher: plugin.publisher }}` : null,
+    ...pluginOrigin(catalog, plugin),
+  ].filter((fact) => fact !== null);
+  return (
+    <SettingsSearchTarget id="plugin-summary" className="space-y-4 rounded-xl outline-none">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-3 sm:px-4">
+        <div className="min-w-0 flex-1 basis-64 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-semibold">{plugin.title}</h2>
+            {isOfficialPlugin(catalog, plugin) ? <OfficialBadge /> : null}
+            <PluginStateBadge plugin={plugin} />
+          </div>
+          <p className="text-pretty text-sm">{plugin.description}</p>
+          <p className="flex flex-wrap items-center gap-x-2 break-all text-xs text-muted-foreground">
+            {facts.join(" · ")}
+            {homepage ? (
+              <Button
+                size="micro"
+                variant="ghost-muted"
+                onClick={() => void ensureLocalApi().shell.openExternal(homepage)}
+              >
+                <T context="link to a plugin's website">Website</T>
+                <ExternalLinkIcon aria-hidden />
+              </Button>
+            ) : null}
+          </p>
+        </div>
+        {api.canChange ? (
+          <div className="flex items-center gap-2">
+            {installed ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  disabled={locked}
+                  onClick={() => actions.uninstall(plugin)}
+                >
+                  <T>Uninstall</T>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={locked}
+                  onClick={() =>
+                    installed.enabled ? actions.disable(plugin) : actions.enable(plugin)
+                  }
+                >
+                  {installed.enabled ? gt`Disable` : gt`Enable`}
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                disabled={locked || !available || available.problem !== undefined}
+                onClick={() => actions.install(plugin)}
+              >
+                {installing ? gt`Installing…` : gt({ context: "verb, installs a plugin" })`Install`}
+              </Button>
+            )}
+          </div>
+        ) : null}
+      </div>
+      {installed?.unavailable ? (
+        <Notice title={gt`This plugin couldn't start`}>{installed.unavailable}</Notice>
+      ) : null}
+      {!installed && available?.problem ? (
+        <Notice title={gt`This plugin can't run on ${{ environment: environmentLabel }}`}>
+          {available.problem}
+        </Notice>
+      ) : null}
+      {installed && plugin.update !== "none" && available ? (
+        <Alert variant={plugin.update === "digest-changed" ? "warning" : "default"}>
+          {plugin.update === "digest-changed" ? <TriangleAlertIcon /> : null}
+          <AlertTitle>
+            {plugin.update === "digest-changed"
+              ? gt`The files of this release changed`
+              : gt`Version ${{ version: available.releaseId }} is available`}
+          </AlertTitle>
+          {plugin.update === "digest-changed" ? (
+            <AlertDescription>
+              <T>
+                The source now offers different files under the version you installed. Your copy has
+                not changed.
+              </T>
+            </AlertDescription>
+          ) : available.problem ? (
+            <AlertDescription>{available.problem}</AlertDescription>
+          ) : null}
+          {api.canChange ? (
+            <AlertAction>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={locked || available.problem !== undefined}
+                onClick={() => actions.update(plugin)}
+              >
+                {installing
+                  ? gt`Updating…`
+                  : plugin.update === "digest-changed"
+                    ? gt`Review`
+                    : gt`Update`}
+              </Button>
+            </AlertAction>
+          ) : null}
+        </Alert>
+      ) : null}
+      {from?.type === "url" ? (
+        <p className="px-3 text-xs text-muted-foreground sm:px-4">
+          <T>Added from an address. Its publisher can change the code there at any time.</T>
+        </p>
+      ) : null}
+      {installed && (from?.type === "registry" ? from.detached : from?.type === "local") ? (
+        <p className="px-3 text-xs text-muted-foreground sm:px-4">
+          {from?.type === "registry" ? (
+            <T>
+              <Var>{from.name}</Var> was removed or turned off, so this plugin doesn't get updates.
+            </T>
+          ) : (
+            <T>This plugin was installed from local files, so it doesn't get updates.</T>
+          )}
+        </p>
+      ) : null}
+    </SettingsSearchTarget>
+  );
+}
+
+function Notice({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+  return (
+    <Alert variant="error">
+      <TriangleAlertIcon />
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription>{children}</AlertDescription>
+    </Alert>
+  );
+}
+
+function InstalledPluginOptions(
+  props: ScopedProps & {
+    readonly catalog: PluginCatalog;
+    readonly plugin: InstalledPlugin;
+    readonly actions: PluginActions;
+    readonly disabled: boolean;
+  },
+) {
+  const { catalog, plugin, actions, disabled, environment } = props;
+  const gt = useGT();
+  const pages = useSettingsPages().filter((page) => page.pluginId === plugin.pluginId);
+  const mismatch = pluginReleaseMismatch(
+    plugin.pluginId,
+    environment.serverConfig?.providerPlugins,
+    getProviderPluginClients(),
+  );
+  const { enabled } = plugin.installed;
+  const editors = plugin.composerEditors ?? [];
+  const hasOptions =
+    pages.length > 0 ||
+    plugin.hasSettings ||
+    editors.length > 0 ||
+    plugin.pluginId === PEEKABOO_PLUGIN_ID;
+  return (
+    <>
+      {mismatch && !catalog.restartRequired ? (
+        <Notice title={gt`This app and ${{ environment: environment.label }} don't match`}>
+          {mismatch.appRelease === null ? (
+            <T>
+              <Var>{environment.label}</Var> runs this plugin, but this app hasn't loaded it. Reload
+              the app. If that doesn't help, install the plugin on the machine that serves the app.
+            </T>
+          ) : (
+            <T>
+              <Var>{environment.label}</Var> runs release <Var>{mismatch.serverRelease}</Var> and
+              this app has <Var>{mismatch.appRelease}</Var>. Its accounts stay unavailable until
+              both use the same release.
+            </T>
+          )}
+        </Notice>
+      ) : null}
+      {editors.length > 0 ? (
+        <SettingsSection id="plugin-composer-editor" title={gt`Composer`}>
+          {editors.map(({ id, selected }) => (
+            <SettingsRow
+              key={id}
+              title={gt`Use this plugin's editor`}
+              description={
+                editors.length > 1
+                  ? gt`${{ editor: id.slice(id.lastIndexOf("/") + 1) }} replaces the built-in message editor.`
+                  : gt`Replaces the built-in message editor.`
+              }
+              control={
+                <Switch
+                  checked={selected}
+                  disabled={disabled || !enabled}
+                  aria-label={gt`Use this plugin's editor`}
+                  onCheckedChange={(next) =>
+                    void actions.run({ action: "setComposerEditor", id: next ? id : null })
+                  }
+                />
+              }
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+      {plugin.kind === "provider" ? (
+        <ProviderPluginOptions
+          plugin={plugin}
+          environmentId={environment.environmentId}
+          restartRequired={catalog.restartRequired}
+          actions={actions}
+        />
+      ) : null}
+      <PluginOptions {...props} />
+      {plugin.kind === "feature" && pages.length === 0 && (!enabled || catalog.restartRequired) ? (
+        <p className="px-3 text-sm text-muted-foreground sm:px-4">
+          {enabled ? (
+            <T>If this plugin has more options, they appear here after the restart.</T>
+          ) : (
+            <T>Enable this plugin to change its options. Your saved options are kept.</T>
+          )}
+        </p>
+      ) : !hasOptions && plugin.kind === "feature" ? (
+        <p className="px-3 text-sm text-muted-foreground sm:px-4">
+          <T>This plugin has no options.</T>
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** The settings pages a plugin declares, and the access T3 Code keeps for Peekaboo. */
+function PluginOptions({
+  pluginId,
+  page: targetPage,
+  projectId,
+  threadId,
+  resultKey,
+  environment,
+}: ScopedProps) {
+  const pages = useSettingsPages().filter((page) => page.pluginId === pluginId);
+  const peekaboo = useToolsSettingsEnvironments().get("peekaboo-access");
+  return (
+    <>
+      {targetPage !== undefined && !pages.some((page) => page.id === targetPage) ? (
+        <PageUnavailable />
+      ) : null}
+      {pages.map((page) => {
+        const target = page.id === targetPage || pages.length === 1;
+        return (
+          <section
+            key={page.id}
+            aria-label={page.title}
+            className="space-y-2.5"
+            ref={target && pages.length > 1 ? scrollToPage : undefined}
+          >
+            <h2 className="px-3 text-base font-semibold sm:px-4">{page.title}</h2>
+            <PluginSettingsPage
+              page={page}
+              projectId={projectId}
+              threadId={target ? threadId : undefined}
+              resultKey={target ? resultKey : undefined}
+            />
+          </section>
+        );
+      })}
+      {pluginId === PEEKABOO_PLUGIN_ID && peekaboo?.includes(environment.environmentId) ? (
+        <PeekabooAccessSettings
+          environmentId={environment.environmentId}
+          environmentLabel={environment.label}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function scrollToPage(section: HTMLElement | null) {
+  section?.scrollIntoView({ block: "start" });
+}
+
+const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
+
+/** A provider plugin's own options, then the accounts that use it. Those are set on each account. */
+function ProviderPluginOptions({
+  plugin,
+  environmentId,
+  restartRequired,
+  actions,
+}: {
+  readonly plugin: InstalledPlugin;
+  readonly environmentId: EnvironmentId;
+  readonly restartRequired: boolean;
+  readonly actions: PluginActions;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { pluginId } = plugin;
+  const providers = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.providers ?? NO_PROVIDERS,
+  );
+  // A plugin that brings a provider of its own gets new accounts instead of existing ones.
+  const addsProvider = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) =>
+      config?.providerPlugins?.some(
+        (entry) => entry.pluginId === pluginId && entry.driverKinds.length > 0,
+      ) === true,
+  );
+  const instances = useEnvironmentSettings(environmentId, (settings) => settings.providerInstances);
+  const settingsApi = usePluginSettings(environmentId, pluginId);
+  const entries = deriveProviderInstanceEntries(providers);
+  const instanceOf = (instanceId: string) =>
+    Object.entries(instances).find(([id]) => id === instanceId)?.[1];
+  const selectionOf = (instanceId: string) =>
+    readProviderPreparationSelection(instanceOf(instanceId)?.environment);
+  const accountsUsing = (rowId: string) =>
+    entries.flatMap((entry) =>
+      selectionOf(entry.instanceId) === `${pluginId}#${rowId}` ? [entry.displayName] : [],
+    );
+  const prepares = new Set(
+    providerClients.definitions.flatMap((definition) =>
+      definition.preparations?.some((option) => option.pluginId === pluginId)
+        ? [definition.driverKind]
+        : [],
+    ),
+  );
+  const used = new Set(plugin.usedBy.map(({ instanceId }) => instanceId));
+  const managedPolicy = useManagedPolicy(environmentId);
+  // Only accounts whose page offers the choice, or the link leads to a control that isn't there.
+  const connectable = entries.filter(
+    (entry) =>
+      prepares.has(entry.driverKind) &&
+      !used.has(entry.instanceId) &&
+      !isProviderPreparationLocked(managedPolicy, entry.driverKind) &&
+      (entry.driverKind !== "codex" ||
+        readCodexSetupMode(instanceOf(entry.instanceId)?.config) !== "managed"),
+  );
+  const lists =
+    settingsApi.settings?.fields.flatMap((field) => (field.type === "list" ? [field.key] : [])) ??
+    [];
+  const needsSetup =
+    lists.length > 0 && lists.every((id) => (settingsApi.settings?.lists[id] ?? []).length === 0);
+  const accountSearch = (instanceId: string) => ({
+    machine: environmentId,
+    project: undefined,
+    checkout: undefined,
+    instanceId: entries.find((entry) => entry.instanceId === instanceId)?.instanceId,
+  });
+  return (
+    <>
+      {plugin.hasSettings ? (
+        <PluginSettingsForm
+          environmentId={environmentId}
+          api={settingsApi}
+          active={plugin.installed.enabled}
+          restartRequired={restartRequired}
+          actions={actions}
+          accountsUsing={accountsUsing}
+        />
+      ) : null}
+      <SettingsSection
+        id="plugin-accounts"
+        title={gt`Accounts`}
+        description={
+          addsProvider
+            ? gt`You add and change these accounts in Providers.`
+            : gt`Each account chooses its own connection in Providers.`
+        }
+        headerAction={
+          connectable.length > 0 && !needsSetup && plugin.installed.enabled ? (
+            <Menu>
+              <MenuTrigger render={<Button size="xs" variant="ghost-muted" />}>
+                <PlusIcon />
+                <T>Connect an account</T>
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {connectable.map((entry) => (
+                  <MenuItem
+                    key={entry.instanceId}
+                    onClick={() =>
+                      void navigate({
+                        to: "/settings/providers",
+                        search: accountSearch(entry.instanceId),
+                        hash: "provider-preparation",
+                        hashScrollIntoView: false,
+                      })
+                    }
+                  >
+                    {entry.displayName}
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
+          ) : addsProvider && plugin.installed.enabled ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              render={
+                <Link
+                  to="/settings/providers"
+                  search={{ machine: environmentId, project: undefined, checkout: undefined }}
+                />
+              }
+            >
+              <T>Open Providers</T>
+            </Button>
+          ) : null
+        }
+      >
+        {plugin.usedBy.length === 0 ? (
+          <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
+            {!plugin.installed.enabled ? (
+              <T>No accounts use this plugin.</T>
+            ) : needsSetup ? (
+              <T>Finish the options above first, then connect an account.</T>
+            ) : restartRequired && connectable.length === 0 ? (
+              <T>You can connect accounts after the restart.</T>
+            ) : (
+              <T>No accounts use this plugin yet.</T>
+            )}
+          </p>
+        ) : (
+          plugin.usedBy.map(({ instanceId, name }) => (
+            <SettingsRow
+              key={instanceId}
+              className="relative hover:bg-accent/30"
+              title={
+                <Link
+                  to="/settings/providers"
+                  search={accountSearch(instanceId)}
+                  hash={selectionOf(instanceId) === undefined ? "" : "provider-preparation"}
+                  hashScrollIntoView={false}
+                  className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+                >
+                  {name}
+                </Link>
+              }
+              control={
+                <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              }
+            />
+          ))
+        )}
+      </SettingsSection>
+    </>
+  );
+}

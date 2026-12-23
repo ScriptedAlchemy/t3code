@@ -49,6 +49,8 @@ interface FakeCodexInput {
   forbidArg?: string;
   disabledFeatures?: ReadonlyArray<string>;
   isolatedConfigMustContain?: ReadonlyArray<string>;
+  effectiveConfig?: Record<string, unknown>;
+  allowedModelProviders?: ReadonlyArray<string>;
   stdinMustContain?: string;
   stdinMustNotContain?: string;
   mcpServers?: ReadonlyArray<{ name: string; enabled: boolean }> | number;
@@ -74,6 +76,8 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     forbidArg: input.forbidArg ?? null,
     disabledFeatures: input.disabledFeatures ?? [],
     isolatedConfigMustContain: input.isolatedConfigMustContain ?? [],
+    effectiveConfig: input.effectiveConfig ?? {},
+    allowedModelProviders: input.allowedModelProviders ?? null,
     stdinMustContain: input.stdinMustContain ?? null,
     stdinMustNotContain: input.stdinMustNotContain ?? null,
     mcpServers: input.mcpServers ?? [],
@@ -102,6 +106,19 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "const args = process.argv.slice(2);",
         'if (args.includes("--version")) {',
         '  console.log(check.cliProbeVersion === null ? "unknown" : `codex-cli ${check.cliProbeVersion}`);',
+        "  process.exit(0);",
+        "}",
+        'if (args[0] === "app-server") {',
+        '  const { createInterface } = await import("node:readline");',
+        "  const results = {",
+        "    initialize: { userAgent: `T3 Code/${check.cliProbeVersion} (test)`, codexHome: process.env.CODEX_HOME, platformFamily: 'unix', platformOs: 'test' },",
+        '    "config/read": { config: check.effectiveConfig },',
+        '    "configRequirements/read": { requirements: { allowedModelProviders: check.allowedModelProviders } },',
+        "  };",
+        "  for await (const line of createInterface({ input: process.stdin })) {",
+        "    const { id, method } = JSON.parse(line);",
+        '    if (id !== undefined) process.stdout.write(JSON.stringify({ id, result: results[method] }) + "\\n");',
+        "  }",
         "  process.exit(0);",
         "}",
         'const isMcpList = args.includes("mcp") && args.includes("list");',
@@ -493,14 +510,46 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     );
   });
 
-  it.effect("stops a Codex feature call from retrying through a custom provider", () =>
+  const retriesOff = ["request_max_retries = 0", "stream_max_retries = 0"];
+  it.effect.each([
+    {
+      route: "a custom provider",
+      configToml: `model_provider = "private"\n[model_providers.private]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\n`,
+      requireIsolatedHome: true,
+      isolatedConfigMustContain: retriesOff,
+    },
+    {
+      route: "the built-in provider, whose endpoint only Codex knows",
+      configToml: `[model_providers.t3-openai]\nbase_url = "http://127.0.0.1:1/v1"\n`,
+      effectiveConfig: {
+        openai_base_url: "http://127.0.0.1:2/v1",
+        model_providers: { "t3-openai": { base_url: "http://127.0.0.1:1/v1" } },
+      },
+      isolatedConfigMustContain: [
+        'model_provider = "t3-openai-copy"',
+        'base_url = "http://127.0.0.1:2/v1"',
+        "requires_openai_auth = true",
+        ...retriesOff,
+      ],
+    },
+    {
+      route: "the built-in provider a managed policy requires",
+      configToml: "",
+      allowedModelProviders: ["openai"],
+      requireIsolatedHome: "empty routing",
+    },
+    {
+      route: "a provider that only a managed layer selects",
+      configToml: "",
+      effectiveConfig: { model_provider: "managed" },
+      requireIsolatedHome: "empty routing",
+    },
+  ] as const)("routes a Codex feature call through $route", ({ route: _, ...input }) =>
     withFakeCodexEnv(
       {
+        ...input,
         output: JSON.stringify({ answer: "ok" }),
-        configToml: `model_provider = "private"\n[model_providers.private]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\n`,
-        requireIsolatedHome: true,
         disabledFeatures: ["unbounded_connection_retries"],
-        isolatedConfigMustContain: ["request_max_retries = 0", "stream_max_retries = 0"],
         events: [{ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }],
       },
       (textGeneration) =>

@@ -486,16 +486,25 @@
     ["number"],
     " necesita una ruta dentro de body, headers o query, y un valor."
   ],
+  "87d318b2e20006b7": "Se envía al sitio web",
   "56bee13ecd65205d": "Guardado de forma segura, nunca se muestra al agente",
   "ae5217891f33d8de": "Acceso del agente 24 h",
   "e2e8254c030c566c": "Oculto para el agente",
+  "49b211568dc2cce6": "Rellena este campo una vez y no envía el formulario. Después, el sitio web y el agente pueden leer el valor.",
   "8e204ff0a93b163a": "Fuera del chat, en un archivo privado que los comandos de este agente pueden leer durante 24 horas",
   "a378af4be3c2c500": "Fuera del chat, en archivos privados que los comandos de este agente pueden leer durante 24 horas",
+  "72c6b7436463f88a": "Sitio web",
+  "c5b4a12203e1c253": "Campo",
+  "22aa380db6f12f31": "Guardar de forma segura",
+  "985c46316bd863b9": "Aprobar relleno",
   "a5d0450a81e31cfa": "Pega el secreto",
   "5b9acf8a434c232e": "Guardado de forma segura y privada",
+  "a731337cdb37db50": "Aprobado para rellenar una vez en el navegador",
   "00a4005ffdca4a10": "Usado por el agente",
   "529c1788b5185f6f": "Caducado. Vuelve a pedirlo",
+  "5481e7b1e73f1dc7": "Se acabó el tiempo para rellenar este campo en el navegador. El agente puede volver a pedirlo",
   "a21e711d7c0fed69": "Revocado. Vuelve a pedirlo",
+  "d8b429358eefa095": "La página o la solicitud ha cambiado. El agente puede volver a pedirlo",
   "383ec0d25615ca90": ["Usa una referencia de 1Password como ", ["example"], "."],
   "5fb4815acc6947ae": "Cuenta",
   "8da03f673567b074": [
@@ -2985,6 +2994,26 @@
   "a9406cb603a18154": "Imágenes adjuntas",
   "d18a37db2d462005": ["Archivo: ", ["name"]],
   "27a6b1d0f7d6626c": "Nuevo hilo",
+  "7e964d0182e4a227": "Conecta un entorno para ver sus plugins.",
+  "2c67898d16ecc40a": [
+    "Estos ajustes no limitan los plugins en ",
+    ["environments"],
+    ". Actualiza T3 Code allí para usarlos."
+  ],
+  "b1ed4d4af0ef8fc9": "Ningún plugin de tus entornos conectados llama a un modelo en segundo plano.",
+  "178859c4efb64c1b": "En pausa por el interruptor de arriba.",
+  "fcf3cfbe481eecd2": ["En pausa en ", ["environments"], "."],
+  "ea2b33276d923e40": [["calls"], " de ", ["limit"], " llamadas hoy. Detenido hasta medianoche."],
+  "4f2e365adce4d421": [
+    ["calls"],
+    " de ",
+    ["limit"],
+    " llamadas hoy, ",
+    ["tokens"],
+    " tokens. Detenido hasta medianoche."
+  ],
+  "3df8676828a75095": [["calls"], " de ", ["limit"], " llamadas hoy"],
+  "4e0ca1147e8feddc": [["calls"], " de ", ["limit"], " llamadas hoy, ", ["tokens"], " tokens"],
   "65a50986c7272583": "Solo lectura",
   "9de35f14a75f98a8": "Tienes el control",
   "643c9b87c32198a6": "El agente tiene el control",
@@ -3580,6 +3609,10 @@
   "35d467ce9a3ccdbe": "Guardando respuesta…",
   "5fa3e146fc9bf087": "Esta conexión no permite aprobar ni rechazar esta solicitud.",
   "be748ff005091ead": "No se aceptó la respuesta. Es posible que la solicitud haya cambiado.",
+  "0a4087a49999bc9d": "Chat integrado",
+  "a7cf1b9a8ae7570b": "Inicia los hilos nuevos como chats normales.",
+  "e924b08b4c9577cc": "Predeterminado de la distribución",
+  "d491007c7a99a079": "Predeterminado de la distribución (no declarado por este servidor)",
   "ca61934875e62c42": "Iniciando",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " en ", ["elapsed"]],
@@ -6827,7 +6860,6 @@
   "f844c41fac2d339c": "Actual",
   "69154433587763c0": "No hay acciones que coincidan.",
   "90c3a382ecefa0ce": "No hay comandos, proyectos ni hilos que coincidan.",
-  "7d5e182467672d61": "Extensiones",
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
   "cfa1cbe98de1978a": "Oscuro",
@@ -10394,7 +10426,6 @@
   "9d4dd7d1d3c2c1bf": "Issues no disponibles",
   "c9036646186708d6": "Actualiza el servidor de T3 Code de este entorno para explorar issues.",
   "d11234c744676a1e": ["Mostrar ", ["label"]],
-  "993dcd04611f9571": "Guardar de forma segura",
   "c4e024a0269050de": ["¿Eliminar el chat lateral \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "Esto borra de forma permanente su historial de conversación.",
   "a35ead4a249eb413": "No se pudo eliminar el chat lateral",
@@ -10809,6 +10840,8 @@
   "70821a606b7a7b4f": "Detener todo el flujo de trabajo",
   "14172f88d51d8511": "Falló",
   "2a61b633ec5035a5": "Aún no hay agentes",
+  "615f140af3e7e6c9": "Mensaje retenido",
+  "7296cbbea2e7347a": "No se pudo cargar el mensaje.",
   "6000065dab7815ee": "Comprobar estado",
   "a223243989b0ce86": "Reenviar respuesta",
   "46a1f59b084a6fbe": "Iniciando",
@@ -11290,6 +11323,10 @@
   "0c2408352fbf45df": "No se pudo enviar el mensaje.",
   "bfc21e2e57c739c5": "Permitir reintento",
   "63add4da61975ae9": "Puede que la solicitud anterior ya se esté ejecutando. Revisa primero su hilo. ¿Permitir otro envío que podría crear un hilo duplicado?",
+  "792703989b50b892": ["El editor no pudo recuperar: ", ["items"]],
+  "08f26367974ca76b": "Espera a que terminen de prepararse los adjuntos e inténtalo de nuevo.",
+  "b92250a512ed4ca2": "Haz sitio en el cuadro de mensaje para los adjuntos de este mensaje e inténtalo de nuevo.",
+  "fae87e8256f924cf": "No se pudo recuperar el mensaje.",
   "a715ce72da3d53da": "Espera a que terminen de prepararse los adjuntos antes de volver atrás.",
   "980cff31e6185c9d": "Haz sitio en el cuadro de mensaje para los adjuntos de este mensaje antes de volver atrás.",
   "102105bfd68eab6e": "Algunos repositorios no se revirtieron",
@@ -11720,6 +11757,7 @@
   "cd11b36d7f1d24b5": "Restablecer la política de chat",
   "912dbcd44925f489": "Volver a intentar restablecer la política",
   "746f7a1706f8c734": "No puedes enviar mensajes hasta que este hilo use una política que pueda cargarse. Restablece la política de chat integrada para continuar.",
+  "0feb30f00383c6ee": "Tras el restablecimiento, los mensajes que esperan aprobación ya no se podrán aprobar, pero puedes devolverlos al cuadro de mensaje.",
   "cbf009f1ebed77fd": "Este proveedor no permite revertir el historial de conversación. Inicia un hilo nuevo.",
   "9f12d507f01db6a8": [
     "Vuelve a conectar ",
@@ -11727,6 +11765,7 @@
     " antes de revertir puntos de control."
   ],
   "994ab7ae7bbd56f2": "Interrumpe el turno actual antes de revertir puntos de control.",
+  "98b792ba4d99636d": "Termina de editar el mensaje en cola e inténtalo de nuevo.",
   "6742616f8bdf1698": ["Bifurcación de ", ["title"]],
   "fdf333d770d205eb": "No se pudo bifurcar esta respuesta.",
   "9c6f5ea8d239c0b5": "Se creó la bifurcación, pero los datos de su hilo no llegaron a este cliente. Vuelve a conectar y prueba a abrirla desde la barra lateral.",
@@ -16915,6 +16954,32 @@
   "093313bf5d058a1a": ["Sesión iniciada como ", ["account"], " con EXPO_TOKEN en el servidor."],
   "3c13e8661fe5ee4c": ["Sesión iniciada como ", ["account"], " con el eas login del servidor."],
   "5f6aaaac8ca19fe2": "Introduce una referencia de secreto válida.",
+  "0bad5203c9c01952": [["machine"], " no pudo leer su configuración"],
+  "4b2d18a03a38f7fd": [["machine"], " usa la configuración predeterminada"],
+  "6f0730c4161a1a4f": [
+    "T3 Code no pudo leer ",
+    ["file"],
+    ". En ",
+    ["machine"],
+    ", comprueba que el archivo se pueda abrir. Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "a18348be4ab2c6de": [
+    "Se rechazó ",
+    ["file"],
+    " porque no es un objeto JSON válido. Corrige el archivo en ",
+    ["machine"],
+    ". Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "494a6e7240dd6602": [
+    "Se rechazó ",
+    ["file"],
+    " porque ",
+    ["setting"],
+    " no es válido. Corrige ese ajuste en ",
+    ["machine"],
+    ". Hasta entonces no podrás guardar la configuración. T3 Code no ha modificado el archivo."
+  ],
+  "a8e62e8f4041ba11": "La página ha cambiado o se acabó el tiempo, así que no se ha rellenado nada. El agente puede volver a pedirlo.",
   "3b5d8e9f36218fc6": "Los minutos de inactividad deben ser menos que los minutos de sesión.",
   "3ef6796d2484c64f": "Ponle una etiqueta al host y límites dentro de los rangos indicados.",
   "8b85290a208e569e": "Añadir host de Expo",
@@ -17259,42 +17324,15 @@
     ]
   ],
   "fef2638aa5e797f4": "Mostrar error completo",
-  "81f4297940e2e3fa": "No se pudieron consultar los complementos de funciones.",
-  "ffc76c9049e315ab": "No se pudieron cambiar los complementos de funciones.",
-  "3597eb24bddf2376": [
-    "¿Desinstalar ",
-    ["pluginId"],
-    " de ",
-    ["environmentLabel"],
-    "? Se eliminarán sus archivos y no podrás recuperarlo al restaurar la selección anterior. Los datos guardados de la función se conservan."
-  ],
+  "c69383bdc09b36ab": "No se pudo iniciar el plugin.",
   "73c2ae7a56f0cb77": "Complementos de funciones",
-  "f035cb826ddb9cae": "Versiones del servidor",
-  "98ce1a5adaeaf401": "Activa, desactiva o desinstala complementos verificados en este entorno, o restaura la selección anterior.",
-  "de0d06f057459f58": "Gestionar complementos",
-  "ea92a5fc43bd4333": "Complementos de funciones",
-  "701aa1b1d2d4a0d4": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " verifica e instala las versiones aprobadas por su operador."
-  ],
-  "77495bfe493865bf": "Este servidor no tiene versiones de complementos aprobadas.",
-  "df0b13d74a5eae90": "Activar",
-  "298ff7a5cf4e2568": "No disponible",
-  "1c1ddbbd4567f2ab": "Desactivado",
+  "a4969565290fdef2": "Aún se está iniciando. Estará disponible aquí cuando esté listo.",
+  "78945b092c503d2d": "Esperando a otro plugin del que depende.",
+  "9dddf2448abea6b7": "No se inició. El registro del servidor muestra qué paso falló.",
+  "8629b6a1f81cbaa5": "No se inició. Reinicia T3 Code para volver a intentarlo.",
+  "35f731166a75fa9f": "Cambió mientras se iniciaba. Reinicia T3 Code para aplicar el cambio.",
+  "02219ce936e20269": "Listo. Recarga para usarlo aquí.",
   "cc0e82d6578ff61e": "Desinstalar",
-  "ee01c9f48207db74": "El servidor sustituye la selección de funciones guardada.",
-  "a4ada5b9652d6b6c": [
-    "Guardado. Reinicia T3 Code en ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " y recarga el navegador para aplicar los cambios."
-  ],
-  "c07c52ddef919371": "Restaurar selección de funciones",
   "66900542779613c5": ["\"", ["font"], "\" no es monoespaciada"],
   "dda62607690bac8e": "El código y la terminal necesitan una fuente de ancho fijo, así que se mantuvo la fuente actual.",
   "6a328224de0502b9": "predeterminada",
@@ -17927,6 +17965,14 @@
   "a6f0345697704afa": "Cargando avisos de código abierto…",
   "b52370a0dcac31a2": "Repetir la vista previa de la animación del panel",
   "058d0992a755c7d4": "No se pudo actualizar el acceso de Peekaboo.",
+  "9deae3f5c9da2159": "Uso de modelos por plugins",
+  "9c2d7fd66238aff3": "Los plugins solo llaman a modelos por su cuenta cuando los activas aquí. Las ejecuciones de agentes que inician en hilos no se pausan, limitan ni cuentan.",
+  "be39c667fb67ae87": "Detiene las llamadas a modelos que hacen los propios plugins. Los títulos de hilos, los mensajes de commit y el resto de la generación de texto de T3 Code continúan.",
+  "c1f16e44f347c24e": "Pausar el uso de modelos por plugins",
+  "4411c67d2ffae499": "Permite que este plugin llame a un modelo, hasta un número diario de llamadas.",
+  "36ceb92404e279e4": ["Restablecer el límite diario de llamadas de ", ["pluginId"]],
+  "5f3a028a6315cbf3": ["Límite diario de llamadas de ", ["pluginId"]],
+  "7048f1a7783fc47f": ["Permitir que ", ["pluginId"], " llame a un modelo"],
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [
     "Enviar ",
@@ -17969,6 +18015,10 @@
   "7e8a1d4610743a59": "Restablecer el espacio de trabajo predeterminado al valor predeterminado",
   "8a0d63098b57730b": "Espacio de trabajo predeterminado",
   "8c7ad7f810c97e18": "No disponible",
+  "bd08a6cf3676f163": "Tipo de hilo predeterminado",
+  "a2c436fb863b9cf4": "El tipo de hilo de agente con el que empiezan los nuevos hilos de este proyecto.",
+  "90648d1003b427dc": "El tipo de hilo de agente con el que empiezan los nuevos hilos. Los proyectos pueden omitirlo.",
+  "046e8433f80fe0e9": "Restablecer el tipo de hilo predeterminado",
   "8ee7d7ae0ae8d019": "Se usa para los nuevos hilos cuando el proveedor del modelo predeterminado se queda sin uso.",
   "63e5ae80405f2664": "Restablecer el modelo alternativo al valor predeterminado",
   "c190142bc3ddfe92": "Modelo de respaldo",
@@ -18140,9 +18190,6 @@
       "v": "v"
     }
   ],
-  "38a1e3c26121346b": "Activa el complemento de Peekaboo y reinicia este entorno para volver a usarlo.",
-  "82dd58b0011a4f96": "Instala y activa Peekaboo en «Complementos de funciones» y reinicia este entorno.",
-  "6de04c202611851f": "No se pudo cargar el complemento de Peekaboo. Comprueba la instalación y reinicia este entorno.",
   "076351dc26d6c490": "Permisos de macOS",
   "4f0b69908bd4d2a5": "Volver a comprobar",
   "02241e8f7740186a": "La restricción está activa, pero no se pudo guardar. Vuelve a intentarlo antes de reiniciar T3 Code.",
@@ -18162,6 +18209,7 @@
   "f6a91589456cca50": "Aprobado",
   "c92657bb7f2293ff": "Necesita aprobación",
   "f1e5c1be1ac92361": "Aprobar",
+  "019204a2a1755b85": "Devolver al cuadro de mensaje",
   "fcb5f3c4d4753326": "Esta conexión no puede aprobar comandos. Usa un cliente que pueda usar el terminal.",
   "8e312c92e9aaa529": "Elige un proyecto para gestionar su nombre, icono, checkouts y acciones.",
   "1fc8349c3ff7e61a": "Tus proyectos",
@@ -18365,10 +18413,6 @@
   "f3208165e06efd92": "Bajar",
   "b6ad307ba765d6f4": "Editar nombre y opciones",
   "082c6baa31baf1c7": "Quitar modelo personalizado",
-  "cc414146917ed7c7": "No se pudieron gestionar los plugins de proveedores.",
-  "d5e1d01a22c1ab3e": "Añadir plugin",
-  "417b4e40bd246bae": "No hay plugins instalados.",
-  "9d05421baf6e6d4b": "Local",
   "6dd647ab5f06aad0": "Argumentos de inicio",
   "1133859d617c8eea": "Ruta de CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Compactar automáticamente tras",
@@ -18635,25 +18679,6 @@
   "964dfac8128e3c84": "Modo de bajo consumo",
   "d5042c871aa6729a": "Activado",
   "e42fd25c651cf773": "Desactivado",
-  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS tiene prioridad sobre estos plugins guardados.",
-  "bd64e6f625c24880": [
-    "Guardado. Reinicia T3 Code en ",
-    ["environment"],
-    " para aplicar los cambios."
-  ],
-  "ebf33274ee2bbd52": "Plugins",
-  "b445a8ca9bd88315": "Plugins de proveedores",
-  "16008e20062791f0": [
-    "Añade solo editores de confianza. Su código se ejecuta en ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " y en su aplicación y puede cambiar en cualquier momento."
-  ],
-  "882c47d65a295ee5": "URL del plugin",
-  "2c1bb648943fa4fb": "Desactivar todos",
-  "7193ce455921f6a8": "Revertir",
   "8d60a0a27c146cab": "Inactivo",
   "2cca418a60f63106": "Activo",
   "e55b6868eba798d4": "Sesión",
@@ -19627,7 +19652,6 @@
   "9576ed9e37ba8a78": "Borrar búsqueda de ajustes",
   "df39fd80b3b9e7e7": "Resultados de búsqueda de ajustes",
   "be82bbfef472ab44": "No se encontraron ajustes",
-  "3ee00b25e193ba8a": "Extensiones",
   "6dc60d2bf74253b3": "Mostrar todos los elementos de navegación",
   "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
   "e164e8883d084536": "Elige qué enlaces aparecen en la barra lateral. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
@@ -21374,6 +21398,7 @@
   "97159b8f9c3349a4": "uso cuota límite de uso restablecer recuperar continuar",
   "cac7d70a0cd22347": "ocultar agrupar en ejecución seguimiento hilos bandeja de entrada barra lateral estante en curso",
   "743dda5e37bdd614": "beta carpetas proyecto árbol barra lateral clásica",
+  "05b046fa117c8cdf": "plugins segundo plano generación llamadas a modelos límite diario tokens uso gasto desactivar",
   "43eeee8c6cc810b8": "beta barra lateral simple boring sidebar filas de carpetas multilínea rama pull request detalles",
   "87826b0c9c56666e": "ocultar llamadas a herramientas comandos ediciones búsquedas registro de trabajo actividad chat silencioso zen solo respuestas finales",
   "c5fe746ec731243f": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador voz anunciar leer en voz alta mensajes actividad pasos",
@@ -21472,7 +21497,6 @@
   "4789486105d5b4aa": "modelo api clave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de hilos mensajes de commit",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
-  "89afc1f641c1d9c9": "complementos instalar activar desactivar revertir versiones servidor",
   "f66824287d59f629": "uso del ordenador acceso completo observar ventanas hacer clic grabación de pantalla accesibilidad",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",
@@ -25163,5 +25187,290 @@
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "Un inicio de sesión, una cuota: estas instancias comparten este límite.",
   "a2c460d09df7da77": "Diseño de la revisión",
-  "558a5467eef0a94e": "Instrucciones para los plugins que las soliciten (opcional)"
+  "558a5467eef0a94e": "Instrucciones para los plugins que las soliciten (opcional)",
+  "00ea67059da272e6": "Enviado al sitio web, pero puede que no se haya aceptado",
+  "c5190c6aab78cb81": "Añadir una fuente de plugins",
+  "347b75e1c27de3c0": ["¿Añadir ", ["source"], "?"],
+  "5e1c46705e90a3fb": "¿Instalar este plugin?",
+  "025d5fcc1a524acf": "Añadir fuente",
+  "e31fe3b76c386aef": "Instalar plugin",
+  "82359967577f11ae": [
+    "Pega la dirección de un registro para ver sus plugins en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", o una dirección ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    " para instalar un solo plugin."
+  ],
+  "468548206ba16551": "T3 Code no revisa los plugins de esta fuente. Añadirla no instala nada.",
+  "379bf097bb0966f0": [
+    "T3 Code no revisa este plugin. Se ejecuta con acceso completo a ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", así que instálalo solo si confías en quien lo publica."
+  ],
+  "04c9b04e05ce666b": "Dirección",
+  "a22b4e25f2822b35": "Esta fuente aún no ofrece plugins.",
+  "e65fc53e9e371d24": "Instalar como un solo plugin",
+  "629e0684e3976090": "Fuentes de plugins",
+  "047f51103f063f76": "registro url provider.json añadir oficial fuente",
+  "7fe384fd8f9668a1": "La fuente ofrece ahora otros archivos con la versión que instalaste. Tu copia no ha cambiado.",
+  "4b015f16e602ca4e": "Añadido desde una dirección. Quien lo publica puede cambiar el código en cualquier momento.",
+  "9f02a4e5de8a6620": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " se quitó o se desactivó, así que este plugin no recibe actualizaciones."
+  ],
+  "1d38bde35353a290": "Este plugin se instaló desde archivos locales, así que no recibe actualizaciones.",
+  "9bf319ae7073bfff": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ejecuta este plugin, pero esta app no lo ha cargado. Recarga la app. Si no funciona, instala el plugin en el equipo que sirve la app."
+  ],
+  "4e79605e6da81c32": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " usa la versión ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " y esta app tiene la ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Sus cuentas no estarán disponibles hasta que ambos usen la misma versión."
+  ],
+  "d85842dbbf668fa3": "Si este plugin tiene más opciones, aparecerán aquí tras el reinicio.",
+  "469c326076f5d2f8": "Activa este plugin para cambiar sus opciones. Tus opciones guardadas se conservan.",
+  "a53a20a9cef0b2a7": "Este plugin no tiene opciones.",
+  "4bf10b8a10601b52": "Conectar una cuenta",
+  "f6ce0f90b214fab8": "Abrir Proveedores",
+  "eb978404dcdd2e14": "Ninguna cuenta usa este plugin.",
+  "2df471e6150380a4": "Completa primero las opciones de arriba y luego conecta una cuenta.",
+  "6e5e003ec06a5bdb": "Podrás conectar cuentas tras el reinicio.",
+  "92b833fd1d6c924e": "Ninguna cuenta usa este plugin todavía.",
+  "62fe78f40530ddd8": "Abrir Plugins",
+  "693ea2b78c273b2a": "Instalados",
+  "92ef720987bc2a06": "Buscar plugins",
+  "723c67a0a8769dbd": "Más acciones de plugins",
+  "a8a52e8692f662d1": "Disponibles",
+  "6bd702c37c508c45": "Cargando plugins",
+  "4d6cbd429ae088e7": ["Instalar ", ["plugin"]],
+  "00046d6747744c6e": ["¿Quitar ", ["source"], "?"],
+  "015fca913f1c4d0f": "Se define al iniciar T3 Code",
+  "016da9b44d07dce0": ["Usar ", ["source"]],
+  "bd35feb8c5dd0c8a": [
+    "Actualiza T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para gestionar sus plugins aquí."
+  ],
+  "cb7e37cc5c7f83de": "Buscar actualizaciones",
+  "bd2be494b5da8bae": "Revertir plugins de proveedor",
+  "75e83ec1bf2d15a1": "Revertir plugins de la app",
+  "547f8d12b12244c7": "Aún no hay plugins. Instala uno de la lista de abajo.",
+  "13ac2fbb458c0977": [
+    "Puede que falten plugins porque no se pudo leer ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "a8af63c457eb90df": "Ningún otro plugin coincide con tu búsqueda.",
+  "24cada65426a0921": "Ningún plugin coincide con tu búsqueda.",
+  "f1a065bd59e1b9d1": "No hay nada más que instalar de tus fuentes.",
+  "d1e66e25f20838ea": "Activa una fuente abajo para ver los plugins que puedes instalar.",
+  "d8ad38c1c8f74552": [
+    "Dónde busca ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " plugins y actualizaciones."
+  ],
+  "c411d2fa39641c38": "Los plugins que instalaste desde ella siguen funcionando, pero dejan de recibir actualizaciones.",
+  "d4e62c555651441d": "Sus plugins dejarán de aparecer aquí. Puedes volver a añadirla más adelante.",
+  "b4a0724e9a030e84": "Activa el plugin Peekaboo y reinicia este entorno para volver a usarlo.",
+  "13e01c8d54e75d7b": "Instala y activa el plugin Peekaboo y luego reinicia este entorno.",
+  "a7e5f31e404dd988": "No se pudo cargar el plugin Peekaboo. Revisa su instalación y reinicia este entorno.",
+  "93dd9519ec94137d": ["De ", ["publisher"]],
+  "13ed190b65e4c339": "Instalar",
+  "483a1a026a1b2a6f": "Este plugin no pudo iniciarse",
+  "5cb3013a87c6a4be": ["Este plugin no puede ejecutarse en ", ["environment"]],
+  "a9c3d5c1fe99dbdf": "Los archivos de esta versión han cambiado",
+  "02e1dc929e434bfc": ["La versión ", ["version"], " está disponible"],
+  "80eea8bf570080ab": "Revisar",
+  "f73336636d3a20d8": ["Ajustes del plugin ", ["plugin"]],
+  "aff3c973435ee0c8": "Los plugins pueden añadir más proveedores y conexiones.",
+  "0b03bc2c5d351a8e": "Archivos cambiados",
+  "2536009bae96fdac": [
+    "Reinicia T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " para terminar"
+  ],
+  "2d23211033f92df6": "Los cambios en los plugins se aplican tras el reinicio. Reiniciar detiene los agentes en ejecución.",
+  "2324ba2b5457fce4": "Los plugins de proveedor se definen fuera de T3 Code",
+  "2517dab3e0e80993": "Los plugins de la app se definen fuera de T3 Code",
+  "6bf133e5b806bd4f": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " reemplaza los plugins guardados aquí. Elimina la variable en ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " para cambiarlos."
+  ],
+  "9cbd213977cb5ccc": [
+    "Puedes ver los plugins de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", pero esta conexión no puede cambiarlos."
+  ],
+  "b7b7d22c19959f82": "Oficial",
+  "b16a0fa60a1ce747": "No se pudo guardar esta opción",
+  "2c21739e2683ac5c": "Los cambios se aplican sin reiniciar. Las sesiones en curso conservan los ajustes con los que empezaron.",
+  "3d82e47755a19e14": ["¿Quitar ", ["name"], "?"],
+  "ecea0195303bda42": "Probando…",
+  "5fca58d0700744a3": ["Añadir a ", ["list"]],
+  "b019f1079e9ff531": "Conservar el valor guardado",
+  "5eaa72a3526a18c0": "Quitar el valor guardado",
+  "9f8b5fb5ba56ac5b": "Esta conexión no puede gestionar proveedores, así que no puede ver las opciones de este plugin.",
+  "b25d6fd3d9160ea9": "Cargando opciones…",
+  "8021e4b9e176560d": "Podrás configurar estas opciones tras el reinicio.",
+  "31c3ba3d269bf243": "Quitar el valor guardado",
+  "6e42e145376d55d4": "Añadir",
+  "e4fadfb523ff5708": "Aún no hay nada. Añade un elemento para empezar a usar este plugin.",
+  "0863bd3e6f0a3123": [
+    "Estas cuentas dejarán de funcionar: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d1313da978887c8e": "Ninguna cuenta lo usa.",
+  "a1c7b2fa9750843d": [
+    "Usado por ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c34332a1e7a3c9f6": "Probar",
+  "3c8e21f3f4d4908d": ["Esta app y ", ["environment"], " no coinciden"],
+  "3a75efb959ba0044": "Usar el editor de este plugin",
+  "110d9fd444230a9b": [["editor"], " reemplaza el editor de mensajes integrado."],
+  "6bc328c8a4ced96e": "Reemplaza el editor de mensajes integrado.",
+  "99dc2bc33b72657d": "Cuentas",
+  "0b44371e5853ce19": "Estas cuentas se añaden y se cambian en Proveedores.",
+  "1453b02a6b39e44e": "Cada cuenta elige su propia conexión en Proveedores.",
+  "9ae7dc472548fd0b": "Conecta un entorno para ver sus plugins.",
+  "8c56199a15cd9899": "Cargando plugin…",
+  "2cde15126a347782": [
+    "Este plugin no está instalado en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " y ninguna de sus fuentes lo ofrece."
+  ],
+  "d972f4d966a38f75": "Sitio web",
+  "068d8b5061f5fac5": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Plugins en"
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "170aa460e42f54f1": "¿Buscas los complementos de funciones o Peekaboo? Están en Plugins.",
+  "60b330d6c0b5f65c": "Plugins",
+  "705245fa7ef8e6e2": "extensiones complementos añadir instalar actualizar activar desactivar desinstalar revertir",
+  "3ad82ee73b178040": "No se pudieron cambiar los plugins",
+  "011ec6561fdca1e6": ["¿Instalar ", ["plugin"], "?"],
+  "463f6c6ab57bfbd2": ["¿Reemplazar ", ["plugin"], "?"],
+  "e04e10736f2fda85": "Reemplazar archivos",
+  "4cc53425d8859700": ["¿Desactivar ", ["plugin"], "?"],
+  "285dcdebf50c6b9c": ["¿Desinstalar ", ["plugin"], "?"],
+  "07b773573e17e28a": "Desinstalar",
+  "5a1324598e13a988": "¿Revertir los plugins de proveedor?",
+  "1df64832e93084ca": "¿Revertir los plugins de la app?",
+  "6bb464666d35beac": "Revertir",
+  "f577c5888cf9e8aa": "Estas cuentas dejarán de funcionar. Sus ajustes se conservan.",
+  "afce69cc836f7912": [
+    "Publicado por ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Fuente: ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ". El plugin se ejecuta con acceso completo a ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "3076edaf9f24fedf": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cambió los archivos de una versión que ya habías instalado. Lo normal es publicar una versión nueva. Continúa solo si sabes por qué cambiaron."
+  ],
+  "53b0e7ca997927a4": [
+    "Esto elimina el plugin de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Revertir no puede restaurarlo."
+  ],
+  "0152673b88ac0a7a": "T3 Code también olvida lo que le permitiste hacer. Los datos que guardó se conservan.",
+  "83dc4859006a554c": [
+    "Esto deshace el último cambio en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", como una instalación o una actualización. No puede restaurar un plugin desinstalado."
+  ]
 }

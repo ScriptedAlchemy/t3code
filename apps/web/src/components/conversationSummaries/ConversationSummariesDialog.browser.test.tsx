@@ -203,6 +203,7 @@ it("shows current summaries with their sources, hides outdated text, and opts th
     input: {
       patch: {
         projectSettingsOverrides: { [scope.projectId]: { enableConversationSummaries: true } },
+        projectSettingsOverrideKeys: { [scope.projectId]: ["enableConversationSummaries"] },
       },
     },
   });

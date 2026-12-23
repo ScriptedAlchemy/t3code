@@ -15,6 +15,12 @@ import {
   mergeOlderSubagentsIntoProjection,
   mergeRestoredHistoryMessagesIntoProjection,
 } from "./threadHistoryMerge.ts";
+import {
+  applyUpdatesNewerThanPage,
+  NO_UNLOADED_ITEM_UPDATES,
+  recordItemUpdate,
+  type UnloadedItemUpdates,
+} from "./unloadedItemUpdates.ts";
 
 /**
  * A thread built from its stream alone, for a view with no environment connection of its own to
@@ -28,6 +34,7 @@ export interface ThreadStreamState {
   readonly partial: { readonly latestLocalTurnOrdinal: number | null } | null;
   /** Where "Load earlier turns" continues, or null once the whole thread is loaded. */
   readonly historyCursor: string | null;
+  readonly unloadedItemUpdates: UnloadedItemUpdates;
 }
 
 export const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
@@ -38,6 +45,7 @@ export const initialThreadStreamState: ThreadStreamState = {
   sequence: 0,
   partial: null,
   historyCursor: null,
+  unloadedItemUpdates: NO_UNLOADED_ITEM_UPDATES,
 };
 
 /**
@@ -58,6 +66,7 @@ export function applyThreadStreamItem(
           ? { latestLocalTurnOrdinal: item.latestLocalTurnOrdinal ?? null }
           : null,
       historyCursor: item.hasMoreHistory === true ? (item.historyCursor ?? null) : null,
+      unloadedItemUpdates: NO_UNLOADED_ITEM_UPDATES,
     };
   }
   if (item.kind === "synchronized" || item.sequence <= state.sequence) return state;
@@ -93,6 +102,10 @@ export function applyThreadStreamItem(
       (watermark === null || turnItem.ordinal > watermark)
         ? { latestLocalTurnOrdinal: turnItem.ordinal }
         : state.partial,
+    unloadedItemUpdates:
+      state.partial === null
+        ? state.unloadedItemUpdates
+        : recordItemUpdate(state.unloadedItemUpdates, item, projection !== state.projection),
   };
 }
 
@@ -104,7 +117,14 @@ export function applyThreadHistoryPage(
 ): ThreadStreamState {
   // A snapshot since the request replaced the thread and its cursor.
   if (state.historyCursor !== cursor) return state;
-  return prependThreadHistory(state, page, page.hasMoreHistory ? page.nextCursor : null);
+  const next = prependThreadHistory(state, page, page.hasMoreHistory ? page.nextCursor : null);
+  if (next.projection === null) return next;
+  const [projection, unloadedItemUpdates] = applyUpdatesNewerThanPage(
+    next.projection,
+    next.unloadedItemUpdates,
+    page,
+  );
+  return { ...next, projection, unloadedItemUpdates };
 }
 
 /** Adds older timeline rows, subagents, and messages, with the cursor that follows them. */

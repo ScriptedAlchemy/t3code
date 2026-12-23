@@ -54,6 +54,7 @@ import { smokeCodeIntelligenceProcess } from "./lib/code-intelligence-smoke.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import { T3_API_CLIENT_PATH } from "./t3-api/options.ts";
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64"]);
@@ -302,9 +303,14 @@ export const stageWebClient = Effect.fn("stageWebClient")(function* (
   const path = yield* Path.Path;
   yield* fs.makeDirectory(target, { recursive: true });
   // Development pilots stage unpinned plugin browser files under federation/. The archive
-  // serves installed companions from their verified copies instead.
+  // serves installed companions from their verified copies instead, and only the T3 API ships there.
   for (const entry of yield* fs.readDirectory(source)) {
     if (entry !== "federation") yield* fs.copy(path.join(source, entry), path.join(target, entry));
+  }
+  const t3Api = path.join(source, T3_API_CLIENT_PATH);
+  if (yield* fs.exists(t3Api)) {
+    yield* fs.makeDirectory(path.join(target, "federation"));
+    yield* fs.copy(t3Api, path.join(target, T3_API_CLIENT_PATH));
   }
   const maps = (yield* fs.readDirectory(target, { recursive: true })).filter((entry) =>
     entry.endsWith(".map"),

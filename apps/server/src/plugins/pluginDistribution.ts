@@ -11,6 +11,10 @@ import { readRemotePluginFile } from "./remoteFeatureCompanion.ts";
 export interface ExpectedRelease {
   readonly pluginId: string;
   readonly releaseId: string;
+  /** Another registry, publisher or local copy supplied the installed release. */
+  readonly changesSource?: boolean;
+  /** The installed release is turned off, and an update must not turn it on. */
+  readonly keepDisabled?: boolean;
 }
 
 // `C:\store` parses as a URL, so only an explicit `scheme://` selects a publisher.
