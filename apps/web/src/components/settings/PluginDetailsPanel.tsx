@@ -506,8 +506,11 @@ function ProviderPluginOptions({
   // Only accounts whose page offers the choice, or the link leads to a control that isn't there.
   const connectable = entries.filter(
     (entry) =>
+      settingsApi.canChange &&
       prepares.has(entry.driverKind) &&
       !used.has(entry.instanceId) &&
+      !managedPolicy?.lockedSettings.includes("providerInstances") &&
+      !managedPolicy?.lockedSettings.includes(`providerInstances.${entry.instanceId}`) &&
       !isProviderPreparationLocked(managedPolicy, entry.driverKind) &&
       (entry.driverKind !== "codex" ||
         readCodexSetupMode(instanceOf(entry.instanceId)?.config) !== "managed"),
@@ -586,7 +589,7 @@ function ProviderPluginOptions({
       >
         {plugin.usedBy.length === 0 ? (
           <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-            {!plugin.installed.enabled ? (
+            {!plugin.installed.enabled || !settingsApi.canChange ? (
               <T>No accounts use this plugin.</T>
             ) : needsSetup ? (
               <T>Finish the options above first, then connect an account.</T>
