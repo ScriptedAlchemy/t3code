@@ -17,6 +17,7 @@ import {
   type ServerConfig,
   type ServerFeatureFlags,
   type ServerLifecycleStreamReadyEvent,
+  ServerRestartError,
   ServerSelfUpdateError,
   applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
@@ -954,6 +955,63 @@ const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerU
       });
     }),
   );
+});
+
+// A Windows task starts a stopped service within minutes, and a large database is slow to open.
+const SERVER_RESTART_TIMEOUT = Duration.minutes(5);
+
+const restartingAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(false).pipe(
+    // The wait goes on after the page that started it closes.
+    Atom.keepAlive,
+    Atom.withLabel(`environment-data:server:restarting:${environmentId}`),
+  ),
+);
+
+/** Restarts one environment's server and waits until its next process is ready. */
+const restartAndReconnect = Effect.fn("ServerRestart.run")(function* (
+  environmentId: EnvironmentId,
+) {
+  const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const readyTimes = environments
+    .followStream(environmentId, subscribe(WS_METHODS.subscribeServerLifecycle, {}))
+    .pipe(
+      Stream.filter((event): event is ServerLifecycleStreamReadyEvent => event.type === "ready"),
+      Stream.map((event) => event.payload.at),
+    );
+  const nextReady = (accept: (at: string) => boolean, timeout: Duration.Duration) =>
+    readyTimes.pipe(
+      Stream.filter(accept),
+      Stream.runHead,
+      Effect.timeoutOption(timeout),
+      Effect.map(Option.flatten),
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+  const before = yield* nextReady(() => true, SERVER_UPDATE_ACCEPTING_READY_TIMEOUT);
+  if (Option.isNone(before)) {
+    return yield* withI18nMessage(
+      new ServerRestartError({ reason: "The server did not answer, so it was not restarted." }),
+      msg("The server did not answer, so it was not restarted."),
+    );
+  }
+  const requested = yield* requestGuarded(WS_METHODS.serverRestart, {}).pipe(Effect.exit);
+  // The socket can close before the answer arrives.
+  if (Exit.isFailure(requested) && !isLegacyUpdateHandoffLoss(requested.cause)) {
+    return yield* Effect.failCause(requested.cause);
+  }
+  yield* nudgeReconnectDuringUpdateRestart({
+    stateChanges: environments.stateChanges(environmentId),
+    retryNow: environments.retryNow(environmentId),
+  }).pipe(Effect.forkChild);
+  const after = yield* nextReady((at) => at !== before.value, SERVER_RESTART_TIMEOUT);
+  if (Option.isNone(after)) {
+    return yield* withI18nMessage(
+      new ServerRestartError({
+        reason: "The server has not come back. Check T3 Code on that machine.",
+      }),
+      msg("The server has not come back. Check T3 Code on that machine."),
+    );
+  }
 });
 
 const identityAccept = <A, E, R>(accept: Effect.Effect<A, E, R>) => accept;
@@ -2054,9 +2112,24 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:change-plugins",
       tag: WS_METHODS.serverChangePlugins,
       onSuccess: ({ environmentId, input }, registry) =>
-        input.action === "previewRegistry"
+        input.action === "previewRegistry" || input.action === "previewRollback"
           ? Effect.void
           : rereadPluginCatalog(registry, environmentId),
+    }),
+    restartingAtom,
+    /** Settles once the restarted server is ready and `pluginCatalog` has its answer. */
+    restartServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:restart",
+      tag: WS_METHODS.serverRestart,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+      execute: (_input, registry, environmentId) =>
+        Effect.suspend(() => {
+          registry.set(restartingAtom(environmentId), true);
+          return restartAndReconnect(environmentId);
+        }).pipe(
+          Effect.tap(() => rereadPluginCatalog(registry, environmentId)),
+          Effect.ensuring(Effect.sync(() => registry.set(restartingAtom(environmentId), false))),
+        ),
     }),
     pluginSettings,
     changePluginSettings: createEnvironmentRpcCommand(runtime, {

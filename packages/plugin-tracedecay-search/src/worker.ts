@@ -12,7 +12,12 @@ import * as NodeStream from "node:stream";
 import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeZlib from "node:zlib";
 
-import type { FeatureCheckout } from "@t3tools/plugin-api/feature-server";
+import {
+  FeatureCompanion,
+  type FeatureCheckout,
+  type FeatureCompanionFiles,
+} from "@t3tools/plugin-api/feature-server";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -45,7 +50,19 @@ function searchFailure(reason: SearchFailureReason) {
   );
 }
 
+// The host logs this code with the repair command. Other failures say nothing about the files.
+const isDamaged = Schema.is(FeatureResourceError);
+const damaged = () => new FeatureResourceError({ code: "integrity" });
+
 async function readVerified(path: string, maximum: number, sha256: string, signal: AbortSignal) {
+  try {
+    return await readPinned(path, maximum, sha256, signal);
+  } catch (cause) {
+    throw signal.aborted ? cause : damaged();
+  }
+}
+
+async function readPinned(path: string, maximum: number, sha256: string, signal: AbortSignal) {
   const info = await NodeFSP.lstat(path);
   if (!info.isFile() || info.size > maximum) throw new Error("Invalid artifact size or type");
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFS.constants;
@@ -87,39 +104,60 @@ function hostTarget(): HostTarget {
   };
 }
 
-async function resourcePins(signal: AbortSignal) {
-  if (NodeSea.isSea()) throw new Error("A Node executable is required");
+function companionSource(companion: FeatureCompanionFiles | undefined) {
   const { T3_TRACEDECAY_PACKAGE_DIR: source, T3_TRACEDECAY_PACKAGE_SHA256: digest } =
     NodeProcess.env;
-  if (!source || !NodePath.isAbsolute(source) || !isSha256(digest)) {
-    throw new Error("Missing TraceDecay package directory or pin");
+  // Half an override is a mistake to report, not a reason to run the installed companion.
+  if (source || digest) {
+    if (!source || !NodePath.isAbsolute(source) || !isSha256(digest)) {
+      throw new Error("Missing TraceDecay package directory or pin");
+    }
+    return {
+      root: source,
+      manifestPath: NodePath.join(source, "federation-artifacts.json"),
+      digest,
+      artifactPath: (inventorySha256: string) => ["plugin-artifacts", "installed", inventorySha256],
+    };
   }
-  const manifest = await readVerified(
-    NodePath.join(source, "federation-artifacts.json"),
-    maxMetadataBytes,
-    digest,
-    signal,
-  );
+  if (!companion || !isSha256(companion.manifestSha256)) {
+    throw new Error("No TraceDecay companion is set up");
+  }
+  return {
+    root: companion.directory,
+    manifestPath: companion.manifestPath,
+    digest: companion.manifestSha256,
+    artifactPath: () => [],
+  };
+}
+
+async function resourcePins(companion: FeatureCompanionFiles | undefined, signal: AbortSignal) {
+  if (NodeSea.isSea()) throw new Error("A Node executable is required");
+  const { root, manifestPath, digest, artifactPath } = companionSource(companion);
+  const manifest = await readVerified(manifestPath, maxMetadataBytes, digest, signal);
   const artifact = selectArtifact(manifest.toString("utf8"), hostTarget());
-  const installed = ["plugin-artifacts", "installed", artifact.inventorySha256];
+  const installed = artifactPath(artifact.inventorySha256);
   const inventory = await readVerified(
-    NodePath.join(source, ...installed, "inventory.json"),
+    NodePath.join(root, ...installed, "inventory.json"),
     maxMetadataBytes,
     artifact.inventorySha256,
     signal,
   );
   const resources = resourceDirectory(inventory.toString("utf8"), artifact);
-  let directory = source;
+  let directory = root;
   for (const part of [...installed, "files", ...resources.split("/")]) {
     directory = NodePath.join(directory, part);
-    if (!(await NodeFSP.lstat(directory)).isDirectory())
-      throw new Error("Invalid resource directory");
+    const info = await NodeFSP.lstat(directory).catch(() => undefined);
+    if (!info?.isDirectory()) throw damaged();
   }
   return { source: directory, engine: artifact.engine, addon: artifact.addon };
 }
 
-async function stageResources(directory: string, signal: AbortSignal) {
-  const { source, engine, addon } = await resourcePins(signal);
+async function stageResources(
+  directory: string,
+  companion: FeatureCompanionFiles | undefined,
+  signal: AbortSignal,
+) {
+  const { source, engine, addon } = await resourcePins(companion, signal);
   const helper = await readVerified(
     NodePath.join(source, "engine.mjs"),
     engine.size,
@@ -141,7 +179,7 @@ async function stageResources(directory: string, signal: AbortSignal) {
     transform(chunk: Buffer, _encoding, callback) {
       size += chunk.length;
       if (size > addon.gzip.size) {
-        callback(new Error("Expanded addon exceeds its pinned size"));
+        callback(damaged());
         return;
       }
       hash.update(chunk);
@@ -155,8 +193,7 @@ async function stageResources(directory: string, signal: AbortSignal) {
     NodeFS.createWriteStream(NodePath.join(directory, "engine.node"), { flags: "wx", mode: 0o400 }),
     { signal },
   );
-  if (size !== addon.gzip.size || hash.digest("hex") !== addon.gzip.sha256)
-    throw new Error("Invalid expanded addon");
+  if (size !== addon.gzip.size || hash.digest("hex") !== addon.gzip.sha256) throw damaged();
   await NodeFSP.writeFile(NodePath.join(directory, "engine.mjs"), helper, {
     signal,
     flag: "wx",
@@ -165,6 +202,9 @@ async function stageResources(directory: string, signal: AbortSignal) {
 }
 
 export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
+  // The host supplies this module at run time. Older hosts have no such export and use the variables.
+  const reference: typeof FeatureCompanion | undefined = FeatureCompanion;
+  const companion = reference && (yield* reference);
   const directory = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-symbol-search-")),
@@ -173,10 +213,10 @@ export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
     (path) =>
       Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true, maxRetries: 3 })),
   );
-  yield* Effect.callback<void, "unavailable">((resume, signal) => {
-    const staged = stageResources(directory, signal).then(
+  yield* Effect.callback<void, "unavailable" | FeatureResourceError>((resume, signal) => {
+    const staged = stageResources(directory, companion, signal).then(
       () => resume(Effect.void),
-      () => resume(searchFailure("staging")),
+      (cause: unknown) => resume(isDamaged(cause) ? Effect.fail(cause) : searchFailure("staging")),
     );
     return Effect.promise(() => staged);
   });

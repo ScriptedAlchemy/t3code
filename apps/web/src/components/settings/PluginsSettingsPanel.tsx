@@ -2,12 +2,13 @@ import type {
   EnvironmentId,
   PluginCatalog,
   PluginCatalogEntry,
+  PluginKind,
   PluginRegistryStatus,
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { ChevronRightIcon, EllipsisIcon, SearchIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 
@@ -19,15 +20,20 @@ import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
 import { FeatureStartupSection } from "./FeatureStartupRows";
-import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
-import { usePluginCatalog } from "./pluginCatalog";
-import { isOfficialPlugin, pluginLists, pluginOrigin } from "./pluginCatalog.logic";
+import {
+  OfficialBadge,
+  PluginIcon,
+  PluginLoadError,
+  PluginNotices,
+  PluginStateBadge,
+} from "./PluginNotices";
+import { usePluginCatalog, usePluginEnvironment } from "./pluginCatalog";
+import { isOfficialPlugin, pluginLists, pluginOrigin, pluginSource } from "./pluginCatalog.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { useSettingsScope } from "./SettingsScopeContext";
 import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
 
 export function PluginsSettingsPanel() {
-  const { environment } = useSettingsScope();
+  const environment = usePluginEnvironment();
   if (!environment) {
     return (
       <SettingsPageContainer>
@@ -65,7 +71,7 @@ function UnmanagedPlugins({ environmentLabel }: { readonly environmentLabel: str
       {pages.length > 0 ? (
         <SettingsSection title={gt`Installed`}>
           {pages.map((page) => (
-            <PluginRow key={page.id} pluginId={page.pluginId} title={page.title} />
+            <PluginRow key={page.id} pluginId={page.pluginId} kind="feature" title={page.title} />
           ))}
         </SettingsSection>
       ) : null}
@@ -75,6 +81,7 @@ function UnmanagedPlugins({ environmentLabel }: { readonly environmentLabel: str
 
 function PluginRow({
   pluginId,
+  kind,
   source,
   title,
   badge,
@@ -83,6 +90,7 @@ function PluginRow({
   children,
 }: {
   readonly pluginId: string;
+  readonly kind: PluginKind;
   /** The registry of this listing. An installed plugin keeps it for when it is uninstalled. */
   readonly source?: string | undefined;
   readonly title: string;
@@ -95,7 +103,8 @@ function PluginRow({
     <SettingsRow
       className="relative hover:bg-accent/30"
       title={
-        <span className="flex flex-wrap items-center gap-1.5">
+        <span className="flex flex-wrap items-center gap-2">
+          <PluginIcon kind={kind} />
           <Link
             to="/settings/plugins/$"
             params={{ _splat: pluginId }}
@@ -158,9 +167,15 @@ function PluginList({
       <PluginNotices
         catalog={catalog}
         canChange={api.canChange}
+        environmentId={environmentId}
         environmentLabel={environmentLabel}
+        busy={busy}
       />
-      <FeatureStartupSection environmentId={environmentId} catalog={catalog} />
+      <FeatureStartupSection
+        environmentId={environmentId}
+        catalog={catalog}
+        onError={actions.reportError}
+      />
       <InputGroup>
         <InputGroupAddon>
           <SearchIcon aria-hidden />
@@ -221,13 +236,21 @@ function PluginList({
         >
           {installed.length === 0 ? (
             <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-              <T>No plugins yet. Install one from the list below.</T>
+              {api.canChange &&
+              available.some(
+                (plugin) => !catalog.overridden[plugin.kind] && !plugin.available?.problem,
+              ) ? (
+                <T>No plugins yet. Install one from the list below.</T>
+              ) : (
+                <T>No plugins installed.</T>
+              )}
             </p>
           ) : (
             installed.map((plugin) => (
               <PluginRow
                 key={plugin.pluginId}
                 pluginId={plugin.pluginId}
+                kind={plugin.kind}
                 source={plugin.registryId}
                 title={plugin.title}
                 badge={<PluginStateBadge plugin={plugin} />}
@@ -271,8 +294,10 @@ function PluginList({
               )
             ) : catalog.registries.some((registry) => registry.enabled) ? (
               <T>Nothing else to install from your sources.</T>
-            ) : (
+            ) : api.canChange ? (
               <T>Turn on a source below to see plugins you can install.</T>
+            ) : (
+              <T>No sources are enabled.</T>
             )}
           </p>
         ) : (
@@ -342,7 +367,7 @@ function LoadingRows() {
   );
 }
 
-function AvailableRow({
+const AvailableRow = memo(function AvailableRow({
   catalog,
   plugin,
   actions,
@@ -357,11 +382,12 @@ function AvailableRow({
 }) {
   const gt = useGT();
   const official = isOfficialPlugin(catalog, plugin);
-  const source = catalog.registries.find(({ id }) => id === plugin.registryId)?.name;
+  const source = pluginSource(catalog, plugin);
   const problem = plugin.available?.problem;
   return (
     <PluginRow
       pluginId={plugin.pluginId}
+      kind={plugin.kind}
       source={plugin.registryId}
       title={plugin.title}
       badge={
@@ -374,11 +400,11 @@ function AvailableRow({
       description={plugin.description}
       status={problem}
     >
-      {canChange ? (
+      {canChange && problem === undefined ? (
         <Button
           size="xs"
           variant="outline"
-          disabled={pending !== null || problem !== undefined || catalog.overridden[plugin.kind]}
+          disabled={pending !== null || catalog.overridden[plugin.kind]}
           aria-label={gt`Install ${{ plugin: plugin.title }}`}
           onClick={() => actions.install(plugin)}
         >
@@ -389,7 +415,7 @@ function AvailableRow({
       ) : null}
     </PluginRow>
   );
-}
+});
 
 function SourceRow({
   registry,
@@ -410,15 +436,20 @@ function SourceRow({
 }) {
   const gt = useGT();
   const { id, name, url } = registry;
+  const source = registry.official || !url ? name : `${name} · ${url}`;
   const remove = () =>
     actions.ask({
       title: gt`Remove ${{ source: name }}?`,
-      description:
-        installedCount > 0 ? (
-          <T>Plugins you installed from it keep working, but they stop getting updates.</T>
-        ) : (
-          <T>Its plugins no longer appear here. You can add it again later.</T>
-        ),
+      description: (
+        <>
+          <p className="mb-2">{url}</p>
+          {installedCount > 0 ? (
+            <T>Plugins you installed from it keep working, but they stop getting updates.</T>
+          ) : (
+            <T>Its plugins no longer appear here. You can add it again later.</T>
+          )}
+        </>
+      ),
       confirm: gt`Remove`,
       run: () => actions.run({ action: "removeRegistry", id }),
     });
@@ -451,7 +482,7 @@ function SourceRow({
           <Switch
             checked={registry.enabled}
             disabled={disabled || registry.readOnly}
-            aria-label={gt`Use ${{ source: name }}`}
+            aria-label={gt`Use ${{ source }}`}
             onCheckedChange={(enabled) =>
               void actions.run({ action: "setRegistryEnabled", id, enabled })
             }

@@ -6,6 +6,10 @@ import {
   isProviderPreparationLocked,
 } from "@t3tools/client-runtime/provider-plugins";
 import {
+  supportsPluginGeneration,
+  usesPluginGeneration,
+} from "@t3tools/client-runtime/pluginGeneration";
+import {
   readProviderPreparationSelection,
   type EnvironmentId,
   type PluginCatalog,
@@ -16,11 +20,18 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { ChevronRightIcon, ExternalLinkIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  PlusIcon,
+  RotateCwIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import { ensureLocalApi } from "~/localApi";
 
+import { useUiCompositionValue } from "../../federation/uiComposition";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -32,17 +43,28 @@ import { useSettingsPages } from "../plugins/pluginPageSettings";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
-import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
-import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
+import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
+import { PluginModelUse } from "./PluginGenerationSettings";
+import {
+  OfficialBadge,
+  PluginIcon,
+  PluginLoadError,
+  PluginNotices,
+  PluginStateBadge,
+} from "./PluginNotices";
 import { PluginSettingsForm } from "./PluginSettingsForm";
-import { usePluginCatalog, usePluginSettings } from "./pluginCatalog";
+import { PluginToolApprovals } from "./PluginToolApprovals";
+import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
 import {
   findCatalogPlugin,
   isOfficialPlugin,
   PEEKABOO_PLUGIN_ID,
+  pluginDisplayText,
+  pluginHomepage,
   pluginOrigin,
   pluginReleaseMismatch,
 } from "./pluginCatalog.logic";
@@ -52,7 +74,6 @@ import {
   SettingsSearchTarget,
   SettingsSection,
 } from "./settingsLayout";
-import { useSettingsScope } from "./SettingsScopeContext";
 import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
 import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
 
@@ -72,7 +93,7 @@ interface PluginDetailsProps {
 }
 
 export function PluginDetailsPanel(props: PluginDetailsProps) {
-  const { environment } = useSettingsScope();
+  const environment = usePluginEnvironment();
   if (!environment) {
     return (
       <SettingsPageContainer>
@@ -87,8 +108,14 @@ export function PluginDetailsPanel(props: PluginDetailsProps) {
       {environment.serverConfig?.environment.capabilities.pluginCatalog === true ? (
         <PluginDetails {...props} environment={environment} />
       ) : (
-        // An older server can't describe the plugin, but its options still belong here.
-        <PluginOptions {...props} environment={environment} />
+        <>
+          <p className="px-3 text-sm text-muted-foreground sm:px-4">
+            <T>
+              Update T3 Code on <Var>{environment.label}</Var> to manage its plugins here.
+            </T>
+          </p>
+          <PluginOptions {...props} environment={environment} />
+        </>
       )}
     </SettingsPageContainer>
   );
@@ -106,22 +133,50 @@ function PluginDetails(props: ScopedProps) {
     return api.error ? (
       <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
     ) : (
-      <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
-        <T>Loading plugin…</T>
-      </p>
+      <LoadingPlugin />
     );
   }
   const plugin = findCatalogPlugin(catalog, pluginId, props.source);
   if (!plugin) {
     return (
       <>
-        <PluginNotices catalog={catalog} canChange={api.canChange} environmentLabel={label} />
-        <p className="px-3 text-sm text-muted-foreground sm:px-4">
-          <T>
-            This plugin isn't installed on <Var>{label}</Var>, and none of its sources list it.
-          </T>
-        </p>
-        <PluginOptions {...props} />
+        <PluginNotices
+          catalog={catalog}
+          canChange={api.canChange}
+          environmentId={environmentId}
+          environmentLabel={label}
+          busy={api.pending !== null}
+        />
+        {findCatalogPlugin(catalog, pluginId) ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
+            <p>
+              <T>
+                <Var>{label}</Var> doesn't get this plugin from the source in this link, but another
+                source lists it.
+              </T>
+            </p>
+            <Button
+              size="xs"
+              variant="outline"
+              render={
+                <Link
+                  to="/settings/plugins/$"
+                  params={{ _splat: pluginId }}
+                  search={{ source: undefined }}
+                />
+              }
+            >
+              <T>Show the other listing</T>
+            </Button>
+          </div>
+        ) : (
+          <p className="px-3 text-sm text-muted-foreground sm:px-4">
+            <T>
+              This plugin isn't installed on <Var>{label}</Var>, and none of its sources list it.
+            </T>
+          </p>
+        )}
+        <PluginOptions {...props} peekabooPlugin="absent" />
       </>
     );
   }
@@ -130,7 +185,9 @@ function PluginDetails(props: ScopedProps) {
       <PluginNotices
         catalog={catalog}
         canChange={api.canChange}
+        environmentId={environmentId}
         environmentLabel={label}
+        busy={api.pending !== null}
         kind={plugin.kind}
       />
       <PluginSummary
@@ -140,7 +197,12 @@ function PluginDetails(props: ScopedProps) {
         actions={actions}
         environmentLabel={label}
       />
-      <FeatureStartupSection environmentId={environmentId} catalog={catalog} pluginId={pluginId} />
+      <FeatureStartupSection
+        environmentId={environmentId}
+        catalog={catalog}
+        pluginId={pluginId}
+        onError={actions.reportError}
+      />
       {plugin.installed ? (
         <InstalledPluginOptions
           {...props}
@@ -151,10 +213,50 @@ function PluginDetails(props: ScopedProps) {
         />
       ) : pluginId === PEEKABOO_PLUGIN_ID ? (
         // Access outlives the plugin, so it can still be turned off here.
-        <PluginOptions {...props} />
+        <PluginOptions {...props} peekabooPlugin="absent" />
+      ) : null}
+      {!plugin.installed && !plugin.available?.problem && api.canChange ? (
+        <BeforeInstalling environmentLabel={label} />
       ) : null}
       {actions.dialog}
     </>
+  );
+}
+
+function LoadingPlugin() {
+  const gt = useGT();
+  return (
+    <div role="status" aria-label={gt`Loading plugin…`} className="space-y-2.5 px-3 sm:px-4">
+      <Skeleton className="h-6 w-40" />
+      <Skeleton className="h-4 w-96 max-w-full" />
+      <Skeleton className="h-3 w-56 max-w-full" />
+    </div>
+  );
+}
+
+function BeforeInstalling({ environmentLabel }: { readonly environmentLabel: string }) {
+  const gt = useGT();
+  return (
+    <SettingsSection title={gt`Before you install`}>
+      <SettingsRow
+        title={gt`Full access`}
+        description={
+          <T>
+            Plugins can read, change and run anything T3 Code can on <Var>{environmentLabel}</Var>.
+            Install only from publishers you trust.
+          </T>
+        }
+      />
+      <SettingsRow
+        title={gt`Restart needed`}
+        description={
+          <T>
+            The plugin starts after you restart T3 Code on <Var>{environmentLabel}</Var>. If it has
+            options, you set them on this page.
+          </T>
+        }
+      />
+    </SettingsSection>
   );
 }
 
@@ -172,7 +274,8 @@ function PluginSummary({
   readonly environmentLabel: string;
 }) {
   const gt = useGT();
-  const { installed, available, homepage } = plugin;
+  const { installed, available } = plugin;
+  const homepage = pluginHomepage(plugin.homepage);
   const locked = api.pending !== null || catalog.overridden[plugin.kind];
   const installing = api.pending === installKey(plugin);
   const from = installed?.source;
@@ -185,6 +288,7 @@ function PluginSummary({
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-3 sm:px-4">
         <div className="min-w-0 flex-1 basis-64 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
+            <PluginIcon kind={plugin.kind} />
             <h2 className="text-lg font-semibold">{plugin.title}</h2>
             {isOfficialPlugin(catalog, plugin) ? <OfficialBadge /> : null}
             <PluginStateBadge plugin={plugin} />
@@ -196,6 +300,7 @@ function PluginSummary({
               <Button
                 size="micro"
                 variant="ghost-muted"
+                title={homepage}
                 onClick={() => void ensureLocalApi().shell.openExternal(homepage)}
               >
                 <T context="link to a plugin's website">Website</T>
@@ -227,15 +332,11 @@ function PluginSummary({
                   {installed.enabled ? gt`Disable` : gt`Enable`}
                 </Button>
               </>
-            ) : (
-              <Button
-                size="sm"
-                disabled={locked || !available || available.problem !== undefined}
-                onClick={() => actions.install(plugin)}
-              >
+            ) : available && available.problem === undefined ? (
+              <Button size="sm" disabled={locked} onClick={() => actions.install(plugin)}>
                 {installing ? gt`Installing…` : gt({ context: "verb, installs a plugin" })`Install`}
               </Button>
-            )}
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -247,7 +348,13 @@ function PluginSummary({
           {available.problem}
         </Notice>
       ) : null}
-      {installed && plugin.update !== "none" && available ? (
+      {installed && available?.problem && available.digest !== installed.digest ? (
+        <Alert variant="warning">
+          <TriangleAlertIcon />
+          <AlertTitle>{available.releaseId}</AlertTitle>
+          <AlertDescription>{available.problem}</AlertDescription>
+        </Alert>
+      ) : installed && plugin.update !== "none" && available ? (
         <Alert variant={plugin.update === "digest-changed" ? "warning" : "default"}>
           {plugin.update === "digest-changed" ? <TriangleAlertIcon /> : null}
           <AlertTitle>
@@ -262,8 +369,6 @@ function PluginSummary({
                 not changed.
               </T>
             </AlertDescription>
-          ) : available.problem ? (
-            <AlertDescription>{available.problem}</AlertDescription>
           ) : null}
           {api.canChange ? (
             <AlertAction>
@@ -292,7 +397,8 @@ function PluginSummary({
         <p className="px-3 text-xs text-muted-foreground sm:px-4">
           {from?.type === "registry" ? (
             <T>
-              <Var>{from.name}</Var> was removed or turned off, so this plugin doesn't get updates.
+              <Var>{pluginDisplayText(from.name)}</Var> was removed or turned off, so this plugin
+              doesn't get updates.
             </T>
           ) : (
             <T>This plugin was installed from local files, so it doesn't get updates.</T>
@@ -331,31 +437,49 @@ function InstalledPluginOptions(
   );
   const { enabled } = plugin.installed;
   const editors = plugin.composerEditors ?? [];
+  const { serverConfig, environmentId } = environment;
+  const usesModels =
+    supportsPluginGeneration(serverConfig) && usesPluginGeneration(serverConfig, plugin.pluginId);
   const hasOptions =
     pages.length > 0 ||
+    usesModels ||
     plugin.hasSettings ||
     editors.length > 0 ||
     plugin.pluginId === PEEKABOO_PLUGIN_ID;
   return (
     <>
       {mismatch && !catalog.restartRequired ? (
-        <Notice title={gt`This app and ${{ environment: environment.label }} don't match`}>
-          {mismatch.appRelease === null ? (
-            <T>
-              <Var>{environment.label}</Var> runs this plugin, but this app hasn't loaded it. Reload
-              the app. If that doesn't help, install the plugin on the machine that serves the app.
-            </T>
-          ) : (
-            <T>
-              <Var>{environment.label}</Var> runs release <Var>{mismatch.serverRelease}</Var> and
-              this app has <Var>{mismatch.appRelease}</Var>. Its accounts stay unavailable until
-              both use the same release.
-            </T>
-          )}
-        </Notice>
+        <Alert variant="info">
+          <RotateCwIcon />
+          <AlertTitle>{gt`Reload to use this plugin here`}</AlertTitle>
+          <AlertDescription>
+            {mismatch.appRelease === null ? (
+              <T>
+                <Var>{environment.label}</Var> runs this plugin, but this app hasn't loaded it. If
+                reloading doesn't help, install the plugin on the machine that serves the app.
+              </T>
+            ) : (
+              <T>
+                <Var>{environment.label}</Var> runs release <Var>{mismatch.serverRelease}</Var> and
+                this app has <Var>{mismatch.appRelease}</Var>. Its accounts stay unavailable until
+                both use the same release.
+              </T>
+            )}
+          </AlertDescription>
+          <AlertAction>
+            <Button size="xs" variant="outline" onClick={() => window.location.reload()}>
+              <T>Reload</T>
+            </Button>
+          </AlertAction>
+        </Alert>
       ) : null}
+      {enabled ? <PluginPlaces pluginId={plugin.pluginId} /> : null}
       {editors.length > 0 ? (
-        <SettingsSection id="plugin-composer-editor" title={gt`Composer`}>
+        <SettingsSection
+          id="plugin-composer-editor"
+          title={gt`Composer`}
+          description={gt`Changes here start after a restart.`}
+        >
           {editors.map(({ id, selected }) => (
             <SettingsRow
               key={id}
@@ -387,11 +511,22 @@ function InstalledPluginOptions(
           actions={actions}
         />
       ) : null}
-      <PluginOptions {...props} />
+      <PluginOptions {...props} peekabooPlugin={enabled ? "enabled" : "disabled"} />
+      {usesModels ? (
+        <PluginModelUse pluginId={plugin.pluginId} environmentId={environmentId} />
+      ) : null}
+      {plugin.kind === "feature" ? (
+        <PluginToolApprovals pluginId={plugin.pluginId} environmentId={environmentId} />
+      ) : null}
       {plugin.kind === "feature" && pages.length === 0 && (!enabled || catalog.restartRequired) ? (
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
           {enabled ? (
             <T>If this plugin has more options, they appear here after the restart.</T>
+          ) : plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
+            <T>
+              Disabling Peekaboo also turned off its access. After you enable the plugin and
+              restart, turn access on again.
+            </T>
           ) : (
             <T>Enable this plugin to change its options. Your saved options are kept.</T>
           )}
@@ -405,6 +540,35 @@ function InstalledPluginOptions(
   );
 }
 
+/** Where a running plugin shows up outside Settings, for the places nothing else points to. */
+function PluginPlaces({ pluginId }: { readonly pluginId: string }) {
+  const gt = useGT();
+  const panels = useUiCompositionValue((snapshot) => snapshot.workspacePanels).filter(
+    (panel) => panel.pluginId === pluginId,
+  );
+  const inComposer = useUiCompositionValue((snapshot) =>
+    [...snapshot.toolbar, ...snapshot.decorators].some((entry) => entry.pluginId === pluginId),
+  );
+  if (panels.length === 0 && !inComposer) return null;
+  return (
+    <SettingsSection id="plugin-places" title={gt`Where to find it`}>
+      {panels.map((panel) => (
+        <SettingsRow
+          key={panel.id}
+          title={panel.title}
+          description={gt`A panel in threads you have started. Open it with + in the right panel, or search for it in the command palette.`}
+        />
+      ))}
+      {inComposer ? (
+        <SettingsRow
+          title={gt`Message editor`}
+          description={gt`Adds controls below the text you write in a thread.`}
+        />
+      ) : null}
+    </SettingsSection>
+  );
+}
+
 /** The settings pages a plugin declares, and the access T3 Code keeps for Peekaboo. */
 function PluginOptions({
   pluginId,
@@ -413,7 +577,8 @@ function PluginOptions({
   threadId,
   resultKey,
   environment,
-}: ScopedProps) {
+  peekabooPlugin,
+}: ScopedProps & { readonly peekabooPlugin?: PeekabooPluginState }) {
   const pages = useSettingsPages().filter((page) => page.pluginId === pluginId);
   const peekaboo = useToolsSettingsEnvironments().get("peekaboo-access");
   return (
@@ -444,6 +609,7 @@ function PluginOptions({
         <PeekabooAccessSettings
           environmentId={environment.environmentId}
           environmentLabel={environment.label}
+          plugin={peekabooPlugin}
         />
       ) : null}
     </>
@@ -506,8 +672,11 @@ function ProviderPluginOptions({
   // Only accounts whose page offers the choice, or the link leads to a control that isn't there.
   const connectable = entries.filter(
     (entry) =>
+      settingsApi.canChange &&
       prepares.has(entry.driverKind) &&
       !used.has(entry.instanceId) &&
+      !managedPolicy?.lockedSettings.includes("providerInstances") &&
+      !managedPolicy?.lockedSettings.includes(`providerInstances.${entry.instanceId}`) &&
       !isProviderPreparationLocked(managedPolicy, entry.driverKind) &&
       (entry.driverKind !== "codex" ||
         readCodexSetupMode(instanceOf(entry.instanceId)?.config) !== "managed"),
@@ -586,7 +755,7 @@ function ProviderPluginOptions({
       >
         {plugin.usedBy.length === 0 ? (
           <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-            {!plugin.installed.enabled ? (
+            {!plugin.installed.enabled || !settingsApi.canChange ? (
               <T>No accounts use this plugin.</T>
             ) : needsSetup ? (
               <T>Finish the options above first, then connect an account.</T>

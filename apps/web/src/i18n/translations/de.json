@@ -15940,6 +15940,7 @@
   "e62cedcbcdbafc75": "Verwaltungsschlüssel",
   "f1b3d0634ec035cb": "Bezeichnung (optional)",
   "b35256ca61016104": "Quelle hinzufügen",
+  "166240ed155efa18": "Füge eine Registrierungsadresse ein. Auf diesem Server werden Anbieter-Plugins außerhalb von T3 Code festgelegt.",
   "52814dd6f7d0a15c": "Hub hinzufügen",
   "27b770d3402abfa2": "Erweitert",
   "2f0c483a5aea8b35": "Artwork",
@@ -17419,7 +17420,6 @@
   "73c2ae7a56f0cb77": "Funktionserweiterungen",
   "a4969565290fdef2": "Startet noch. Es ist hier verfügbar, sobald es bereit ist.",
   "78945b092c503d2d": "Wartet auf ein anderes Plugin, das es benötigt.",
-  "9dddf2448abea6b7": "Nicht gestartet. Das Serverprotokoll zeigt, welcher Schritt fehlgeschlagen ist.",
   "8629b6a1f81cbaa5": "Nicht gestartet. Starte T3 Code neu, um es erneut zu versuchen.",
   "35f731166a75fa9f": "Während des Starts geändert. Starte T3 Code neu, um die Änderung zu übernehmen.",
   "02219ce936e20269": "Bereit. Lade neu, um es hier zu verwenden.",
@@ -18402,8 +18402,6 @@
   "965f8441ae89f0ab": ["Update-Befehl für ", ["provider"], " kopiert"],
   "f8629709823c09c4": "Führe ihn in einem Terminal aus, wenn du bereit für das Update bist.",
   "1dab73615bc88ab3": ["Update-Befehl für ", ["provider"], " konnte nicht kopiert werden"],
-  "f6b7991d8ed034de": ["Endpunkt ", ["number"], " · Startkatalog (", ["count"], ")"],
-  "c9a9af377eff09bf": "Anbietervorbereitung",
   "939fb3a63e144fe3": "Direkt",
   "d756b352c0ab8b98": "Inkompatibel",
   "cefb1c0307768675": "Nicht unterstützt",
@@ -18422,7 +18420,6 @@
   "9cd256a649ccf009": "Nutzungszugriff",
   "8b47a54db7cec7b7": ["Nutzungszugriff für ", ["provider"]],
   "35ec87449559ba42": "Einrichtung",
-  "592a06e022fdeaaa": "Wähle eine verfügbare Vorbereitung oder kehre zu „Direkt“ zurück.",
   "7785b9c923092c58": "Laufzeit",
   "245c4473a9c5c88f": "Modelle",
   "e141c49816ed7a1f": "Für dieses Projekt überschrieben",
@@ -21573,7 +21570,6 @@
   "5984818f07f6decd": "Aufnahmeanimationen",
   "7d8c4fc69eb08bd8": "agenten cli codex claude cursor grok fx kiro opencode antigravity google anmelden abmelden installieren abonnement instanzen authentifizierung api-schlüssel modelle konfiguration binärdatei pfad konfigurationsverzeichnis codex_home shadow home endpunkt argumente umgebungsvariablen anzeigename akzentfarbe benutzerdefiniert favorit ausgeblendet automatisch komprimieren native sitzungen import fortsetzen",
   "000e6726bcc5cd18": "Provider-Plugins",
-  "063c0a75b33c3277": "Anbieterkonto Route Profil Endpunkt Modellkatalog",
   "c7d523a8080278d1": "Nutzungsanbieter",
   "5adabd515ad931c3": "nutzungsquellen CLIProxyAPI cli proxy hub kontingent abonnement limits verwaltung schlüssel hinzufügen entfernen",
   "9064800223f7e641": "Textgeneratoren",
@@ -25289,13 +25285,6 @@
     " wurde entfernt oder deaktiviert, daher erhält dieses Plugin keine Updates."
   ],
   "1d38bde35353a290": "Dieses Plugin wurde aus lokalen Dateien installiert und erhält daher keine Updates.",
-  "9bf319ae7073bfff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " führt dieses Plugin aus, aber diese App hat es nicht geladen. Lade die App neu. Wenn das nicht hilft, installiere das Plugin auf dem Rechner, der die App bereitstellt."
-  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -25344,6 +25333,7 @@
   "bd2be494b5da8bae": "Provider-Plugins zurücksetzen",
   "75e83ec1bf2d15a1": "App-Plugins zurücksetzen",
   "547f8d12b12244c7": "Noch keine Plugins. Installiere eines aus der Liste unten.",
+  "38323dafff7d21f9": "Keine Plugins installiert.",
   "13ac2fbb458c0977": [
     "Einige Plugins fehlen möglicherweise, weil ",
     {
@@ -25356,6 +25346,7 @@
   "24cada65426a0921": "Keine Plugins entsprechen deiner Suche.",
   "f1a065bd59e1b9d1": "Deine Quellen bieten nichts Weiteres zum Installieren.",
   "d1e66e25f20838ea": "Aktiviere unten eine Quelle, um installierbare Plugins zu sehen.",
+  "2c89e66a52ff2d70": "Keine Quellen aktiviert.",
   "d8ad38c1c8f74552": [
     "Wo ",
     {
@@ -25419,7 +25410,6 @@
   "2c21739e2683ac5c": "Änderungen gelten ohne Neustart. Laufende Sitzungen behalten ihre ursprünglichen Einstellungen.",
   "3d82e47755a19e14": [["name"], " entfernen?"],
   "ecea0195303bda42": "Wird getestet…",
-  "5fca58d0700744a3": ["Zu ", ["list"], " hinzufügen"],
   "b019f1079e9ff531": "Gespeicherten Wert behalten",
   "5eaa72a3526a18c0": "Gespeicherten Wert entfernen",
   "9f8b5fb5ba56ac5b": "Diese Verbindung darf keine Anbieter verwalten und kann die Optionen dieses Plugins daher nicht sehen.",
@@ -25445,7 +25435,6 @@
     }
   ],
   "c34332a1e7a3c9f6": "Testen",
-  "3c8e21f3f4d4908d": ["Diese App und ", ["environment"], " passen nicht zusammen"],
   "3a75efb959ba0044": "Editor dieses Plugins verwenden",
   "110d9fd444230a9b": [["editor"], " ersetzt den integrierten Nachrichteneditor."],
   "6bc328c8a4ced96e": "Ersetzt den integrierten Nachrichteneditor.",
@@ -25453,7 +25442,6 @@
   "0b44371e5853ce19": "Du fügst diese Konten unter „Anbieter“ hinzu und änderst sie dort.",
   "1453b02a6b39e44e": "Jedes Konto wählt seine Verbindung unter „Anbieter“.",
   "9ae7dc472548fd0b": "Verbinde eine Umgebung, um ihre Plugins zu sehen.",
-  "8c56199a15cd9899": "Plugin wird geladen…",
   "2cde15126a347782": [
     "Dieses Plugin ist auf ",
     {
@@ -25529,5 +25517,143 @@
       "v": "v"
     },
     " rückgängig gemacht, etwa eine Installation oder Aktualisierung. Ein deinstalliertes Plugin lässt sich so nicht wiederherstellen."
-  ]
+  ],
+  "40a88370dc955bd5": "Die Verbindung wurde unterbrochen. Prüfe nach dem Wiederverbinden das Plugin, bevor du es erneut versuchst.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bezieht dieses Plugin nicht aus der Quelle in diesem Link, aber eine andere Quelle führt es auf."
+  ],
+  "772b45760857f50f": "Anderen Eintrag anzeigen",
+  "d8798672f3fb2cf2": ["Adresse ", ["number"], " wird verwendet. Modelle: ", ["count"]],
+  "68f1c6fce251985a": "Verbindung",
+  "1e0d054bedd42ec0": "Wähle eine verfügbare Verbindung oder kehre zu „Direkt“ zurück.",
+  "78acdd2e648a1a3f": "Wähle die Verbindung eines Plugins oder behalte „Direkt“ bei, um die eigene Anmeldung dieses Kontos zu verwenden.",
+  "645a80bd3e6aefd6": "Neu laden, um dieses Plugin hier zu verwenden",
+  "57cd4c3d3a5351c0": "Anbieterverbindung",
+  "9366c706e6e4abde": "Anbieterkonto Route Profil Endpunkt Modellkatalog Vorbereitung Proxy",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " führt dieses Plugin aus, aber diese App hat es nicht geladen. Wenn Neuladen nicht hilft, installiere das Plugin auf dem Rechner, der die App bereitstellt."
+  ],
+  "0eaff39ddd09585f": "Plugin wird geladen…",
+  "6aab57afadf6f153": "Vor der Installation",
+  "ecd547300ae54f58": "Neustart erforderlich",
+  "24217a4efe22ecb1": "Neuer Eintrag",
+  "0cca44fa7b306a41": [
+    "Plugins können alles lesen, ändern und ausführen, was T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kann. Installiere nur Plugins von Herausgebern, denen du vertraust."
+  ],
+  "2445c58bd3dfb945": [
+    "Das Plugin startet, nachdem du T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " neu gestartet hast. Falls es Optionen hat, legst du sie auf dieser Seite fest."
+  ],
+  "97f2e1a8a95c7c51": "Starte diese Umgebung neu, um das Peekaboo-Plugin zu verwenden.",
+  "bc74a5a861b9f496": "Mit dem Deaktivieren von Peekaboo wurde auch der Zugriff ausgeschaltet. Schalte ihn wieder ein, nachdem du das Plugin aktiviert und neu gestartet hast.",
+  "345dd7e8462fbf7a": "Nicht gestartet. Falls es in dieser Umgebung eingerichtet werden muss, schließe das ab und starte T3 Code neu. Das Serverprotokoll zeigt, welcher Schritt fehlgeschlagen ist.",
+  "1b94344a40d3b431": "Diese Umgebung kann es nicht ausführen. Der Grund steht im Serverprotokoll.",
+  "399045ffedf327fd": "Modellnutzung",
+  "1528be0563b08f97": "Agentenläufe, die es in Threads startet, werden hier weder begrenzt noch gezählt.",
+  "1cebc07daa63a1ba": "Modellaufrufe im Hintergrund",
+  "d8aa7e66e97ef5d5": "Für alle Plugins pausiert.",
+  "4470088f510e74ee": "Limits für alle Plugins",
+  "ee1f3ff02fb64ddf": "Immer erlaubte Tools",
+  "9dd7bb18a26da4c2": "Agenten verwenden diese Tools, ohne dich zu fragen.",
+  "394f80b18404035c": "Änderungen hier gelten nach einem Neustart.",
+  "ac1e976e69a027c2": "Wo du es findest",
+  "aece6dffdce6baf7": "Ein Panel in Threads, die du gestartet hast. Öffne es mit + im rechten Panel oder suche in der Befehlspalette danach.",
+  "9da2aa370f25707f": "Nachrichteneditor",
+  "1d004af8d64d4ef4": "Fügt Bedienelemente unter dem Text hinzu, den du in einem Thread schreibst.",
+  "4984b069e93dc2f7": "Der Server hat nicht geantwortet und wurde daher nicht neu gestartet.",
+  "c75197998c328a75": "Der Server ist nicht zurückgekehrt. Prüfe T3 Code auf diesem Rechner.",
+  "b631ed84236a4fa3": "Neu starten",
+  "2c6667c682fec5da": [
+    "T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " neu starten?"
+  ],
+  "71e31e55e0342aff": "Dort laufen keine Agenten.",
+  "b2322a813dc971d9": "T3 Code setzt unterbrochene Threads nach dem Neustart fort, soweit möglich.",
+  "e3a99102d006e274": "Befehle in Terminals dort werden ebenfalls beendet.",
+  "08e32852ba2b6dde": [
+    "Beende auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " die T3 Code-Desktop-App und öffne sie erneut."
+  ],
+  "cc080536941a85b1": [
+    "Führe auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    " aus."
+  ],
+  "d74945456a2da33c": [
+    "Wenn diese App T3 Code dort über SSH gestartet hat, beende die App und öffne sie erneut. Andernfalls stoppe T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " und starte es mit demselben Befehl wie zuvor."
+  ],
+  "fe0e394a916ee70c": [
+    "Drücke in dem Terminal, in dem T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " läuft, ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Führe dann denselben Befehl wie zuvor aus."
+  ],
+  "04aca7cb400f1bbd": ["T3 Code auf ", ["environment"], " wurde neu gestartet"],
+  "dc6df0a5478ff928": ["T3 Code auf ", ["environment"], " konnte nicht neu gestartet werden"],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " laufender Agent wird gestoppt."],
+        "other": [["count"], " laufende Agenten werden gestoppt."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wird neu gestartet…"
+  ],
+  "6caa5104aba19026": "Diese Seite verbindet sich von selbst wieder."
 }

@@ -12,7 +12,7 @@ import * as Scope from "effect/Scope";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
-import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { CodexSettings, ProviderInstanceId, TextGenerationError } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
@@ -32,6 +32,8 @@ const DEFAULT_TEST_MODEL_SELECTION = createModelSelection(
 const layerCodexTextGenerationTest = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "t3code-codex-text-generation-test-",
 }).pipe(Layer.provideMerge(NodeServices.layer));
+
+const isTextGenerationError = Schema.is(TextGenerationError);
 
 interface FakeCodexInput {
   output: string;
@@ -528,8 +530,8 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       isolatedConfigMustContain: [
         'model_provider = "t3-openai-copy"',
         'base_url = "http://127.0.0.1:2/v1"',
-        "requires_openai_auth = true",
-        ...retriesOff,
+        // One block, because the user's own provider above has its retries turned off too.
+        ["requires_openai_auth = true", ...retriesOff].join("\n"),
       ],
     },
     {
@@ -564,6 +566,36 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             beforeDispatch: Effect.void,
           });
           expect(result).toEqual({ answer: "ok" });
+        }),
+    ),
+  );
+
+  it.effect("reports the error Codex gave for a feature call, not its warnings", () =>
+    withFakeCodexEnv(
+      {
+        output: "",
+        exitCode: 1,
+        stderr: "WARNING: approvals are disabled",
+        events: [{ type: "error", message: "You have hit your usage limit." }],
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generate = (textGeneration as ProviderTextGenerationRuntime).generateFeature;
+          if (generate === undefined) return yield* Effect.die("feature generation missing");
+          const detail = yield* generate({
+            cwd: process.cwd(),
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            prompt: "Answer.",
+            outputSchema: Schema.Struct({ answer: Schema.String }),
+            beforeDispatch: Effect.void,
+          }).pipe(
+            Effect.match({
+              onFailure: (error) => (isTextGenerationError(error) ? error.detail : ""),
+              onSuccess: () => "",
+            }),
+          );
+          expect(detail).toContain("You have hit your usage limit.");
+          expect(detail).not.toContain("WARNING");
         }),
     ),
   );
