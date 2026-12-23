@@ -109,7 +109,7 @@ function setup() {
   });
   const listeners = new Set<() => void>();
   const arrived: Array<boolean> = [];
-  const { controller, mount } = bindProjectNavigation({
+  const { controller, admitProject, mount } = bindProjectNavigation({
     environmentId,
     entry,
     readProjects: () => state.projects,
@@ -133,7 +133,7 @@ function setup() {
     Object.assign(state, next);
     for (const listener of listeners) listener();
   };
-  return { controller, mount, router, arrived, state, change };
+  return { controller, admitProject, mount, router, arrived, state, change };
 }
 
 describe("project navigation", () => {
@@ -268,6 +268,27 @@ describe("project navigation", () => {
       status: "refused",
       reason: "stale-observation",
     });
+  });
+
+  it("admits only a listed project for one host action, until that project is replaced", () => {
+    const { controller, admitProject, mount, change, state } = setup();
+    expect(admitProject("empty")).toEqual({ status: "refused", reason: "inactive" });
+    const unmount = mount();
+    controller.getSnapshot();
+    for (const id of ["foreign", "unlisted"])
+      expect(admitProject(id)).toEqual({ status: "refused", reason: "scope-mismatch" });
+    const admitted = admitProject("empty");
+    if (admitted.status !== "admitted") throw new Error("The listed project was refused.");
+    expect(admitted.isCurrent()).toBe(true);
+    change({ projects: [...state.projects] });
+    expect(admitted.isCurrent()).toBe(true);
+    change({ projects: [project("origin"), project("empty", { workspaceRoot: "/replaced" })] });
+    expect(admitted.isCurrent()).toBe(false);
+    expect(admitProject("empty")).toEqual({ status: "refused", reason: "stale-observation" });
+    controller.getSnapshot();
+    expect(admitProject("empty").status).toBe("admitted");
+    unmount();
+    expect(admitProject("empty")).toEqual({ status: "refused", reason: "inactive" });
   });
 
   it("refuses an inactive origin, a destination outside its scope and an unavailable page", async () => {

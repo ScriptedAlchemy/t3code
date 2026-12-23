@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { BrowserCredentialBinding } from "./browserCredential.ts";
 import { SecretReference } from "./secretReference.ts";
 
 /**
@@ -33,6 +34,11 @@ export const SecretDestination = Schema.Union([
     kind: Schema.Literal("secret-file"),
     threadId: ThreadId,
     turnItemId: TurnItemId,
+  }),
+  /** The one input the browser host captured; the card shows the user this same binding. */
+  Schema.Struct({
+    kind: Schema.Literal("browser-field"),
+    binding: BrowserCredentialBinding,
   }),
 ]);
 export type SecretDestination = typeof SecretDestination.Type;
@@ -74,6 +80,8 @@ export const SECRET_REQUEST_UNSAVED_NOTE = {
     "The card closed with the run. Ask again with a new clientRequestId only if the secret is still needed.",
   timed_out:
     "No answer in time. Don't ask in chat; ask again with a new clientRequestId only if it is still needed.",
+  browser_field_ended:
+    "The page or browser control changed, or the capture expired. If the secret is still needed, capture the field again and ask with a new clientRequestId.",
 } as const;
 
 const SECRET_REQUEST_FAILURE_MESSAGES = {
@@ -82,6 +90,8 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   already_answered: "This secret request was already answered.",
   fields_mismatch: "This request asks for different values. Update the app and try again.",
   agent_stopped: "The agent that asked has stopped, so this secret can't be used.",
+  browser_field_ended:
+    "The page changed or time ran out, so nothing was filled. The agent can ask again.",
   store_failed: "Could not store the secret.",
   reference_unreadable: "Could not read the secret from the secret provider.",
   record_failed: "Saved the secret, but could not update the request.",

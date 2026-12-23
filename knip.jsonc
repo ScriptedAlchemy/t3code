@@ -56,6 +56,7 @@
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
+        "smoke-policy-recovery.ts",
         "verify-windows-desktop-artifact.ts",
       ],
       // The `t3` npm package's files: copied into the package, never imported.
@@ -123,11 +124,13 @@
       "ignoreDependencies": ["playwright-core", "electron-builder"],
     },
     "apps/web": {
-      // Rsbuild loads the HMR resolver by path. Evidence fixtures run under Node.
+      // Rsbuild loads the HMR resolver by path. Evidence fixtures run under Node. The plugin
+      // host fixture names its Federation entries by path.
       "entry": [
         "src/epubPreviewMain.tsx!",
         "rsbuild/hmrSocketUrl.ts!",
         "test/fixtures/**/*.mjs",
+        "test/fixtures/plugin-host/{alpha,beta,child}.tsx",
         "test/*.renders.tsx",
         "test/federation.vite.config.ts",
       ],
@@ -243,6 +246,8 @@
       "includeEntryExports": true,
       "entry": [
         "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}!",
+        "src/conversationServer.ts!",
+        "src/policyRecoveryServer.ts!",
         "src/threadPolicyServer.ts!",
         "src/threadRoutingServer*.ts!",
         "src/threadContinuationServer.ts!",
@@ -254,6 +259,8 @@
         "src/{client,client-state-v1,previewServer,server,server-v2,server-state-v1,transactionClient,transactionServer,indexClient,indexServer,client-pages,scoringClient,scoringServer}.{ts,tsx}": [
           "exports",
         ],
+        "src/conversationServer.ts": ["exports"],
+        "src/policyRecoveryServer.ts": ["exports"],
         "src/threadPolicyServer.ts": ["exports"],
         "src/threadRoutingServer*.ts": ["exports"],
         "src/threadContinuationServer.ts": ["exports"],
@@ -275,7 +282,7 @@
       "entry": ["src/server.ts!"],
     },
     "packages/plugin-tla-ts": {
-      "entry": ["src/{server,worker}.ts!"],
+      "entry": ["src/{server,thread,worker}.ts!"],
     },
     "packages/plugin-tracedecay-search": {
       "includeEntryExports": true,

@@ -136,6 +136,14 @@ const make = Effect.gen(function* () {
           reason: `"${candidate.title}" is still working. Finish or stop it first.`,
         });
       }
+      const awaitsApproval = yield* threads
+        .hasPendingPolicyApproval(candidate.id)
+        .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+      if (awaitsApproval) {
+        return yield* new ThreadWorkspaceError({
+          reason: `"${candidate.title}" is waiting for your approval. Approve or decline it first.`,
+        });
+      }
     }
 
     return yield* Effect.uninterruptible(

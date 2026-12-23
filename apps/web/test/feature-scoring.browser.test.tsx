@@ -215,7 +215,9 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
     input: {},
   });
   await act(() => pending[0]!.reply(null));
-  await expect.element(status).toHaveTextContent("No completed result score yet.");
+  await expect
+    .element(status)
+    .toHaveTextContent("No result score yet. Check Plugin model use in Settings.");
   await expect.element(editor).toMatchTextContent(/Keep the result review draft/);
   await checkFooter();
 

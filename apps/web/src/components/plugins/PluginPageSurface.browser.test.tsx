@@ -12,7 +12,12 @@ import { pluginPageLink, validatePluginPageSearch } from "./pluginPageNavigation
 import { PluginPageSurface } from "./PluginPageSurface";
 
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- project travel depends on connection state; this suite exercises same-release page navigation through the real registry and router.
-vi.mock("./useProjectNavigation", () => ({ useProjectNavigation: () => undefined }));
+vi.mock("./useProjectNavigation", () => ({
+  useProjectNavigation: () => ({
+    projectNavigation: undefined,
+    admitProject: () => ({ status: "refused", reason: "scope-mismatch" }),
+  }),
+}));
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- observe the provider's scope without starting the connection runtime.
 vi.mock("../../federation/featureClient", () => ({
   HostFeatureClientProvider: ({

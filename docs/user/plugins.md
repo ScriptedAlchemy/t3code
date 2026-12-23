@@ -25,8 +25,11 @@ their options too.
 
 - **Disable** turns a plugin off and keeps its options. If provider accounts depend on it, T3 Code
   names them first.
-- **Uninstall** deletes it, and rolling back can't restore it. Account settings are kept. To use the
-  plugin again, install it again.
+- **Uninstall** deletes it, and rolling back can't restore it. Account settings and data the
+  plugin saved are kept, but T3 Code forgets what you allowed an app plugin to do. You decide again
+  if you reinstall it.
+- **Needs attention** lists app plugins that did not start, or that started after this page loaded.
+  **Try again** starts one without restarting T3 Code.
 - **Update** appears when a newer version is available. Updates never install by themselves.
 - **Files changed** means the source replaced the files of the version you installed. Your copy is
   not affected. Find out why before you accept the new files.

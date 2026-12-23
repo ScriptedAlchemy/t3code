@@ -2035,6 +2035,10 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     updateSettings,
     mutateProviderInstance: updateSettings,
+    manageFeatureCompanions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:manage-feature-companions",
+      tag: WS_METHODS.serverManageFeatureCompanions,
+    }),
     managePeekabooAccess: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:manage-peekaboo-access",
       tag: WS_METHODS.serverManagePeekabooAccess,

@@ -23,7 +23,8 @@ export type PluginResult<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly message: string };
 
-function useResult() {
+/** Turns a finished command into its value or a message written for the user. */
+export function useCommandResult() {
   const gt = useGT();
   const m = useMessages();
   return <A, E>(result: AtomCommandResult<A, E>): PluginResult<A> =>
@@ -56,7 +57,7 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
   const canChange = useAtomValue(serverEnvironment.changePlugins.permissionAtom(environmentId));
   const refresh = useAtomCommand(serverEnvironment.refreshPlugins, { reportFailure: false });
   const change = useAtomCommand(serverEnvironment.changePlugins, { reportFailure: false });
-  const toResult = useResult();
+  const toResult = useCommandResult();
   const [pending, setPending] = useState<string | null>(null);
   const run = async <A, E>(key: string, work: Promise<AtomCommandResult<A, E>>) => {
     setPending(key);
@@ -99,7 +100,7 @@ export function usePluginSettings(environmentId: EnvironmentId, pluginId: string
     canChange ? serverEnvironment.pluginSettings({ environmentId, input: { pluginId } }) : null,
   );
   const change = useAtomCommand(serverEnvironment.changePluginSettings, { reportFailure: false });
-  const toResult = useResult();
+  const toResult = useCommandResult();
   return {
     settings: query.data,
     error: query.error,

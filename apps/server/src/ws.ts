@@ -17,7 +17,6 @@ import {
   ProjectId as ProjectIdSchema,
   FeatureCompanionManagementError,
   PluginCatalogError,
-  PluginSettingsError,
   ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
   ThreadPolicyOperationError,
@@ -50,6 +49,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -142,6 +142,8 @@ import {
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type ServerDirectEndpoint,
+  type SettingsRejectedIssue,
+  replaceServerConfigIssues,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
   type ServerSettings as ContractServerSettings,
@@ -264,11 +266,15 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
+import * as ProviderPluginSettings from "./plugins/ProviderPluginSettings.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./plugins/PluginCatalog.ts";
+import { PluginSettingsLock } from "./plugins/pluginPermissions.ts";
+import { PEEKABOO_PLUGIN_ID } from "./plugins/Peekaboo.ts";
 import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import type * as ProviderInstanceRegistryMutator from "./provider/ProviderInstanceRegistryMutator.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -330,6 +336,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as FeatureProviderDispatches from "./textGeneration/FeatureProviderDispatches.ts";
 import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import { DomainCommit } from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -440,6 +447,17 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+/** `next` is absent when a settings change left the file's issues as they were. */
+const withSettingsIssues = (
+  issues: ClientServerConfig["issues"],
+  next: ClientServerConfig["issues"] | undefined,
+) => (next === undefined ? issues : replaceServerConfigIssues(issues, "settings", next));
+
+interface FeaturePluginsUpdated {
+  readonly type: "featurePluginsUpdated";
+  readonly featurePlugins: NonNullable<ClientServerConfig["featurePlugins"]>;
+}
+
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<
@@ -447,8 +465,10 @@ const withLateConfigDiscovery = <E, R>(
     | {
         readonly type: "pstackUpdated";
         readonly settings: ClientServerConfig["settings"];
+        readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
         readonly pstackSkills: ClientServerConfig["pstackSkills"];
-      },
+      }
+    | FeaturePluginsUpdated,
     E,
     R
   >,
@@ -470,8 +490,10 @@ const withLateConfigDiscovery = <E, R>(
         | {
             readonly type: "pstackUpdated";
             readonly settings: ClientServerConfig["settings"];
+            readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
             readonly pstackSkills: ClientServerConfig["pstackSkills"];
           }
+        | FeaturePluginsUpdated
         | {
             readonly type: "settingsUpdatedWithLabel";
             readonly event: Extract<ServerConfigStreamEvent, { type: "settingsUpdated" }>;
@@ -561,8 +583,16 @@ const withLateConfigDiscovery = <E, R>(
             const next = {
               ...rest,
               settings: event.settings,
+              issues: withSettingsIssues(current.issues, event.issues),
               ...(event.pstackSkills === undefined ? {} : { pstackSkills: event.pstackSkills }),
             };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "featurePluginsUpdated": {
+            // The first catalog is usually the one the snapshot already carries.
+            if (event.featurePlugins === (current.featurePlugins ?? event.featurePlugins))
+              return [current, []];
+            const next = { ...current, featurePlugins: event.featurePlugins };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "snapshot":
@@ -604,12 +634,24 @@ const withLateConfigDiscovery = <E, R>(
             const next = { ...current, scratchWorkspaceRoot: event.root };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
-          case "keybindingsUpdated":
-            return [{ ...current, ...event.payload }, [event]];
+          case "keybindingsUpdated": {
+            const { keybindings, issues } = event.payload;
+            const next = {
+              ...current,
+              keybindings,
+              issues: replaceServerConfigIssues(current.issues, "keybindings", issues),
+            };
+            return [next, [event]];
+          }
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const updated = { ...current, settings: event.event.payload.settings };
+            const { settings, issues } = event.event.payload;
+            const updated = {
+              ...current,
+              settings,
+              issues: withSettingsIssues(current.issues, issues),
+            };
             if (event.label === current.environment.label) return [updated, [event.event]];
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
@@ -962,7 +1004,12 @@ const withCompactServerConfigStream = (options: {
         }
         case "settingsUpdated": {
           const nextSettings = event.payload.settings;
-          if (!options.sparseSettings || lastSentSettings === undefined) {
+          // A patch cannot carry issues, which change rarely, so send those settings whole.
+          if (
+            !options.sparseSettings ||
+            lastSentSettings === undefined ||
+            event.payload.issues !== undefined
+          ) {
             return [nextSettings, [event]];
           }
           return [
@@ -2511,6 +2558,17 @@ export const layerServerConfigWsRpc = (options: {
                 : { ...provider, mcpStartupFailures };
             });
 
+      // Everyone reading this config runs on the defaults, so everyone is told. Only a session
+      // that may change settings can act on the file's location.
+      const canWriteSettings = currentSession.scopes.includes(AuthSettingsWriteScope);
+      const currentSettingsIssues = serverSettings.getFileIssue.pipe(
+        Effect.map((issue): ReadonlyArray<SettingsRejectedIssue> => {
+          if (issue === undefined) return [];
+          const { path: _path, ...withoutPath } = issue;
+          return [canWriteSettings ? issue : withoutPath];
+        }),
+      );
+
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (loadOptions: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2526,6 +2584,7 @@ export const layerServerConfigWsRpc = (options: {
           keybindingsConfig,
           currentProviders,
           currentSettings,
+          settingsIssues,
           environment,
           auth,
           scratchWorkspaceRoot,
@@ -2543,6 +2602,7 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
+            settingsIssues: currentSettingsIssues,
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
@@ -2607,13 +2667,16 @@ export const layerServerConfigWsRpc = (options: {
           homeDirectory: yield* HostProcess.HomeDirectory,
           keybindingsConfigPath: config.keybindingsConfigPath,
           keybindings: keybindingsConfig.keybindings,
-          issues: keybindingsConfig.issues,
+          issues: [...keybindingsConfig.issues, ...settingsIssues],
           providers,
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
           ...(featureRuntime.catalog.length > 0 &&
           currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { featurePlugins: featureRuntime.catalog }
             : {}),
+          ...(featureRuntime.distributionThreadPolicyDefault && {
+            distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault,
+          }),
           ...(currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { pluginPreviews: true }
             : {}),
@@ -3013,6 +3076,14 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
+              let sentSettingsIssues = serverConfig.issues.filter(
+                (issue) => issue.kind === "settings.rejected",
+              );
+              const changedSettingsIssues = Effect.map(currentSettingsIssues, (issues) => {
+                if (sameJsonValue(sentSettingsIssues, issues)) return {};
+                sentSettingsIssues = [...issues];
+                return { issues };
+              });
               const settingsUpdates = settingsChanges.pipe(
                 Stream.mapAccum(
                   () => serverConfig.settings.pstackEnabled,
@@ -3024,9 +3095,11 @@ export const layerServerConfigWsRpc = (options: {
                 ),
                 Stream.mapEffect(({ settings, changed }) =>
                   Effect.gen(function* () {
+                    const issues = yield* changedSettingsIssues;
                     if (changed)
                       return {
                         type: "pstackUpdated" as const,
+                        ...issues,
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
@@ -3038,6 +3111,7 @@ export const layerServerConfigWsRpc = (options: {
                       version: 1,
                       type: "settingsUpdated",
                       payload: {
+                        ...issues,
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
@@ -3049,8 +3123,19 @@ export const layerServerConfigWsRpc = (options: {
                 ),
               );
 
+              const featurePluginUpdates = currentSession.scopes.includes(
+                AuthOrchestrationReadScope,
+              )
+                ? featureRuntime.catalogChanges.pipe(
+                    Stream.map((featurePlugins) => ({
+                      type: "featurePluginsUpdated" as const,
+                      featurePlugins,
+                    })),
+                  )
+                : Stream.empty;
+
               const liveUpdates = Stream.merge(
-                keybindingsUpdates,
+                Stream.merge(keybindingsUpdates, featurePluginUpdates),
                 Stream.merge(
                   providerStatuses,
                   Stream.merge(
@@ -3766,8 +3851,15 @@ const layerWsRpc = (
         const skillsLibrary = yield* SkillsLibrary.SkillsLibrary;
         const secretCheck = yield* SecretCheck.SecretCheck;
         const providerPlugins = yield* ProviderPluginInstaller.ProviderPluginInstaller;
+        const pluginSettingsContext = yield* Effect.context<
+          | ServerSettings.ServerSettingsService
+          | SecretResolver.SecretResolver
+          | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator
+        >();
         const featureInstaller = yield* FeaturePluginInstaller.FeaturePluginInstaller;
         const pluginCatalog = yield* PluginCatalog.PluginCatalog;
+        const settingsLock: typeof PluginSettingsLock.Service = (edit) =>
+          serverSettings.withSettingsSnapshot(() => edit);
         const peekabooAccess = yield* PeekabooAccess.PeekabooAccess;
         const installedFeatures = yield* FeatureRuntime.InstalledFeatures;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -3934,6 +4026,7 @@ const layerWsRpc = (
 
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
+          [WS_METHODS.pluginsGenerationUsage]: () => FeatureProviderDispatches.usageToday(sql),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
           [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
           [WS_METHODS.pluginsPreviewWatch]: (input) =>
@@ -3996,6 +4089,15 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: (input) =>
             threadManagement
               .listThreadPolicyApprovals(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage]: (input) =>
+            threadManagement
+              .getThreadPolicyApprovalMessage(input, currentSession.scopes)
               .pipe(
                 Effect.provideService(
                   ServerEnvironment.ServerEnvironmentIdentity,
@@ -4758,19 +4860,46 @@ const layerWsRpc = (
             ),
           [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
-          [WS_METHODS.serverManageFeatureCompanions]: (input) =>
-            PeekabooAccess.manageCompanions(input, {
-              installer: featureInstaller,
-              access: peekabooAccess,
-              previews: featurePreviews,
-            }).pipe(
+          [WS_METHODS.serverManageFeatureCompanions]: Effect.fnUntraced(function* (input) {
+            if (input.action === "retry") {
+              // A plugin started again must not find access the command line took away.
+              if (input.pluginId === PEEKABOO_PLUGIN_ID)
+                yield* peekabooAccess
+                  .revokeIfForgotten(featurePreviews.endPlugin(PEEKABOO_PLUGIN_ID))
+                  .pipe(
+                    Effect.mapError(
+                      ({ message }) => new FeatureCompanionManagementError({ message }),
+                    ),
+                  );
+              const outcome = yield* featureRuntime.retry(input.pluginId);
+              if (outcome !== "started")
+                return yield* new FeatureCompanionManagementError({
+                  message:
+                    outcome === "changed"
+                      ? "This plugin's saved release changed. Restart T3 Code to apply it."
+                      : "This plugin cannot be started again. Restart T3 Code.",
+                });
+            }
+            return yield* PeekabooAccess.manageCompanions(
+              input.action === "retry" ? { action: "status" } : input,
+              {
+                installer: featureInstaller,
+                access: peekabooAccess,
+                previews: featurePreviews,
+              },
+            ).pipe(
+              Effect.provideService(PluginSettingsLock, settingsLock),
+              input.action === "status" || input.action === "retry"
+                ? identity
+                : pluginCatalog.exclusive,
               Effect.mapError(
                 (error) =>
                   new FeatureCompanionManagementError({
                     message: error._tag === "PeekabooAccessError" ? error.message : error.problem,
                   }),
               ),
-            ),
+            );
+          }),
           [WS_METHODS.serverManagePeekabooAccess]: (input) =>
             PeekabooAccess.manage(input, {
               access: peekabooAccess,
@@ -4778,13 +4907,12 @@ const layerWsRpc = (
               installed: installedFeatures,
             }),
           [WS_METHODS.serverManageProviderPlugins]: (input) =>
-            providerPlugins
-              .manage(input)
-              .pipe(
-                Effect.mapError(
-                  ({ problem }) => new ProviderPluginManagementError({ message: problem }),
-                ),
+            providerPlugins.manage(input).pipe(
+              input.action === "status" ? identity : pluginCatalog.exclusive,
+              Effect.mapError(
+                ({ problem }) => new ProviderPluginManagementError({ message: problem }),
               ),
+            ),
           [WS_METHODS.serverListPlugins]: ({ refresh }) =>
             serverSettings.getSettings.pipe(
               Effect.flatMap((settings) => pluginCatalog.list({ refresh, settings })),
@@ -4801,15 +4929,16 @@ const layerWsRpc = (
                   }),
                 }),
               ),
+              Effect.provideService(PluginSettingsLock, settingsLock),
               Effect.mapError(({ message }) => new PluginCatalogError({ message })),
             ),
-          [WS_METHODS.serverReadPluginSettings]: (_input) =>
-            Effect.fail(
-              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+          [WS_METHODS.serverReadPluginSettings]: (input) =>
+            ProviderPluginSettings.readPluginSettings(input).pipe(
+              Effect.provide(pluginSettingsContext),
             ),
-          [WS_METHODS.serverChangePluginSettings]: (_input) =>
-            Effect.fail(
-              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+          [WS_METHODS.serverChangePluginSettings]: (input) =>
+            ProviderPluginSettings.changePluginSettings(input).pipe(
+              Effect.provide(pluginSettingsContext),
             ),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({

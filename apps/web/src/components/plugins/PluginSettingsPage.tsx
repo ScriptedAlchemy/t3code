@@ -6,7 +6,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { PluginPageSettings } from "@t3tools/plugin-api/ui";
+import { PluginHostProvider, type PluginPageSettings } from "@t3tools/plugin-api/ui";
 import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
 import { T } from "gt-react";
 import { Suspense, useLayoutEffect, useRef } from "react";
@@ -220,13 +220,16 @@ function SettingsPageBody({
         return { destination: router.buildLocation(link).href, go: () => router.navigate(link) };
       },
     });
+  const pageScope = Object.freeze({ ...scope, ...(thread && { threadId: thread }) });
   const content = (
-    <page.Component
-      scope={Object.freeze({ ...scope, ...(thread && { threadId: thread }) })}
-      settings={settings}
-      openPluginView={openPluginView}
-      {...(resultKey !== undefined && { resultKey })}
-    />
+    <PluginHostProvider surface={{ scope: pageScope }}>
+      <page.Component
+        scope={pageScope}
+        settings={settings}
+        openPluginView={openPluginView}
+        {...(resultKey !== undefined && { resultKey })}
+      />
+    </PluginHostProvider>
   );
   return (
     <PluginPageBoundary onError={(error) => registry.reportRenderFailure(page.id, error)}>

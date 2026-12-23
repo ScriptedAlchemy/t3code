@@ -18,6 +18,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
+import { FeatureStartupSection } from "./FeatureStartupRows";
 import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
 import { usePluginCatalog } from "./pluginCatalog";
 import { isOfficialPlugin, pluginLists, pluginOrigin } from "./pluginCatalog.logic";
@@ -151,6 +152,7 @@ function PluginList({
         canChange={api.canChange}
         environmentLabel={environmentLabel}
       />
+      <FeatureStartupSection environmentId={environmentId} catalog={catalog} />
       <InputGroup>
         <InputGroupAddon>
           <SearchIcon aria-hidden />

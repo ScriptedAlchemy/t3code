@@ -44,6 +44,7 @@ import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
+import { projectOverridesPatch } from "@t3tools/shared/projectSettings";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
@@ -1018,14 +1019,12 @@ export function EnvironmentProviderSettings({
 
   const writeProjectOverride = useStableCallback(
     (instanceId: ProviderInstanceId, next: boolean | undefined) => {
-      updateSettings({
-        projectSettingsOverrides: buildProviderInstanceOverridePatch(
-          settings,
-          projectIds,
-          instanceId,
-          next,
+      updateSettings(
+        projectOverridesPatch(
+          buildProviderInstanceOverridePatch(settings, projectIds, instanceId, next),
+          ["providerInstances"],
         ),
-      });
+      );
     },
   );
 

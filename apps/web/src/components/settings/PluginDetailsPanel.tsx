@@ -29,6 +29,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
+import { FeatureStartupSection } from "./FeatureStartupRows";
 import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
 import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
 import { PluginSettingsForm } from "./PluginSettingsForm";
@@ -132,6 +133,7 @@ function PluginDetails(props: ScopedProps) {
         actions={actions}
         environmentLabel={label}
       />
+      <FeatureStartupSection environmentId={environmentId} catalog={catalog} pluginId={pluginId} />
       {plugin.installed ? (
         <InstalledPluginOptions
           {...props}
