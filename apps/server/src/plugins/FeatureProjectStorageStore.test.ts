@@ -49,6 +49,7 @@ const task = (project = projectId): ProjectStorage.ProjectStorageTask["Service"]
   commandId: "command-1",
   projectId: project,
   isCurrent: Effect.succeed(true),
+  claimCommit: () => () => {},
 });
 const testLayer = (filename?: string) =>
   ProjectStorage.layer.pipe(

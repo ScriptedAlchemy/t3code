@@ -233,6 +233,7 @@ const putValidationRecord = (
     commandId: "test-storage-write",
     projectId: project,
     isCurrent: Effect.succeed(true),
+    claimCommit: () => () => {},
   };
   return binding.writer
     .commit(collectionId, {

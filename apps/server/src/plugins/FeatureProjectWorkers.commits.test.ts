@@ -37,6 +37,7 @@ import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import * as Storage from "./FeatureProjectStorageStore.ts";
 import * as ProjectWorkers from "./FeatureProjectWorkers.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
+import { BeforeCommit, pausableSql } from "./testing/pausableCommit.fixture.ts";
 
 const environmentId = EnvironmentId.make("environment:worker-commits");
 const projectId = ProjectId.make("project:worker-commits");
@@ -49,29 +50,6 @@ const state: FeatureState["Service"] = {
 };
 class RunFailed extends Schema.TaggedError<RunFailed>()("RunFailed", {}) {}
 
-/** Runs after a transaction's last check, where a slow database would hold its COMMIT. */
-const BeforeCommit = Context.Reference<Effect.Effect<void, SqlError.SqlError>>(
-  "FeatureProjectWorkersCommitsTest/BeforeCommit",
-  { defaultValue: () => Effect.void },
-);
-const pausableSql = Layer.effect(
-  SqlClient.SqlClient,
-  Effect.map(
-    SqlClient.SqlClient,
-    (sql) =>
-      new Proxy(sql, {
-        get: (target, key, receiver) =>
-          key === "withTransaction"
-            ? <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-                target.withTransaction(
-                  Effect.tap(effect, () =>
-                    Effect.uninterruptible(Effect.flatten(Effect.service(BeforeCommit))),
-                  ),
-                )
-            : Reflect.get(target, key, receiver),
-      }),
-  ),
-);
 const dependencies = Layer.mergeAll(
   Layer.mergeAll(
     ProjectStore.layer,
