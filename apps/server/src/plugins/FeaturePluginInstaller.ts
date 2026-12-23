@@ -60,6 +60,12 @@ import {
 import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
 import { readRemoteCompanionFile } from "./remoteFeatureCompanion.ts";
 
+/** Starting a plugin again belongs to the running host, not to its saved selection. */
+export type FeatureSelectionInput = Exclude<
+  FeatureCompanionManagementInput,
+  { readonly action: "retry" }
+>;
+
 const isFeatureSha256 = Schema.is(FeatureSha256);
 
 const encodeSelection = Schema.encodeEffect(Schema.fromJsonString(InstalledFeatureSelection));
@@ -190,7 +196,7 @@ export class FeaturePluginInstaller extends Context.Service<
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
     /** `revokePeekaboo` replaces deleting the saved access when a rollback drops Peekaboo. */
     readonly manageCompanions: (
-      input: FeatureCompanionManagementInput,
+      input: FeatureSelectionInput,
       revokePeekaboo?: Effect.Effect<void, ProviderInstallationError>,
     ) => Effect.Effect<FeatureCompanionManagementResult, ProviderInstallationError>;
     readonly selectEditor: (
@@ -791,7 +797,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   }, Effect.provide(context));
 
   const manageCompanions = Effect.fn("FeaturePluginInstaller.manageCompanions")(function* (
-    input: FeatureCompanionManagementInput,
+    input: FeatureSelectionInput,
     revokePeekaboo?: Effect.Effect<void, ProviderInstallationError>,
   ) {
     if (overridden && input.action !== "status") {

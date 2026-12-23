@@ -450,6 +450,11 @@ const withSettingsIssues = (
   next: ClientServerConfig["issues"] | undefined,
 ) => (next === undefined ? issues : replaceServerConfigIssues(issues, "settings", next));
 
+interface FeaturePluginsUpdated {
+  readonly type: "featurePluginsUpdated";
+  readonly featurePlugins: NonNullable<ClientServerConfig["featurePlugins"]>;
+}
+
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<
@@ -459,7 +464,8 @@ const withLateConfigDiscovery = <E, R>(
         readonly settings: ClientServerConfig["settings"];
         readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
         readonly pstackSkills: ClientServerConfig["pstackSkills"];
-      },
+      }
+    | FeaturePluginsUpdated,
     E,
     R
   >,
@@ -484,6 +490,7 @@ const withLateConfigDiscovery = <E, R>(
             readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
             readonly pstackSkills: ClientServerConfig["pstackSkills"];
           }
+        | FeaturePluginsUpdated
         | {
             readonly type: "settingsUpdatedWithLabel";
             readonly event: Extract<ServerConfigStreamEvent, { type: "settingsUpdated" }>;
@@ -576,6 +583,13 @@ const withLateConfigDiscovery = <E, R>(
               issues: withSettingsIssues(current.issues, event.issues),
               ...(event.pstackSkills === undefined ? {} : { pstackSkills: event.pstackSkills }),
             };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "featurePluginsUpdated": {
+            // The first catalog is usually the one the snapshot already carries.
+            if (event.featurePlugins === (current.featurePlugins ?? event.featurePlugins))
+              return [current, []];
+            const next = { ...current, featurePlugins: event.featurePlugins };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "snapshot":
@@ -3106,8 +3120,19 @@ export const layerServerConfigWsRpc = (options: {
                 ),
               );
 
+              const featurePluginUpdates = currentSession.scopes.includes(
+                AuthOrchestrationReadScope,
+              )
+                ? featureRuntime.catalogChanges.pipe(
+                    Stream.map((featurePlugins) => ({
+                      type: "featurePluginsUpdated" as const,
+                      featurePlugins,
+                    })),
+                  )
+                : Stream.empty;
+
               const liveUpdates = Stream.merge(
-                keybindingsUpdates,
+                Stream.merge(keybindingsUpdates, featurePluginUpdates),
                 Stream.merge(
                   providerStatuses,
                   Stream.merge(
@@ -4827,12 +4852,25 @@ const layerWsRpc = (
             ),
           [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
-          [WS_METHODS.serverManageFeatureCompanions]: (input) =>
-            PeekabooAccess.manageCompanions(input, {
-              installer: featureInstaller,
-              access: peekabooAccess,
-              previews: featurePreviews,
-            }).pipe(
+          [WS_METHODS.serverManageFeatureCompanions]: Effect.fnUntraced(function* (input) {
+            if (input.action === "retry") {
+              const outcome = yield* featureRuntime.retry(input.pluginId);
+              if (outcome !== "started")
+                return yield* new FeatureCompanionManagementError({
+                  message:
+                    outcome === "changed"
+                      ? "This plugin's saved release changed. Restart T3 Code to apply it."
+                      : "This plugin cannot be started again. Restart T3 Code.",
+                });
+            }
+            return yield* PeekabooAccess.manageCompanions(
+              input.action === "retry" ? { action: "status" } : input,
+              {
+                installer: featureInstaller,
+                access: peekabooAccess,
+                previews: featurePreviews,
+              },
+            ).pipe(
               Effect.provideService(PluginSettingsLock, settingsLock),
               Effect.mapError(
                 (error) =>
@@ -4840,7 +4878,8 @@ const layerWsRpc = (
                     message: error._tag === "PeekabooAccessError" ? error.message : error.problem,
                   }),
               ),
-            ),
+            );
+          }),
           [WS_METHODS.serverManagePeekabooAccess]: (input) =>
             PeekabooAccess.manage(input, {
               access: peekabooAccess,
