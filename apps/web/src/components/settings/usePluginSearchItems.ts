@@ -4,8 +4,8 @@ import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { SettingsSearchItem } from "./settingsSearch";
 
 /**
- * `items` and, while a search is open, the installed plugins, found by name or by the options they
- * declare. A plugin that `items` already opens is not listed twice.
+ * `items` and, while a search is open, the plugins, found by name or by the options an installed one
+ * declares. A plugin that `items` already opens is not listed twice.
  */
 export function useWithPluginSearchItems(
   items: ReadonlyArray<SettingsSearchItem>,

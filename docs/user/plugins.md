@@ -20,8 +20,8 @@ that account in **Settings → Providers**, at the setting to change.
 
 ## Change a plugin
 
-Open a plugin from the list to see its options and what uses it. Settings search finds plugins and
-their options too.
+Open a plugin from the list to see its options and what uses it. Settings search finds plugins, also
+ones you haven't installed, and the options of installed ones.
 
 - **Disable** turns a plugin off and keeps its options. If provider accounts depend on it, T3 Code
   names them first.
