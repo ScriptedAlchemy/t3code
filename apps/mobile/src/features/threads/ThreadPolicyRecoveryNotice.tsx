@@ -29,6 +29,7 @@ export function ThreadPolicyRecoveryNotice(props: {
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
   readonly policy: ThreadPolicySummary | undefined;
+  readonly approvalsWaiting: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -90,6 +91,11 @@ export function ThreadPolicyRecoveryNotice(props: {
           gt`Policy reset awaiting confirmation`
         )}
       </AppText>
+      {unavailable && props.approvalsWaiting ? (
+        <AppText textRole="footnote" className="text-foreground-muted">
+          {gt`After the reset, messages waiting for approval can no longer be approved, but you can put them back in the composer.`}
+        </AppText>
+      ) : null}
       {error === null ? null : (
         <AppText textRole="footnote" className="text-danger">
           {error}

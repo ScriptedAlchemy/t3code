@@ -1,3 +1,4 @@
+export * from "./browserCredential.ts";
 export * from "./baseSchemas.ts";
 export * from "./externalHistory.ts";
 export * from "./canonicalDigest.ts";
@@ -32,6 +33,7 @@ export * from "./model.ts";
 export * from "./keybindings.ts";
 export * from "./server.ts";
 export * from "./plugins.ts";
+export * from "./pluginCatalog.ts";
 export * from "./pluginPreview.ts";
 export * from "./peekabooAccess.ts";
 export * from "./threadPolicy.ts";

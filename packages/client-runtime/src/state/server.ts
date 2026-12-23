@@ -2023,6 +2023,22 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:manage-provider-plugins",
       tag: WS_METHODS.serverManageProviderPlugins,
     }),
+    listPlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:list-plugins",
+      tag: WS_METHODS.serverListPlugins,
+    }),
+    changePlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:change-plugins",
+      tag: WS_METHODS.serverChangePlugins,
+    }),
+    readPluginSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:read-plugin-settings",
+      tag: WS_METHODS.serverReadPluginSettings,
+    }),
+    changePluginSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:change-plugin-settings",
+      tag: WS_METHODS.serverChangePluginSettings,
+    }),
     prepareAcpRegistryAgent: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:prepare",
       tag: WS_METHODS.serverPrepareAcpRegistryAgent,

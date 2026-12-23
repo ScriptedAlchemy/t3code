@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ServerCommand,
   type ThreadId,
   type ThreadPolicyApproval,
+  type ThreadPolicyApprovalMessage,
   type ThreadPolicyScope,
 } from "@t3tools/contracts";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -204,6 +205,24 @@ export function matchesSource(
   return payload.sourceFingerprint === undefined
     ? canonicalJson(payload.command) === canonicalJson(input.command)
     : payload.sourceFingerprint === input.sourceFingerprint;
+}
+
+/** The message approving would send, or null when it sends none. */
+export function heldMessage(payload: ApprovalPayload): ThreadPolicyApprovalMessage | null {
+  if ("continuation" in payload) {
+    const { decision } = payload.continuation;
+    return decision.type === "continue"
+      ? { createdBy: "agent", text: decision.message.text, attachments: [] }
+      : null;
+  }
+  if (!supportsSource(payload.command)) return null;
+  const { createdBy, text, context, attachments } = payload.command;
+  return {
+    createdBy: createdBy === "agent" ? "agent" : "user",
+    text,
+    ...(context === undefined ? {} : { context }),
+    attachments,
+  };
 }
 
 export function capturedPlan(payload: ApprovalPayload) {

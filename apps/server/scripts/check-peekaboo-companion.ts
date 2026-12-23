@@ -2,9 +2,9 @@
 
 // oxlint-disable effecttsgo/node-builtin-import -- This isolated package check replaces the remote's CLI boundary before loading it.
 import * as NodeAssert from "node:assert/strict";
+import * as NodeEvents from "node:events";
 import * as NodeModule from "node:module";
 import * as NodeFSP from "node:fs/promises";
-import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -892,12 +892,27 @@ if (import.meta.main) {
   const childProcess: typeof import("node:child_process") = NodeModule.createRequire(
     import.meta.url,
   )("node:child_process");
-  const fixture = Object.assign(
-    () => {
-      throw new Error("Unexpected subprocess");
-    },
-    { [NodeUtil.promisify.custom]: cli },
-  );
+  // The plugin runs the CLI through a shell guard and stops it by closing the guard's stdin.
+  const fixture = (
+    file: string,
+    [flag, , name, executable, ...args]: [string, string, string, string, ...string[]],
+    options: { env: Record<string, string> },
+    callback: (error: Error | null, stdout: string) => void,
+  ) => {
+    NodeAssert.deepEqual([file, flag, name], ["/bin/sh", "-c", "sh"]);
+    let settled = false;
+    const finish = (error: Error | null, stdout = "") => {
+      if (settled) return;
+      settled = true;
+      callback(error, stdout);
+      child.emit("close");
+    };
+    const child = Object.assign(new NodeEvents.EventEmitter(), {
+      stdin: { destroy: () => finish(new Error("Stopped")) },
+    });
+    cli(executable, args, options).then(({ stdout }) => finish(null, stdout), finish);
+    return child;
+  };
   NodeAssert.ok(Reflect.set(childProcess, "execFile", fixture));
   const os: typeof import("node:os") = NodeModule.createRequire(import.meta.url)("node:os");
   NodeAssert.ok(Reflect.set(os, "platform", () => "darwin"));
