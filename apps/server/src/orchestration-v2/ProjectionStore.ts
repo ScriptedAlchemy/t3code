@@ -8975,6 +8975,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT 1 AS found FROM orchestration_v2_projection_turn_items
             INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
           WHERE thread_id = ${threadId} AND run_id = ${runId} AND type = 'run_interrupt_request' AND status <> 'cancelled'
+          UNION ALL
+          SELECT 1 AS found FROM orchestration_v2_projection_runs
+          WHERE run_id = ${runId} AND thread_id = ${threadId}
+            AND (json_extract(payload_json, '$.delegatedCompletion.disposition') = 'stopped'
+              OR json_extract(payload_json, '$.delegatedCompletion.reopenedAfterStop') = 1)
           LIMIT 1`;
         return rows.length > 0;
       },
