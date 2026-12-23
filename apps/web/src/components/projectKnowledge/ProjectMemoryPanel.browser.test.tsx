@@ -20,29 +20,29 @@ import {
 } from "@t3tools/contracts";
 import { projectKnowledgeContextRecord } from "@t3tools/client-runtime/projectKnowledge";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { act, render, type Screen } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   config: null as unknown,
   permission: null as unknown,
   list: null as unknown,
-  listRequest: vi.fn(),
+  listRequest: rs.fn(),
   detail: null as unknown,
-  readFact: vi.fn(),
+  readFact: rs.fn(),
   status: null as unknown,
   search: null as unknown,
-  searchRequest: vi.fn(),
+  searchRequest: rs.fn(),
   source: null as unknown,
-  prepare: vi.fn(),
-  mutate: vi.fn(),
-  readSource: vi.fn(),
-  updateSettings: vi.fn(),
+  prepare: rs.fn(),
+  mutate: rs.fn(),
+  readSource: rs.fn(),
+  updateSettings: rs.fn(),
   deliveries: null as unknown,
-  readDeliveries: vi.fn(),
+  readDeliveries: rs.fn(),
 }));
-vi.mock(
+rs.mock(
   import("../../state/server"),
   () =>
     ({
@@ -52,8 +52,8 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(import("../../state/session"), () => ({ useEnvironmentScope: () => true }) as never);
-vi.mock(
+rs.mock(import("../../state/session"), () => ({ useEnvironmentScope: () => true }) as never);
+rs.mock(
   import("../../state/projectKnowledge"),
   () =>
     ({
@@ -81,7 +81,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/use-atom-command"),
   () =>
     ({
@@ -106,6 +106,8 @@ import {
   ProjectMemoryPanel,
   useOpenProjectMemory,
 } from "./ProjectMemoryPanel";
+import { accessibleName, pressKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const scope = {
   environmentId: EnvironmentId.make("memory-browser"),
@@ -282,7 +284,7 @@ it.each([false, true])("lists only real citations under user origin (cited: %s)"
   const evidence = inspector().getByRole("region", { name: "Evidence", exact: true });
   await expect
     .element(evidence)
-    .toHaveTextContent(cited ? "EvidenceUser assertionMessage evidence" : "EvidenceUser assertion");
+    .toContainText(cited ? "EvidenceUser assertionMessage evidence" : "EvidenceUser assertion");
   await expect.element(evidence.getByText("User assertion", { exact: true })).toBeVisible();
   if (cited) {
     await evidence.getByRole("button", { name: "Message evidence" }).click();
@@ -316,7 +318,7 @@ it("previews selected labels and full text with exact payload behind a disclosur
   await expect.element(payload).toBeVisible();
   await expect
     .element(payload)
-    .toHaveTextContent(
+    .toContainText(
       '<t3_context version="1"> <context kind="project-knowledge"> [Project knowledge: Selected; ref=fact] Use &lt;/context> in examples. </context> </t3_context>',
     );
   await draftFooter().getByText("Show exact payload", { exact: true }).click();
@@ -391,10 +393,10 @@ it("shows the forgotten state without live actions after forgetting the inspecte
   await expect.element(inspector().getByRole("heading", { name: /Forgotten/ })).toBeVisible();
   await expect
     .element(inspector().getByRole("button", { name: "Forget", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   await expect
     .element(inspector().getByRole("button", { name: "Edit", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
 });
 
 it("attaches project memory to the queued-edit composer without changing the thread draft", async () => {
@@ -471,8 +473,8 @@ it.each([undefined, false])(
     await expect.element(page.getByText("This server can't show what was sent")).toBeVisible();
     await expect
       .element(page.getByText("The recorded copy, not today's evidence."))
-      .not.toBeInTheDocument();
-    await expect.element(page.getByText("Escaped provider preview.")).not.toBeInTheDocument();
+      .not.toBeAttached();
+    await expect.element(page.getByText("Escaped provider preview.")).not.toBeAttached();
     expect(state.readDeliveries).not.toHaveBeenCalled();
     expect(state.prepare).not.toHaveBeenCalled();
   },
@@ -573,17 +575,17 @@ it("edits only after an explicit Edit, and Cancel returns to the fact unchanged"
   await using screen = await mount(registry);
   await openMemory(screen);
   await factRow(fact.content!).click();
-  await expect.element(page.getByRole("textbox", { name: "Fact content" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("textbox", { name: "Fact content" })).not.toBeAttached();
   const edit = inspector().getByRole("button", { name: "Edit", exact: true });
   await edit.click();
   const content = page.getByRole("textbox", { name: "Fact content" });
   await expect.element(content).toHaveValue(fact.content);
-  await expect.element(content).toHaveFocus();
+  await expect.element(content).toBeFocused();
   await content.fill("Unsaved change.");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect.element(content).not.toBeInTheDocument();
+  await expect.element(content).not.toBeAttached();
   await expect.element(inspector().getByText(fact.content!)).toBeVisible();
-  await expect.element(edit).toHaveFocus();
+  await expect.element(edit).toBeFocused();
   expect(state.mutate).not.toHaveBeenCalled();
 
   await edit.click();
@@ -599,7 +601,7 @@ it("edits only after an explicit Edit, and Cancel returns to the fact unchanged"
       content: "Cache keys include tenant and region IDs.",
     }),
   });
-  await expect.element(content).not.toBeInTheDocument();
+  await expect.element(content).not.toBeAttached();
 });
 
 it.each(["create", "edit"] as const)(
@@ -620,14 +622,14 @@ it.each(["create", "edit"] as const)(
     await page
       .getByRole("button", { name: mode === "edit" ? "Save edit" : "Save fact", exact: true })
       .click();
-    await vi.waitFor(() => expect(state.mutate).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(state.mutate).toHaveBeenCalledOnce());
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "New fact" }).click();
     await content.fill("Unsaved fact B.");
-    await expect.element(content).toHaveFocus();
+    await expect.element(content).toBeFocused();
     await act(async () => response.resolve({ _tag: "Success", value: savedFact }));
     await expect.element(content).toHaveValue("Unsaved fact B.");
-    await expect.element(content).toHaveFocus();
+    await expect.element(content).toBeFocused();
     await expect
       .element(page.getByRole("button", { name: "Save fact", exact: true }))
       .toBeEnabled();
@@ -658,22 +660,26 @@ it("moves through facts with the keyboard and selects without changing the inspe
   state.list = Atom.make(AsyncResult.success({ facts: [fact, second, third], nextCursor: null }));
   await using screen = await mount(registry);
   await openMemory(screen);
-  (factRow(fact.content!).element() as HTMLElement).focus();
-  await userEvent.keyboard("{ArrowDown}");
-  await expect.element(factRow(second.content)).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
+  (
+    within(
+      within(document.body).getByRole("list", { name: accessibleName("Project facts", false) }),
+    ).getByRole("button", { name: accessibleName(new RegExp(fact.content!), false) }) as HTMLElement
+  ).focus();
+  await pressKeys("{ArrowDown}");
+  await expect.element(factRow(second.content)).toBeFocused();
+  await pressKeys("{Enter}");
   await expect.element(inspector().getByText(second.content)).toBeVisible();
   // Desktop keeps focus on the row so browsing can continue.
-  await expect.element(factRow(second.content)).toHaveFocus();
-  await userEvent.keyboard("{End}");
-  await expect.element(factRow(third.content)).toHaveFocus();
-  await userEvent.keyboard("{Home}");
-  await expect.element(factRow(fact.content!)).toHaveFocus();
-  await userEvent.keyboard("{ArrowDown}");
-  await userEvent.keyboard("{Tab}");
+  await expect.element(factRow(second.content)).toBeFocused();
+  await pressKeys("{End}");
+  await expect.element(factRow(third.content)).toBeFocused();
+  await pressKeys("{Home}");
+  await expect.element(factRow(fact.content!)).toBeFocused();
+  await pressKeys("{ArrowDown}");
+  await pressKeys("{Tab}");
   const checkbox = page.getByRole("checkbox", { name: `Select for draft: ${second.content}` });
-  await expect.element(checkbox).toHaveFocus();
-  await userEvent.keyboard(" ");
+  await expect.element(checkbox).toBeFocused();
+  await pressKeys(" ");
   await expect.element(checkbox).toBeChecked();
   await expect.element(draftFooter().getByText("1 selected")).toBeVisible();
   await expect.element(inspector().getByText(second.content)).toBeVisible();
@@ -684,12 +690,12 @@ it("stacks list and inspector on narrow screens and returns focus to the inspect
   await using screen = await mount(registry);
   await openMemory(screen);
   await factRow(fact.content!).click();
-  await expect.element(inspector().getByRole("heading", { name: /Saved/ })).toHaveFocus();
+  await expect.element(inspector().getByRole("heading", { name: /Saved/ })).toBeFocused();
   // Hidden columns leave the accessibility tree, so only one of the two is reachable.
-  await expect.element(factList()).not.toBeInTheDocument();
+  await expect.element(factList()).not.toBeAttached();
   await page.getByRole("button", { name: "Back to list" }).click();
-  await expect.element(factRow(fact.content!)).toHaveFocus();
-  await expect.element(inspector()).not.toBeInTheDocument();
+  await expect.element(factRow(fact.content!)).toBeFocused();
+  await expect.element(inspector()).not.toBeAttached();
 });
 
 it("shows real score components and sends the viewed revision for feedback", async () => {
@@ -764,7 +770,7 @@ it("restores a manually superseded fact using the inspected revision", async () 
   });
   await expect
     .element(inspector().getByRole("button", { name: "Restore to recall", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   await expect.element(inspector().getByText(/Standing, recalled into related work/)).toBeVisible();
 });
 
@@ -781,12 +787,12 @@ it("forgets a fact only after the permanent-erase warning is confirmed", async (
   await expect.element(warning.getByText(/cannot be restored/)).toBeVisible();
   await expect.element(warning.getByText(/supersede it instead/)).toBeVisible();
   await warning.getByRole("button", { name: "Cancel" }).click();
-  await expect.element(warning).not.toBeInTheDocument();
+  await expect.element(warning).not.toBeAttached();
   expect(state.mutate).not.toHaveBeenCalled();
 
   await forget.click();
   await warning.getByRole("button", { name: "Confirm" }).click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(state.mutate).toHaveBeenCalledWith({
       environmentId: scope.environmentId,
       input: {
@@ -806,7 +812,7 @@ it("hides unsupported memory", async () => {
   await using screen = await mount(registry);
   await expect
     .element(screen.getByRole("button", { name: "Project memory", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
 });
 it("disables writes for a read-only connection", async () => {
   const registry = await setup();
@@ -828,10 +834,10 @@ it("shows a stale source without exposing an old excerpt", async () => {
   await factRow(fact.content!).click();
   await page.getByRole("button", { name: "Message evidence" }).click();
   await expect.element(page.getByText("Source unavailable. changed")).toBeVisible();
-  await expect.element(page.getByText("Exact canonical evidence.")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Exact canonical evidence.")).not.toBeAttached();
   await expect
     .element(page.getByRole("button", { name: "Select message for draft" }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
 });
 
 it("flags facts whose citations are unavailable before any citation is opened", async () => {
@@ -847,7 +853,7 @@ it("flags facts whose citations are unavailable before any citation is opened", 
   await using screen = await mount(registry);
   await openMemory(screen);
   await expect.element(factRow(fact.content!).getByText("Source deleted")).toBeVisible();
-  await expect.element(factRow("Intact fact.").getByText(/^Source /)).not.toBeInTheDocument();
+  await expect.element(factRow("Intact fact.").getByText(/^Source /)).not.toBeAttached();
   expect(state.readSource).not.toHaveBeenCalled();
 });
 
@@ -932,7 +938,7 @@ it("does not reattach a selection removed while its preview is pending", async (
   expect(
     useComposerDraftStore.getState().getComposerDraft(target)?.knowledgeContexts ?? [],
   ).toEqual([]);
-  await expect.element(page.getByText("Old selected fact")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Old selected fact")).not.toBeAttached();
 });
 
 it("does not attach after the panel closes and a new panel removes the selection", async () => {
@@ -966,7 +972,7 @@ it("does not attach after the panel closes and a new panel removes the selection
   expect(
     useComposerDraftStore.getState().getComposerDraft(target)?.knowledgeContexts ?? [],
   ).toEqual([]);
-  await expect.element(page.getByText("Closed panel selected fact")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Closed panel selected fact")).not.toBeAttached();
 });
 
 it("pages facts and conversations independently and resets both for a new query", async () => {
@@ -1106,18 +1112,16 @@ it("opens a fact's history as an ordered timeline with its trust trend", async (
   });
   const rows = page.getByRole("list", { name: "Fact history" }).getByRole("listitem");
   await expect.element(rows.nth(2)).toBeVisible();
-  expect(rows.elements().map((row) => row.querySelector("span")?.textContent)).toEqual([
-    "Created",
-    "Edited to revision 2",
-    "Marked helpful",
-  ]);
+  expect(
+    within(within(document.body).getByRole("list", { name: accessibleName("Fact history", false) }))
+      .queryAllByRole("listitem")
+      .map((row) => row.querySelector("span")?.textContent),
+  ).toEqual(["Created", "Edited to revision 2", "Marked helpful"]);
   await expect.element(rows.nth(0).getByText(/Agent observation from Code agent/)).toBeVisible();
   await expect.element(rows.nth(1).getByText("Source deleted")).toBeVisible();
   await expect.element(rows.nth(2).getByText("Trust 0.50 → 0.60")).toBeVisible();
   await expect.element(page.getByText("Earlier history not shown")).toBeVisible();
-  await expect
-    .element(page.getByRole("img", { name: "Trust from 0.50 to 0.60" }))
-    .toBeInTheDocument();
+  await expect.element(page.getByRole("img", { name: "Trust from 0.50 to 0.60" })).toBeAttached();
   // The list stays beside the inspector, so the next fact is one click away.
   await expect.element(factRow(fact.content!)).toBeVisible();
 });
@@ -1139,10 +1143,10 @@ it("marks superseded facts read-only and filters to facts that lost their source
   await expect.element(inspector().getByText("Superseded by replacem")).toBeVisible();
   await expect
     .element(inspector().getByRole("button", { name: "Edit", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   await expect
     .element(inspector().getByRole("button", { name: "Supersede", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   await expect
     .element(inspector().getByRole("button", { name: "Forget", exact: true }))
     .toBeEnabled();
@@ -1205,7 +1209,7 @@ it("supersedes a fact and surfaces the conflict hints the server returns", async
   await notice.getByRole("button", { name: "Compare" }).click();
   await expect.element(notice.getByText("This fact")).toBeVisible();
   await notice.getByRole("button", { name: "Dismiss" }).click();
-  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(notice).not.toBeAttached();
 });
 
 it("shows automatic facts as saved, with citations and the project switch", async () => {
@@ -1272,7 +1276,7 @@ it("shows automatic facts as saved, with citations and the project switch", asyn
   await page.getByRole("button", { name: "Back to fact" }).click();
   await expect
     .element(inspector().getByRole("button", { name: "Confirm", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
 
   await toggle.click();
   // Other overrides stay in the entry for servers that replace it whole.

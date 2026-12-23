@@ -26,40 +26,42 @@ import {
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { act, render, type Screen } from "../../../test/render";
 import type { Project } from "../../types";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<SessionResult>>(),
   projects: [] as Project[],
   refusedFolders: [] as string[],
   update:
-    vi.fn<
+    rs.fn<
       (request: {
         environmentId: EnvironmentId;
         input: UpdateProjectInput;
       }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
     >(),
   delete:
-    vi.fn<
+    rs.fn<
       (request: {
         environmentId: EnvironmentId;
         input: DeleteProjectInput;
       }) => Promise<AsyncResult.Success<void>>
     >(),
-  confirm: vi.fn<() => Promise<boolean>>(),
-  releaseUploads: vi.fn(),
-  clearDraft: vi.fn(),
-  toast: vi.fn(),
+  confirm: rs.fn<() => Promise<boolean>>(),
+  releaseUploads: rs.fn(),
+  clearDraft: rs.fn(),
+  toast: rs.fn(),
 }));
 
 // Session grants come from the server; each test drives them through these atoms.
-vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
-  const actual = await original();
+rs.mock(import("@t3tools/client-runtime/state/session"), () => {
+  const actual = rs.requireActual<typeof import("@t3tools/client-runtime/state/session")>(
+    "@t3tools/client-runtime/state/session",
+  );
   return {
     ...actual,
     createEnvironmentSessionAtoms: ((
@@ -70,15 +72,15 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
     })) as typeof actual.createEnvironmentSessionAtoms,
   };
 });
-vi.mock(import("~/state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/environments"), () => ({
+  ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useEnvironments: (() => ({ environments })) as never,
   readEnvironment: ((id: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === id) ?? null) as never,
   usePrimaryEnvironmentId: () => primaryId,
 }));
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/entities"), () => ({
+  ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
   useProjects: (() => state.projects) as never,
   readThreadShells: () => [],
   useServerConfigs: (() =>
@@ -87,8 +89,8 @@ vi.mock(import("~/state/entities"), async (original) => ({
     )) as never,
   waitForProjectRemoval: async () => true,
 }));
-vi.mock(import("~/state/filesystem"), async (original) => {
-  const actual = await original();
+rs.mock(import("~/state/filesystem"), () => {
+  const actual = rs.requireActual<typeof import("~/state/filesystem")>("~/state/filesystem");
   return {
     ...actual,
     useFilesystemReadAccess: ((id: EnvironmentId) => ({
@@ -102,8 +104,8 @@ vi.mock(import("~/state/filesystem"), async (original) => {
     },
   };
 });
-vi.mock(import("~/state/projects"), async (original) => {
-  const actual = await original();
+rs.mock(import("~/state/projects"), () => {
+  const actual = rs.requireActual<typeof import("~/state/projects")>("~/state/projects");
   return {
     ...actual,
     projectEnvironment: {
@@ -113,40 +115,48 @@ vi.mock(import("~/state/projects"), async (original) => {
     } as unknown as typeof actual.projectEnvironment,
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: ((command: "update" | "delete") => state[command]) as never,
 }));
-vi.mock(import("~/hooks/useSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/hooks/useSettings"), () => ({
+  ...rs.requireActual<typeof import("~/hooks/useSettings")>("~/hooks/useSettings"),
   useClientSettings: ((selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown) =>
     selector ? selector(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS) as never,
 }));
-vi.mock(import("~/localApi"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/localApi"), () => ({
+  ...rs.requireActual<typeof import("~/localApi")>("~/localApi"),
   readLocalApi: (() => ({ dialogs: { confirm: state.confirm } })) as never,
 }));
-vi.mock(import("~/lib/composerDraftUploads"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/lib/composerDraftUploads"), () => ({
+  ...rs.requireActual<typeof import("~/lib/composerDraftUploads")>("~/lib/composerDraftUploads"),
   releaseProjectDraftUploads: state.releaseUploads,
 }));
 // No toaster is mounted in these tests; the guard's error toast is read at this seam.
-vi.mock(import("../ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("../ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return { ...actual, toastManager: { ...actual.toastManager, add: state.toast } };
 });
 // These sections have separate data sources and their own tests.
-vi.mock(import("./ProjectDefaultsSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./ProjectDefaultsSettings"), () => ({
+  ...rs.requireActual<typeof import("./ProjectDefaultsSettings")>("./ProjectDefaultsSettings"),
   ProjectDefaultsSettings: (() => null) as never,
 }));
-vi.mock(import("./ProjectActionsSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./ProjectActionsSettings"), () => ({
+  ...rs.requireActual<typeof import("./ProjectActionsSettings")>("./ProjectActionsSettings"),
   ProjectActionsSettings: (() => <div data-testid="project-actions" />) as never,
 }));
 
-vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../files/projectFilesQueryState"), () => ({
+  ...rs.requireActual<typeof import("../files/projectFilesQueryState")>(
+    "../files/projectFilesQueryState",
+  ),
   getProjectFileQueryAtom: () => missingProjectFile,
 }));
 
@@ -159,6 +169,16 @@ import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
+
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "../ui/toast" with { rstest: "importActual" };
+
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const primaryId = EnvironmentId.make("primary");
 const remoteId = EnvironmentId.make("remote");
@@ -201,7 +221,7 @@ function deferred<T>() {
 }
 
 function setup() {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   state.sessions.clear();
   state.refusedFolders = [];
   for (const id of [primaryId, remoteId])
@@ -289,7 +309,7 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
       { router: false },
     ),
   );
-  await vi.waitFor(() => expect(nameInput(screen)).not.toBeNull());
+  await rs.waitFor(() => expect(nameInput(screen)).not.toBeNull());
   stack.move();
   return { ...screen, router };
 }
@@ -340,13 +360,13 @@ async function grant(id: EnvironmentId, result: SessionResult) {
 }
 
 async function rename(screen: Screen, title: string) {
-  await userEvent.fill(nameInput(screen), title);
-  await userEvent.keyboard("{Enter}");
+  await asLocator(nameInput(screen)).fill(title);
+  await pressKeys("{Enter}");
 }
 
 // The recheck reports the denial by toast; seeing it proves the recheck ran.
 async function expectProjectAccessDeniedToast(title: string) {
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(state.toast).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "error",
@@ -362,8 +382,8 @@ describe("project organization", () => {
   it("archives the checkout on every machine while one machine is picked", async () => {
     setup();
     await using _screen = await mountPanel({ machine: primaryId });
-    await userEvent.click(page.getByRole("button", { name: "Archive" }));
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
+    await page.getByRole("button", { name: "Archive" }).click();
+    await rs.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
     expect(
       state.update.mock.calls.map(([request]) => [request.environmentId, request.input.archived]),
     ).toEqual([
@@ -431,13 +451,13 @@ describe("project settings permissions", () => {
     const initialHref = screen.router.state.location.href;
     expect(removeAll(screen).disabled).toBe(true);
 
-    await userEvent.click(removeCheckout(screen, "/work/primary"));
-    await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
+    await asLocator(removeCheckout(screen, "/work/primary")).click();
+    await rs.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
     expect(state.delete).toHaveBeenCalledWith({
       environmentId: primaryId,
       input: { projectId: state.projects[0]!.id, force: true },
     });
-    await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
     expect(state.clearDraft).toHaveBeenCalledOnce();
     expect(screen.router.state.location.href).toBe(initialHref);
   });
@@ -469,8 +489,8 @@ describe("project settings permissions", () => {
     drafts.setPrompt(groupDraftId, "keep this group prompt");
     await using screen = await mountPanel();
 
-    await userEvent.click(removeCheckout(screen, "/work/remote"));
-    await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
+    await asLocator(removeCheckout(screen, "/work/remote")).click();
+    await rs.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
 
     for (const [id, prompt] of [
       [draftId, "keep this prompt"],
@@ -489,7 +509,7 @@ describe("project settings permissions", () => {
     const confirmed = deferred<boolean>();
     state.confirm.mockReturnValueOnce(confirmed.promise);
     await using screen = await mountPanel();
-    await userEvent.click(removeAll(screen));
+    await asLocator(removeAll(screen)).click();
     expect(state.confirm).toHaveBeenCalledOnce();
 
     await grant(remoteId, AsyncResult.success(session([])));
@@ -506,7 +526,7 @@ describe("project settings permissions", () => {
   it("does not save an edit whose grant was revoked mid-edit, and recovers when restored", async () => {
     setup();
     await using screen = await mountPanel();
-    await userEvent.fill(nameInput(screen), "Renamed");
+    await asLocator(nameInput(screen)).fill("Renamed");
     await grant(remoteId, AsyncResult.success(session([])));
     // Chromium takes focus off a newly disabled input without firing blur. Send the
     // focusout so the save attempt runs and hits the same recheck as a real blur.
@@ -520,7 +540,7 @@ describe("project settings permissions", () => {
     await grant(remoteId, writable());
     expect(nameInput(screen).disabled).toBe(false);
     await rename(screen, "Recovered");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
+    await rs.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
     expect(nameInput(screen).value).toBe("Recovered");
   });
 
@@ -561,12 +581,10 @@ describe("project settings scope", () => {
     await using screen = await mountSettings({ machine: primaryId });
 
     await expect.element(page.getByRole("button", { name: /^Shared repo/ })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: /^Remote only/ }))
-      .not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /^Remote only/ })).not.toBeAttached();
 
-    await userEvent.click(page.getByRole("button", { name: /^Shared repo/ }));
-    await vi.waitFor(() =>
+    await page.getByRole("button", { name: /^Shared repo/ }).click();
+    await rs.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({
         project: projectKey(),
         machine: primaryId,
@@ -588,7 +606,7 @@ describe("project settings scope", () => {
     await expect.element(alert).toBeVisible();
     await expect
       .element(alert)
-      .toHaveTextContent(
+      .toContainText(
         "Plugins cannot read /work/moved. Its .git points to a repository that does not name this folder. If you moved a worktree, run git worktree repair in the folder. If its Git directory is stored elsewhere, set core.worktree to the folder.",
       );
   });
@@ -603,8 +621,8 @@ describe("project settings scope", () => {
     const key = projectKey();
     await using screen = await mountSettings({ project: key, machine: primaryId });
 
-    await userEvent.click(page.getByRole("button", { name: "Checkout scope: All checkouts" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: /clone-b/ }));
+    await page.getByRole("button", { name: "Checkout scope: All checkouts" }).click();
+    await page.getByRole("menuitemradio", { name: /clone-b/ }).click();
 
     await expect
       .element(page.getByRole("button", { name: "Checkout scope: clone-b" }))
@@ -615,10 +633,10 @@ describe("project settings scope", () => {
       checkout: expect.stringContaining("clone-b"),
     });
 
-    await userEvent.click(page.getByRole("button", { name: "Checkout scope: clone-b" }));
-    await userEvent.click(page.getByRole("menuitemradio", { name: "All checkouts" }));
+    await page.getByRole("button", { name: "Checkout scope: clone-b" }).click();
+    await page.getByRole("menuitemradio", { name: "All checkouts" }).click();
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
     );
   });

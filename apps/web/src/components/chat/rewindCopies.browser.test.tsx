@@ -9,13 +9,13 @@ import {
 } from "@t3tools/contracts";
 import { Persistence } from "@t3tools/client-runtime/platform";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { it as effectIt } from "@effect/vitest";
+import { it as effectIt } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { fakeTimers, render } from "../../../test/render";
 import { COMPOSER_DRAFT_STORAGE_KEY, useComposerDraftStore } from "../../composerDraftStore";
@@ -38,6 +38,7 @@ import { environmentThreadDetails } from "../../state/threads";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { putBackRewindCopy, rewindToMessage } from "./chatViewSend";
 import { RewindCopyCards } from "./RewindCopyCard";
+import { within } from "@testing-library/dom";
 
 // Everything here is the browser's own storage. Only the server is stubbed.
 const threadRef = {
@@ -71,17 +72,14 @@ const copies = async () => {
   return useRewindCopyStore.getState().copies;
 };
 /** Another tab: the same storage, and a draft store of its own that loads what is saved now. */
-let tabs = 0;
-const openTab = async () => {
-  tabs += 1;
-  const path = `../../composerDraftStore.ts?tab=${tabs}`;
-  return (await import(/* @vite-ignore */ path)) as typeof import("../../composerDraftStore");
+const openTab = () => {
+  rs.resetModules();
+  return import("../../composerDraftStore");
 };
 /** Another page's view of the copies. */
-const openCopies = async () => {
-  tabs += 1;
-  const path = `../../rewindCopies.ts?tab=${tabs}`;
-  return (await import(/* @vite-ignore */ path)) as typeof import("../../rewindCopies");
+const openCopies = () => {
+  rs.resetModules();
+  return import("../../rewindCopies");
 };
 /** The page goes away without running anything, and opens again from what was saved. */
 const reload = async () => {
@@ -129,8 +127,8 @@ function openPage() {
       ],
     }) as unknown as ReturnType<typeof makeThreadProjectionFixture>;
   const state = Atom.make({ data: Option.some(at(2, "completed")) });
-  vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(state as never);
-  vi.spyOn(environmentSession, "preparedConnectionValueAtom").mockReturnValue(
+  rs.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(state as never);
+  rs.spyOn(environmentSession, "preparedConnectionValueAtom").mockReturnValue(
     Atom.make(Option.some({ httpBaseUrl: "http://localhost" })) as never,
   );
   const asked = Promise.withResolvers<string>();
@@ -194,7 +192,7 @@ const closeWhileWaiting = async (attachments: ReadonlyArray<typeof file> = []) =
 /** The browser's storage without drafts or copies, for one test. */
 const emptyStorage = async (): Promise<AsyncDisposable> => {
   const empty = async () => {
-    vi.restoreAllMocks();
+    rs.restoreAllMocks();
     await eraseRewindCopies(() => true);
     // Loads first, so that a draft another tab saved goes too.
     await reload();
@@ -216,7 +214,7 @@ describe("while the page stays open", () => {
     page.confirm();
     expect(await rewound).toEqual({ error: null, prompt: TEXT });
     expect(savedDraft()).toMatchObject({ prompt: TEXT });
-    await vi.waitFor(async () => expect(await copies()).toEqual([]));
+    await rs.waitFor(async () => expect(await copies()).toEqual([]));
   });
 
   it.each([
@@ -271,14 +269,14 @@ describe("while the page stays open", () => {
       const page = openPage();
       const rewound = page.rewind();
       await page.asked;
-      await vi.advanceTimersByTimeAsync(600_000);
+      await rs.advanceTimersByTimeAsync(600_000);
       expect(await rewound).toEqual({
         error: "Timed out waiting for the thread to rewind.",
         prompt: TEXT,
       });
     }
     expect(savedDraft()?.prompt).toBe(TEXT);
-    await vi.waitFor(async () => expect(await copies()).toEqual([]));
+    await rs.waitFor(async () => expect(await copies()).toEqual([]));
   });
 
   it("puts a message back once, however many of its rewinds left a copy", async () => {
@@ -289,10 +287,10 @@ describe("while the page stays open", () => {
     await page.asked;
     page.confirm();
     expect(await rewound).toEqual({ error: null, prompt: TEXT });
-    await vi.waitFor(async () => expect(await copies()).toHaveLength(1));
+    await rs.waitFor(async () => expect(await copies()).toHaveLength(1));
     await putBack(copy);
     expect(draft()?.prompt).toBe(TEXT);
-    await vi.waitFor(async () => expect(await copies()).toEqual([]));
+    await rs.waitFor(async () => expect(await copies()).toEqual([]));
   });
 
   it("keeps an image or a file until that is saved too", async () => {
@@ -311,7 +309,7 @@ describe("while the page stays open", () => {
     expect(await copies()).toHaveLength(1);
     store().setFileUpload(threadRef, draft()!.files[0]!.id, threadRef.environmentId, "uploaded");
     saveDrafts();
-    await vi.waitFor(async () => expect(await copies()).toEqual([]));
+    await rs.waitFor(async () => expect(await copies()).toEqual([]));
   });
 
   it("saves a comment added from a side panel while it waits", async () => {
@@ -343,7 +341,7 @@ describe("while the page stays open", () => {
 
 describe("when no copy can be saved", () => {
   const failing = (error: DOMException) =>
-    vi.spyOn(IDBObjectStore.prototype, "add").mockImplementation(() => {
+    rs.spyOn(IDBObjectStore.prototype, "add").mockImplementation(() => {
       throw error;
     });
   it.each([
@@ -367,7 +365,7 @@ describe("when no copy can be saved", () => {
     await using _storage = await emptyStorage();
     let deaf: IDBTransaction | undefined;
     const listen = IDBTransaction.prototype.addEventListener;
-    vi.spyOn(IDBTransaction.prototype, "addEventListener").mockImplementation(function (
+    rs.spyOn(IDBTransaction.prototype, "addEventListener").mockImplementation(function (
       this: IDBTransaction,
       ...args: Parameters<typeof listen>
     ) {
@@ -378,8 +376,8 @@ describe("when no copy can be saved", () => {
     {
       using _timers = fakeTimers();
       const rewound = page.rewind();
-      await vi.waitFor(() => expect(deaf).toBeDefined());
-      await vi.advanceTimersByTimeAsync(10_000);
+      await rs.waitFor(() => expect(deaf).toBeDefined());
+      await rs.advanceTimersByTimeAsync(10_000);
       expect((await rewound).error).toContain("a copy of the message could not be saved");
     }
     expect(page.requests()).toBe(0);
@@ -391,7 +389,7 @@ describe("when no copy can be saved", () => {
     const copy = await closeWhileWaiting();
     await removeRewindCopy(copy.commandId);
     const page = await openCopies();
-    vi.spyOn(IDBFactory.prototype, "open").mockImplementationOnce(() => {
+    rs.spyOn(IDBFactory.prototype, "open").mockImplementationOnce(() => {
       throw new DOMException("No", "SecurityError");
     });
     await expect(page.saveRewindCopy(copy, 0)).rejects.toThrow("No");
@@ -402,7 +400,7 @@ describe("when no copy can be saved", () => {
   it("does not ask when the transaction is aborted after its request succeeded", async () => {
     await using _storage = await emptyStorage();
     const add = IDBObjectStore.prototype.add;
-    vi.spyOn(IDBObjectStore.prototype, "add").mockImplementation(function (
+    rs.spyOn(IDBObjectStore.prototype, "add").mockImplementation(function (
       this: IDBObjectStore,
       value,
     ) {
@@ -430,7 +428,7 @@ describe("after the page went away", () => {
       </>,
     );
     await expect.element(screen.getByText(TEXT)).toBeVisible();
-    expect(screen.getByText(TEXT).elements()).toHaveLength(1);
+    expect(within(screen.container).queryAllByText(TEXT, { exact: false })).toHaveLength(1);
     expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(stored);
 
     // Sending, clearing and discarding a draft are not about this message.
@@ -516,7 +514,7 @@ describe("with another tab on the same draft", () => {
     expect(savedTexts().toSorted()).toEqual(
       [TEXT, "Typed here, and more", "Typed in the other tab"].toSorted(),
     );
-    await vi.waitFor(async () => expect(await copies()).toEqual([]));
+    await rs.waitFor(async () => expect(await copies()).toEqual([]));
   });
 
   it("writes one version when two tabs put the same message back", async () => {
@@ -647,11 +645,11 @@ describe("with another tab on the same draft", () => {
     await using screen = await render(
       <RewindCopyCards threadRef={threadRef} onPutBack={async () => null} />,
     );
-    await expect.element(screen.getByText(TEXT)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(TEXT)).not.toBeAttached();
     await page.saveRewindCopy(copy, 0);
     await expect.element(screen.getByText(TEXT)).toBeVisible();
     await page.removeRewindCopy(copy.commandId);
-    await expect.element(screen.getByText(TEXT)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(TEXT)).not.toBeAttached();
   });
 
   it("shows a card for a rewind of another page, but not for its own", async () => {
@@ -662,8 +660,8 @@ describe("with another tab on the same draft", () => {
     await using screen = await render(
       <RewindCopyCards threadRef={threadRef} onPutBack={async () => null} />,
     );
-    await vi.waitFor(() => expect(useRewindCopyStore.getState().copies).toHaveLength(1));
-    await expect.element(screen.getByText(TEXT)).not.toBeInTheDocument();
+    await rs.waitFor(() => expect(useRewindCopyStore.getState().copies).toHaveLength(1));
+    await expect.element(screen.getByText(TEXT)).not.toBeAttached();
     useRewindCopyStore.setState({ inHand: new Set() });
     await expect
       .element(screen.getByText("The rewind may still finish", { exact: false }))
@@ -679,7 +677,7 @@ it("asks before it discards the message", async () => {
   );
   await screen.getByRole("button", { name: "Discard" }).click();
   // Without the app's styles the dialog's layers overlap, so pointers and visibility say nothing.
-  const dialog = await vi.waitFor(() => {
+  const dialog = await rs.waitFor(() => {
     const element = document.querySelector('[role="alertdialog"]');
     expect(element?.textContent).toContain("This may be the only copy");
     return element!;
@@ -688,6 +686,6 @@ it("asks before it discards the message", async () => {
   [...dialog.querySelectorAll("button")]
     .find((button) => button.textContent === "Discard")!
     .click();
-  await vi.waitFor(async () => expect(await copies()).toEqual([]));
-  await expect.element(screen.getByText(TEXT)).not.toBeInTheDocument();
+  await rs.waitFor(async () => expect(await copies()).toEqual([]));
+  await expect.element(screen.getByText(TEXT)).not.toBeAttached();
 });

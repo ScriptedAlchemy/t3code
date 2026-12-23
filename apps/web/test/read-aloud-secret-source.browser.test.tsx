@@ -1,6 +1,6 @@
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
@@ -39,5 +39,5 @@ it("allows a typed read-aloud key but hides references without providers:manage"
   );
   await page.getByRole("textbox", { name: "xAI API key" }).fill("synthetic-typed-key");
   await expect.element(page.getByRole("button", { name: "Save and enable" })).toBeEnabled();
-  await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("combobox")).not.toBeAttached();
 });

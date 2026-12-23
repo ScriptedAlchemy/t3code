@@ -1,6 +1,6 @@
+import { commands } from "@rstest/browser";
 import { lazy, Suspense } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { cdp } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import "~/index.css";
@@ -9,7 +9,7 @@ import { decodeImagePreview } from "./decodeImagePreview";
 import PreviewImageContent from "./PreviewImageContent";
 import { PreviewError } from "./previewFailure";
 
-vi.mock("./decodeImagePreview", () => ({ decodeImagePreview: vi.fn() }));
+rs.mock("./decodeImagePreview", () => ({ decodeImagePreview: rs.fn() }));
 
 function png(width: number, height: number) {
   const canvas = document.createElement("canvas");
@@ -28,7 +28,7 @@ it("fits the image inside a pane with a fractional width", async () => {
   const image = host.querySelector("img")!;
   const padding = 32;
 
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     const width = image.getBoundingClientRect().width + padding;
     expect(width).toBeGreaterThan(499.5);
     expect(width).toBeLessThanOrEqual(500.5);
@@ -45,7 +45,7 @@ it("keeps every zoom control inside a narrow pane", async () => {
   );
   const edge = host.getBoundingClientRect().right;
 
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     const buttons = [...host.querySelectorAll("button[aria-label]")].filter(
       (button) => !button.getAttribute("aria-label")!.startsWith("Zoom photo"),
     );
@@ -57,13 +57,9 @@ it("keeps every zoom control inside a narrow pane", async () => {
 });
 
 it("cancels the pending image request when the preview closes", async () => {
-  const session = cdp();
-  const paused = vi.fn<(event: { networkId?: string }) => void>();
-  const failed = vi.fn();
-  session.on("Fetch.requestPaused", paused);
-  session.on("Network.loadingFailed", failed);
-  await session.send("Network.enable");
-  await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-preview.png" }] });
+  const paused = rs.fn<(event: { networkId?: string }) => void>();
+  const failed = rs.fn();
+  await commands.traceRequests("*/pending-preview.png");
   try {
     const preview = () => (
       <PreviewImageContent src="/pending-preview.png" name="pending-preview.png" />
@@ -77,19 +73,20 @@ it("cancels the pending image request when the preview closes", async () => {
       </Suspense>,
     );
     await screen.rerender(preview());
-    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+    await rs.waitFor(async () => {
+      for (const event of await commands.takePausedRequests()) paused(event);
+      expect(paused).toHaveBeenCalledTimes(1);
+    });
     const requestId = paused.mock.calls[0]![0].networkId;
     expect(requestId).toBeDefined();
     expect(screen.container.querySelector("img")?.complete).toBe(false);
     await screen.unmount();
-    await vi.waitFor(() =>
-      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true })),
-    );
+    await rs.waitFor(async () => {
+      for (const event of await commands.takeFailedRequests()) failed(event);
+      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true }));
+    });
   } finally {
-    session.off("Fetch.requestPaused", paused);
-    session.off("Network.loadingFailed", failed);
-    await session.send("Fetch.disable");
-    await session.send("Network.disable");
+    await commands.stopTracingRequests();
   }
 });
 
@@ -97,7 +94,7 @@ it("fits a retried TIFF to the pane and follows later resizes", async () => {
   const host = document.createElement("div");
   host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
   const decoded = await fetch(png(1600, 900)).then((response) => response.blob());
-  vi.mocked(decodeImagePreview)
+  rs.mocked(decodeImagePreview)
     .mockRejectedValueOnce(
       new PreviewError({ code: "document-too-large", sizeBytes: 51 * 1024 * 1024 }),
     )
@@ -108,12 +105,12 @@ it("fits a retried TIFF to the pane and follows later resizes", async () => {
   );
 
   await screen.getByRole("button", { name: "Load anyway" }).click();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(host.querySelector("img")?.getBoundingClientRect().width).toBeCloseTo(468);
   });
 
   host.style.width = "340px";
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(host.querySelector("img")?.getBoundingClientRect().width).toBeCloseTo(308);
   });
 });
@@ -126,7 +123,7 @@ it("zooms the image on a trackpad pinch instead of the whole app", async () => {
     { container: host },
   );
   const image = host.querySelector("img")!;
-  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeCloseTo(468));
+  await rs.waitFor(() => expect(image.getBoundingClientRect().width).toBeCloseTo(468));
   await expect.element(screen.getByText("29%")).toBeVisible();
 
   // A desktop thread pop-out creates wheel events in its own window, not this one.
@@ -148,7 +145,7 @@ it("zooms the image on a trackpad pinch instead of the whole app", async () => {
     image.dispatchEvent(pinch);
     expect(pinch.defaultPrevented).toBe(true);
   }
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(image.getBoundingClientRect().width).toBeCloseTo(468 * Math.E ** 0.5, 0),
   );
   popOut.remove();
@@ -164,7 +161,7 @@ it("zooms the image on a trackpad pinch instead of the whole app", async () => {
     image.dispatchEvent(gesture);
     expect(gesture.defaultPrevented).toBe(true);
   }
-  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeLessThan(before));
+  await rs.waitFor(() => expect(image.getBoundingClientRect().width).toBeLessThan(before));
 });
 
 it("keeps a fit below the manual minimum when pinching out", async () => {
@@ -175,7 +172,7 @@ it("keeps a fit below the manual minimum when pinching out", async () => {
     { container: host },
   );
   const image = host.querySelector("img")!;
-  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeCloseTo(468));
+  await rs.waitFor(() => expect(image.getBoundingClientRect().width).toBeCloseTo(468));
 
   await expect.element(screen.getByText("2%")).toBeVisible();
 

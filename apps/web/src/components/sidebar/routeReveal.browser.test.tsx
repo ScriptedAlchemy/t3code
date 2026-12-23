@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { type SidebarRouteReveal, useActiveRowReveal } from "./routeReveal";
+import { within } from "@testing-library/dom";
 
 const ROW_HEIGHT_PX = 24;
 
@@ -57,13 +57,13 @@ describe("useActiveRowReveal", () => {
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
-    await userEvent.hover(screen.getByText("thread-2", { exact: true }));
+    await screen.getByText("thread-2", { exact: true }).hover();
     // Even a no-op scroll forces a layout of the thread being opened.
-    using scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView");
+    using scrollIntoView = rs.spyOn(Element.prototype, "scrollIntoView");
 
     await screen.rerender(<RevealList reveal={reveal} rowKeys={keys} activeKey="thread-2" />);
 
-    await vi.waitFor(() => expect(reveal.pendingKey).toBeNull());
+    await rs.waitFor(() => expect(reveal.pendingKey).toBeNull());
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
@@ -76,7 +76,7 @@ describe("useActiveRowReveal", () => {
       // No router: the route arrives as the activeKey prop.
       { router: false },
     );
-    await expect.element(screen.getByText("thread-4", { exact: true })).toBeInTheDocument();
+    await expect.element(screen.getByText("thread-4", { exact: true })).toBeAttached();
 
     await screen.rerender(
       <RevealList reveal={reveal} rowKeys={rowKeys(50)} activeKey="thread-40" />,
@@ -147,7 +147,7 @@ describe("useActiveRowReveal", () => {
       // Mount a fresh list at scrollTop=0 so the distant row stays skipped by content-visibility:auto
       // when the kept-mounted narrow sheet opens without re-rendering rows.
       const sheetReveal = newReveal();
-      using getClientRects = vi.spyOn(Element.prototype, "getClientRects");
+      using getClientRects = rs.spyOn(Element.prototype, "getClientRects");
       await using sheetScreen = await render(
         <SkippedContentList
           reveal={sheetReveal}
@@ -157,10 +157,10 @@ describe("useActiveRowReveal", () => {
         />,
         { router: false },
       );
-      await vi.waitFor(() => expect(getClientRects).toHaveBeenCalled());
+      await rs.waitFor(() => expect(getClientRects).toHaveBeenCalled());
       expect(sheetReveal.pendingKey).toBe("thread-190");
 
-      const wrapper = sheetScreen.getByTestId("sheet-wrapper").element() as HTMLElement;
+      const wrapper = within(sheetScreen.container).getByTestId("sheet-wrapper") as HTMLElement;
       wrapper.style.display = "";
       await expect.element(sheetScreen.getByText("thread-190", { exact: true })).toBeInViewport();
       expect(sheetReveal.pendingKey).toBeNull();

@@ -3,22 +3,22 @@ import {
   getProviderPluginClients,
   initializeProviderPluginClients,
 } from "@t3tools/client-runtime/provider-plugins";
-import { page, userEvent } from "vite-plus/test/browser";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "@rstest/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 
-const actions = vi.hoisted(() => ({
-  toast: vi.fn(),
-  onOpenChange: vi.fn(),
+const actions = rs.hoisted(() => ({
+  toast: rs.fn(),
+  onOpenChange: rs.fn(),
   canManageProviders: true,
 }));
-const settingsHooks = vi.hoisted(() => ({
-  read: vi.fn(() => ({ providerInstances: {} })),
-  mutate: vi.fn(),
-  useMutation: vi.fn(),
+const settingsHooks = rs.hoisted(() => ({
+  read: rs.fn(() => ({ providerInstances: {} })),
+  mutate: rs.fn(),
+  useMutation: rs.fn(),
 }));
-const preparedAgent = vi.hoisted((): AcpRegistrySearchAgent => ({
+const preparedAgent = rs.hoisted((): AcpRegistrySearchAgent => ({
   id: "kilo",
   name: "Kilo Code",
   version: "4.2.0",
@@ -33,11 +33,14 @@ const preparedAgent = vi.hoisted((): AcpRegistrySearchAgent => ({
 }));
 
 // The Add dialog captures its options at import time, as it does after plugin bootstrap.
-vi.mock(import("./providerDriverMeta"), async (original) => {
-  const actual = await original();
-  const { ProviderDriverKind } = await import("@t3tools/contracts");
-  const { makeProviderClientRegistry } = await import("@t3tools/provider-core/client");
-  const Schema = await import("effect/Schema");
+rs.mock(import("./providerDriverMeta"), () => {
+  const actual = rs.requireActual<typeof import("./providerDriverMeta")>("./providerDriverMeta");
+  const { ProviderDriverKind } =
+    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
+  const { makeProviderClientRegistry } = rs.requireActual<
+    typeof import("@t3tools/provider-core/client")
+  >("@t3tools/provider-core/client");
+  const Schema = rs.requireActual<typeof import("effect/Schema")>("effect/Schema");
   return {
     ...actual,
     providerClients: makeProviderClientRegistry([
@@ -55,30 +58,38 @@ vi.mock(import("./providerDriverMeta"), async (original) => {
   };
 });
 
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  ),
   squashAtomCommandFailure: () => new Error("The settings update failed."),
 }));
-vi.mock(import("../../hooks/useSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../hooks/useSettings"), () => ({
+  ...rs.requireActual<typeof import("../../hooks/useSettings")>("../../hooks/useSettings"),
   useEnvironmentSettings: settingsHooks.read as never,
   usePersistEnvironmentProviderInstanceMutation: settingsHooks.useMutation as never,
 }));
-vi.mock(import("../../state/session"), async (original) => {
+rs.mock(import("../../state/session"), () => {
   const hasScope = (environmentId: EnvironmentId, scope: string) =>
     environmentId === "remote-device" && scope === "providers:manage" && actions.canManageProviders;
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
   };
 });
-vi.mock(import("../ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("../ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return { ...actual, toastManager: { ...actual.toastManager, add: actions.toast } };
 });
-vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./AcpRegistrySearchStep"), () => ({
+  ...rs.requireActual<typeof import("./AcpRegistrySearchStep")>("./AcpRegistrySearchStep"),
   AcpRegistrySearchStep: ((props: {
     onPrepared: (agent: AcpRegistrySearchAgent) => void;
     onManualConfiguration: () => void;
@@ -97,8 +108,10 @@ vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
     </div>
   )) as never,
 }));
-vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./ProviderWizardAuthenticationStep"), () => ({
+  ...rs.requireActual<typeof import("./ProviderWizardAuthenticationStep")>(
+    "./ProviderWizardAuthenticationStep",
+  ),
   ProviderWizardAuthenticationStep: (props: {
     environmentId: string;
     instanceId: string;
@@ -114,6 +127,16 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
 }));
 
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "../ui/toast" with { rstest: "importActual" };
+
+import { asLocator } from "../../../test/browserActions";
 
 const remoteEnvironmentId = EnvironmentId.make("remote-device");
 
@@ -147,7 +170,7 @@ const input = (selector: string) => {
   return found!;
 };
 async function type(selector: string, value: string) {
-  await userEvent.fill(input(selector), value);
+  await asLocator(input(selector)).fill(value);
   await act(async () => input(selector).blur());
 }
 const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
@@ -168,14 +191,14 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await click("Show more");
     const option = page.getByRole("radio", { name: "Federation fixture", exact: true });
     await expect.element(option).toBeVisible();
-    await userEvent.click(option);
+    await asLocator(option).click();
     await click("Next");
     await click("Next");
     const endpoint = page.getByRole("textbox", { name: "Endpoint", exact: true });
     await expect.element(endpoint).toBeVisible();
-    await userEvent.click(endpoint);
-    await userEvent.fill(endpoint, "fixture://account");
-    await userEvent.tab();
+    await asLocator(endpoint).click();
+    await asLocator(endpoint).fill("fixture://account");
+    await page.keyboard.tab();
     await expect.element(endpoint).toHaveValue("fixture://account");
     const submit = page.getByRole("button", { name: "Add instance", exact: true });
     await expect.element(submit).toBeEnabled();
@@ -207,7 +230,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
       await using _screen = await render(dialog());
       await expect
         .element(page.getByRole("radio", { name: "Grok Build", exact: true }))
-        .not.toBeInTheDocument();
+        .not.toBeAttached();
       await expect.element(page.getByRole("radio", { name: "Codex", exact: true })).toBeVisible();
       await click("Configure manually");
       await click("Next");

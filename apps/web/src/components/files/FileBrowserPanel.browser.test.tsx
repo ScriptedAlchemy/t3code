@@ -1,10 +1,11 @@
 import { EnvironmentId, type ProjectEntry } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 import { render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
+import { typeKeys, asLocator } from "../../../test/browserActions";
 
 const entries: readonly ProjectEntry[] = [
   { path: "src", kind: "directory" },
@@ -38,14 +39,14 @@ const pathSearch = {
   refresh: () => {},
 };
 
-vi.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
-vi.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
-vi.mock("~/fileContextMenu", () => ({
+rs.mock("./useDirectoryEntries", () => ({ useDirectoryEntries: () => directory }));
+rs.mock("~/state/queries", () => ({ useProjectPathSearch: () => pathSearch }));
+rs.mock("~/fileContextMenu", () => ({
   useFileContextMenu: () => ({ buildItems: () => [], activate: () => Promise.resolve() }),
 }));
-const downloadFile = vi.fn();
-vi.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
-vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
+const downloadFile = rs.fn();
+rs.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
+rs.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
 
 function findTreeRow(path: string): HTMLElement | null {
   for (const host of document.querySelectorAll("*")) {
@@ -67,7 +68,7 @@ function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
 
 describe("FileBrowserPanel", () => {
   it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
-    const onOpenFile = vi.fn();
+    const onOpenFile = rs.fn();
     await using _screen = await render(
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files")}
@@ -79,7 +80,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />,
     );
-    await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
+    await rs.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
     const row = findTreeRow("README.md")!;
 
     const dataTransfer = new DataTransfer();
@@ -88,20 +89,20 @@ describe("FileBrowserPanel", () => {
     );
     // The tree selects the row the drag picked up; mid-drag that must not open it.
     row.click();
-    await vi.waitFor(() => expect(row.getAttribute("aria-selected")).toBe("true"));
+    await rs.waitFor(() => expect(row.getAttribute("aria-selected")).toBe("true"));
 
     expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toContain("README.md");
     expect(onOpenFile).not.toHaveBeenCalled();
 
     row.dispatchEvent(new DragEvent("dragend", { bubbles: true, composed: true, dataTransfer }));
-    await vi.waitFor(() => expect(row.getAttribute("aria-selected")).not.toBe("true"));
+    await rs.waitFor(() => expect(row.getAttribute("aria-selected")).not.toBe("true"));
 
     row.click();
-    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(1));
+    await rs.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(1));
 
     // The selection stays put, so reopening the selected file must not depend on a selection change.
     row.click();
-    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
+    await rs.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
   });
 
   it("search keeps typed spaces and casing while filtering", async () => {
@@ -118,10 +119,10 @@ describe("FileBrowserPanel", () => {
       />,
     );
     const search = page.getByRole("searchbox", { name: "Search repo files" });
-    await userEvent.type(search, "My notes");
+    await typeKeys(search, "My notes");
 
     await expect.element(search).toHaveValue("My notes");
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       expect(findTreeRow("my notes.md")).not.toBeNull();
       expect(findTreeRow("README.md")).toBeNull();
     });
@@ -146,8 +147,8 @@ describe("FileBrowserPanel", () => {
     ]);
     await using screen = await render(renderPanel());
     const search = page.getByRole("searchbox", { name: "Search repo files" });
-    await userEvent.fill(search, "generated-");
-    await vi.waitFor(() => expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull());
+    await asLocator(search).fill("generated-");
+    await rs.waitFor(() => expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull());
 
     directory.entries = [
       ...directory.entries,
@@ -158,7 +159,7 @@ describe("FileBrowserPanel", () => {
     ];
     await screen.rerender(renderPanel());
 
-    await vi.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
+    await rs.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
     expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
     await expect.element(search).toHaveValue("generated-");
   });

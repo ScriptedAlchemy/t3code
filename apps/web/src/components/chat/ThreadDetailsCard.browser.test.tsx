@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { act, render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
@@ -9,8 +9,8 @@ import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 
-vi.mock(import("~/state/query"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/query"), () => ({
+  ...rs.requireActual<typeof import("~/state/query")>("~/state/query"),
   useEnvironmentQuery: () => ({ data: null, error: null }) as never,
 }));
 const threadB: ScopedThreadRef = {
@@ -109,7 +109,7 @@ it("reopens after a normal close", async () => {
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
   await setOpen(false);
-  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Details for thread-b")).not.toBeAttached();
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 
@@ -97,7 +97,7 @@ it("registers a row's matches only while it is near the viewport, and again afte
      <div data-timeline-row-id="far"><div data-thread-find-text>e e</div></div>`,
   );
   const [near, far] = [...timeline.container.querySelectorAll("[data-thread-find-text]")];
-  const onActiveRange = vi.fn<(range: Range | null) => void>();
+  const onActiveRange = rs.fn<(range: Range | null) => void>();
   await using _screen = await render(
     <Highlights
       container={timeline.container}
@@ -113,10 +113,10 @@ it("registers a row's matches only while it is near the viewport, and again afte
   expect(far!.contains(onActiveRange.mock.lastCall?.[0]?.startContainer ?? null)).toBe(true);
 
   near!.append(" e");
-  await vi.waitFor(() => expect(paintedIn(near!)).toBe(4));
+  await rs.waitFor(() => expect(paintedIn(near!)).toBe(4));
 
   timeline.container.scrollTop = timeline.container.scrollHeight;
-  await vi.waitFor(() => expect([paintedIn(near!), paintedIn(far!)]).toEqual([0, 1]));
+  await rs.waitFor(() => expect([paintedIn(near!), paintedIn(far!)]).toEqual([0, 1]));
 });
 
 it("opens a folded match when find navigates to it, and leaves a fold the user closes closed", async () => {
@@ -129,7 +129,7 @@ it("opens a folded match when find navigates to it, and leaves a fold the user c
     reveals++;
     fold.removeAttribute("hidden");
   });
-  const onActiveRange = vi.fn<(range: Range | null) => void>();
+  const onActiveRange = rs.fn<(range: Range | null) => void>();
   const highlights = (navigationId: number, activeOccurrence: number) => (
     <Highlights
       container={timeline.container}
@@ -140,11 +140,11 @@ it("opens a folded match when find navigates to it, and leaves a fold the user c
       onActiveRange={onActiveRange}
     />
   );
-  const shown = () => vi.waitFor(() => expect(onActiveRange.mock.lastCall?.[0]).toBeTruthy());
+  const shown = () => rs.waitFor(() => expect(onActiveRange.mock.lastCall?.[0]).toBeTruthy());
   const collapseStays = async () => {
     const calls = onActiveRange.mock.calls.length;
     fold.setAttribute("hidden", "until-found");
-    await vi.waitFor(() => expect(onActiveRange.mock.calls.length).toBeGreaterThan(calls));
+    await rs.waitFor(() => expect(onActiveRange.mock.calls.length).toBeGreaterThan(calls));
     expect(fold.hasAttribute("hidden")).toBe(true);
   };
   await using screen = await render(highlights(0, 0));

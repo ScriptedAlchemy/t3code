@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
-import { expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { pressKeys, accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 function Composer({
   dialog = false,
@@ -91,32 +93,38 @@ function Composer({
 
 const editor = () => page.getByRole("textbox", { name: "Message" });
 const stash = () => page.getByRole("list", { name: "Stashed prompts" });
-const press = (keys: string) => userEvent.keyboard(keys);
+const press = (keys: string) => pressKeys(keys);
 const focus = (element: Element) => act(async () => (element as HTMLElement).focus());
 
 it("restores the highlighted prompt on Enter from the stash badge while keeping drawer button Enter native", async () => {
   await using _screen = await render(<Composer initialOpen={false} />);
-  const badge = page.getByRole("button", { name: /Open stash/ }).element();
+  const badge = within(document.body).getByRole("button", { name: /Open stash/ });
   await focus(badge);
   await press("{Enter}");
-  await expect.element(stash()).toBeInTheDocument();
+  await expect.element(stash()).toBeAttached();
 
   await press("{ArrowDown}{Enter}");
   await expect.element(editor()).toHaveValue("second prompt");
-  await expect.element(stash()).not.toBeInTheDocument();
+  await expect.element(stash()).not.toBeAttached();
 
   await focus(badge);
   await press("{Enter}");
-  await expect.element(stash()).toBeInTheDocument();
-  await focus(page.getByRole("button", { name: "Delete stashed prompt" }).element());
+  await expect.element(stash()).toBeAttached();
+  await focus(
+    within(document.body).getByRole("button", {
+      name: accessibleName("Delete stashed prompt", false),
+    }),
+  );
   await press("{Enter}");
-  await expect.element(stash()).not.toBeInTheDocument();
+  await expect.element(stash()).not.toBeAttached();
   await expect.element(editor()).toHaveValue("second prompt");
 });
 
 it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Backspace", async () => {
   await using _screen = await render(<Composer />);
-  await focus(editor().element());
+  await focus(
+    within(document.body).getByRole("textbox", { name: accessibleName("Message", false) }),
+  );
 
   for (const chord of [
     "{Control>}{Shift>}{Backspace}{/Shift}{/Control}",
@@ -128,9 +136,9 @@ it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Bac
   }
 
   await press("{Control>}{Backspace}{/Control}");
-  await expect.element(stash().getByText("first prompt")).not.toBeInTheDocument();
+  await expect.element(stash().getByText("first prompt")).not.toBeAttached();
   await expect.element(stash().getByText("second prompt")).toBeVisible();
 
   await press("{Meta>}{Backspace}{/Meta}");
-  await expect.element(stash()).not.toBeInTheDocument();
+  await expect.element(stash()).not.toBeAttached();
 });

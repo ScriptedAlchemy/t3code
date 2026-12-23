@@ -5,7 +5,7 @@ import {
   ThreadId,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import "~/index.css";
 

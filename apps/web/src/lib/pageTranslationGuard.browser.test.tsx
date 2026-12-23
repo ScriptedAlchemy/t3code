@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { render } from "../../test/render";
 import { guardDomAgainstPageTranslation } from "./pageTranslationGuard";
@@ -35,8 +35,8 @@ describe("guardDomAgainstPageTranslation", () => {
 
     // Removing "Working" hits removeChild; placing the icon before "for 2s" hits insertBefore.
     await screen.rerender(<Status running={false} />);
-    await expect.element(screen.getByTestId("done")).toBeInTheDocument();
+    await expect.element(screen.getByTestId("done")).toBeAttached();
     await screen.rerender(<Status running />);
-    await expect.element(screen.getByTestId("done")).not.toBeInTheDocument();
+    await expect.element(screen.getByTestId("done")).not.toBeAttached();
   });
 });

@@ -1,15 +1,20 @@
-import { vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
 const nativePreview = {
-  navigate: vi.fn(async (_tabId: string, _url: string) => {}),
-  refresh: vi.fn(async (_tabId: string) => {}),
+  navigate: rs.fn(async (_tabId: string, _url: string) => {}),
+  refresh: rs.fn(async (_tabId: string) => {}),
   recording: {},
 };
 
 // The preview adapter captures the native bridge at module load.
-vi.stubGlobal("desktopBridge", { preview: nativePreview });
+rs.stubGlobal("desktopBridge", { preview: nativePreview });
 try {
   await import("../src/components/preview/previewBridge");
 } finally {
-  vi.unstubAllGlobals();
+  rs.unstubAllGlobals();
 }
+
+beforeEach(() => {
+  nativePreview.navigate.mockClear();
+  nativePreview.refresh.mockClear();
+});

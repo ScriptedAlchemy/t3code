@@ -1,24 +1,14 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { useState } from "react";
-import { userEvent } from "vite-plus/test/browser";
+
 import { render } from "../../../test/render";
 import "~/index.css";
 
-// Vite serves the worker module through its transform with an inline source map (6.8 MB for
-// a 1.3 MB file), which dominated this test under CPU contention. A blob of the raw file is the
-// same code without the dev-server cost.
-vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), async () => {
-  const { default: source } = await import("pdfjs-dist/build/pdf.worker.min.mjs?raw");
-  return {
-    default: URL.createObjectURL(new Blob([source], { type: "text/javascript" })),
-  };
-});
-
 // Holds one page's Find text until the test opens it, so a scan can be observed mid-flight.
-const findGate = vi.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
-const textReads = vi.hoisted(() => ({ count: 0 }));
-vi.mock(import("./pdfDocument"), async (importOriginal) => {
-  const actual = await importOriginal();
+const findGate = rs.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
+const textReads = rs.hoisted(() => ({ count: 0 }));
+rs.mock(import("./pdfDocument"), () => {
+  const actual = rs.requireActual<typeof import("./pdfDocument")>("./pdfDocument");
   return {
     ...actual,
     openPdf: (bytes) => {
@@ -45,6 +35,9 @@ vi.mock(import("./pdfDocument"), async (importOriginal) => {
 });
 
 import PdfViewer, { type PdfViewState } from "./PdfViewer";
+
+import { pressKeys, accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 // Page 1 is a short banner whose title is drawn in two runs with a font change, so pdf.js
 // splits it into two text spans. Page 2 is a letter page rotated a quarter turn.
@@ -92,35 +85,35 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
       container,
     });
     // The milestone is pdf.js booting its worker and parsing the document, not a frame count.
-    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible({ timeout: 10_000 });
     const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
     // Fit width follows the measured viewport, which settles once the scrollbar appears.
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       const canvas = region.querySelector('canvas[aria-label="Page 1"]')!;
       expect(canvas.getBoundingClientRect().width).toBe(region.clientWidth - 32);
       expect(region.scrollWidth).toBe(region.clientWidth);
     });
 
     const find = screen.getByRole("searchbox", { name: "Find in PDF" });
-    await expect.element(find).not.toBeInTheDocument();
+    await expect.element(find).not.toBeAttached();
     region.focus();
-    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
-    await expect.element(find).toHaveFocus();
+    await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
+    await expect.element(find).toBeFocused();
     await find.fill("quarterly outlook");
-    await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
-    await vi.waitFor(() =>
+    await expect.element(screen.getByRole("status")).toContainText("1/1");
+    await rs.waitFor(() =>
       expect(
         Array.from(region.querySelectorAll(".pdf-find-match"), (span) => span.textContent),
       ).toEqual(["Quarter", "ly outlook"]),
     );
-    await vi.waitFor(() => expect(textReads.count).toBe(2));
+    await rs.waitFor(() => expect(textReads.count).toBe(2));
 
     await find.fill("budget");
     await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
-    await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+    await expect.element(screen.getByRole("status")).toContainText("1/1");
     // Refining the query reuses each page's text from the first search.
     expect(textReads.count).toBe(2);
-    const rotated = await vi.waitFor(() => {
+    const rotated = await rs.waitFor(() => {
       const span = Array.from(region.querySelectorAll("[data-pdf-text-layer] span")).find(
         (node) => node.textContent === "Budget and risks",
       );
@@ -145,12 +138,12 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     expect(selection.toString()).toBe("Budget and risks");
     selection.removeAllRanges();
 
-    await userEvent.keyboard("{Escape}");
-    await expect.element(find).not.toBeInTheDocument();
-    await vi.waitFor(() => expect(region.querySelector(".pdf-find-match")).toBeNull());
-    await expect.element(screen.getByRole("region", { name: "Planning PDF" })).toHaveFocus();
-    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
-    await expect.element(find).toHaveFocus();
+    await pressKeys("{Escape}");
+    await expect.element(find).not.toBeAttached();
+    await rs.waitFor(() => expect(region.querySelector(".pdf-find-match")).toBeNull());
+    await expect.element(screen.getByRole("region", { name: "Planning PDF" })).toBeFocused();
+    await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
+    await expect.element(find).toBeFocused();
     await expect.element(find).toHaveValue("");
   } finally {
     URL.revokeObjectURL(url);
@@ -159,14 +152,14 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
 
 it("offers to load a large remote PDF and reports an unavailable PDF separately", async () => {
   const url = "https://files.example.test/planning.pdf";
-  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(
+  const fetch = rs.fn<typeof globalThis.fetch>().mockImplementation(
     async () =>
       new Response(testPdf(), {
         headers: { "content-length": String(51 * 1024 * 1024) },
       }),
   );
   const originalFetch = globalThis.fetch;
-  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+  rs.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
     input === url ? fetch(input, init) : originalFetch(input, init),
   );
   try {
@@ -178,21 +171,22 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
       .element(screen.getByText("This file is too large to preview.", { exact: true }))
       .toBeVisible();
     await expect.element(screen.getByText("51.0 MB", { exact: true })).toBeVisible();
-    await expect.element(saveFile).not.toBeInTheDocument();
-    await expect.element(screen.getByRole("button", { name: "Next page" })).not.toBeInTheDocument();
-    await expect.element(screen.getByRole("button", { name: "Zoom in" })).not.toBeInTheDocument();
-    const region = screen.getByRole("region", { name: "Remote PDF" });
-    (region.element() as HTMLElement).focus();
-    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
-    await expect
-      .element(screen.getByRole("searchbox", { name: "Find in PDF" }))
-      .not.toBeInTheDocument();
+    await expect.element(saveFile).not.toBeAttached();
+    await expect.element(screen.getByRole("button", { name: "Next page" })).not.toBeAttached();
+    await expect.element(screen.getByRole("button", { name: "Zoom in" })).not.toBeAttached();
+    (
+      within(screen.container).getByRole("region", {
+        name: accessibleName("Remote PDF", false),
+      }) as HTMLElement
+    ).focus();
+    await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
+    await expect.element(screen.getByRole("searchbox", { name: "Find in PDF" })).not.toBeAttached();
     await screen.getByRole("button", { name: "Load anyway" }).click();
-    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible({ timeout: 10_000 });
     await expect.element(saveFile).toBeVisible();
 
     await screen.rerender(<PdfViewer key="local" src={url} title="Local PDF" isLocalFile />);
-    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible({ timeout: 10_000 });
     expect(fetch).toHaveBeenCalledTimes(3);
 
     fetch.mockResolvedValueOnce(new Response(null, { status: 404 }));
@@ -201,9 +195,7 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
       .element(screen.getByText("This file is unavailable.", { exact: true }))
       .toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Try again" })).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Load anyway" }))
-      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Load anyway" })).not.toBeAttached();
 
     fetch
       .mockResolvedValueOnce(new Response(null, { status: 413 }))
@@ -214,7 +206,7 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
     await expect.element(screen.getByText("75.0 MB", { exact: true })).toBeVisible();
     expect(fetch).toHaveBeenLastCalledWith(url, expect.objectContaining({ method: "HEAD" }));
   } finally {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 });
 
@@ -224,9 +216,9 @@ it("zooms on a trackpad pinch, which Chromium sends as a ctrl wheel", async () =
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:600px";
     await using screen = await render(<PdfViewer src={url} title="Pinch PDF" />, { container });
-    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible({ timeout: 10_000 });
     const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
-    const page = await vi.waitFor(() => {
+    const page = await rs.waitFor(() => {
       const canvas = region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
       expect(canvas.getBoundingClientRect().width).toBe(region.clientWidth - 32);
       return canvas;
@@ -248,8 +240,8 @@ it("zooms on a trackpad pinch, which Chromium sends as a ctrl wheel", async () =
     expect(pinch.defaultPrevented).toBe(true);
     await expect
       .element(screen.getByRole("button", { name: "Fit width" }))
-      .not.toHaveTextContent("Fit width");
-    await vi.waitFor(() =>
+      .not.toContainText("Fit width");
+    await rs.waitFor(() =>
       expect(
         region.querySelector('canvas[aria-label="Page 1"]')!.getBoundingClientRect().width,
       ).toBeGreaterThan(fitted),
@@ -265,9 +257,9 @@ it("zooms on a Safari trackpad pinch, which arrives as gesture events", async ()
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:600px";
     await using screen = await render(<PdfViewer src={url} title="Gesture PDF" />, { container });
-    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible({ timeout: 10_000 });
     const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
-    const page = await vi.waitFor(() => {
+    const page = await rs.waitFor(() => {
       const canvas = region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
       expect(canvas.getBoundingClientRect().width).toBe(region.clientWidth - 32);
       return canvas;
@@ -285,8 +277,8 @@ it("zooms on a Safari trackpad pinch, which arrives as gesture events", async ()
     expect(gesture("gesturechange", 1.2).defaultPrevented).toBe(true);
     await expect
       .element(screen.getByRole("button", { name: "Fit width" }))
-      .not.toHaveTextContent("Fit width");
-    await vi.waitFor(() =>
+      .not.toContainText("Fit width");
+    await rs.waitFor(() =>
       expect(
         region.querySelector('canvas[aria-label="Page 1"]')!.getBoundingClientRect().width,
       ).toBeGreaterThan(fitted),
@@ -312,10 +304,10 @@ it("keeps the point under a pinch in place when the parent stores each view chan
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:600px";
     await using screen = await render(<Host />, { container });
-    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    await expect.element(screen.getByText("1 / 2 pages")).toBeVisible({ timeout: 10_000 });
     const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
     const canvas = () => region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(canvas().getBoundingClientRect().width).toBe(region.clientWidth - 32),
     );
     const start = canvas().getBoundingClientRect();
@@ -340,7 +332,7 @@ it("keeps the point under a pinch in place when the parent stores each view chan
           cancelable: true,
         }),
       );
-      await vi.waitFor(() => expect(canvas().getBoundingClientRect().width).toBeGreaterThan(width));
+      await rs.waitFor(() => expect(canvas().getBoundingClientRect().width).toBeGreaterThan(width));
     }
 
     expect(Math.abs(pointY() - y)).toBeLessThan(3);

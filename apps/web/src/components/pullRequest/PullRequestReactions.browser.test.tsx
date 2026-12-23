@@ -1,14 +1,15 @@
 import { EnvironmentId, ProjectId, type PullRequestReaction } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({ send: vi.fn() }));
-vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => state.send }));
-vi.mock("~/state/pullRequests", () => ({ pullRequestEnvironment: { setReaction: {} } }));
+const state = rs.hoisted(() => ({ send: rs.fn() }));
+rs.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => state.send }));
+rs.mock("~/state/pullRequests", () => ({ pullRequestEnvironment: { setReaction: {} } }));
 
 import { PullRequestReactionBar } from "./PullRequestReactions";
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 it("shows a reaction removed on the host after its toggle synced", async () => {
   state.send.mockReset();
@@ -29,16 +30,18 @@ it("shows a reaction removed on the host after its toggle synced", async () => {
     />
   );
   await using screen = await render(ui([others]));
-  await userEvent.click(screen.getByRole("button", { name: "thumbs up, 1", exact: true }));
+  await screen.getByRole("button", { name: "thumbs up, 1", exact: true }).click();
   await expect
     .element(screen.getByRole("button", { name: "thumbs up, 2", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
 
   await screen.rerender(ui([{ ...others, count: 2, viewerHasReacted: true }]));
   await screen.rerender(ui([others]));
-  expect(screen.getByRole("button", { name: "thumbs up, 2", exact: true }).elements().length).toBe(
-    0,
-  );
+  expect(
+    within(screen.container).queryAllByRole("button", {
+      name: accessibleName("thumbs up, 2", true),
+    }).length,
+  ).toBe(0);
   await expect
     .element(screen.getByRole("button", { name: "thumbs up, 1", exact: true }))
     .toHaveAttribute("aria-pressed", "false");

@@ -1,3 +1,4 @@
+import { within } from "@testing-library/dom";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   WS_METHODS,
@@ -21,8 +22,8 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as RpcClientError from "effect/rpc/RpcClientError";
-import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -38,6 +39,8 @@ import {
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
+import { commands as commands2 } from "@rstest/browser";
+import { asLocator } from "./browserActions";
 
 it.each([
   { width: 320, withContext: false },
@@ -234,24 +237,24 @@ async function exerciseIndex({ width, withContext }: { width: number; withContex
   const status = page.getByTestId("federated-index-status");
   const editor = page.getByTestId("composer-editor");
   await page.getByRole("button", { name: "Expand composer" }).click();
-  await cdp().send("Input.insertText", { text: "Keep the indexing draft" });
+  await commands2.sendCdp("Input.insertText", { text: "Keep the indexing draft" });
   const contextAction = page.getByTestId("federated-thread-context");
   if (withContext) await expect.element(contextAction).toBeEnabled();
-  else await expect.element(contextAction).not.toBeInTheDocument();
+  else await expect.element(contextAction).not.toBeAttached();
   await expect.element(action).toBeEnabled();
-  await expect.element(status).toHaveTextContent("Fixture index ready");
+  await expect.element(status).toContainText("Fixture index ready");
   const attach = page.getByRole("button", { name: "Attach files", exact: true });
   const checkActions = async () => {
     await expect.element(status).toBeVisible();
-    for (const locator of [
-      attach,
-      page.getByRole("button", { name: "GPT-5.4", exact: true }),
-      ...(withContext ? [contextAction] : []),
-      action,
-      page.getByRole("button", { name: "Submit message", exact: true }),
+    const queries = within(document.body);
+    for (const button of [
+      queries.getByRole("button", { name: "Attach files" }),
+      queries.getByRole("button", { name: "GPT-5.4" }),
+      ...(withContext ? [queries.getByTestId("federated-thread-context")] : []),
+      queries.getByTestId("federated-index"),
+      queries.getByRole("button", { name: "Submit message" }),
     ]) {
-      await expect.element(locator).toBeEnabled();
-      const button = locator.element();
+      await expect.element(button).toBeEnabled();
       const { left, top, width, height } = button.getBoundingClientRect();
       const hit = document.elementFromPoint(left + width / 2, top + height / 2);
       expect(
@@ -262,7 +265,7 @@ async function exerciseIndex({ width, withContext }: { width: number; withContex
     const fileInput = document.querySelector<HTMLInputElement>(
       'form[data-chat-composer-form] input[type="file"]',
     );
-    const openPicker = vi.fn((event: Event) => event.preventDefault());
+    const openPicker = rs.fn((event: Event) => event.preventDefault());
     fileInput!.addEventListener("click", openPicker, { once: true });
     await attach.click();
     expect(openPicker).toHaveBeenCalledOnce();
@@ -279,20 +282,20 @@ async function exerciseIndex({ width, withContext }: { width: number; withContex
   await action.click();
   const finishFirst = await firstCommand.promise;
   await expect.element(action).toBeDisabled();
-  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toBeFocused();
   await act(finishFirst);
-  await expect.element(action).toHaveTextContent("Cancel index");
+  await expect.element(action).toContainText("Cancel index");
   await act(() =>
     commit(first.id, { epoch: 1, status: "running", completed: 1, total: 3, symbols: 2 }),
   );
-  await expect.element(status).toHaveTextContent("Index progress 1/3 files");
+  await expect.element(status).toContainText("Index progress 1/3 files");
   expect(
     observations.filter((observer) => observer.input.scope.threadId === first.id),
   ).toHaveLength(1);
   await act(() => original.disconnect());
   expect((await resumed.promise).cursor).toBe(`${first.id}-2`);
   expect((await resynced.promise).cursor).toBeUndefined();
-  await expect.element(status).toHaveTextContent("Index progress 1/3 files");
+  await expect.element(status).toContainText("Index progress 1/3 files");
   await act(() =>
     commit(first.id, {
       epoch: 1,
@@ -303,7 +306,7 @@ async function exerciseIndex({ width, withContext }: { width: number; withContex
       symbols: 2,
     }),
   );
-  await expect.element(status).toHaveTextContent("Index failed. Start again to retry.");
+  await expect.element(status).toContainText("Index failed. Start again to retry.");
   await expect.element(action).toHaveAccessibleName("Retry index");
   await checkActions();
   await action.click();
@@ -315,31 +318,31 @@ async function exerciseIndex({ width, withContext }: { width: number; withContex
   await confirm();
   await expect
     .element(status)
-    .toHaveTextContent("Confirm the previous index action before starting another.");
+    .toContainText("Confirm the previous index action before starting another.");
   await confirm();
   expect(commands[2]?.commandId).toBe(commands[1]?.commandId);
   expect(commands[3]?.commandId).toBe(commands[1]?.commandId);
-  await expect.element(action).toHaveTextContent("Cancel index");
+  await expect.element(action).toContainText("Cancel index");
   await act(() =>
     commit(first.id, { epoch: 2, status: "completed", completed: 3, total: 3, symbols: 7 }),
   );
-  await expect.element(status).toHaveTextContent("Indexed 3/3 files · 7 symbols");
+  await expect.element(status).toContainText("Indexed 3/3 files · 7 symbols");
   await checkActions();
-  await expect.element(editor).toMatchTextContent(/Keep the indexing draft/);
-  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toContainText(/Keep the indexing draft/);
+  await expect.element(editor).toBeFocused();
   await expect
     .element(page.getByRole("button", { name: "Submit message", exact: true }))
     .toBeEnabled();
 
   await action.click();
-  await expect.element(action).toHaveTextContent("Cancel index");
+  await expect.element(action).toContainText("Cancel index");
   const observingWork = observations.find(
     (observer) => observer.active && observer.input.scope.threadId === first.id,
   )!;
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
   await observingWork.closed;
-  await userEvent.click(editor);
-  await expect.element(status).toHaveTextContent("Fixture index ready");
+  await asLocator(editor).click();
+  await expect.element(status).toContainText("Fixture index ready");
   expect(commands.map((command) => command.commandName)).toEqual([
     "start",
     "start",
@@ -350,13 +353,13 @@ async function exerciseIndex({ width, withContext }: { width: number; withContex
   await act(() => {
     observingWork.emit(frame(observingWork.input, "update"));
   });
-  await expect.element(status).toHaveTextContent("Fixture index ready");
+  await expect.element(status).toContainText("Fixture index ready");
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${first.id}` }));
-  await userEvent.click(editor);
-  await expect.element(action).toHaveTextContent("Cancel index");
-  await expect.element(editor).toMatchTextContent(/Keep the indexing draft/);
+  await asLocator(editor).click();
+  await expect.element(action).toContainText("Cancel index");
+  await expect.element(editor).toContainText(/Keep the indexing draft/);
   await action.click();
-  await expect.element(status).toHaveTextContent("Stopped after 0/3 files");
+  await expect.element(status).toContainText("Stopped after 0/3 files");
   expect(commands.map((command) => command.commandName)).toEqual([
     "start",
     "start",

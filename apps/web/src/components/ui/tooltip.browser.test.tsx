@@ -1,10 +1,12 @@
-import { expect, it, vi } from "vite-plus/test";
-import { commands, page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { commands, page } from "@rstest/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
+import { within } from "@testing-library/dom";
+import { asLocator, pressKeys, accessibleName } from "../../../test/browserActions";
 
 function TimelineAction({ shared }: { shared: boolean }) {
   if (shared) {
@@ -35,16 +37,18 @@ it("allows pointer selection in a path tooltip opened by a direct trigger", asyn
     </div>,
   );
 
-  await userEvent.hover(screen.getByRole("button", { name: "Quarterly summary" }));
+  await screen.getByRole("button", { name: "Quarterly summary" }).hover();
   const filename = page.getByText("quarterly-summary.png", { exact: true });
   await expect.element(filename).toBeVisible();
-  const popup = filename.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
-  await userEvent.tripleClick(popup);
+  const popup = within(document.body)
+    .getByText("quarterly-summary.png")
+    .closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  await asLocator(popup).click({ clickCount: 3 });
   expect(window.getSelection()?.toString()).toBe(path);
   await expect.element(filename).toBeVisible();
 
   await commands.resetPointer();
-  await expect.element(filename).not.toBeInTheDocument();
+  await expect.element(filename).not.toBeAttached();
 });
 
 it.each([
@@ -55,7 +59,7 @@ it.each([
 ])(
   "scrolling with a $focus-focused hovered trigger (shared: $shared) keeps it open: $keptOpen",
   async (c) => {
-    const onScroll = vi.fn();
+    const onScroll = rs.fn();
     await using screen = await render(
       <TooltipScrollDismissArea
         data-testid="timeline"
@@ -69,21 +73,21 @@ it.each([
     const trigger = screen.getByRole("button", { name: "Timeline action" });
     if (c.focus === "mouse") {
       // A press closes the tooltip; hovering again reopens it with mouse focus kept.
-      await userEvent.click(trigger);
-      await userEvent.unhover(trigger);
+      await asLocator(trigger).click();
+      await commands.resetPointer();
     } else {
-      await userEvent.keyboard("{Tab}");
+      await pressKeys("{Tab}");
     }
-    await userEvent.hover(trigger);
-    await expect.element(trigger).toHaveFocus();
+    await asLocator(trigger).hover();
+    await expect.element(trigger).toBeFocused();
     await expect.element(page.getByText("Description")).toBeVisible();
 
     // One pixel keeps the pointer over the trigger, so only the scroll can close it.
-    screen.getByTestId("timeline").element().scrollTop = 1;
-    await vi.waitFor(() => expect(onScroll).toHaveBeenCalledOnce());
+    within(screen.container).getByTestId("timeline").scrollTop = 1;
+    await rs.waitFor(() => expect(onScroll).toHaveBeenCalledOnce());
 
     if (c.keptOpen) await expect.element(page.getByText("Description")).toBeVisible();
-    else await expect.element(page.getByText("Description")).not.toBeInTheDocument();
+    else await expect.element(page.getByText("Description")).not.toBeAttached();
   },
 );
 
@@ -106,11 +110,11 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
     </SharedTooltipProvider>,
   );
 
-  await userEvent.hover(screen.getByRole("button", { name: "Settle" }));
+  await screen.getByRole("button", { name: "Settle" }).hover();
   await expect.element(page.getByText("Settle thread")).toBeVisible();
 
-  await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
-  await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Outside" }).hover();
+  await expect.element(page.getByText("Settle thread")).not.toBeAttached();
 });
 
 it("keeps a held side popup in place when its trigger moves as the pointer enters the popup", async () => {
@@ -133,25 +137,35 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
   );
 
   const trigger = screen.getByRole("button", { name: "Badge" });
-  await userEvent.hover(trigger);
+  await asLocator(trigger).hover();
   const label = page.getByText("Linked pull request");
   await expect.element(label).toBeVisible();
-  const popup = label.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
-  const triggerLeft = trigger.element().getBoundingClientRect().left;
-  await vi.waitFor(() =>
+  const popup = within(document.body)
+    .getByText("Linked pull request", { exact: false })
+    .closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  const triggerLeft = within(screen.container)
+    .getByRole("button", { name: accessibleName("Badge", false) })
+    .getBoundingClientRect().left;
+  await rs.waitFor(() =>
     expect(popup.getBoundingClientRect().left).toBeCloseTo(
-      trigger.element().getBoundingClientRect().right,
+      within(screen.container)
+        .getByRole("button", { name: accessibleName("Badge", false) })
+        .getBoundingClientRect().right,
       0,
     ),
   );
   const popupLeft = popup.getBoundingClientRect().left;
 
-  await userEvent.hover(popup);
-  await vi.waitFor(() =>
-    expect(trigger.element().getBoundingClientRect().left).toBeGreaterThan(triggerLeft),
+  await asLocator(popup).hover();
+  await rs.waitFor(() =>
+    expect(
+      within(screen.container)
+        .getByRole("button", { name: accessibleName("Badge", false) })
+        .getBoundingClientRect().left,
+    ).toBeGreaterThan(triggerLeft),
   );
   await expect.element(label).toBeVisible();
-  await vi.waitFor(() => expect(document.getAnimations()).toEqual([]));
+  await rs.waitFor(() => expect(document.getAnimations()).toEqual([]));
   expect(popup.getBoundingClientRect().left).toBeCloseTo(popupLeft, 0);
 });
 
@@ -168,6 +182,6 @@ it("shows a disabled-reason tooltip on a disabled trigger that opts in", async (
     </SharedTooltipProvider>,
   );
 
-  await userEvent.hover(screen.getByRole("option", { name: "Disabled item" }));
+  await screen.getByRole("option", { name: "Disabled item" }).hover();
   await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
 });

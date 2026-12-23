@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "./useLiveRefresh";
@@ -21,7 +21,7 @@ function Probe(props: {
 
 describe("useLiveRefresh", () => {
   it("with refreshOnShow, reads on every show unless it read within the floor", async () => {
-    const refresh = vi.fn();
+    const refresh = rs.fn();
     // The first enable reads the clock.
     using _timers = fakeTimers({ now: 1_000_000 });
     const probe = (enabled: boolean) => (
@@ -32,19 +32,19 @@ describe("useLiveRefresh", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
 
     await screen.rerender(probe(false));
-    await act(() => vi.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS - 1));
+    await act(() => rs.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS - 1));
     await screen.rerender(probe(true));
     expect(refresh).toHaveBeenCalledTimes(1);
 
     await screen.rerender(probe(false));
-    await act(() => vi.advanceTimersByTime(1));
+    await act(() => rs.advanceTimersByTime(1));
     await screen.rerender(probe(true));
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it("with intervalMs null, never refreshes on a timer", async () => {
-    const periodic = vi.fn();
-    const untimed = vi.fn();
+    const periodic = rs.fn();
+    const untimed = rs.fn();
     // The interaction clock starts when the first view mounts.
     using _timers = fakeTimers({ now: 1_000_000 });
     await using _screen = await render(
@@ -57,7 +57,7 @@ describe("useLiveRefresh", () => {
     );
 
     // Past the default 5 minute interval, but inside the 6 minute idle cutoff.
-    await act(() => vi.advanceTimersByTime(5.5 * 60_000));
+    await act(() => rs.advanceTimersByTime(5.5 * 60_000));
 
     expect(periodic).toHaveBeenCalledTimes(5);
     expect(untimed).not.toHaveBeenCalled();

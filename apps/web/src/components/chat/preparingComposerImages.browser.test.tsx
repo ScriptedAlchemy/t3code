@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { createStore, type StoreApi, useStore } from "zustand";
 
 import { act, render } from "../../../test/render";
@@ -68,7 +68,7 @@ it("sends after pasted images finish compressing, with the compressed image in t
     // A bare hook probe; nothing here navigates.
     { router: false },
   );
-  const submit = vi.fn(() => committedImages);
+  const submit = rs.fn(() => committedImages);
 
   expect(queueSubmit?.(submit)).toBe(false);
 

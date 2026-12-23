@@ -15,14 +15,14 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { GuestPage } from "./GuestPage";
+import { asLocator } from "../../../test/browserActions";
 
 const SHARE_ID = "share-1";
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)));
@@ -192,23 +192,24 @@ function visit(path: string): Disposable {
 describe("GuestPage", () => {
   it("shows the shared thread in the real timeline without opening an environment connection", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
-    using _session = vi
+    using _session = rs
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
-    using _stream = vi
-      .spyOn(window, "EventSource")
-      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
-    using socket = vi.spyOn(window, "WebSocket");
+    using _stream = stubGlobal(
+      "EventSource",
+      fakeEventSource(opening([run("run-1", 1, "completed")], items)),
+    );
+    using socket = rs.spyOn(window, "WebSocket");
     const container = document.createElement("div");
     container.style.cssText = "height: 900px; width: 900px; display: flex; flex-direction: column;";
     await using screen = await render(<GuestPage />, { container });
 
     await expect.element(screen.getByText("All checks pass.")).toBeVisible();
     // A finished turn folds its work, as it does for the owner; the command is inside.
-    await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+    await screen.getByRole("button", { name: /Worked for/ }).click();
     await expect.element(screen.getByText("vp run check:changed")).toBeVisible();
     // Expanding the command shows its output, read through the guest route.
-    await userEvent.click(screen.getByText("vp run check:changed"));
+    await screen.getByText("vp run check:changed").click();
     await expect.element(screen.getByText("4 files checked")).toBeVisible();
     await expect
       .element(screen.getByTitle("Chart"))
@@ -220,25 +221,26 @@ describe("GuestPage", () => {
     expect(screen.container.querySelector('[aria-label="Fork from this response"]')).toBeNull();
     expect(socket).not.toHaveBeenCalled();
     // The composer names the thread's model, as the owner's does, with nothing to pick.
-    await expect.element(screen.getByLabelText("Model: GPT-5.4")).toBeVisible();
+    await expect.element(screen.getByLabel("Model: GPT-5.4")).toBeVisible();
   });
 
   it("sends attached files with the message, as form data", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
-    using fetchSpy = vi
+    using fetchSpy = rs
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
-    using _stream = vi
-      .spyOn(window, "EventSource")
-      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    using _stream = stubGlobal(
+      "EventSource",
+      fakeEventSource(opening([run("run-1", 1, "completed")], items)),
+    );
     await using screen = await render(<GuestPage />);
 
-    await expect.element(screen.getByLabelText("Attach files")).toBeVisible();
+    await expect.element(screen.getByLabel("Attach files")).toBeVisible();
     const notes = new File(["hello"], "notes.txt", { type: "text/plain" });
-    await userEvent.upload(screen.getByLabelText("Files to attach"), notes);
+    await screen.getByLabel("Files to attach").setInputFiles(notes);
     await expect.element(screen.getByText("notes.txt")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    await vi.waitFor(() =>
+    await screen.getByRole("button", { name: "Send" }).click();
+    await rs.waitFor(() =>
       expect(fetchSpy).toHaveBeenCalledWith(
         `/api/guest/messages?share=${SHARE_ID}`,
         expect.objectContaining({ method: "POST" }),
@@ -253,35 +255,36 @@ describe("GuestPage", () => {
     expect(form.get("text")).toBe("");
     expect((form.get("file") as File).name).toBe("notes.txt");
     // Sent files leave the composer.
-    await expect.element(screen.getByText("notes.txt")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("notes.txt")).not.toBeAttached();
   });
 
   it("keeps the same text retyped while the send is pending", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     const post = Promise.withResolvers<Response>();
-    using fetchSpy = vi
+    using fetchSpy = rs
       .spyOn(window, "fetch")
       .mockImplementation((url) =>
         url === `/api/guest/messages?share=${SHARE_ID}`
           ? post.promise
           : Promise.resolve(new Response(null, { status: 204 })),
       );
-    using _stream = vi
-      .spyOn(window, "EventSource")
-      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    using _stream = stubGlobal(
+      "EventSource",
+      fakeEventSource(opening([run("run-1", 1, "completed")], items)),
+    );
     await using screen = await render(<GuestPage />);
 
     const composer = screen.getByRole("textbox");
-    await userEvent.fill(composer, "Same text");
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    await vi.waitFor(() =>
+    await asLocator(composer).fill("Same text");
+    await screen.getByRole("button", { name: "Send" }).click();
+    await rs.waitFor(() =>
       expect(fetchSpy).toHaveBeenCalledWith(
         `/api/guest/messages?share=${SHARE_ID}`,
         expect.objectContaining({ method: "POST" }),
       ),
     );
-    await userEvent.clear(composer);
-    await userEvent.fill(composer, "Same text");
+    await asLocator(composer).clear();
+    await asLocator(composer).fill("Same text");
 
     await act(() => post.resolve(new Response(null, { status: 204 })));
     await expect.element(composer).toHaveValue("Same text");
@@ -314,7 +317,7 @@ describe("GuestPage", () => {
       item,
     });
     const cursors: string[] = [];
-    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+    using _fetch = rs.spyOn(window, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
         const cursor = new URL(url, window.location.origin).searchParams.get("cursor")!;
@@ -341,17 +344,16 @@ describe("GuestPage", () => {
       }
       return new Response(null, { status: 204 });
     });
-    using _stream = vi
-      .spyOn(window, "EventSource")
-      .mockImplementation(
-        fakeEventSource(
-          opening([run("run-1", 1, "completed")], [reply("tail", 2, "Latest reply")], "cursor-2"),
-        ) as never,
-      );
+    using _stream = stubGlobal(
+      "EventSource",
+      fakeEventSource(
+        opening([run("run-1", 1, "completed")], [reply("tail", 2, "Latest reply")], "cursor-2"),
+      ),
+    );
     await using screen = await render(<GuestPage />);
-    await expect.element(screen.getByText("Latest reply")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Load earlier turns" }));
-    await expect.element(screen.getByText("Original user request")).toBeInTheDocument();
+    await expect.element(screen.getByText("Latest reply")).toBeAttached();
+    await screen.getByRole("button", { name: "Load earlier turns" }).click();
+    await expect.element(screen.getByText("Original user request")).toBeAttached();
     expect(cursors).toEqual(["cursor-2", "cursor-1"]);
   });
 });

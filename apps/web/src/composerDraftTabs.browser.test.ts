@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { closeDraftTabs, duplicateDraftTab, type DraftTab, openDraftTab } from "../test/draftTab";
 import { visibleDraftVersions } from "./composerDraftRules";
@@ -30,7 +30,7 @@ const openTwo = async (text = "") => {
   }
   return { a, b: await open() };
 };
-const soon = (check: () => Promise<void>) => vi.waitFor(check, { timeout: 5_000 });
+const soon = (check: () => Promise<void>) => rs.waitFor(check, { timeout: 5_000 });
 
 /** What the app's Send does with a message, and what it learns when the server never got it. */
 const send = (id: string) => `store.clearComposerContent(ref, { savedSend: { kind: "thread",

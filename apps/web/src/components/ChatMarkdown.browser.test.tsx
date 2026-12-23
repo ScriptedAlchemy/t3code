@@ -3,8 +3,7 @@ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
 
 import { act, render } from "../../test/render";
 import "../index.css";
@@ -16,14 +15,14 @@ import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
 
-const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
-  workspaceSearch: vi.fn(),
-  filesystemMetadata: vi.fn(),
+const { workspaceSearch, filesystemMetadata } = rs.hoisted(() => ({
+  workspaceSearch: rs.fn(),
+  filesystemMetadata: rs.fn(),
 }));
-const parsedSources = vi.hoisted(() => [] as string[]);
-const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
-vi.mock(import("../useNativeFileDrag"), async (original) => {
-  const actual = await original();
+const parsedSources = rs.hoisted(() => [] as string[]);
+const nativeFileDrag = rs.hoisted(() => ({ enabled: false }));
+rs.mock(import("../useNativeFileDrag"), () => {
+  const actual = rs.requireActual<typeof import("../useNativeFileDrag")>("../useNativeFileDrag");
   return {
     useNativeFileDrag: (...args: Parameters<typeof actual.useNativeFileDrag>) => {
       const drag = actual.useNativeFileDrag(...args);
@@ -31,8 +30,8 @@ vi.mock(import("../useNativeFileDrag"), async (original) => {
     },
   };
 });
-vi.mock(import("../markdown/wordsHast"), async (original) => {
-  const actual = await original();
+rs.mock(import("../markdown/wordsHast"), () => {
+  const actual = rs.requireActual<typeof import("../markdown/wordsHast")>("../markdown/wordsHast");
   return {
     ...actual,
     wordsHast: (source, options) => {
@@ -42,16 +41,18 @@ vi.mock(import("../markdown/wordsHast"), async (original) => {
   };
 });
 
-vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/use-atom-query-runner"), () => ({
+  ...rs.requireActual<typeof import("../state/use-atom-query-runner")>(
+    "../state/use-atom-query-runner",
+  ),
   useAtomQueryRunner: ((family: unknown) =>
     family === filesystemEnvironment.getMetadata ? filesystemMetadata : workspaceSearch) as never,
 }));
 
 // Atoms derived from the server config run in the real registry over a missing config.
-vi.mock(import("../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const noConfig = Atom.make(null);
   const modelsConfig = Atom.make({
     environment: { platform: { os: "darwin" }, capabilities: {} },
@@ -88,22 +89,23 @@ vi.mock(import("../state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("../state/session"), async (original) => {
-  const { AuthStandardClientScopes } = await import("@t3tools/contracts");
+rs.mock(import("../state/session"), () => {
+  const { AuthStandardClientScopes } =
+    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
   const granted = new Set<string>(AuthStandardClientScopes);
   const hasScope = (environmentId: unknown, scope: string) =>
     environmentId !== null && granted.has(scope);
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../state/session")>("../state/session"),
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
     readPreparedConnection: ((environmentId: unknown) =>
       environmentId === "media" ? { httpBaseUrl: "http://media.test" } : null) as never,
   };
 });
-const deniedEnvironmentId = vi.hoisted(() => "denied-environment");
-vi.mock(import("../state/filesystem"), async (original) => {
-  const actual = await original();
+const deniedEnvironmentId = rs.hoisted(() => "denied-environment");
+rs.mock(import("../state/filesystem"), () => {
+  const actual = rs.requireActual<typeof import("../state/filesystem")>("../state/filesystem");
   return {
     ...actual,
     useFilesystemReadAccess: ((environmentId: EnvironmentId | null) =>
@@ -112,9 +114,9 @@ vi.mock(import("../state/filesystem"), async (original) => {
         : actual.useFilesystemReadAccess(environmentId)) as never,
   };
 });
-const contextMenuChoice = vi.hoisted(() => ({ value: null as string | null }));
-vi.mock(import("../localApi"), async (original) => {
-  const actual = await original();
+const contextMenuChoice = rs.hoisted(() => ({ value: null as string | null }));
+rs.mock(import("../localApi"), () => {
+  const actual = rs.requireActual<typeof import("../localApi")>("../localApi");
   return {
     ...actual,
     readLocalApi: (() =>
@@ -123,9 +125,9 @@ vi.mock(import("../localApi"), async (original) => {
         : { contextMenu: { show: async () => contextMenuChoice.value } }) as never,
   };
 });
-const threadWorktrees = vi.hoisted(() => new Map<string, string>());
-vi.mock(import("../state/entities"), async (original) => {
-  const actual = await original();
+const threadWorktrees = rs.hoisted(() => new Map<string, string>());
+rs.mock(import("../state/entities"), () => {
+  const actual = rs.requireActual<typeof import("../state/entities")>("../state/entities");
   return {
     ...actual,
     readThreadShell: ((ref: { threadId: string }) => {
@@ -134,18 +136,18 @@ vi.mock(import("../state/entities"), async (original) => {
     }) as never,
   };
 });
-vi.mock(import("../remoteOpen"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../remoteOpen"), () => ({
+  ...rs.requireActual<typeof import("../remoteOpen")>("../remoteOpen"),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
-const { renderDiagram } = vi.hoisted(() => ({
-  renderDiagram: vi.fn<(source: string) => Promise<string> | undefined>(),
+const { renderDiagram } = rs.hoisted(() => ({
+  renderDiagram: rs.fn<(source: string) => Promise<string> | undefined>(),
 }));
 // Control rendering latency without running Mermaid layout.
-vi.mock(import("./chat/MermaidDiagram"), async (original) => {
-  const { use } = await import("react");
+rs.mock(import("./chat/MermaidDiagram"), () => {
+  const { use } = rs.requireActual<typeof import("react")>("react");
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("./chat/MermaidDiagram")>("./chat/MermaidDiagram"),
     MermaidDiagram: ({ source }: { source: string }) => {
       const pending = renderDiagram(source);
       return <svg role="img" aria-label={pending ? use(pending) : "Diagram"} />;
@@ -153,25 +155,25 @@ vi.mock(import("./chat/MermaidDiagram"), async (original) => {
   };
 });
 
-const appearance = vi.hoisted(() => ({
+const appearance = rs.hoisted(() => ({
   value: "light" as "light" | "dark",
   listeners: new Set<() => void>(),
 }));
-vi.mock(import("../hooks/useTheme"), async (original) => {
-  const { useSyncExternalStore } = await import("react");
+rs.mock(import("../hooks/useTheme"), () => {
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const subscribe = (listener: () => void) => {
     appearance.listeners.add(listener);
     return () => appearance.listeners.delete(listener);
   };
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../hooks/useTheme")>("../hooks/useTheme"),
     useRenderedAppearance: () => useSyncExternalStore(subscribe, () => appearance.value),
   };
 });
 
-const settingsOverrides = vi.hoisted(() => ({ mathRenderingEnabled: false }));
-vi.mock(import("../hooks/useSettings"), async (original) => {
-  const actual = await original();
+const settingsOverrides = rs.hoisted(() => ({ mathRenderingEnabled: false }));
+rs.mock(import("../hooks/useSettings"), () => {
+  const actual = rs.requireActual<typeof import("../hooks/useSettings")>("../hooks/useSettings");
   type Settings = ReturnType<typeof actual.getClientSettings>;
   function useClientSettings<T = Settings>(select?: (settings: Settings) => T): T {
     const settings = { ...actual.getClientSettings(), ...settingsOverrides };
@@ -181,15 +183,17 @@ vi.mock(import("../hooks/useSettings"), async (original) => {
 });
 
 // Read aloud speaks through a playback that reports the words the test names.
-const readAloudWords = vi.hoisted(() => ({
+const readAloudWords = rs.hoisted(() => ({
   emit: (_word: { start: number; end: number } | null) => {},
 }));
 // Words for formulas, as Speech Rule Engine says them, when a test renders math.
-const readAloudMath = vi.hoisted(() => ({
+const readAloudMath = rs.hoisted(() => ({
   words: undefined as ((tex: string) => string | undefined) | undefined,
 }));
-vi.mock(import("../speech/readAloud"), async () => {
-  const { createReadAloudController } = await import("@t3tools/client-runtime/read-aloud");
+rs.mock(import("../speech/readAloud"), () => {
+  const { createReadAloudController } = rs.requireActual<
+    typeof import("@t3tools/client-runtime/read-aloud")
+  >("@t3tools/client-runtime/read-aloud");
   return {
     warmReadAloud: () => {},
     readAloudController: createReadAloudController(
@@ -227,6 +231,10 @@ import {
   readAloudSourceAt,
 } from "../speech/readAloudHighlight";
 
+import { within } from "@testing-library/dom";
+import { page as page2 } from "@rstest/browser";
+import { pressKeys, asLocator } from "../../test/browserActions";
+
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
     "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
@@ -243,7 +251,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   });
   // A failed expectation must not leave the reply reading for the next test.
   onTestFinished(() => readAloudController.stop());
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  await rs.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
   // The read-aloud ::highlight rules match only under this marker, set before the first word.
   const marked = () => document.documentElement.hasAttribute("data-read-aloud-highlights");
   expect(marked()).toBe(true);
@@ -320,23 +328,23 @@ it("reads from a clicked block or a selected point only while that reply is read
   expect(readAloudController.isReading("reply")).toBe(false);
 
   const reading = readAloudController.start("reply", markdown, settings);
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  await rs.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
   // Words gives paragraphs no source range, so their words find the block.
   await paragraph.click();
-  await vi.waitFor(async () => expect(await blockRead()).toBe(markdown.indexOf("Second")));
+  await rs.waitFor(async () => expect(await blockRead()).toBe(markdown.indexOf("Second")));
   await screen.getByText("Second item").click();
-  await vi.waitFor(async () => expect(await blockRead()).toBe(markdown.indexOf("Second item")));
+  await rs.waitFor(async () => expect(await blockRead()).toBe(markdown.indexOf("Second item")));
   // Code blocks keep their clicks.
   await screen.getByText("ls").click();
   expect(await blockRead()).toBe(markdown.indexOf("Second item"));
 
-  const part = screen.getByText("part").element().firstChild;
+  const part = within(screen.container).getByText("part", { exact: false }).firstChild;
   expect(part && readAloudSourceAt("reply", markdown, part, 2)).toBe(markdown.indexOf("part"));
   // A list item's source range must not pull a later word back to the item's start.
-  const item = screen.getByText("Second item").element().firstChild;
+  const item = within(screen.container).getByText("Second item", { exact: false }).firstChild;
   expect(item && readAloudSourceAt("reply", markdown, item, 7)).toBe(markdown.lastIndexOf("item"));
   // Cells hold no whitespace between them; a cell's word must not run into its neighbors.
-  const cell = screen.getByText("Edit", { exact: true }).element().firstChild;
+  const cell = within(screen.container).getByText("Edit").firstChild;
   expect(cell && readAloudSourceAt("reply", markdown, cell, 0)).toBe(markdown.indexOf("Edit"));
   expect(readAloudSourceAt("other", markdown, document.body, 0)).toBeNull();
   readAloudController.stop();
@@ -355,7 +363,7 @@ it("highlights the words of a block whose last word renders as a chip or with a 
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
   });
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  await rs.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
   const spoken = readAloudText(markdown, true);
   const painted = async (word: string, at = spoken.indexOf(word)) => {
     await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
@@ -369,7 +377,7 @@ it("highlights the words of a block whose last word renders as a chip or with a 
   // The mark is not said, so the spoken "1" is the reply's own.
   expect(await painted("1", spoken.indexOf(" 1 ") + 1)).toEqual(["1"]);
   expect(await painted("explains")).toEqual(["explains"]);
-  const spec = screen.getByText("Spec.", { exact: false }).element().firstChild;
+  const spec = within(screen.container).getByText("Spec.", { exact: false }).firstChild;
   expect(spec && readAloudSourceAt("reply", markdown, spec, 0)).toBe(markdown.indexOf("Spec."));
   readAloudController.stop();
   await reading;
@@ -389,7 +397,7 @@ it.each([
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
   });
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  await rs.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
   const spoken = readAloudText(markdown, true);
   expect(spoken).toBe("Open app.ts line 12 then L, the next line of app.ts in src.");
   const painted = async (at: number, word: string) => {
@@ -433,7 +441,7 @@ it("finds a paragraph whose last word is a rendered formula, not an earlier head
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
   });
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  await rs.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
   const spoken = readAloudText(markdown, true, { math: readAloudMath.words });
   const at = spoken.indexOf("The aligner");
   await act(() => readAloudWords.emit({ start: at, end: at + 3 }));
@@ -474,7 +482,7 @@ it("tints a block formula while its words are spoken", async () => {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
   });
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  await rs.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
   const spoken = readAloudText(markdown, true, { math: readAloudMath.words });
   const plus = spoken.indexOf("plus");
   await act(() => readAloudWords.emit({ start: plus, end: plus + 4 }));
@@ -518,7 +526,7 @@ it("loads a host image through the page's own route when there is no environment
   setup();
   const pixel =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-  const hostImageUrl = vi.fn((_path: string) => pixel);
+  const hostImageUrl = rs.fn((_path: string) => pixel);
   await using screen = await render(
     <HostImageUrlContext value={hostImageUrl}>
       <ChatMarkdown cwd={undefined} text="![Shot](</work/my shot.png>)" />
@@ -527,7 +535,11 @@ it("loads a host image through the page's own route when there is no environment
   await expect.element(screen.getByAltText("Shot")).toHaveAttribute("src", pixel);
   // Loaded images can be dragged out of the thread into other apps.
   await expect
-    .poll(() => (screen.getByAltText("Shot").element() as HTMLImageElement).draggable)
+    .poll(
+      () =>
+        (within(screen.container).getByAltText("Shot", { exact: false }) as HTMLImageElement)
+          .draggable,
+    )
     .toBe(true);
   expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
     new Set(["/work/my shot.png"]),
@@ -564,8 +576,8 @@ it("keeps a relative workflow run link in the app instead of opening a new windo
   );
   await expect.element(screen.getByText("Open workflow run")).toBeVisible();
   expect(screen.container.querySelectorAll("a[target=_blank]")).toHaveLength(0);
-  await userEvent.click(screen.getByRole("link", { name: "Open workflow run" }));
-  await vi.waitFor(() => {
+  await screen.getByRole("link", { name: "Open workflow run" }).click();
+  await rs.waitFor(() => {
     expect(screen.router?.state.location.pathname).toBe("/workflows");
     expect(screen.router?.state.location.search).toMatchObject({ env: "env-1", run: "run-1" });
   });
@@ -610,20 +622,20 @@ describe("Markdown fence previews", () => {
       await using screen = await render(message(true));
       const showPreview = screen.getByRole("button", { name: "Show rendered markdown" });
       const heading = screen.getByRole("heading", { name: "Release notes" });
-      await expect.element(showPreview).not.toBeInTheDocument();
+      await expect.element(showPreview).not.toBeAttached();
 
       await screen.rerender(message(false));
-      await expect.element(heading).not.toBeInTheDocument();
+      await expect.element(heading).not.toBeAttached();
       await showPreview.click();
       await expect.element(heading).toBeVisible();
       expect(screen.container.querySelector("strong")?.textContent).toBe("ready");
 
-      using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+      using write = rs.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
       await screen.getByRole("button", { name: "Copy code" }).click();
       expect(write).toHaveBeenCalledWith(source);
 
       await screen.getByRole("button", { name: "Show markdown source" }).click();
-      await expect.element(heading).not.toBeInTheDocument();
+      await expect.element(heading).not.toBeAttached();
       await expect.element(showPreview).toBeVisible();
     },
   );
@@ -688,21 +700,21 @@ describe("ChatMarkdown details", () => {
         }
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "First" }));
+    await screen.getByRole("button", { name: "First" }).click();
     await expect.element(screen.getByText("Hidden one")).toBeVisible();
-    await userEvent.tab();
+    await page2.keyboard.tab();
     const second = screen.getByRole("button", { name: "Second" });
-    await expect.element(second).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
+    await expect.element(second).toBeFocused();
+    await pressKeys("{Enter}");
     await expect.element(screen.getByText("Hidden two")).toBeVisible();
-    await expect.element(screen.getByRole("button", { name: "Second" })).toHaveFocus();
+    await expect.element(screen.getByRole("button", { name: "Second" })).toBeFocused();
   });
 });
 
 describe("ChatMarkdown streaming", () => {
   it("runs only a complete single-line shell block after a click", async () => {
     setup();
-    const onRunShellCommand = vi.fn();
+    const onRunShellCommand = rs.fn();
     const message = (text: string, isStreaming = false) => (
       <ChatMarkdown
         cwd="/tmp/project"
@@ -772,7 +784,7 @@ describe("ChatMarkdown streaming", () => {
 
     await act(async () => original.click());
     expect(editedText).toBe("- [ ] A longer first task\n- [x] Second");
-    await vi.waitFor(() => expect(checkboxes()[1]!.checked).toBe(true));
+    await rs.waitFor(() => expect(checkboxes()[1]!.checked).toBe(true));
     await rerender(message("- [ ] A longer first task\n- [ ] Second"));
     expect(checkboxes()[1]).toBe(original);
     expect(checkboxes()[1]!.checked).toBe(false);
@@ -790,7 +802,7 @@ describe("ChatMarkdown workspace file opens", () => {
     const scratchThread = { ...threadRef, threadId: ThreadId.make("scratch-thread") };
     threadWorktrees.set(scratchThread.threadId, "/scratch/thread");
     filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
-    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    using openFile = rs.spyOn(useRightPanelStore.getState(), "openFile");
     await using screen = await renderText("[State](packages/state/filesystem.ts)", {
       cwd: "/repo-a",
       threadRef: scratchThread,
@@ -801,7 +813,7 @@ describe("ChatMarkdown workspace file opens", () => {
     ]);
     await act(async () => screen.container.querySelector("a")!.click());
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(openFile).toHaveBeenCalledExactlyOnceWith(
         scratchThread,
         "/repo-a/packages/state/filesystem.ts",
@@ -818,7 +830,7 @@ describe("ChatMarkdown workspace file opens", () => {
         entries: input.paths.map((path) => (path.startsWith("/child/") ? { kind: "file" } : null)),
       }),
     );
-    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    using openFile = rs.spyOn(useRightPanelStore.getState(), "openFile");
     await using screen = await renderText("`./src/newFile.ts:12` and `././src/newFile.ts`", {
       cwd: "/repo",
       threadRef,
@@ -827,7 +839,7 @@ describe("ChatMarkdown workspace file opens", () => {
     const opened = [];
     for (const link of screen.container.querySelectorAll("a")) {
       await act(async () => link.click());
-      await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(opened.length + 1));
+      await rs.waitFor(() => expect(openFile).toHaveBeenCalledTimes(opened.length + 1));
       opened.push(openFile.mock.lastCall?.slice(1));
     }
 
@@ -860,7 +872,7 @@ describe("ChatMarkdown media previews", () => {
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
     );
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(workspaceSearch).toHaveBeenCalledWith({
         environmentId: threadRef.environmentId,
         input: { resource: expect.objectContaining({ path: "/agent/shot.png" }) },
@@ -899,11 +911,12 @@ describe("ChatMarkdown inline code selection", () => {
       const wordBox = range.getBoundingClientRect();
       const paragraphBox = paragraph.getBoundingClientRect();
       window.getSelection()?.removeAllRanges();
-      await userEvent.tripleClick(paragraph, {
+      await asLocator(paragraph).click({
         position: {
           x: wordBox.left - paragraphBox.left + wordBox.width / 2,
           y: wordBox.top - paragraphBox.top + wordBox.height / 2,
         },
+        clickCount: 3,
       });
       return window.getSelection()?.toString().trim();
     };
@@ -936,7 +949,7 @@ describe("ChatMarkdown inline code selection", () => {
         },
       },
     );
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(
         screen.container.querySelector("a.chat-markdown-file-link")?.getAttribute("draggable"),
       ).toBe("true"),
@@ -950,11 +963,12 @@ describe("ChatMarkdown inline code selection", () => {
     range.setEnd(text, text.textContent!.indexOf("and") + 3);
     const wordBox = range.getBoundingClientRect();
     const paragraphBox = paragraph.getBoundingClientRect();
-    await userEvent.tripleClick(paragraph, {
+    await asLocator(paragraph).click({
       position: {
         x: wordBox.left - paragraphBox.left + wordBox.width / 2,
         y: wordBox.top - paragraphBox.top + wordBox.height / 2,
       },
+      clickCount: 3,
     });
     expect(window.getSelection()?.toString().trim()).toBe(paragraph.textContent?.trim());
   });
@@ -988,7 +1002,7 @@ describe("ChatMarkdown copy", () => {
     ].join("\n");
     await using screen = await renderText(source);
     const footnotes = screen.container.querySelector("section[data-footnotes]")!;
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(footnotes.querySelector("pre:not([aria-hidden])")?.textContent).toContain("sample()"),
     );
     const range = document.createRange();
@@ -999,7 +1013,7 @@ describe("ChatMarkdown copy", () => {
     const copied = chatMarkdownClipboardPayload(selection)?.text;
     expect(copied).toBe(source.replaceAll("[^a]", "[^1]").replaceAll("[^my-note]", "[^2]"));
     await using pasted = await renderText(copied!);
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(
         pasted.container.querySelector("section pre:not([aria-hidden])")?.textContent,
       ).toContain("sample()"),
@@ -1089,7 +1103,7 @@ describe("ChatMarkdown copy", () => {
       selection.removeAllRanges();
       selection.addRange(range);
       // Highlighted code fills in after the first paint.
-      await vi.waitFor(() => expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy));
+      await rs.waitFor(() => expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy));
     },
   );
 
@@ -1213,7 +1227,7 @@ describe("ChatMarkdown copy", () => {
     );
     const root = screen.container;
     const ref = 'a[data-footnote-ref][href="#user-content-fn-2"]';
-    await vi.waitFor(() => expect(root.querySelector(ref)?.textContent).toBe("2"));
+    await rs.waitFor(() => expect(root.querySelector(ref)?.textContent).toBe("2"));
     const anchor = root.querySelector(ref)!;
     const note = root.querySelector(
       'section[data-footnotes] li[id="user-content-user-content-fn-2"]',
@@ -1319,7 +1333,7 @@ describe("ChatMarkdown copy", () => {
     async ({ markdown, copy, pastedCopy = copy, target, theme }) => {
       setup();
       if (theme !== undefined) appearance.value = theme;
-      const hostImageUrl = vi.fn((_path: string) => PIXEL);
+      const hostImageUrl = rs.fn((_path: string) => PIXEL);
       const renderImageMessage = (text: string) =>
         render(
           <HostImageUrlContext value={hostImageUrl}>
@@ -1646,7 +1660,7 @@ describe("ChatMarkdown inline code paths of another OS", () => {
       environmentId: EnvironmentId.make(host),
     });
     const { container } = screen;
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(
         [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
           chip.getAttribute("href"),
@@ -1673,7 +1687,7 @@ describe("ChatMarkdown inline code paths of another OS", () => {
       environmentId: EnvironmentId.make(host),
     });
     const { container } = screen;
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(
         [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
           chip.getAttribute("href"),
@@ -1697,7 +1711,7 @@ describe("ChatMarkdown inline code paths of another OS", () => {
       cwd: host === "host-windows" ? "C:/Users/alice/project" : "/home/alice/project",
       environmentId: EnvironmentId.make(host),
     });
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(
         [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
           (chip) => chip.textContent,
@@ -1855,7 +1869,7 @@ describe("ChatMarkdown copy of a triple-clicked paragraph", () => {
     await using screen = await renderText(`Intro words here\n\n${block}`);
     const paragraph = screen.container.querySelector("p")!;
     window.getSelection()?.removeAllRanges();
-    await userEvent.tripleClick(paragraph, { position: { x: 5, y: 5 } });
+    await asLocator(paragraph).click({ position: { x: 5, y: 5 }, clickCount: 3 });
 
     expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toBe("Intro words here");
   });

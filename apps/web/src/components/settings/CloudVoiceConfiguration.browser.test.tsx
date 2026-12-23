@@ -5,8 +5,8 @@ import {
   EnvironmentId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { render } from "../../../test/render";
 import "~/index.css";
 import { chooseAudioDestination } from "../../speech/voiceConsent";
@@ -15,11 +15,13 @@ import { getClientSettings, updateClientSettings } from "../../hooks/useSettings
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 
-vi.mock(import("../../state/session"), { spy: true });
-vi.mock("../../state/environments", async (importOriginal) => {
+import { pressKeys } from "../../../test/browserActions";
+
+rs.mock(import("../../state/session"), { spy: true });
+rs.mock("../../state/environments", () => {
   const presentationById = new Map();
   return {
-    ...(await importOriginal<typeof import("../../state/environments")>()),
+    ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
     useEnvironments: () => ({
       presentationById,
       environments: [
@@ -68,14 +70,14 @@ async function withVoicePanel(
   using cleanup = new DisposableStack();
   cleanup.defer(() => chooseAudioDestination(null));
   const fetch = globalThis.fetch;
-  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((request, init) => {
+  using _network = rs.spyOn(globalThis, "fetch").mockImplementation((request, init) => {
     const url = new URL(request instanceof Request ? request.url : request, window.location.href);
     return route(url, request, init) ?? fetch(request, init);
   });
-  await vi.mocked(useEnvironmentScope).withImplementation(
+  await rs.mocked(useEnvironmentScope).withImplementation(
     () => true,
     async () => {
-      await vi.mocked(usePreparedConnection).withImplementation(
+      await rs.mocked(usePreparedConnection).withImplementation(
         () => prepared,
         async () => {
           await using screen = await render(
@@ -105,13 +107,13 @@ it("cancelling a provider's setup keeps the current destination and writes nothi
     },
     async (screen) => {
       const destination = screen.getByRole("combobox", { name: "Transcribe with" });
-      await expect.element(destination).toHaveTextContent("Laptop");
+      await expect.element(destination).toContainText("Laptop");
       await destination.click();
       await page.getByRole("option", { name: "OpenAI via Laptop" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("button", { name: "Cancel" }).click();
-      await expect.element(dialog).not.toBeInTheDocument();
-      await expect.element(destination).toHaveTextContent("Laptop");
+      await expect.element(dialog).not.toBeAttached();
+      await expect.element(destination).toContainText("Laptop");
       expect(writes).toEqual([]);
     },
   );
@@ -142,15 +144,15 @@ it("enables the chosen provider only after a successful setup", async () => {
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("combobox", { name: "OpenAI API key source" }).click();
       await page.getByRole("option", { name: "Work vault" }).click();
-      await dialog.getByLabelText("OpenAI API key reference").fill("op://Work/Voice/key");
-      await userEvent.keyboard("{Enter}");
+      await dialog.getByLabel("OpenAI API key reference").fill("op://Work/Voice/key");
+      await pressKeys("{Enter}");
       await expect.element(dialog.getByRole("alert")).toBeVisible();
       expect(writes).toEqual([]);
       await expect.element(dialog.getByRole("button", { name: "Save and enable" })).toBeEnabled();
-      await dialog.getByLabelText("OpenAI API key reference").click();
-      await userEvent.keyboard("{Enter}");
-      await expect.element(dialog).not.toBeInTheDocument();
-      await expect.element(destination).toHaveTextContent("OpenAI via Laptop");
+      await dialog.getByLabel("OpenAI API key reference").click();
+      await pressKeys("{Enter}");
+      await expect.element(dialog).not.toBeAttached();
+      await expect.element(destination).toContainText("OpenAI via Laptop");
       expect(writes).toEqual([{ key: { provider: "work", reference: "op://Work/Voice/key" } }]);
     },
   );
@@ -171,10 +173,10 @@ it("uses a provider's saved key without writing it, and turns dictation off", as
         .getByRole("dialog")
         .getByRole("button", { name: "Use Grok Voice Transcribe" })
         .click();
-      await expect.element(destination).toHaveTextContent("Grok Voice Transcribe via Laptop");
+      await expect.element(destination).toContainText("Grok Voice Transcribe via Laptop");
       await destination.click();
       await page.getByRole("option", { name: "Off", exact: true }).click();
-      await expect.element(destination).toHaveTextContent("Off");
+      await expect.element(destination).toContainText("Off");
     },
   );
 });
@@ -182,7 +184,7 @@ it("uses a provider's saved key without writing it, and turns dictation off", as
 it("finishes an OpenRouter sign-in with a pasted code", async () => {
   chooseAudioDestination({ kind: "environment", environmentId: id });
   const codes: unknown[] = [];
-  using _tab = vi
+  using _tab = rs
     .spyOn(window, "open")
     .mockReturnValue({ document: document.implementation.createHTMLDocument() } as Window);
   await withVoicePanel(
@@ -206,11 +208,11 @@ it("finishes an OpenRouter sign-in with a pasted code", async () => {
       await page.getByRole("option", { name: "OpenRouter via Laptop" }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("button", { name: "Sign in with OpenRouter" }).click();
-      await dialog.getByLabelText("Code from OpenRouter").fill("test-code");
+      await dialog.getByLabel("Code from OpenRouter").fill("test-code");
       await dialog.getByRole("button", { name: "Finish" }).click();
-      await expect.element(dialog).not.toBeInTheDocument();
+      await expect.element(dialog).not.toBeAttached();
       expect(codes).toEqual([{ state: "test-state", code: "test-code" }]);
-      await expect.element(destination).toHaveTextContent("OpenRouter via Laptop");
+      await expect.element(destination).toContainText("OpenRouter via Laptop");
     },
     // OpenRouter asks for a pasted code only when it can't return to an https or localhost server.
     "http://192.0.2.1",
@@ -253,20 +255,18 @@ it("confirms a read-aloud provider in its key dialog, after the key lookup", asy
         await provider.click();
         await page.getByRole("option", { name: "Grok TTS via Laptop" }).click();
         await dialog.getByRole("button", { name: "Cancel" }).click();
-        await expect.element(dialog).not.toBeInTheDocument();
-        await expect.element(provider).toHaveTextContent("Off");
+        await expect.element(dialog).not.toBeAttached();
+        await expect.element(provider).toContainText("Off");
         await provider.click();
         await page.getByRole("option", { name: "Grok TTS via Laptop" }).click();
         await expect.element(dialog.getByText(/Checking for an API key/)).toBeVisible();
-        await expect
-          .element(dialog.getByLabelText("xAI API key", { exact: true }))
-          .not.toBeInTheDocument();
+        await expect.element(dialog.getByLabel("xAI API key", { exact: true })).not.toBeAttached();
         finishLookup();
-        await dialog.getByLabelText("xAI API key", { exact: true }).fill("test-speech-key");
+        await dialog.getByLabel("xAI API key", { exact: true }).fill("test-speech-key");
         await dialog.getByRole("button", { name: "Save and enable" }).click();
-        await expect.element(dialog).not.toBeInTheDocument();
+        await expect.element(dialog).not.toBeAttached();
         expect(writes).toEqual([{ key: "test-speech-key" }]);
-        await expect.element(provider).toHaveTextContent("Grok TTS via Laptop");
+        await expect.element(provider).toContainText("Grok TTS via Laptop");
         await expect
           .element(screen.getByRole("combobox", { name: "Read-aloud model" }))
           .toHaveValue("Server default");
@@ -298,7 +298,7 @@ it("shows a catalog transport failure instead of empty model controls", async ()
           .toBeVisible();
         await expect
           .element(screen.getByRole("combobox", { name: "Read-aloud model" }))
-          .not.toBeInTheDocument();
+          .not.toBeAttached();
       },
     );
   } finally {
@@ -338,15 +338,15 @@ it("updates the read-aloud missing-key warning after saving and removing a key",
         await expect.element(missingKey).toBeVisible();
 
         await screen.getByRole("button", { name: "Manage read-aloud key" }).click();
-        await dialog.getByLabelText("xAI API key", { exact: true }).fill("xai-speech-key");
+        await dialog.getByLabel("xAI API key", { exact: true }).fill("xai-speech-key");
         await dialog.getByRole("button", { name: "Save key" }).click();
-        await expect.element(dialog).not.toBeInTheDocument();
-        await expect.element(missingKey).not.toBeInTheDocument();
+        await expect.element(dialog).not.toBeAttached();
+        await expect.element(missingKey).not.toBeAttached();
 
         await screen.getByRole("button", { name: "Manage read-aloud key" }).click();
         await dialog.getByRole("button", { name: "Remove key…" }).click();
         await dialog.getByRole("button", { name: "Remove key" }).click();
-        await expect.element(dialog).not.toBeInTheDocument();
+        await expect.element(dialog).not.toBeAttached();
         await expect.element(missingKey).toBeVisible();
       },
     );

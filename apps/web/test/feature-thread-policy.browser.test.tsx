@@ -20,8 +20,8 @@ import {
   reviewSelection,
 } from "@t3tools/plugin-thread-context/thread-policy-controls";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -41,6 +41,9 @@ import {
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
+import { asLocator, pressKeys } from "./browserActions";
+import { within } from "@testing-library/dom";
+import { commands } from "@rstest/browser";
 
 function acceptAttachmentUploads(): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
@@ -49,8 +52,8 @@ function acceptAttachmentUploads(): Disposable {
   const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
     Effect.succeed({ relativeUrl: "/composer-ui-image", expiresAt: 0 }),
   );
-  const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
-  const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+  const status = rs.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
+  const send = rs.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {
     queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
@@ -188,21 +191,22 @@ it.each([1280, 414, 320])(
     const status = page.getByTestId("thread-policy-status");
     const submit = button("Submit message");
     const showComposer = async () => {
-      if (width < 640 && !read.query()) await button("Expand composer").click();
+      if (width < 640 && !within(document.body).queryByRole("button", { name: "Read policy" }))
+        await button("Expand composer").click();
       await expect.element(read).toBeEnabled();
     };
     await showComposer();
     await editor.click();
     const text = "Keep the policy draft";
-    await cdp().send("Input.insertText", { text });
-    await expect.element(editor).toHaveTextContent(text);
+    await commands.sendCdp("Input.insertText", { text });
+    await expect.element(editor).toContainText(text);
     await expect.element(controls).toBeInViewport({ ratio: 1 });
-    await page.screenshot({ path: `__screenshots__/thread-policy-before-${width}.png` });
+    await commands.screenshot({ path: `__screenshots__/thread-policy-before-${width}.png` });
     await read.click();
-    await expect.element(status).toMatchTextContent(/Policy unavailable/);
+    await expect.element(status).toContainText(/Policy unavailable/);
     await expect
       .element(page.getByTestId("thread-policy-current"))
-      .toMatchTextContent(/review · revision 2. History: 2, 1/);
+      .toContainText(/review · revision 2. History: 2, 1/);
     expect(reads).toEqual([
       {
         scope: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: first.id },
@@ -210,26 +214,26 @@ it.each([1280, 414, 320])(
       },
     ]);
     await button("Use chat").click();
-    await expect.element(status).toMatchTextContent(/Change unconfirmed/);
+    await expect.element(status).toContainText(/Change unconfirmed/);
     await expect.element(controls).toBeInViewport({ ratio: 1 });
     expect(mutations).toHaveLength(1);
-    await page.screenshot({ path: `__screenshots__/thread-policy-uncertain-${width}.png` });
+    await commands.screenshot({ path: `__screenshots__/thread-policy-uncertain-${width}.png` });
 
     await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
     await showComposer();
-    await expect.element(recover).not.toBeInTheDocument();
+    await expect.element(recover).not.toBeAttached();
     await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${first.id}` }));
     await showComposer();
-    await expect.element(editor).toHaveTextContent(text);
+    await expect.element(editor).toContainText(text);
     await recover.click();
-    await expect.element(status).toHaveTextContent("Recovered revision 3.");
+    await expect.element(status).toContainText("Recovered revision 3.");
     expect(recoveries).toEqual([mutations[0]]);
     expect(mutations).toHaveLength(1);
 
     using _uploads = acceptAttachmentUploads();
     const picker = screen.container.querySelector<HTMLInputElement>('input[type="file"][multiple]');
     if (!picker) throw new Error("Missing composer file input");
-    using open = vi.spyOn(picker, "click").mockImplementation(() => {});
+    using open = rs.spyOn(picker, "click").mockImplementation(() => {});
     const attach = button("Attach files");
     await attach.click();
     expect(open).toHaveBeenCalledOnce();
@@ -239,24 +243,24 @@ it.each([1280, 414, 320])(
       ),
       (char) => char.charCodeAt(0),
     );
-    await userEvent.upload(picker, new File([bytes], "policy.png", { type: "image/png" }));
+    await asLocator(picker).setInputFiles(new File([bytes], "policy.png", { type: "image/png" }));
     const attachment = page.getByRole("img", { name: "policy.png" });
     await expect.element(attachment).toBeVisible();
     await read.click();
     nextResponse = "lost-before-commit";
     await button("Use review").click();
-    await expect.element(retry).not.toBeInTheDocument();
+    await expect.element(retry).not.toBeAttached();
     await recover.click();
-    await expect.element(status).toMatchTextContent(/No receipt yet/);
+    await expect.element(status).toContainText(/No receipt yet/);
     expect(mutations).toHaveLength(2);
     expect(recoveries[1]).toEqual(mutations[1]);
     nextResponse = "forbidden";
     await retry.click();
-    await expect.element(status).toMatchTextContent(/Change unconfirmed/);
-    await expect.element(retry).not.toBeInTheDocument();
+    await expect.element(status).toContainText(/Change unconfirmed/);
+    await expect.element(retry).not.toBeAttached();
     await recover.click();
     await retry.click();
-    await expect.element(status).toHaveTextContent("Saved revision 4.");
+    await expect.element(status).toContainText("Saved revision 4.");
     expect(mutations.slice(2)).toEqual([mutations[1], mutations[1]]);
     expect(recoveries[2]).toEqual(mutations[1]);
     expect(mutations[1]).toMatchObject({ selection: reviewSelection, expectedBindingRevision: 3 });
@@ -264,15 +268,16 @@ it.each([1280, 414, 320])(
     await read.click();
     nextResponse = "busy";
     await button("Use chat").click();
-    await expect.element(status).toMatchTextContent(/Finish or cancel/);
-    await expect.element(recover).not.toBeInTheDocument();
+    await expect.element(status).toContainText(/Finish or cancel/);
+    await expect.element(recover).not.toBeAttached();
     await expect.element(controls).toBeInViewport({ ratio: 1 });
-    await expect.element(editor).toMatchTextContent(/Keep the policy draft/);
+    await expect.element(editor).toContainText(/Keep the policy draft/);
     await expect.element(attachment).toBeVisible();
     await expect.element(submit).toBeEnabled();
     const model = button("GPT-5.4");
-    for (const control of [attach, model, read, submit]) {
-      const node = control.element();
+    const queries = within(document.body);
+    for (const name of ["Attach files", "GPT-5.4", "Read policy", "Submit message"]) {
+      const node = queries.getByRole("button", { name });
       const rect = node.getBoundingClientRect();
       expect(
         document
@@ -280,16 +285,16 @@ it.each([1280, 414, 320])(
           ?.closest("button"),
       ).toBe(node);
     }
-    await page.screenshot({ path: `__screenshots__/thread-policy-after-${width}.png` });
+    await commands.screenshot({ path: `__screenshots__/thread-policy-after-${width}.png` });
     await model.click();
     await expect.element(model).toHaveAttribute("aria-expanded", "true");
-    await userEvent.keyboard("{Escape}");
+    await pressKeys("{Escape}");
     await showComposer();
     const messages = () =>
       dispatchedCommands().filter((command) => command.type === "message.dispatch");
     expect(messages()).toHaveLength(0);
     await submit.click();
-    await vi.waitFor(() => expect(messages()).toHaveLength(1));
+    await rs.waitFor(() => expect(messages()).toHaveLength(1));
     expect(messages()[0]).toMatchObject({
       text: expect.stringContaining(text),
       attachments: [expect.objectContaining({ name: "policy.png" })],
@@ -354,10 +359,10 @@ it("restores a pending host reset from browser storage and only resends on expli
   });
   const retry = screen.getByRole("button", { name: "Retry policy reset" });
   await expect.element(retry).toBeEnabled();
-  await vi.waitFor(() => expect(lookedUp).toEqual([request]));
+  await rs.waitFor(() => expect(lookedUp).toEqual([request]));
   expect(sent).toEqual([]);
   await retry.click();
-  await expect.element(retry).not.toBeInTheDocument();
+  await expect.element(retry).not.toBeAttached();
   expect(sent).toEqual([request]);
   expect(localStorage.getItem(key)).toBe(JSON.stringify({ entries: [] }));
 });

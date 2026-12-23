@@ -16,8 +16,8 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import { fixtureSecretDescriptor } from "@t3tools/secret-provider-fixture/release";
 import { useState } from "react";
-import { expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import * as Effect from "effect/Effect";
@@ -33,6 +33,8 @@ import { useEnvironmentScope } from "~/state/session";
 import { ReadAloudKeyDialog } from "../src/components/settings/ReadAloudKeyDialog";
 import { SecretProviderDialog } from "../src/components/settings/SecretProviderDialog";
 import { SecretSourceInput } from "../src/components/settings/SecretSourceInput";
+import { pressKeys, asLocator } from "./browserActions";
+import { commands } from "@rstest/browser";
 
 const descriptor: SecretProviderDescriptor = { ...fixtureSecretDescriptor, available: true };
 const catalog = [...secretProviderCatalog(undefined), descriptor];
@@ -115,7 +117,7 @@ it("keeps a saved read-aloud reference until its vault returns", async () => {
     .element(page.getByRole("option", { name: "Work vault (unavailable)" }))
     .toBeDisabled();
   await expect.element(page.getByRole("option", { name: "Personal (unavailable)" })).toBeDisabled();
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   await expect.element(input).toHaveValue("fixture://speech");
   await expect.element(input).toBeDisabled();
   await expect.element(save).toBeDisabled();
@@ -177,12 +179,12 @@ it("configures an independent vault, retains a failed save and preserves its ref
   );
   await using screen = await render(settings({}));
   await expect.element(page.getByRole("dialog")).toBeVisible();
-  await userEvent.click(page.getByRole("combobox", { name: "Secret provider type" }));
-  await userEvent.click(page.getByRole("option", { name: "Fixture vault" }));
-  await userEvent.fill(page.getByRole("textbox", { name: "Name", exact: true }), "Work vault");
-  await userEvent.fill(page.getByRole("textbox", { name: "Account", exact: true }), "work");
-  await page.screenshot({ path: "__screenshots__/secret-provider-configured.png" });
-  await userEvent.click(page.getByRole("button", { name: "Add provider", exact: true }));
+  await page.getByRole("combobox", { name: "Secret provider type" }).click();
+  await page.getByRole("option", { name: "Fixture vault" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Work vault");
+  await page.getByRole("textbox", { name: "Account", exact: true }).fill("work");
+  await commands.screenshot({ path: "__screenshots__/secret-provider-configured.png" });
+  await page.getByRole("button", { name: "Add provider", exact: true }).click();
   await expect
     .poll(() => requests[0])
     .toMatchObject({
@@ -201,21 +203,21 @@ it("configures an independent vault, retains a failed save and preserves its ref
     .toHaveValue("work");
   await expect
     .element(page.getByRole("alert"))
-    .toHaveTextContent("The provider was not saved. Check the settings and try again.");
-  await userEvent.click(page.getByRole("button", { name: "Add provider", exact: true }));
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    .toContainText("The provider was not saved. Check the settings and try again.");
+  await page.getByRole("button", { name: "Add provider", exact: true }).click();
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
   const id = SecretProviderId.make("work-vault");
   const saved = requests[1]?.secretProviders?.[id];
   if (!saved) throw new Error("expected the saved provider");
   const providers = { [id]: saved };
   await screen.rerender(settings(providers));
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("combobox", { name: "API key source" }));
-  await userEvent.click(page.getByRole("option", { name: "Work vault", exact: true }));
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
+  await screen.getByRole("combobox", { name: "API key source" }).click();
+  await page.getByRole("option", { name: "Work vault", exact: true }).click();
   const reference = screen.getByRole("textbox", { name: "API key reference" });
   await expect.element(reference).toHaveAttribute("placeholder", "fixture://api-token");
-  await userEvent.fill(reference, "fixture://api-token");
-  await userEvent.keyboard("{Enter}");
+  await asLocator(reference).fill("fixture://api-token");
+  await pressKeys("{Enter}");
   await expect.element(reference).toHaveValue("fixture://api-token");
   await screen.rerender(
     settings(
@@ -232,7 +234,7 @@ it("configures an independent vault, retains a failed save and preserves its ref
       screen.getByText("This secret provider is unavailable. The saved reference is retained."),
     )
     .toBeVisible();
-  await page.screenshot({ path: "__screenshots__/secret-provider-unavailable.png" });
+  await commands.screenshot({ path: "__screenshots__/secret-provider-unavailable.png" });
   expect(requests).toHaveLength(2);
   await screen.rerender(settings(providers));
   await expect.element(reference).toBeEnabled();
@@ -255,8 +257,8 @@ it("translates known provider field copy and keeps a plugin's own English", asyn
       ),
     )
     .toBeVisible();
-  await userEvent.click(page.getByRole("combobox"));
-  await userEvent.click(page.getByRole("option", { name: "Fixture vault" }));
+  await page.getByRole("combobox").click();
+  await page.getByRole("option", { name: "Fixture vault" }).click();
   await expect
     .element(page.getByText("A synthetic account for the independent federation proof."))
     .toBeVisible();
