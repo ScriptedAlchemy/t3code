@@ -1252,8 +1252,12 @@ it.layer(layerRollbackHistory.pipe(Layer.provideMerge(SqlitePersistence.layerMem
         });
         const sql = yield* SqlClient.SqlClient;
 
-        assert.equal((yield* Effect.exit(history.rollback(2)))._tag, "Failure");
-
+        const failure = yield* history.rollback(2).pipe(Effect.flip);
+        if (failure._tag !== "CheckpointRollbackExecutionError") return assert.fail(failure._tag);
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(failure),
+          "The conversation was rewound, but the files could not be restored. Retry the rewind to restore the files.",
+        );
         assert.deepEqual(history.rollbackCounts, [4]);
         const runs = yield* sql<{ status: string }>`
           SELECT status FROM orchestration_v2_projection_runs

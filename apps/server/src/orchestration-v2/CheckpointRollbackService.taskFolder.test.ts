@@ -613,7 +613,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
 
       const failed = yield* thread.rewind(1).pipe(Effect.flip);
 
-      assert.equal(failed.reason, "unexpected-failure");
+      assert.equal(failed.reason, "restore-after-rewind");
       assert.deepEqual(
         yield* Effect.all([
           read(path.join(folders.shop, "a.txt")),
