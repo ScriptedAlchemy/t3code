@@ -400,25 +400,43 @@ const make = Effect.gen(function* () {
           // Inventory and binding share the worker's retry budget. A failed attempt must
           // leave the startup barrier pending until a run begins or the last attempt fails.
           const run = Effect.gen(function* () {
-            const {
-              repositories: visible,
-              checkoutIds,
-              verify,
-              checkouts,
-            } = yield* repositories.projectInventory(entry.project, input.projectFolder);
-            const cache = yield* prepareWorkerCache({
-              cacheRoot,
-              pluginId: input.pluginId,
-              projectId: project.projectId,
-              workerLocalId: declaration.localId,
-              workspaceRoot: project.workspaceRoot,
-              projectCreatedAt: project.createdAt,
-              workerVersion: declaration.version,
-              checkoutIds,
-            }).pipe(Effect.provide(files));
-            entry.cache = cache;
+            const isLimited = (inventory: ProjectRepositories.ProjectInventory) =>
+              inventory.repositories.some((row) => row.checkoutUnavailable);
+            const bindCache = (inventory: ProjectRepositories.ProjectInventory) =>
+              prepareWorkerCache({
+                cacheRoot,
+                pluginId: input.pluginId,
+                projectId: project.projectId,
+                workerLocalId: declaration.localId,
+                workspaceRoot: project.workspaceRoot,
+                projectCreatedAt: project.createdAt,
+                workerVersion: declaration.version,
+                checkoutIds: inventory.checkoutIds,
+              }).pipe(
+                Effect.map((cache) => ({ ...inventory, cache: Object.freeze({ ...cache }) })),
+                Effect.provide(files),
+              );
+            // Repositories, checks, checkout IDs and the cache revision are replaced together.
+            let binding = yield* bindCache(
+              yield* repositories.projectInventory(entry.project, input.projectFolder),
+            );
+            entry.cache = binding.cache;
+            // A main folder repaired after this generation bound is admitted by its next process.
+            const admitProcess = Effect.gen(function* () {
+              if (isLimited(binding)) {
+                const inventory = yield* repositories.projectInventory(entry.project, true);
+                if (isLimited(inventory) || !isCurrent())
+                  return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                const next = yield* bindCache(inventory);
+                if (!isCurrent())
+                  return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
+                binding = next;
+                entry.cache = next.cache;
+              }
+              if (input.projectFolder) yield* binding.verify;
+            });
             if (input.projectFolder) {
-              yield* verify;
+              yield* binding.verify;
               if (!(yield* current))
                 return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
             }
@@ -432,12 +450,14 @@ const make = Effect.gen(function* () {
                   title: entry.project.title,
                   workspaceRoot: project.workspaceRoot,
                   archived: entry.project.archivedAt !== null,
-                  repositories: visible,
+                  repositories: binding.repositories,
                 });
               },
               workerId,
               generation,
-              cache: Object.freeze({ ...cache }),
+              get cache() {
+                return binding.cache;
+              },
               projectsStarted: Deferred.await(projectsStarted),
               worktrees: Effect.fn("FeatureProjectWorker.worktrees")(
                 function* (query) {
@@ -447,7 +467,9 @@ const make = Effect.gen(function* () {
                     Effect.provideService(SqlClient.SqlClient, sql),
                   );
                   const page = yield* readPage;
-                  const bindings = yield* checkouts(page.rows.map((row) => row.worktreePath));
+                  const bindings = yield* binding.checkouts(
+                    page.rows.map((row) => row.worktreePath),
+                  );
                   if (input.projectFolder && !sameWorktreePage(page, yield* readPage)) {
                     return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
                   }
@@ -514,16 +536,10 @@ const make = Effect.gen(function* () {
                     context,
                     isCurrent,
                     lifetime,
-                    visible.some((row) => row.checkoutUnavailable)
-                      ? Effect.fail(new FeatureResourceError({ code: "unavailable" }))
-                      : input.projectFolder
-                        ? verify.pipe(
-                            Effect.tapError(logAdmissionError),
-                            Effect.mapError(
-                              () => new FeatureResourceError({ code: "unavailable" }),
-                            ),
-                          )
-                        : Effect.void,
+                    admitProcess.pipe(
+                      Effect.tapError(logAdmissionError),
+                      Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
+                    ),
                   );
                   const channel = makeWorkerQueryChannel({
                     owner: lifetime,

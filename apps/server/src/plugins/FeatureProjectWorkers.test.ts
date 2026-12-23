@@ -858,6 +858,49 @@ it.live.each([
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
+it.live("a worker started on an unproven main folder rebinds once the folder is repaired", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
+    const { tmp, root, registration, register } = yield* scriptedWorkers(4096, {
+      projectFolder: true,
+      run: Effect.gen(function* () {
+        yield* Queue.offer(started, yield* FeatureProjectWorker);
+        return yield* Effect.never;
+      }),
+    });
+    yield* Queue.take(started);
+    yield* Scope.close(registration, Exit.void);
+    // A separate Git directory that does not name the folder back.
+    const store = path.join(tmp, "store");
+    yield* fs.rename(path.join(root, ".git"), store);
+    yield* fs.writeFileString(path.join(root, ".git"), `gitdir: ${store}\n`);
+    const { query } = yield* register();
+    const limited = yield* Queue.take(started);
+    assert.isTrue(limited.project.repositories[0]?.checkoutUnavailable);
+    const pid = query(projectId, null, "project", "engine", "pid");
+    assert.strictEqual((yield* pid.pipe(Effect.flip)).reason, "unavailable");
+
+    const before = { cache: limited.cache, id: limited.project.repositories[0]?.id };
+
+    yield* git(root, "config", "core.worktree", root);
+    assert.isNumber(yield* pid);
+    assert.strictEqual(yield* Queue.size(started), 0);
+    const [primary] = limited.project.repositories;
+    assert.strictEqual(primary?.root, root);
+    assert.isUndefined(primary?.checkoutUnavailable);
+    assert.notStrictEqual(primary?.id, before.id);
+    assert.notStrictEqual(limited.cache.revision, before.cache.revision);
+    assert.isFalse(yield* fs.exists(before.cache.directory));
+    assert.isTrue(yield* fs.exists(limited.cache.directory));
+
+    yield* git(root, "config", "--unset", "core.worktree");
+    assert.strictEqual((yield* pid.pipe(Effect.flip)).reason, "unavailable");
+    assert.strictEqual(yield* Queue.size(started), 0);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
 it.live("a scoped worker starts without another project's nested repository", () =>
   Effect.gen(function* () {
     const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
