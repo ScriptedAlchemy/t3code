@@ -251,6 +251,11 @@ jobs:
           echo "::add-mask::$keychain_password"
           echo "T3CODE_MACOS_SIGNING_CERTIFICATE=$cert_path" >> "$GITHUB_ENV"
           echo "T3CODE_CLI_MAC_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          if [[ "${{ inputs.untrusted_bundle }}" != "true" ]]; then
+            signing_bin="$(mktemp -d "$RUNNER_TEMP/signing-bin.XXXXXXXX")"
+            install -m 755 .github/scripts/codesign-with-retry.sh "$signing_bin/codesign"
+            echo "$signing_bin" >> "$GITHUB_PATH"
+          fi
           echo "macOS CLI signing enabled."
 
       # pnpm checks the lockfile and policy before reusing this result. A missing
