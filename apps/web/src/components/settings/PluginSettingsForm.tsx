@@ -537,7 +537,7 @@ function RowForm({
     >
       <DialogHeader>
         <DialogTitle>
-          {row ? gt`Edit ${{ name: rowName(field, row) }}` : gt`Add to ${{ list: field.label }}`}
+          {row ? gt`Edit ${{ name: rowName(field, row) }}` : gt`New entry`}
         </DialogTitle>
         {field.description ? <DialogDescription>{field.description}</DialogDescription> : null}
       </DialogHeader>
