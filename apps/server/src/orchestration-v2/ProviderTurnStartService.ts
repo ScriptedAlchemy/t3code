@@ -393,8 +393,8 @@ const nativeSessionLoadFailed = (error: unknown): boolean =>
   (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
 
 /**
- * Whether a non-truncating provider's native session lost the conversation kept before `run`.
- * Rollback resets it: the newest accepted turn was rolled back (works without legacy-missing
+ * Whether the native session lost the conversation kept before `run`.
+ * After a reset, the newest accepted turn was rolled back (works without legacy-missing
  * native ids) or ran under another native id (rollback of runs the provider never accepted).
  */
 const nativeSessionMissesKeptTurns = (
@@ -404,6 +404,7 @@ const nativeSessionMissesKeptTurns = (
   >,
   providerThread: OrchestrationV2ProviderThread,
   run: OrchestrationV2Run,
+  canRollbackConversation: boolean,
 ): boolean => {
   const nativeId = providerThread.nativeThreadRef?.nativeId;
   if (nativeId === undefined) return false;
@@ -419,6 +420,9 @@ const nativeSessionMissesKeptTurns = (
     .toSorted((a, b) => ordinalOf(a) - ordinalOf(b) || a.attemptOrdinal - b.attemptOrdinal)
     .at(-1);
   if (newest === undefined) return false;
+  // Some providers implement rollback by forking a new native ID with the kept prefix.
+  const rewound = runsById.get(newest.runId)?.status === "rolled_back";
+  if (rewound && canRollbackConversation) return false;
   // Inherited fork history is kept even when every local run was rolled back.
   const keepsHistory =
     projection.thread.forkedFrom?.type === "run" ||
@@ -430,8 +434,7 @@ const nativeSessionMissesKeptTurns = (
     });
   return (
     keepsHistory &&
-    (runsById.get(newest.runId)?.status === "rolled_back" ||
-      (newest.nativeThreadId !== undefined && newest.nativeThreadId !== nativeId)) &&
+    (rewound || (newest.nativeThreadId !== undefined && newest.nativeThreadId !== nativeId)) &&
     !projection.contextHandoffs.some(
       (handoff) =>
         handoff.toProviderThreadId === providerThread.id &&
@@ -444,7 +447,7 @@ const nativeSessionMissesKeptTurns = (
 function replacementState(
   projection: Pick<
     OrchestrationV2ThreadProjection,
-    "providerThreads" | "attempts" | "contextHandoffs" | "contextTransfers"
+    "providerThreads" | "runs" | "attempts" | "contextHandoffs" | "contextTransfers"
   >,
   providerThread: OrchestrationV2ProviderThread | undefined,
 ) {
@@ -476,12 +479,15 @@ function replacementState(
     // transfer open even after committing the destination on the attempt.
     if (!owner || (!recovery && owner.handoffIds.includes(handoff.id))) return [];
     recoveryIds.add(handoff.id);
-    const destination = recovery
-      ? recovery.nativeThreadId
-      : (handoff.delivery?.nativeThreadId ??
-        projection.attempts.findLast(
-          (source) => source.runId === handoff.targetRunId && source.nativeThreadId !== undefined,
-        )?.nativeThreadId);
+    let destination = recovery ? recovery.nativeThreadId : handoff.delivery?.nativeThreadId;
+    if (!recovery && destination === undefined) {
+      // A restart leaves the abandoned native ID on a superseded attempt of this same run.
+      const active = projection.runs.find((run) => run.id === handoff.targetRunId)?.activeAttemptId;
+      const attempt = projection.attempts.find((candidate) => candidate.id === active);
+      if (attempt?.nativeThreadId !== transfer.sourcePoint.providerThreadRef?.nativeId) {
+        destination = attempt?.nativeThreadId;
+      }
+    }
     const current =
       owner.id === providerThread?.id ||
       (owner.driver === providerThread?.driver &&
@@ -490,6 +496,25 @@ function replacementState(
         owner.nativeMetadata?.continuationKey === providerThread.nativeMetadata?.continuationKey);
     return current ? [{ handoff, transfer, recovery, destination, index }] : [];
   });
+  // ACP may persist usage for a fresh session before the running write binds the summary.
+  // A rollback can also change the row's native ID, but that session already has an attempt.
+  const latest = recoveries.at(-1);
+  const source = latest?.transfer.sourcePoint.providerThreadRef;
+  const nativeId = providerThread?.nativeThreadRef?.nativeId;
+  if (
+    latest?.recovery &&
+    !latest.handoff.delivery &&
+    latest.transfer.status === "resolved_portable" &&
+    latest.destination === undefined &&
+    providerThread !== undefined &&
+    providerThread.status !== "error" &&
+    nativeId != null &&
+    source?.driver === providerThread.driver &&
+    source.nativeId !== nativeId &&
+    !projection.attempts.some((attempt) => attempt.nativeThreadId === nativeId)
+  ) {
+    latest.destination = nativeId;
+  }
   const waiting = recoveries.filter((entry) => !entry.handoff.delivery);
   // Older servers left open both a held summary and the one that replaced it. A later
   // destination in insertion order retires the earlier, unbound legacy claim.
@@ -2524,7 +2549,8 @@ export const layer: Layer.Layer<
             };
       let recordForkMemory: Effect.Effect<void> = Effect.void;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
-      let recoveryTransfer: OrchestrationV2ContextTransfer | undefined;
+      let recoveryTransfer: OrchestrationV2ContextTransfer | undefined =
+        owed?.recovery && owed.transfer.status === "resolved_portable" ? owed.transfer : undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
       const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
         if (rewoundHandoff !== undefined)
@@ -2693,7 +2719,7 @@ export const layer: Layer.Layer<
             occurredAt: updatedAt,
           };
         });
-        for (const { transfer, handoff } of waiting) {
+        for (const { transfer, handoff, destination } of waiting) {
           if (transfer.id === started.id) continue;
           if (transfer.status === "resolved_portable")
             events.push({
@@ -2701,6 +2727,8 @@ export const layer: Layer.Layer<
               type: "context-transfer.updated",
               payload: { ...transfer, status: "consumed", updatedAt, consumedAt: updatedAt },
             });
+          // Rollback can restore a slash command's session before it ever took its history.
+          if (destination !== undefined) continue;
           events.push({
             ...(yield* event),
             type: "context-handoff.updated",
@@ -3099,12 +3127,6 @@ export const layer: Layer.Layer<
         if (rejectedHistory && (yield* hasPendingWork(providerThread))) {
           return yield* failForPendingWork;
         }
-        // A provider that cannot truncate rolls back into a fresh native session holding none of the kept turns.
-        const nativeSessionLacksKeptTurns =
-          rewoundHandoff === undefined &&
-          owed === undefined &&
-          !session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
-          nativeSessionMissesKeptTurns(projection, providerThread, run);
         // Dispatch prepares no import handoff for a session import: its history is in the native session.
         const importedNativeSession =
           projection.thread.historyOrigin === "v1_import" &&
@@ -3116,9 +3138,9 @@ export const layer: Layer.Layer<
               handoff.toProviderThreadId === providerThread.id &&
               handoff.strategy === "manual_context",
           );
-        // The rollback already opened that fresh session; until something reaches it, it can take the recovery handoff.
+        // A rollback or an ACP usage update before even the summary write can leave an
+        // empty session on the row. Resume that session and supply the missing turns.
         const nativeSessionUnprompted =
-          nativeSessionLacksKeptTurns &&
           !projection.attempts.some(
             (source) => source.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
           ) &&
@@ -3126,6 +3148,23 @@ export const layer: Layer.Layer<
             (handoff) =>
               handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
           );
+        // A repaired native conversation can also have a new ID. Startup holds interrupted
+        // starts, and releasing the queue changes queueHeld to false without clearing it.
+        const interruptedStart =
+          nativeSessionUnprompted &&
+          projection.runs.some(
+            (source) =>
+              source.providerThreadId === providerThread.id &&
+              (source.id === run.id || source.status === "queued") &&
+              source.queueHeld !== undefined,
+          );
+        const canRollbackConversation =
+          session.providerSession.capabilities.checkpointing.providerCanRollbackConversation;
+        const nativeSessionLacksKeptTurns =
+          rewoundHandoff === undefined &&
+          owed === undefined &&
+          (!canRollbackConversation || interruptedStart) &&
+          nativeSessionMissesKeptTurns(projection, providerThread, run, canRollbackConversation);
         // The failed start that this run retries can leave the thread loaded, and then no load
         // tells the provider which run its restart load is for.
         if (

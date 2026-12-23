@@ -23,6 +23,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -2816,28 +2817,34 @@ describe("orchestration v2 provider switching", () => {
     yield* complete("Request first");
     const hold = (text: string, selection?: ModelSelection) =>
       send(text, selection).pipe(Effect.andThen(recovery.recover));
-    const interrupt = Effect.fnUntraced(function* (point: "stored" | "committed" | "legacy") {
-      const { providerThreads } = yield* read;
+    const loseSession = Effect.gen(function* () {
+      const { providerThreads, runs } = yield* read;
       yield* orchestrator.dispatch({
         type: "provider-session.detach",
-        commandId: CommandId.make(`${name}:detach`),
+        commandId: CommandId.make(`${name}:detach:${runs.length}`),
         threadId,
         providerSessionId: providerThreads[0]!.providerSessionId!,
       });
       yield* worker.drain();
-
+      yield* Ref.set(failResumeOnce, true);
+    });
+    const interrupt = Effect.fnUntraced(function* (
+      point: "unstored" | "stored" | "committed" | "legacy",
+    ) {
+      yield* loseSession;
       yield* send("Request held");
       const heldRunId = (yield* read).runs.at(-1)!.id;
-      yield* Ref.set(failResumeOnce, true);
       const stopped = yield* Deferred.make<void>();
       const write = eventSink.writeIfRunCurrent;
       using _intercept = vi.spyOn(eventSink, "writeIfRunCurrent").mockImplementation((input) => {
         const halt = input.events.some((e) =>
-          point === "stored"
+          point === "stored" || point === "unstored"
             ? e.type === "context-handoff.updated"
             : e.type === "run.updated" && e.payload.status === "running",
         );
         const events = point === "legacy" ? legacyReplacementEvents(input.events) : input.events;
+        if (halt && point === "unstored")
+          return Deferred.succeed(stopped, undefined).pipe(Effect.andThen(Effect.never));
         const commit = write({ ...input, events });
         return halt
           ? commit.pipe(
@@ -2853,6 +2860,20 @@ describe("orchestration v2 provider switching", () => {
       const held = yield* read;
       assert.equal(held.runs.find((r) => r.id === heldRunId)?.status, "queued");
       return held;
+    });
+    const rollbackTo = Effect.fnUntraced(function* (ordinal: number) {
+      const checkpoint = (yield* read).checkpoints.find(
+        (c) => c.appRunOrdinal === ordinal && c.status === "ready",
+      )!;
+      yield* orchestrator.dispatch({
+        type: "checkpoint.rollback",
+        commandId: CommandId.make(`${name}:rollback`),
+        threadId,
+        scopeId: checkpoint.scopeId,
+        checkpointId: checkpoint.id,
+        restoreFiles: false,
+      });
+      yield* worker.drain();
     });
     const startWorker = EffectWorker.runDaemon.pipe(Effect.forkScoped);
     const resume = orchestrator.dispatch({
@@ -2883,6 +2904,8 @@ describe("orchestration v2 provider switching", () => {
       send,
       complete,
       hold,
+      loseSession,
+      rollbackTo,
       interrupt,
       startWorker,
       resume,
@@ -2898,8 +2921,15 @@ describe("orchestration v2 provider switching", () => {
     body: (
       fixture: Effect.Success<ReturnType<typeof replacementFixture>>,
     ) => Effect.Effect<void, E, R>,
-    brokenRun?: number,
-    resumesBrokenThreads?: true,
+    {
+      brokenRun,
+      resumesBrokenThreads,
+      rollback = "truncates",
+    }: {
+      brokenRun?: number;
+      resumesBrokenThreads?: true;
+      rollback?: "truncates" | "replaces_native_thread";
+    } = {},
   ) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2919,7 +2949,7 @@ describe("orchestration v2 provider switching", () => {
                 capturedTurns,
                 failResumeOnce,
                 nativeThreadGeneration,
-                rollback: "truncates",
+                rollback,
                 ...(brokenRun === undefined ? {} : { brokenRunOrdinals: new Set([brokenRun]) }),
                 ...(resumesBrokenThreads ? { resumesBrokenThreads } : {}),
               }),
@@ -3005,7 +3035,7 @@ describe("orchestration v2 provider switching", () => {
             ["superseded", "ready"],
           );
         }),
-      alreadyHeld ? 2 : 3,
+      { brokenRun: alreadyHeld ? 2 : 3 },
     ),
   );
 
@@ -3083,8 +3113,7 @@ describe("orchestration v2 provider switching", () => {
           assert.include(other!.text, "Request first");
           assert.notInclude(held!.text, "Request first");
         }),
-      2,
-      true,
+      { brokenRun: 2, resumesBrokenThreads: true },
     ),
   );
 
@@ -3098,25 +3127,14 @@ describe("orchestration v2 provider switching", () => {
     ([name, point, delta]) =>
       withReplacement(
         "rewind-" + name + point,
-        ({ complete, interrupt, worker, orchestrator, read, startWorker, resume, turns }) =>
+        ({ complete, interrupt, rollbackTo, read, startWorker, resume, turns }) =>
           Effect.gen(function* () {
             yield* complete("Request discard");
             const instant = DateTime.toEpochMillis(yield* DateTime.now);
             using clock = vi.spyOn(Date, "now").mockReturnValue(instant);
-            const before = yield* interrupt(point);
+            yield* interrupt(point);
             clock.mockReturnValue(instant + delta);
-            const checkpoint = before.checkpoints.find(
-              (c) => c.appRunOrdinal === 1 && c.status === "ready",
-            )!;
-            yield* orchestrator.dispatch({
-              type: "checkpoint.rollback",
-              threadId,
-              commandId: CommandId.make("rewind-held"),
-              scopeId: checkpoint.scopeId,
-              checkpointId: checkpoint.id,
-              restoreFiles: false,
-            });
-            yield* worker.drain();
+            yield* rollbackTo(1);
             assert.equal((yield* read).runs[1]!.status, "rolled_back");
             yield* startWorker;
             yield* resume;
@@ -3195,6 +3213,187 @@ describe("orchestration v2 provider switching", () => {
             (item) => item.type === "compaction" && item.status === "failed",
           ),
         );
+      }),
+    ),
+  );
+
+  it.live("delivers only the missing prefix after two slash commands on a replacement", () =>
+    withReplacement("replacement-prefix", ({ loseSession, complete, turns }) =>
+      Effect.gen(function* () {
+        yield* loseSession;
+        yield* complete("/goal ship it");
+        yield* complete("/goal check it");
+        yield* complete("Request fourth");
+        const [original, first, second, prompt] = yield* turns;
+        assert.notEqual(first!.nativeThreadId, original!.nativeThreadId);
+        assert.equal(prompt!.nativeThreadId, first!.nativeThreadId);
+        assert.equal(prompt!.nativeThreadId, second!.nativeThreadId);
+        assert.lengthOf(prompt!.text.split("Request first"), 2);
+        assert.include(prompt!.text, "claudeAgent response for run 1");
+        assert.notInclude(prompt!.text, "/goal");
+        assert.notInclude(prompt!.text, "response for run 2");
+        assert.notInclude(prompt!.text, "response for run 3");
+      }),
+    ),
+  );
+
+  it.live("refreshes a stored reply edited without adding an item or changing the run", () =>
+    withReplacement("replacement-edit", ({ interrupt, eventSink, startWorker, resume, turns }) =>
+      Effect.gen(function* () {
+        const before = yield* interrupt("stored");
+        const reply = before.turnItems.find((item) => item.type === "assistant_message")!;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("replacement-edit:reply"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: reply.updatedAt,
+              payload: { ...reply, text: "Revised answer" },
+            },
+          ],
+        });
+        yield* startWorker;
+        yield* resume;
+        const held = (yield* turns)[1]!;
+        assert.include(held.text, "Revised answer");
+        assert.notInclude(held.text, "claudeAgent response for run 1");
+      }),
+    ),
+  );
+
+  it.live.each(["/goal ship it", "/compact"] as const)(
+    "keeps the history owed to a %s session when a later replacement is rolled back",
+    (command) =>
+      withReplacement("rollback-owed", ({ complete, loseSession, read, rollbackTo, turns }) =>
+        Effect.gen(function* () {
+          yield* loseSession;
+          yield* complete(command);
+          yield* loseSession;
+          yield* complete("Request third");
+          const before = yield* read;
+          assert.isUndefined(before.contextHandoffs[0]!.delivery);
+          yield* rollbackTo(2);
+          yield* complete("Request fourth");
+          yield* complete("Request fifth");
+          const [, slash, third, fourth, fifth] = yield* turns;
+          assert.notEqual(third!.nativeThreadId, slash!.nativeThreadId);
+          assert.include(third!.text, "Request first");
+          assert.equal(fourth!.nativeThreadId, slash!.nativeThreadId);
+          assert.lengthOf(fourth!.text.split("Request first"), 2);
+          assert.include(fourth!.text, "claudeAgent response for run 1");
+          assert.notInclude(fourth!.text, "Request third");
+          assert.notInclude(fifth!.text, "Request first");
+        }),
+      ),
+  );
+
+  it.live("does not replay the kept prefix when a held prompt resumes a rollback fork", () =>
+    withReplacement(
+      "held-fork",
+      ({ complete, rollbackTo, hold, startWorker, resume, turns }) =>
+        Effect.gen(function* () {
+          yield* complete("Request discard");
+          yield* rollbackTo(1);
+          yield* hold("Request held");
+          yield* startWorker;
+          yield* resume;
+          const [original, , held] = yield* turns;
+          assert.notEqual(held!.nativeThreadId, original!.nativeThreadId);
+          assert.equal(held!.text, "Request held");
+        }),
+      { rollback: "replaces_native_thread" },
+    ),
+  );
+
+  it.live.each(["stored", "unstored"] as const)(
+    "delivers history after an early usage report with the summary %s",
+    (point) =>
+      withReplacement(
+        `early-usage-${point}`,
+        ({ interrupt, eventSink, startWorker, resume, turns, read }) =>
+          Effect.gen(function* () {
+            const before = yield* interrupt(point);
+            const row = before.providerThreads[0]!;
+            const ref = row.nativeThreadRef!;
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("early-usage:report"),
+                  type: "provider-thread.updated",
+                  threadId,
+                  driver: row.driver,
+                  providerInstanceId: row.providerInstanceId,
+                  occurredAt: row.updatedAt,
+                  payload: {
+                    ...row,
+                    status: "idle",
+                    handoffIds: [],
+                    nativeThreadRef: { ...ref, nativeId: ref.nativeId!.replace(/:0$/, ":1") },
+                  },
+                },
+              ],
+            });
+            yield* startWorker;
+            yield* resume;
+            const held = (yield* turns)[1]!;
+            assert.notEqual(held.nativeThreadId, ref.nativeId);
+            assert.lengthOf(held.text.split("Request first"), 2);
+            assert.include(held.text, "claudeAgent response for run 1");
+            const transfer = (yield* read).contextTransfers.at(-1);
+            if (point === "stored") assert.equal(transfer?.id, before.contextTransfers.at(-1)!.id);
+            assert.equal(transfer?.status, "consumed");
+            assert.equal(
+              transfer?.resolution?.strategy === "portable_context" &&
+                transfer.resolution.recovery?.nativeThreadId,
+              held.nativeThreadId,
+            );
+          }),
+      ),
+  );
+
+  it.live("never resumes a session main abandoned while restarting a running turn", () =>
+    withReplacement("legacy-restart", ({ interrupt, eventSink, startWorker, resume, turns }) =>
+      Effect.gen(function* () {
+        const before = yield* interrupt("stored");
+        const run = before.runs.at(-1)!;
+        const attempt = before.attempts.find((a) => a.id === run.activeAttemptId)!;
+        const transfer = before.contextTransfers.at(-1)!;
+        const base = { threadId, occurredAt: transfer.updatedAt };
+        yield* eventSink.write({
+          events: [
+            ...legacyReplacementEvents([
+              {
+                ...base,
+                id: EventId.make("legacy-restart:transfer"),
+                type: "context-transfer.updated",
+                payload: transfer,
+              },
+            ]),
+            {
+              ...base,
+              id: EventId.make("legacy-restart:active"),
+              type: "run-attempt.updated",
+              payload: { ...attempt, attemptOrdinal: attempt.attemptOrdinal + 1 },
+            },
+            {
+              ...base,
+              id: EventId.make("legacy-restart:earlier"),
+              type: "run-attempt.updated",
+              payload: {
+                ...attempt,
+                id: RunAttemptId.make("legacy-restart:old-attempt"),
+                status: "superseded",
+                nativeThreadId: before.providerThreads[0]!.nativeThreadRef!.nativeId!,
+              },
+            },
+          ],
+        });
+        yield* startWorker;
+        yield* resume;
+        const [first, held] = yield* turns;
+        assert.notEqual(held!.nativeThreadId, first!.nativeThreadId);
+        assert.lengthOf(held!.text.split("Request first"), 2);
       }),
     ),
   );
