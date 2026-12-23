@@ -380,3 +380,119 @@ it.live.each([
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+// A restart replaces the run's prompt with the user's typed message. A crash after that
+// prompt was handed over, before the provider acknowledged it, is a typed prompt without
+// an acknowledgement: never send it again, and tell the user once.
+it.live.each(["crash", "quit"] as const)(
+  "a server %s during a restart's unacknowledged handover reports the typed message once",
+  (how) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const database = SqlitePersistence.layerFromPath(
+        `${yield* fileSystem.makeTempDirectoryScoped()}/state.sqlite`,
+      ).pipe(Layer.provide(NodeServices.layer), Layer.orDie);
+      const started: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
+      const handingOver = yield* Deferred.make<void>();
+      const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: (input) =>
+          Effect.sync(() => void started.push(input)).pipe(
+            Effect.andThen(
+              String(input.message.messageId) === "message:restart"
+                ? Deferred.succeed(handingOver, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+            ),
+          ),
+      });
+      const server = <A, E>(
+        use: Effect.Effect<
+          A,
+          E,
+          Layer.Success<ReturnType<typeof ProviderReplayHarness.layerWithRegistry>>
+        >,
+      ) =>
+        use.pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry({ name: "restart-handover" }, provider.layer, {
+              databaseLayer: database,
+              runEffectWorker: false,
+            }),
+          ),
+        );
+      yield* server(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create"),
+            threadId,
+            projectId: ProjectId.make("restart-handover"),
+            title: "Restart handover",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const running = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* send("first", "start_immediately");
+          yield* worker.drain();
+          yield* Fiber.join(running);
+          const active = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("restart"),
+            threadId,
+            messageId: MessageId.make("message:restart"),
+            text: "restart",
+            attachments: [],
+            dispatchMode: { type: "restart_active", targetRunId: active.id },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const delivery = yield* worker.drain().pipe(Effect.forkChild);
+          yield* Deferred.await(handingOver);
+          if (how === "quit") {
+            const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+            const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            yield* recovery.prepareForShutdown.pipe(Effect.ensuring(sessions.shutdown));
+            yield* recovery.reconcile("shutdown");
+          }
+          yield* Fiber.interrupt(delivery);
+        }),
+      );
+      yield* server(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+          yield* recovery.recover;
+          yield* orchestrator.recoverDelegatedTasks;
+          yield* orchestrator.resumeQueuedRuns;
+          yield* worker.drain();
+          const { runs, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+          const outcome = {
+            restartStarts: started.filter((input) => input.message.messageId === "message:restart")
+              .length,
+            continuations: runs.filter((run) => run.restartContinuationOfRunId !== undefined)
+              .length,
+            notices: turnItems.filter(
+              (item) => item.type === "system_notice" && item.message.includes('"restart"'),
+            ).length,
+          };
+          assert.deepEqual(outcome, { restartStarts: 1, continuations: 0, notices: 1 });
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
