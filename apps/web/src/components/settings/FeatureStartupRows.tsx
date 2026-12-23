@@ -93,11 +93,7 @@ export function FeatureStartupRows({
                 </Button>
               ) : null}
               {startup?.canRetry && onRetry ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  {...waitWhile(busy, () => onRetry(pluginId))}
-                >
+                <Button size="xs" variant="outline" {...waitWhile(busy, () => onRetry(pluginId))}>
                   <T>Try again</T>
                 </Button>
               ) : null}
