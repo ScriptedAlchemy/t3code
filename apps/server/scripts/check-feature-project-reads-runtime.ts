@@ -425,7 +425,7 @@ const check = Effect.gen(function* () {
   yield* assert("a folder its repository does not name is called unproven until repaired", () => {
     NodeAssert.deepStrictEqual(
       [proven, separate, unproven, repaired].map((result) => result.root),
-      ["read", "read", "unproven-checkout", "read"],
+      ["read", "unproven-checkout", "unproven-checkout", "read"],
     );
     NodeAssert.deepStrictEqual(unproven.worktrees, {
       worktrees: [],

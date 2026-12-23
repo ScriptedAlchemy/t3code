@@ -40,6 +40,7 @@ interface Repository {
   readonly id: string;
   readonly name: string;
   readonly root: string;
+  readonly checkoutUnavailable?: true;
 }
 
 interface ThreadRepository extends Repository {
@@ -705,7 +706,7 @@ const make = Effect.gen(function* () {
       source ? [{ entry, key, source, id: checkoutId(key, source, source) }] : [],
     );
     const signature = JSON.stringify(
-      visible.map(({ entry, identity, source, enclosing, restricted, missed }) => [
+      visible.map(({ entry, identity, source, enclosing, restricted, missed, unproven }) => [
         entry.primary ? entry.original : entry,
         identity,
         source ? undefined : enclosing?.root,
@@ -713,6 +714,7 @@ const make = Effect.gen(function* () {
         enclosing?.common,
         restricted,
         missed,
+        unproven,
       ]),
     );
     return { visible, repositories, signature };
@@ -966,7 +968,18 @@ const make = Effect.gen(function* () {
     return now;
   });
 
-  const listedRepositories = (access: ProjectAccess, repositoryId?: string) => {
+  // This id belongs to the folder and never selects a checkout, even after repair.
+  const unavailablePrimary = (access: ProjectAccess) => {
+    const primary = access.visible.find(({ entry }) => entry.primary);
+    if (!primary?.missed || !primary.identity) return undefined;
+    return Object.freeze({
+      id: primary.key + "." + hash(["unavailable", primary.identity]),
+      name: primary.entry.name,
+      root: primary.entry.original,
+      checkoutUnavailable: true as const,
+    });
+  };
+  const listedRepositories = (access: ProjectAccess, repositoryId?: string, scoped = false) => {
     const entries = uniqueBy(
       access.repositories.flatMap(({ id, entry, source }) =>
         repositoryId === undefined || id === repositoryId
@@ -975,6 +988,8 @@ const make = Effect.gen(function* () {
       ),
       (entry) => entry.root,
     );
+    const primary = scoped && !repositoryId && unavailablePrimary(access);
+    if (primary) entries.unshift(primary);
     return !repositoryId && access.visible.some(({ missed }) => missed)
       ? Object.assign(entries, { incomplete: true })
       : entries;
@@ -992,7 +1007,7 @@ const make = Effect.gen(function* () {
       if (projectFolder) yield* verifyAccess(project, access, options);
       if (repositoryId && access.visible.some(({ unproven }) => unproven))
         return yield* new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
-      return listedRepositories(access, repositoryId);
+      return listedRepositories(access, repositoryId, projectFolder);
     },
   );
 
@@ -1142,7 +1157,9 @@ const make = Effect.gen(function* () {
             checkout.common.identity !== match.source.common.identity
           )
             return undefined;
-          yield* requireOwnRepository(match.source);
+          // A matched thread needs only the source's identity. Its own worktree
+          // has already named the store and been named back by it.
+          yield* requireOwnRepository(match.source, "identity");
           const read = (args: ReadonlyArray<string>) =>
             git
               .run({
@@ -1632,12 +1649,13 @@ const make = Effect.gen(function* () {
   ) {
     const options = { enclosing: projectFolder };
     const access = yield* projectAccess(project, projectFolder, options);
-    // A missing mount still has thread history. A present root with a failed Git proof
-    // must be retried before any worker receives it.
+    // Retry a failed observation. A completed refusal keeps its marked folder,
+    // and a missing mount still has thread history.
     if (
       projectFolder &&
       access.visible.some(
-        ({ entry, missed, identity }) => entry.primary && missed && identity !== undefined,
+        ({ entry, missed, unproven, identity }) =>
+          entry.primary && missed && !unproven && identity !== undefined,
       )
     )
       return yield* unavailable();
@@ -1717,6 +1735,8 @@ const make = Effect.gen(function* () {
       registered.map(({ repository }) => repository),
       (entry) => entry.id,
     );
+    const primary = projectFolder && unavailablePrimary(access);
+    if (primary) repositories.unshift(primary);
     yield* verify;
     return {
       repositories: Object.freeze(repositories),

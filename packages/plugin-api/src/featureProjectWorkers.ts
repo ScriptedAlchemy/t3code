@@ -72,6 +72,7 @@ export interface FeatureProjectRepository {
   readonly id: string;
   readonly name: string;
   readonly root: string;
+  readonly checkoutUnavailable?: true;
 }
 
 export interface FeatureProjectRepositoryCheckout {

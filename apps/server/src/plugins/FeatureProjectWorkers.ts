@@ -496,12 +496,16 @@ const make = Effect.gen(function* () {
                     context,
                     isCurrent,
                     lifetime,
-                    input.projectFolder
-                      ? verify.pipe(
-                          Effect.tapError(logAdmissionError),
-                          Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
-                        )
-                      : Effect.void,
+                    visible.some((row) => row.checkoutUnavailable)
+                      ? Effect.fail(new FeatureResourceError({ code: "unavailable" }))
+                      : input.projectFolder
+                        ? verify.pipe(
+                            Effect.tapError(logAdmissionError),
+                            Effect.mapError(
+                              () => new FeatureResourceError({ code: "unavailable" }),
+                            ),
+                          )
+                        : Effect.void,
                   );
                   const channel = makeWorkerQueryChannel({
                     owner: lifetime,

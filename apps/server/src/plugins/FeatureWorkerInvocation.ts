@@ -189,9 +189,13 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
     Effect.map((listed) =>
       Object.freeze(
         Object.assign(
-          listed.map(({ id, name }) =>
+          listed.map(({ id, name, checkoutUnavailable }) =>
             // A name that looks like a path would disclose the checkout location.
-            Object.freeze({ id, name: /[/\\]/.test(name) ? "Repository" : name }),
+            Object.freeze({
+              id,
+              name: /[/\\]/.test(name) ? "Repository" : name,
+              ...(checkoutUnavailable && { checkoutUnavailable }),
+            }),
           ),
           listed.incomplete ? { incomplete: true } : {},
         ),

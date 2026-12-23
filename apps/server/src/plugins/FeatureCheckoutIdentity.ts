@@ -55,7 +55,7 @@ const make = Effect.gen(function* () {
     if (!paths.isAbsolute(path)) return yield* unavailable();
     // Workers require a Git checkout, so a non-Git workspace is unavailable.
     const checkout = yield* ownership
-      .resolveOwnCheckout(paths.resolve(path))
+      .resolveOwnCheckout(paths.resolve(path), "identity")
       .pipe(Effect.mapError(({ reason }) => new FeatureCheckoutIdentityError({ reason })));
     const root = yield* directory(checkout.root.path);
     const gitDir = yield* directory(checkout.gitDirectory.path);

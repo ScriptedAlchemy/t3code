@@ -153,8 +153,10 @@ const fixture = Effect.gen(function* () {
     verifyProject: Effect.Effect<ProjectStore.ProjectRow, FeatureServiceError> = Effect.succeed(
       zeroThreadProject,
     ),
+    withholdOthers = false,
   ) =>
     makeProjectWorkerQueries({
+      withholdOthers,
       query,
       project: zeroThreadProject,
       verifyProject,
@@ -596,6 +598,17 @@ it.live("says a project's or thread's own folder is unproven, and nothing more",
     expect(yield* worktrees.readProjectWorktrees).toMatchObject({ worktrees: [], partial: true });
 
     yield* separate(zeroThreadRoot);
+    const scoped = makeProjectQueries(worker, undefined, true);
+    const marked = yield* scoped.readProjectRepositories;
+    expect(marked[0]).toMatchObject({
+      name: "Registered project without threads",
+      checkoutUnavailable: true,
+    });
+    expect(
+      yield* Effect.flip(
+        scoped.queryProjectRepository(workerId, resourceId, request, marked[0]!.id),
+      ),
+    ).toMatchObject(unproven);
     expect(
       yield* Effect.flip(project.queryProjectRoot(workerId, resourceId, request)),
     ).toMatchObject(unproven);

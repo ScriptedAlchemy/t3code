@@ -269,7 +269,7 @@ it.live("this project's worktree placed inside another project's folder is withh
 );
 
 it.live.each(["empty", "clone", "symlink"] as const)(
-  "opens a separate Git directory without core.worktree for a %s checkout",
+  "requires a backlink for scoped access to a separate Git directory (%s)",
   (kind) =>
     Effect.gen(function* () {
       const { at, root, fs, repositories } = yield* fixture;
@@ -288,22 +288,26 @@ it.live.each(["empty", "clone", "symlink"] as const)(
         }
       }
       const project = yield* makeProject(folder);
-      for (const scoped of [false, true]) {
-        const listed = yield* repositories.projectRepositories(project, undefined, scoped);
-        expect(listed.map((item) => item.root)).toEqual([folder]);
-        expect(yield* threadReads(primaryProjectId, folder, null, scoped)).toEqual({
-          root: true,
-          repositories: [folder],
-        });
-      }
-      if (kind !== "empty") {
-        const wrong = at("unrelated");
-        yield* fs.makeDirectory(wrong);
-        yield* fs.writeFileString(at("unrelated", "tracked"), "local");
-        yield* fs.writeFileString(at("unrelated", ".git"), "gitdir: " + store + "\n");
-        const checkouts = yield* FeatureCheckoutIdentity.FeatureCheckoutIdentity;
-        expect(yield* Effect.isFailure(checkouts.capture(wrong))).toBe(true);
-      }
+      expect(yield* threadReads(primaryProjectId, folder)).toEqual({
+        root: true,
+        repositories: [folder],
+      });
+      const marked = yield* repositories.projectRepositories(project, undefined, true);
+      expect([...marked]).toMatchObject([{ root: folder, checkoutUnavailable: true }]);
+      yield* git(folder, "config", "core.worktree", folder);
+      const repaired = yield* repositories.projectRepositories(project, undefined, true);
+      expect(repaired[0]?.checkoutUnavailable).toBeUndefined();
+      expect(repaired[0]?.id).not.toEqual(marked[0]?.id);
+      expect(yield* repositories.projectRepositories(project, marked[0]!.id, true)).toEqual([]);
+      expect(yield* threadReads(primaryProjectId, folder, null, true)).toEqual({
+        root: true,
+        repositories: [folder],
+      });
+      const wrong = at("unrelated");
+      yield* fs.makeDirectory(wrong);
+      yield* fs.writeFileString(at("unrelated", ".git"), "gitdir: " + store + "\n");
+      const checkouts = yield* FeatureCheckoutIdentity.FeatureCheckoutIdentity;
+      expect(yield* Effect.isFailure(checkouts.capture(wrong))).toBe(true);
     }).pipe(Effect.provide(testLayer)),
 );
 
@@ -952,7 +956,8 @@ it.live.each(["git file", "symlink", "commondir"] as const)(
       expect(yield* names(project)).toMatchObject({ names: [], partial: true });
       // The same trust decision guards queryProjectRepository.
       const left = yield* repositories.projectRepositories(project, undefined, true);
-      expect([left.length, left.incomplete]).toEqual([0, true]);
+      expect([...left]).toMatchObject([{ checkoutUnavailable: true }]);
+      expect(left.incomplete).toBe(true);
       expect(
         yield* Effect.flip(repositories.projectRepositories(project, genuine.id)),
       ).toMatchObject({ reason: "unproven-checkout" });
@@ -980,6 +985,7 @@ it.live("accepts linked checkouts, submodules and separate Git directories that 
     yield* git(root, "worktree", "add", "-b", "opened", opened);
     yield* git(root, "worktree", "add", "-b", "sibling", at("sibling"));
 
+    yield* git(separate, "config", "core.worktree", separate);
     const project = yield* makeProject(opened, [submodule, separate]);
     expect(yield* names(project)).toMatchObject({
       names: ["from-separate", "from-submodule", "sibling"],
@@ -992,11 +998,6 @@ it.live("accepts linked checkouts, submodules and separate Git directories that 
     });
     expect((yield* threadReads(primaryProjectId, submodule, submodule)).root).toBe(true);
     expect((yield* threadReads(primaryProjectId, separate, separate)).root).toBe(true);
-    yield* git(separate, "config", "core.worktree", separate);
-    expect(yield* names(project)).toMatchObject({
-      names: ["from-separate", "from-submodule", "sibling"],
-      partial: false,
-    });
     expect(yield* repositories.projectRepositories(project)).toHaveLength(3);
     expect(yield* threadReads(primaryProjectId, separate, separate)).toMatchObject({ root: true });
     expect((yield* threadReads(primaryProjectId, opened)).repositories).toEqual(
@@ -1400,7 +1401,8 @@ it.live(
       expect((yield* threadReads(primaryProjectId, parent, parent)).root).toBe(true);
       const other = yield* makeProject(pointing, [], otherProjectId);
       const left = yield* repositories.projectRepositories(other, undefined, true);
-      expect([left.length, left.incomplete]).toEqual([0, true]);
+      expect([...left]).toMatchObject([{ checkoutUnavailable: true }]);
+      expect(left.incomplete).toBe(true);
       expect((yield* names(other)).names).toEqual([]);
     }).pipe(Effect.provide(testLayer)),
 );
@@ -2133,6 +2135,15 @@ it.live.each([
       { root: folder },
     ]);
     expect(yield* repositories.projectRepositories(project)).toMatchObject([{ root: folder }]);
+    const scoped = yield* repositories.projectRepositories(project, undefined, true);
+    expect([...scoped]).toMatchObject([{ root: folder, checkoutUnavailable: true }]);
+    expect(
+      yield* Effect.isFailure(repositories.projectRepositories(project, scoped[0]!.id, true)),
+    ).toBe(true);
+    expect((yield* repositories.readableFolders(project, true, false)).folders.size).toBe(0);
+    expect((yield* repositories.projectInventory(project, true)).repositories).toMatchObject([
+      { root: folder, checkoutUnavailable: true },
+    ]);
   }).pipe(Effect.provide(testLayer)),
 );
 
