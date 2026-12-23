@@ -1,26 +1,25 @@
 import "~/index.css";
 
 import { RegistryProvider } from "@effect/atom-react";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
 
-vi.mock(import("../../state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/session"), () => ({
+  ...actualStateSession,
   useEnvironmentScope: () => true,
   useEnvironmentsWithScope: ((environments: ReadonlyArray<{ environmentId: string }>) =>
     new Set(environments.map(({ environmentId }) => environmentId))) as never,
   readEnvironmentScope: () => true,
 }));
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: vi.fn(() => vi.fn()) as never,
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
+  useAtomCommand: rs.fn(() => rs.fn()) as never,
 }));
-vi.mock(import("./SettingsScopeContext"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./SettingsScopeContext"), () => ({
+  ...actualSettingsScopeContext,
   useSettingsScope: (() => {
     const environment = {
       environmentId: "env",
@@ -50,8 +49,8 @@ const shownCommands = new Set([
   "chat.citeSelection",
   "terminal.toggle",
 ]);
-vi.mock(import("./KeybindingsSettings.logic"), async (original) => {
-  const logic = await original();
+rs.mock(import("./KeybindingsSettings.logic"), () => {
+  const logic = actualKeybindingsSettingsLogic;
   return {
     ...logic,
     buildKeybindingRows: (...args) =>
@@ -59,10 +58,21 @@ vi.mock(import("./KeybindingsSettings.logic"), async (original) => {
   };
 });
 import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
+import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as actualSettingsScopeContext from "./SettingsScopeContext" with {
+  rstest: "importActual",
+};
+import * as actualKeybindingsSettingsLogic from "./KeybindingsSettings.logic" with {
+  rstest: "importActual",
+};
+import { pressKeys, typeKeys } from "../../../test/browserActions";
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {
-  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
-  await vi.mocked(atomCommands.useAtomCommand).withImplementation(
+  const mutate = rs.fn(async () => ({ _tag: "Success", value: [] }));
+  await rs.mocked(atomCommands.useAtomCommand).withImplementation(
     () => mutate as never,
     async () => {
       await using screen = await render(<KeybindingsSettingsPanel />);
@@ -84,13 +94,13 @@ it("unassigns a default shortcut and restores its condition when one is assigned
       });
       const save = screen.getByRole("button", { name: "Save" });
       await unassigned.click();
-      await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
+      await pressKeys("{Control>}{Alt>}j{/Alt}{/Control}");
       await expect.element(save).toBeVisible();
-      await userEvent.keyboard("{Escape}");
-      await expect.element(save).not.toBeInTheDocument();
+      await pressKeys("{Escape}");
+      await expect.element(save).not.toBeAttached();
 
       await unassigned.click();
-      await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
+      await pressKeys("{Control>}{Alt>}j{/Alt}{/Control}");
       await save.click();
       expect(mutate).toHaveBeenLastCalledWith({
         environmentId: "env",
@@ -105,17 +115,17 @@ it("unassigns a default shortcut and restores its condition when one is assigned
 });
 
 it("finds a command with no shortcut in search and assigns one", async () => {
-  const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));
-  await vi.mocked(atomCommands.useAtomCommand).withImplementation(
+  const mutate = rs.fn(async () => ({ _tag: "Success", value: [] }));
+  await rs.mocked(atomCommands.useAtomCommand).withImplementation(
     () => mutate as never,
     async () => {
       await using screen = await render(<KeybindingsSettingsPanel />);
 
-      await userEvent.type(screen.getByRole("searchbox", { name: "Search keybindings" }), "cite");
+      await typeKeys(screen.getByRole("searchbox", { name: "Search keybindings" }), "cite");
       await screen
         .getByRole("button", { name: "Edit shortcut for Chat: Cite Selection: Unassigned" })
         .click();
-      await userEvent.keyboard("{Control>}{Alt>}j{/Alt}{/Control}");
+      await pressKeys("{Control>}{Alt>}j{/Alt}{/Control}");
       await screen.getByRole("button", { name: "Save" }).click();
       expect(mutate).toHaveBeenLastCalledWith({
         environmentId: "env",
@@ -135,11 +145,11 @@ it("re-enables Save when a When editor closes on an expression it could not pars
   const expression = screen.getByRole("textbox", { name: "When expression" });
 
   await whenTrigger.click();
-  await userEvent.type(expression, "terminalFocus");
-  await userEvent.type(expression, " &&");
+  await typeKeys(expression, "terminalFocus");
+  await typeKeys(expression, " &&");
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   await whenTrigger.click();
 
   await expect.element(expression).toHaveValue("terminalFocus");

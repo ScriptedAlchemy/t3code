@@ -3,22 +3,34 @@ import { EnvironmentId, PeerLinkError, type PeerLinkSummary } from "@t3tools/con
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
+import * as actualStatePeerLinks from "~/state/peerLinks" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "../ui/toast" with { rstest: "importActual" };
+import { pressKeys } from "../../../test/browserActions";
 
 // What the host's `peerLinks.list` answers. The CLI and agents link machines without this client.
-const server = vi.hoisted(() => ({
+const server = rs.hoisted(() => ({
   links: [] as Array<PeerLinkSummary>,
   started: 0,
   interrupted: 0,
   answer: Promise.resolve(),
   canLink: false,
-  link: vi.fn(),
-  toast: vi.fn(),
+  link: rs.fn(),
+  toast: rs.fn(),
 }));
 
 function setup(options: { readonly canLink?: boolean } = {}) {
@@ -31,10 +43,10 @@ function setup(options: { readonly canLink?: boolean } = {}) {
   server.toast.mockReset();
 }
 
-vi.mock(import("~/state/peerLinks"), async (original) => {
-  const actual = await original();
-  const { Atom: AtomModule } = await import("effect/reactivity");
-  const EffectModule = await import("effect/Effect");
+rs.mock(import("~/state/peerLinks"), () => {
+  const actual = actualStatePeerLinks;
+  const { Atom: AtomModule } = effectReactivity;
+  const EffectModule = effectEffect;
   // The real list query's options: stale-while-revalidate, revalidating only when it is built.
   const list = AtomModule.make(
     EffectModule.gen(function* () {
@@ -66,13 +78,19 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
     useLinkableMachines: () => [],
   };
 });
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...actualStateSession,
   usePreparedConnection: () => Option.none(),
   useEnvironmentScope: () => false,
 }));
-vi.mock(import("../ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("../ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return { ...actual, toastManager: { ...actual.toastManager, add: server.toast } };
 });
 
@@ -90,8 +108,8 @@ describe("LinkedEnvironmentsSettings", () => {
       server.link.mockResolvedValue(
         AsyncResult.failure(kind === "failure" ? Cause.fail(failure) : Cause.die(failure)),
       );
-      using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      using error = vi.spyOn(console, "error").mockImplementation(() => {});
+      using warn = rs.spyOn(console, "warn").mockImplementation(() => {});
+      using error = rs.spyOn(console, "error").mockImplementation(() => {});
       const registry = AtomRegistry.make();
       using _registry = { [Symbol.dispose]: () => registry.dispose() };
       await using screen = await render(
@@ -103,11 +121,11 @@ describe("LinkedEnvironmentsSettings", () => {
           />
         </RegistryContext.Provider>,
       );
-      await userEvent.click(screen.getByRole("button", { name: "Link", exact: true }));
+      await screen.getByRole("button", { name: "Link", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Link an environment" });
-      await userEvent.fill(dialog.getByRole("textbox", { name: "Address" }), "https://box.ts.net");
-      await userEvent.fill(dialog.getByRole("textbox", { name: "Pairing code" }), pairingCode);
-      await userEvent.keyboard("{Enter}");
+      await dialog.getByRole("textbox", { name: "Address" }).fill("https://box.ts.net");
+      await dialog.getByRole("textbox", { name: "Pairing code" }).fill(pairingCode);
+      await pressKeys("{Enter}");
 
       expect(server.link).toHaveBeenCalledExactlyOnceWith(
         registry,

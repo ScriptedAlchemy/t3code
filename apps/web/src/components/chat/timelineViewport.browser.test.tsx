@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { attachTimelineViewport } from "./timelineViewport";
+import { within } from "@testing-library/dom";
+import { pressKeys } from "../../../test/browserActions";
 
 describe("attachTimelineViewport", () => {
   it("reports a scrollbar press but not a click on the scroller's empty padding", async () => {
@@ -15,13 +16,13 @@ describe("attachTimelineViewport", () => {
       </div>,
       { router: false },
     );
-    const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+    const timeline = within(screen.container).getByTestId("timeline") as HTMLElement;
     const viewport = attachTimelineViewport(timeline);
     const navigations: unknown[] = [];
     viewport.subscribe((navigation) => navigations.push(navigation));
 
-    await userEvent.click(screen.getByTestId("timeline"), { position: { x: 10, y: 150 } });
-    await userEvent.click(screen.getByTestId("timeline"), {
+    await screen.getByTestId("timeline").click({ position: { x: 10, y: 150 } });
+    await screen.getByTestId("timeline").click({
       position: { x: timeline.offsetWidth - 2, y: 150 },
     });
 
@@ -45,23 +46,23 @@ describe("attachTimelineViewport", () => {
       </div>,
       { router: false },
     );
-    const timeline = screen.getByTestId("timeline").element() as HTMLElement;
-    const link = screen.getByTestId("link").element() as HTMLAnchorElement;
-    const button = screen.getByTestId("button").element() as HTMLButtonElement;
+    const timeline = within(screen.container).getByTestId("timeline") as HTMLElement;
+    const link = within(screen.container).getByTestId("link") as HTMLAnchorElement;
+    const button = within(screen.container).getByTestId("button") as HTMLButtonElement;
     const viewport = attachTimelineViewport(timeline);
     const navigations: unknown[] = [];
     viewport.subscribe((navigation) => navigations.push(navigation));
 
     timeline.scrollTop = timeline.scrollHeight;
     link.focus();
-    await userEvent.keyboard("{Shift>} {/Shift}");
-    await userEvent.keyboard(" ");
-    await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
-    await userEvent.keyboard("{Control>}{Shift>} {/Shift}{/Control}");
+    await pressKeys("{Shift>} {/Shift}");
+    await pressKeys(" ");
+    await pressKeys("{Shift>}{ArrowUp}{/Shift}");
+    await pressKeys("{Control>}{Shift>} {/Shift}{/Control}");
 
     button.focus();
-    await userEvent.keyboard(" ");
-    await userEvent.keyboard("{Shift>} {/Shift}");
+    await pressKeys(" ");
+    await pressKeys("{Shift>} {/Shift}");
 
     expect(navigations).toEqual([
       { source: "key", key: " ", direction: "up" },

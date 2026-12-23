@@ -1,19 +1,19 @@
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { fakeTimers, render } from "../../../test/render";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 
-const mocks = vi.hoisted(() => ({
-  visitRun: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  visitRun: rs.fn(),
 }));
 
 const shellKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
-vi.mock(import("../../state/threads"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/threads"), () => {
+  const actual = actualStateThreads;
   return {
     ...actual,
     environmentThreadShells: {
@@ -28,6 +28,7 @@ vi.mock(import("../../state/threads"), async (original) => {
 });
 
 import { ThreadVisitWatermark } from "./ThreadVisitWatermark";
+import * as actualStateThreads from "../../state/threads" with { rstest: "importActual" };
 
 // Kept alive so a shell set before its tracker mounts is still there when it does.
 const shellAtom = Atom.family((_key: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
@@ -58,12 +59,12 @@ it("does not mark a run that finishes in a background window as seen", async () 
   setShell(threadC, "2026-01-02T00:00:00.000Z");
   let focused = true;
   let visibility: DocumentVisibilityState = "visible";
-  using _focus = vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
-  using _visibility = vi
+  using _focus = rs.spyOn(document, "hasFocus").mockImplementation(() => focused);
+  using _visibility = rs
     .spyOn(document, "visibilityState", "get")
     .mockImplementation(() => visibility);
   using _timers = fakeTimers();
-  vi.setSystemTime(NOW);
+  rs.setSystemTime(NOW);
 
   await using _screen = await render(
     <AppAtomRegistryProvider>
@@ -86,7 +87,7 @@ it("does not mark a run that finishes in a background window as seen", async () 
     lastVisitedAt: "2026-01-02T00:00:00.000Z",
     latestRun: { completedAt },
   });
-  vi.advanceTimersByTime(60_000);
+  rs.advanceTimersByTime(60_000);
 
   expect(visitedThreadIds()).toEqual(["c"]);
 

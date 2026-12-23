@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { DiffFileTree } from "./DiffFileTree";
@@ -28,13 +28,13 @@ const tree = (
 it("comes back with the folders it left collapsed when remounted under the same key", async () => {
   {
     await using _screen = await render(tree);
-    await vi.waitFor(() => expect(findTreeRow("src/beta/two.ts")).not.toBeNull());
+    await rs.waitFor(() => expect(findTreeRow("src/beta/two.ts")).not.toBeNull());
     findTreeRow("src/beta/")!.click();
-    await vi.waitFor(() => expect(findTreeRow("src/beta/two.ts")).toBeNull());
+    await rs.waitFor(() => expect(findTreeRow("src/beta/two.ts")).toBeNull());
   }
 
   await using _screen = await render(tree);
-  await vi.waitFor(() => expect(findTreeRow("src/alpha/one.ts")).not.toBeNull());
+  await rs.waitFor(() => expect(findTreeRow("src/alpha/one.ts")).not.toBeNull());
   expect(findTreeRow("src/beta/")).not.toBeNull();
   expect(findTreeRow("src/beta/two.ts")).toBeNull();
 });
@@ -61,16 +61,16 @@ it("keeps a collapsed folder from a later page collapsed when that page loads ag
   );
   {
     await using screen = await render(paged(firstPage));
-    await vi.waitFor(() => expect(findTreeRow("early/one.ts")).not.toBeNull());
+    await rs.waitFor(() => expect(findTreeRow("early/one.ts")).not.toBeNull());
     await screen.rerender(paged(allPages));
-    await vi.waitFor(() => expect(findTreeRow("late/a.ts")).not.toBeNull());
+    await rs.waitFor(() => expect(findTreeRow("late/a.ts")).not.toBeNull());
     findTreeRow("late/")!.click();
-    await vi.waitFor(() => expect(findTreeRow("late/a.ts")).toBeNull());
+    await rs.waitFor(() => expect(findTreeRow("late/a.ts")).toBeNull());
   }
 
   await using screen = await render(paged(firstPage));
-  await vi.waitFor(() => expect(findTreeRow("early/one.ts")).not.toBeNull());
+  await rs.waitFor(() => expect(findTreeRow("early/one.ts")).not.toBeNull());
   await screen.rerender(paged(allPages));
-  await vi.waitFor(() => expect(findTreeRow("late/")).not.toBeNull());
+  await rs.waitFor(() => expect(findTreeRow("late/")).not.toBeNull());
   expect(findTreeRow("late/a.ts")).toBeNull();
 });

@@ -2,10 +2,9 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { ProjectId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The draft route loads ChatView lazily; importing it here keeps its first transform out of the test's timeout.
@@ -18,22 +17,27 @@ import {
   PROJECT_ID,
   answerRpc,
   installFakeEnvironment,
-  type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
+import * as actualPackagesClientRuntimeSrcConnectionDriver from "../../../../../packages/client-runtime/src/connection/driver.ts" with {
+  rstest: "importActual",
+};
+import * as testFakeEnvironment from "../../../test/fakeEnvironment" with {
+  rstest: "importActual",
+};
+import * as effectLayer from "effect/Layer" with { rstest: "importActual" };
+import { accessibleName, pressKeys, requiredElement } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 // The socket is the only fake layer.
-vi.mock(
-  "../../../../../packages/client-runtime/src/connection/driver.ts",
-  async (importOriginal) => {
-    const [actual, { fakeDriver }, Layer] = await Promise.all([
-      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-      import("../../../test/fakeEnvironment"),
-      import("effect/Layer"),
-    ]);
-    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-  },
-);
+rs.mock("../../../../../packages/client-runtime/src/connection/driver.ts", () => {
+  const [actual, { fakeDriver }, Layer] = [
+    actualPackagesClientRuntimeSrcConnectionDriver,
+    testFakeEnvironment,
+    effectLayer,
+  ];
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
 
 it("starting without a project moves focus to the newly mounted No project trigger", async () => {
   const scratchProjectId = ProjectId.make("project-scratch");
@@ -63,18 +67,20 @@ it("starting without a project moves focus to the newly mounted No project trigg
 
   const startScratchButton = page.getByRole("button", { name: "or start without a project" });
   await expect.element(startScratchButton).toBeVisible();
-  startScratchButton.element().focus();
-  await userEvent.keyboard("{Enter}");
+  within(document.body)
+    .getByRole("button", { name: accessibleName("or start without a project", false) })
+    .focus();
+  await pressKeys("{Enter}");
 
   await expect
     .element(page.getByRole("heading", { name: "What should we work on?" }))
     .toBeVisible();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     const trigger = document.querySelector<HTMLElement>("[data-draft-project-trigger]");
     expect(trigger?.textContent).toBe("No project");
     expect(document.activeElement).toBe(trigger);
   });
-  await expect.element(page.getByRole("combobox", { name: "No project" })).toHaveFocus();
+  await expect.element(page.getByRole("combobox", { name: "No project" })).toBeFocused();
 });
 
 it("lays a right-to-left project name out right to left in the project tooltip", async () => {
@@ -101,9 +107,16 @@ it("lays a right-to-left project name out right to left in the project tooltip",
   await expect.element(trigger).toBeVisible();
   await trigger.hover();
 
-  const tooltip = page.getByText(projectTitle, { exact: true }).last();
-  await vi.waitFor(() => {
-    expect(tooltip.element().closest("[data-slot='tooltip-popup']")).not.toBeNull();
+  await rs.waitFor(() => {
+    expect(
+      requiredElement(within(document.body).queryAllByText(projectTitle).at(-1)).closest(
+        "[data-slot='tooltip-popup']",
+      ),
+    ).not.toBeNull();
   });
-  expect(tooltip.element().closest("[dir]")?.getAttribute("dir")).toBe("rtl");
+  expect(
+    requiredElement(within(document.body).queryAllByText(projectTitle).at(-1))
+      .closest("[dir]")
+      ?.getAttribute("dir"),
+  ).toBe("rtl");
 });

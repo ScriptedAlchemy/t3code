@@ -2,26 +2,31 @@ import "~/index.css";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render } from "../../test/render";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
+import * as actualLocalApi from "../localApi" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as actualStateThreads from "../state/threads" with { rstest: "importActual" };
+import { within } from "@testing-library/dom";
+import { pressKeys, accessibleName, requiredElement } from "../../test/browserActions";
 
-const navigateHistory = vi.hoisted(() => vi.fn());
-const showContextMenu = vi.hoisted(() => vi.fn());
-vi.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
-vi.mock(import("../localApi"), async (original) => ({
-  ...(await original()),
+const navigateHistory = rs.hoisted(() => rs.fn());
+const showContextMenu = rs.hoisted(() => rs.fn());
+rs.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
+rs.mock(import("../localApi"), () => ({
+  ...actualLocalApi,
   readLocalApi: () => ({ contextMenu: { show: showContextMenu } }) as never,
 }));
 
 const SIDE_CHAT_TITLE = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة (v2)";
-vi.mock(import("../state/threads"), async (original) => {
-  const { Atom: EffectAtom } = await import("effect/reactivity");
+rs.mock(import("../state/threads"), () => {
+  const { Atom: EffectAtom } = effectReactivity;
   const sideChatShellAtom = EffectAtom.make(() => ({
     title: SIDE_CHAT_TITLE,
     lineage: { sideChat: true },
@@ -29,7 +34,7 @@ vi.mock(import("../state/threads"), async (original) => {
   }));
   const emptyShellAtom = EffectAtom.make(null);
   return {
-    ...(await original()),
+    ...actualStateThreads,
     environmentThreadShells: {
       quietThreadShellAtom: (ref: { readonly threadId: string }) =>
         ref.threadId === "side-chat-1" ? sideChatShellAtom : emptyShellAtom,
@@ -128,16 +133,18 @@ describe("right panel thumb buttons", () => {
     using _subscription = { [Symbol.dispose]: subscribePreviewAction((a) => actions.push(a)) };
     await using screen = await render(panel(BROWSER_SURFACE));
     const tabStrip = screen.container.querySelector("[data-right-panel-tabbar]")!;
-    const content = screen.getByTestId("surface-content").element();
+    const content = within(screen.container).getByTestId("surface-content");
 
     expect(releaseThumbButton(tabStrip, 3)).toEqual(STAYS_PUT);
     expect(releaseThumbButton(content, 4)).toEqual(STAYS_PUT);
     // The address addon focuses its input on press; a thumb press must leave focus alone.
-    expect(releaseThumbButton(screen.getByTestId("address-addon").element(), 3)).toEqual(STAYS_PUT);
+    expect(releaseThumbButton(within(screen.container).getByTestId("address-addon"), 3)).toEqual(
+      STAYS_PUT,
+    );
     expect(actions).toEqual(["back", "forward", "back"]);
 
     // The page canvas already went back in the tab; the panel must not go back a second time.
-    releaseThumbButton(screen.getByTestId("page-canvas").element(), 3);
+    releaseThumbButton(within(screen.container).getByTestId("page-canvas"), 3);
     expect(actions).toEqual(["back", "forward", "back"]);
   });
 });
@@ -157,8 +164,8 @@ async function pressModT() {
 
 describe("add surface launcher", () => {
   it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    const onAddFiles = vi.fn();
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onAddFiles = rs.fn();
     await using _screen = await render(
       <RightPanelTabs
         {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
@@ -175,21 +182,21 @@ describe("add surface launcher", () => {
     expect(await pressModT()).toBe(true);
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();
-    await vi.waitFor(() => {
-      expect(menu.element().contains(document.activeElement)).toBe(true);
+    await rs.waitFor(() => {
+      expect(within(document.body).getByRole("menu").contains(document.activeElement)).toBe(true);
     });
 
     expect(await pressModT()).toBe(true);
     await expect.element(menu).toBeVisible();
-    await vi.waitFor(() => {
-      expect(menu.element().contains(document.activeElement)).toBe(true);
+    await rs.waitFor(() => {
+      expect(within(document.body).getByRole("menu").contains(document.activeElement)).toBe(true);
     });
 
-    await userEvent.keyboard("f");
-    await vi.waitFor(() => {
+    await pressKeys("f");
+    await rs.waitFor(() => {
       expect(onAddFiles).toHaveBeenCalledTimes(1);
     });
-    await expect.element(menu).not.toBeInTheDocument();
+    await expect.element(menu).not.toBeAttached();
   });
 });
 
@@ -211,7 +218,7 @@ describe("preview file tab context menu", () => {
       revealLine: null,
       revealRequestId: 2,
     };
-    const onKeepFile = vi.fn();
+    const onKeepFile = rs.fn();
     await using screen = await render(
       <RightPanelTabs
         {...(panel(previewFile).props as RightPanelTabsProps)}
@@ -225,12 +232,11 @@ describe("preview file tab context menu", () => {
 
     showContextMenu.mockResolvedValueOnce("keep-open");
     await act(async () => {
-      screen
-        .getByRole("button", { name: "preview.ts" })
-        .element()
+      within(screen.container)
+        .getByRole("button", { name: accessibleName("preview.ts", false) })
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       expect(onKeepFile).toHaveBeenCalledWith("src/preview.ts");
     });
     const previewItems = showContextMenu.mock.calls[0]?.[0] as Array<{ id: string; label: string }>;
@@ -238,12 +244,11 @@ describe("preview file tab context menu", () => {
 
     showContextMenu.mockResolvedValueOnce(null);
     await act(async () => {
-      screen
-        .getByRole("button", { name: "kept.ts" })
-        .element()
+      within(screen.container)
+        .getByRole("button", { name: accessibleName("kept.ts", false) })
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       expect(showContextMenu).toHaveBeenCalledTimes(2);
     });
     const keptItems = showContextMenu.mock.calls[1]?.[0] as Array<{ id: string; label: string }>;
@@ -260,12 +265,20 @@ describe("side chat tab", () => {
     };
     await using screen = await render(panel(sideChat, [sideChat, DIFF_SURFACE]));
     await screen.getByText(SIDE_CHAT_TITLE, { exact: true }).hover();
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       expect(page.getByText(SIDE_CHAT_TITLE, { exact: true }).all()).toHaveLength(2);
     });
     const tooltipTitle = page.getByText(SIDE_CHAT_TITLE, { exact: true }).last();
     await expect.element(tooltipTitle).toBeVisible();
-    expect(tooltipTitle.element().closest("button")).toBeNull();
-    expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
+    expect(
+      requiredElement(within(document.body).queryAllByText(SIDE_CHAT_TITLE).at(-1)).closest(
+        "button",
+      ),
+    ).toBeNull();
+    expect(
+      requiredElement(within(document.body).queryAllByText(SIDE_CHAT_TITLE).at(-1)).getAttribute(
+        "dir",
+      ),
+    ).toBe("rtl");
   });
 });

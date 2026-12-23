@@ -10,11 +10,11 @@ import {
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   environments: [] as {
     environmentId: EnvironmentId;
     label: string;
@@ -28,12 +28,12 @@ const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>>(),
 }));
 
-vi.mock(import("~/state/environments"), () => ({
+rs.mock(import("~/state/environments"), () => ({
   useEnvironments: (() => ({ environments: state.environments })) as never,
   useEnvironmentProviders: () => state.providers,
 }));
-vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
-  const actual = await original();
+rs.mock(import("@t3tools/client-runtime/state/session"), () => {
+  const actual = actualT3toolsClientRuntimeStateSession;
   return {
     ...actual,
     createEnvironmentSessionAtoms: ((
@@ -44,10 +44,10 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
     })) as typeof actual.createEnvironmentSessionAtoms,
   };
 });
-vi.mock(import("~/state/server"), () => ({
+rs.mock(import("~/state/server"), () => ({
   serverEnvironment: { updateProvider: "update", refreshProviders: "refresh" } as never,
 }));
-vi.mock(import("~/state/use-atom-command"), () => ({
+rs.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: ((command: string) =>
     async ({ environmentId, input }: { environmentId: EnvironmentId; input: unknown }) => {
       if (command !== "refresh") {
@@ -63,6 +63,9 @@ vi.mock(import("~/state/use-atom-command"), () => ({
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { toastManager } from "./ui/toast";
 import { useCheckProviderUpdates, useProviderUpdates } from "./ProviderUpdatesAction";
+import * as actualT3toolsClientRuntimeStateSession from "@t3tools/client-runtime/state/session" with {
+  rstest: "importActual",
+};
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -162,7 +165,7 @@ it("provider updates and checks exclude connections without a confirmed manageme
   // A model refresh always drops the server's cached latest provider versions.
   expect(state.checks).toEqual([{ environmentId: writableId, input: { refreshModels: true } }]);
 
-  using toast = vi.spyOn(toastManager, "add");
+  using toast = rs.spyOn(toastManager, "add");
   state.checkResult = AsyncResult.failure(Cause.interrupt());
   await act(async () => {
     await check();

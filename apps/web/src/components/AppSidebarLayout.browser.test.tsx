@@ -1,5 +1,5 @@
-import { page, userEvent } from "vite-plus/test/browser";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "@rstest/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 
@@ -7,24 +7,30 @@ import { render } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 
-vi.mock(import("../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+rs.mock(import("../state/server"), () => {
+  const actual = actualStateServer;
+  const { Atom } = effectReactivity;
+  const { compileResolvedKeybindingsConfig } = t3toolsSharedKeybindings;
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+b", command: "sidebar.toggle", when: "!terminalFocus" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
 // The thread list needs live environments; the shortcut lives in the shell around it.
-vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
+rs.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
+import * as actualStateServer from "../state/server" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as t3toolsSharedKeybindings from "@t3tools/shared/keybindings" with {
+  rstest: "importActual",
+};
+import { pressKeys } from "../../test/browserActions";
 
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
     await page.viewport(1280, 800);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     await using screen = await render(
       <AppSidebarLayout>
         <div data-terminal-owner="drawer">
@@ -35,18 +41,18 @@ describe("sidebar toggle shortcut", () => {
     );
     const wrapper = screen.container.querySelector('[data-slot="sidebar-wrapper"]')!;
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Terminal input" }));
-    await userEvent.keyboard("{Control>}b{/Control}");
+    await screen.getByRole("textbox", { name: "Terminal input" }).click();
+    await pressKeys("{Control>}b{/Control}");
     expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded");
 
-    await userEvent.click(screen.getByRole("button", { name: "Outside" }));
-    await userEvent.keyboard("{Control>}b{/Control}");
-    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
+    await screen.getByRole("button", { name: "Outside" }).click();
+    await pressKeys("{Control>}b{/Control}");
+    await rs.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
   });
 
   it("aligns the sidebar toggle icon with the sidebar icon column on Linux", async () => {
     await page.viewport(1280, 800);
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     document.documentElement.classList.add("wco");
     const previousFontSize = document.documentElement.style.fontSize;
     try {
@@ -73,7 +79,7 @@ describe("sidebar toggle shortcut", () => {
 
       for (const fontSize of [16, 18]) {
         document.documentElement.style.fontSize = `${fontSize}px`;
-        await vi.waitFor(() => {
+        await rs.waitFor(() => {
           const triggerRect = triggerIcon.getBoundingClientRect();
           const footerRect = footerIcon.getBoundingClientRect();
           expect(triggerRect.left + triggerRect.width / 2).toBeCloseTo(
@@ -85,7 +91,7 @@ describe("sidebar toggle shortcut", () => {
 
       document.documentElement.style.fontSize = "16px";
       await page.viewport(375, 800);
-      await vi.waitFor(() => {
+      await rs.waitFor(() => {
         const mobileTriggerRect = triggerIcon.getBoundingClientRect();
         const mobileFooterRect = footerIcon.getBoundingClientRect();
         expect(mobileTriggerRect.left + mobileTriggerRect.width / 2).toBeCloseTo(

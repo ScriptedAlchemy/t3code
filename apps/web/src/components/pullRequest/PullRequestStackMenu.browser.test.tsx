@@ -1,14 +1,14 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const state = vi.hoisted(() => ({ detail: "", sent: [] as unknown[] }));
+const state = rs.hoisted(() => ({ detail: "", sent: [] as unknown[] }));
 
-vi.mock(import("~/state/use-atom-command"), async () => {
-  const { PullRequestOperationError } = await import("@t3tools/contracts");
-  const { Cause } = await import("effect");
-  const { AsyncResult } = await import("effect/reactivity");
+rs.mock(import("~/state/use-atom-command"), () => {
+  const { PullRequestOperationError } = t3toolsContracts;
+  const { Cause } = effect2;
+  const { AsyncResult } = effectReactivity;
   return {
     useAtomCommand: (() => async (call: { readonly input: unknown }) => {
       state.sent.push(call.input);
@@ -23,6 +23,9 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { ToastProvider } from "../ui/toast";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
+import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
+import * as effect2 from "effect" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 function setup(detail: string) {
   state.detail = detail;
@@ -73,7 +76,7 @@ it.each([{ label: "Merge stack", detail: HEAD_MOVED, description: HEAD_MOVED }])
       await screen.getByRole("button", { name: row.label, exact: true }).click();
     }
     await page.getByRole("dialog").getByRole("button", { name: row.label, exact: true }).click();
-    await expect.element(page.getByText(row.description, { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText(row.description, { exact: true })).toBeAttached();
     // The stack's own read can be ahead of the head the reader was shown; a merge lands only that one.
     expect(state.sent).toEqual([
       expect.objectContaining(

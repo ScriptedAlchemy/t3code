@@ -1,8 +1,7 @@
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -10,15 +9,18 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
 import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
+import * as actualStatePullRequests from "~/state/pullRequests" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
-const state = vi.hoisted(() => ({
-  runAction: vi.fn(),
-  newThread: vi.fn(),
-  prepareThread: vi.fn(),
+const state = rs.hoisted(() => ({
+  runAction: rs.fn(),
+  newThread: rs.fn(),
+  prepareThread: rs.fn(),
 }));
-vi.mock(import("~/state/pullRequests"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("~/state/pullRequests"), () => {
+  const actual = actualStatePullRequests;
+  const { Atom } = effectReactivity;
   const allowed = Atom.make(true);
   return {
     ...actual,
@@ -28,13 +30,13 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     },
   };
 });
-vi.mock(import("~/state/use-atom-command"), () => ({
+rs.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => state.runAction) as never,
 }));
-vi.mock(import("~/hooks/useHandleNewThread"), () => ({
+rs.mock(import("~/hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: (() => state.newThread) as never,
 }));
-vi.mock(import("~/state/sourceControlActions"), () => ({
+rs.mock(import("~/state/sourceControlActions"), () => ({
   usePreparePullRequestThreadAction: (() => ({ run: state.prepareThread })) as never,
 }));
 
@@ -82,20 +84,20 @@ it("keeps pending merges with their pull request when navigating between threads
   await using screen = await render(<MergeButton reference={first} />);
   const button = screen.getByRole("button");
 
-  await userEvent.click(button);
-  await expect.element(button).toHaveTextContent("Merging...");
+  await asLocator(button).click();
+  await expect.element(button).toContainText("Merging...");
   await screen.rerender(
     <MergeButton reference={{ ...first, projectId: ProjectId.make("other-project") }} />,
   );
-  await expect.element(button).toHaveTextContent("Merge");
+  await expect.element(button).toContainText("Merge");
   await expect.element(button).toBeEnabled();
   await screen.rerender(<MergeButton reference={first} />);
-  await expect.element(button).toHaveTextContent("Merging...");
+  await expect.element(button).toContainText("Merging...");
   await expect.element(button).toBeDisabled();
   await screen.rerender(<MergeButton reference={second} />);
-  await expect.element(button).toHaveTextContent("Merge");
+  await expect.element(button).toContainText("Merge");
   await expect.element(button).toBeEnabled();
-  await userEvent.click(button);
+  await asLocator(button).click();
   expect(state.runAction).toHaveBeenCalledTimes(2);
   // Each merge is pinned to the head its own row showed.
   expect(state.runAction.mock.calls.map(([call]) => call.input.expectedHeadSha)).toEqual([
@@ -104,20 +106,20 @@ it("keeps pending merges with their pull request when navigating between threads
   ]);
 
   await screen.rerender(<MergeButton reference={first} />);
-  await expect.element(button).toHaveTextContent("Merging...");
+  await expect.element(button).toContainText("Merging...");
   await expect.element(button).toBeDisabled();
   await act(async () => {
     firstResult.resolve({ _tag: "Success", value: undefined });
     await firstResult.promise;
   });
-  await expect.element(button).toHaveTextContent("Merge");
+  await expect.element(button).toContainText("Merge");
   await screen.rerender(<MergeButton reference={second} />);
-  await expect.element(button).toHaveTextContent("Merging...");
+  await expect.element(button).toContainText("Merging...");
   await act(async () => {
     secondResult.resolve({ _tag: "Success", value: undefined });
     await secondResult.promise;
   });
-  await expect.element(button).toHaveTextContent("Merge");
+  await expect.element(button).toContainText("Merge");
 });
 
 function FixChecksButton({ mode = "worktree" }: { mode?: "worktree" | "local" }) {
@@ -174,22 +176,22 @@ it.each([
     );
 
     const fixButton = screen.getByRole("button", { name: "Fix" });
-    await userEvent.click(fixButton);
+    await asLocator(fixButton).click();
     const toast = screen.getByRole("dialog", { name: "Preparing the pull request checkout..." });
     await expect.element(toast).toBeVisible();
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       expect(state.prepareThread).toHaveBeenCalledTimes(1);
     });
     const waitingSend = readPendingWorkspaceDefault(draftId);
     expect(waitingSend).not.toBeNull();
     if (dismissVia === "button") {
-      await userEvent.click(toast.getByRole("button", { name: "Dismiss notification" }));
+      await toast.getByRole("button", { name: "Dismiss notification" }).click();
     } else {
-      await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
-      await expect.element(toast).toHaveFocus();
-      await userEvent.keyboard("{Escape}");
+      await toast.getByText("Preparing the pull request checkout...").click();
+      await expect.element(toast).toBeFocused();
+      await pressKeys("{Escape}");
     }
-    await expect.element(toast).not.toBeInTheDocument();
+    await expect.element(toast).not.toBeAttached();
     await expect.element(fixButton).toBeDisabled();
     if (mode === "worktree") {
       await expect(waitingSend).resolves.toBe(false);
@@ -214,7 +216,7 @@ it.each([
 
     await expect.element(fixButton).toBeEnabled();
     await expect(waitingSend).resolves.toBe(false);
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch ?? null).toBeNull();
       expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");
     });
@@ -284,7 +286,7 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
     </ToastProvider>,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "Check out" }));
+  await screen.getByRole("button", { name: "Check out" }).click();
   await expect.poll(() => state.prepareThread.mock.calls.length).toBe(1);
   const opened = DraftId.make("draft-opened");
   useComposerDraftStore.getState().setPrompt(opened, "Review this pull request");
@@ -317,13 +319,13 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
 it("reports a failed checkout so the prompt link can offer it again", async () => {
   setup();
   state.newThread.mockRejectedValueOnce(new Error("no thread"));
-  const onResult = vi.fn();
+  const onResult = rs.fn();
   await using screen = await render(
     <ToastProvider>
       <CheckOutButton onResult={onResult} />
     </ToastProvider>,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "Check out" }));
+  await screen.getByRole("button", { name: "Check out" }).click();
   await expect.poll(() => onResult.mock.calls).toEqual([["failed"]]);
 });

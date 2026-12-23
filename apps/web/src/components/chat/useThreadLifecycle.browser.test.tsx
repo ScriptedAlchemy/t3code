@@ -2,44 +2,55 @@ import * as Cause from "effect/Cause";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
   switchRef: (async () => undefined) as (input: unknown) => Promise<unknown>,
   threadActions: {} as Record<string, unknown>,
 }));
 
-vi.mock(import("../../state/session"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/session"), () => ({
+  ...actualStateSession,
   useEnvironmentScope: (() => true) as never,
   readEnvironmentScope: (() => true) as never,
 }));
 
-vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: (() => (input: unknown) => state.switchRef(input)) as never,
 }));
 
-vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/use-orchestration-command"), () => ({
+  ...actualStateUseOrchestrationCommand,
   useOrchestrationCommand: (() => (input: unknown) => state.switchRef(input)) as never,
 }));
 
-vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../hooks/useThreadActions"), () => ({
+  ...actualHooksUseThreadActions,
   useThreadActions: (() => state.threadActions) as never,
   useMarkThreadVisited: (() => () => undefined) as never,
 }));
 
-vi.mock(import("../../state/entities"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/entities"), () => ({
+  ...actualStateEntities,
   useChildThreadInputs: (() => state.childThreadInputs) as never,
 }));
 
 import { render } from "../../../test/render";
 import { useThreadLifecycle } from "./useThreadLifecycle";
+import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as actualStateUseOrchestrationCommand from "../../state/use-orchestration-command" with {
+  rstest: "importActual",
+};
+import * as actualHooksUseThreadActions from "../../hooks/useThreadActions" with {
+  rstest: "importActual",
+};
+import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
 
 const environmentId = EnvironmentId.make("environment:test");
 
@@ -102,7 +113,7 @@ it.each([
     { router: "/environment:test/parent" },
   );
   await screen.getByRole("button", { name: link, exact: true }).click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe(
       `/${encodeURIComponent(childEnvironmentId)}/child`,
     ),
@@ -184,13 +195,13 @@ it.each(["a", "b", "navigation"] as const)(
     const first = scenario === "b" ? "b" : "a";
     setup();
     const completions: Array<(result: unknown) => void> = [];
-    const switchRef = vi.fn(() => new Promise<unknown>((resolve) => completions.push(resolve)));
+    const switchRef = rs.fn(() => new Promise<unknown>((resolve) => completions.push(resolve)));
     state.switchRef = switchRef;
     const threadA = threadInput("thread:a", "feature-a");
     const threadB = threadInput("thread:b", "feature-b");
     const currentRouteThreadKeyRef = { current: threadA.routeThreadKey };
-    const refreshGitStatus = vi.fn();
-    const focusComposer = vi.fn();
+    const refreshGitStatus = rs.fn();
+    const focusComposer = rs.fn();
     const harness = (thread: ThreadInput) => (
       <RestoreBranchHarness
         thread={thread}
@@ -201,7 +212,7 @@ it.each(["a", "b", "navigation"] as const)(
     );
     await using screen = await render(harness(threadA));
     const focusFrames: FrameRequestCallback[] = [];
-    using _frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    using _frame = rs.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
       focusFrames.push(callback);
       return 0;
     });
@@ -233,7 +244,7 @@ it.each(["a", "b", "navigation"] as const)(
       _tag: "Success",
       value: { refName: completed.localCheckoutBranchMismatch.threadBranch },
     });
-    await vi.waitFor(() => expect(refreshGitStatus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(refreshGitStatus).toHaveBeenCalledOnce());
     expect(focusComposer).not.toHaveBeenCalled();
     await expect.element(page.getByRole("button", { name: "Restoring..." })).toBeDisabled();
     expect(switchRef).toHaveBeenCalledTimes(2);
@@ -260,7 +271,7 @@ it.each(["Success", "Failure"] as const)(
   async (outcome) => {
     setup();
     const completions: Array<(result: unknown) => void> = [];
-    state.switchRef = vi.fn(() => new Promise((resolve) => completions.push(resolve)));
+    state.switchRef = rs.fn(() => new Promise((resolve) => completions.push(resolve)));
     const threadA = threadInput("thread:a", "feature-a");
     const threadB = threadInput("thread:b", "feature-b");
     const currentRouteThreadKeyRef = { current: threadA.routeThreadKey };
@@ -301,9 +312,9 @@ it.each([{ switchThread: false, resets: 1 }])(
   async ({ switchThread, resets }) => {
     setup();
     const completions: Array<(result: unknown) => void> = [];
-    state.switchRef = vi.fn(() => new Promise((resolve) => completions.push(resolve)));
-    const resetLocalDispatch = vi.fn();
-    const setThreadError = vi.fn();
+    state.switchRef = rs.fn(() => new Promise((resolve) => completions.push(resolve)));
+    const resetLocalDispatch = rs.fn();
+    const setThreadError = rs.fn();
     const threadA = threadInput("thread:a", "main");
     const threadB = threadInput("thread:b", "main");
     const currentRouteThreadKeyRef = { current: threadA.routeThreadKey };
@@ -319,14 +330,14 @@ it.each([{ switchThread: false, resets: 1 }])(
     );
     await using screen = await render(harness(threadA));
     await page.getByRole("button", { name: "Clear goal" }).click();
-    await vi.waitFor(() => expect(completions).toHaveLength(1));
+    await rs.waitFor(() => expect(completions).toHaveLength(1));
     if (switchThread) {
       // ChatView stays mounted, so thread B's own send shares this local dispatch state.
       currentRouteThreadKeyRef.current = threadB.routeThreadKey;
       await screen.rerender(harness(threadB));
     }
     completions[0]!({ _tag: "Failure", cause: Cause.fail(new Error("clear failed")) });
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(setThreadError).toHaveBeenLastCalledWith(threadA.activeThreadId, "clear failed"),
     );
     expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);

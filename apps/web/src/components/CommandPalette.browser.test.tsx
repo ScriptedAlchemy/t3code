@@ -1,6 +1,6 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -10,18 +10,30 @@ import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
+import * as actualStateServer from "../state/server" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as t3toolsSharedKeybindings from "@t3tools/shared/keybindings" with {
+  rstest: "importActual",
+};
+import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
+import * as actualHooksUseHandleNewThread from "../hooks/useHandleNewThread" with {
+  rstest: "importActual",
+};
+import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
+import { pressKeys } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
-const entities = vi.hoisted(() => ({
+const entities = rs.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
-  handleNewThread: vi.fn(async () => undefined),
+  handleNewThread: rs.fn(async () => undefined),
 }));
-vi.mock("../state/server", async (original) => {
-  const actual = await original<typeof import("../state/server")>();
-  const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
-  const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@t3tools/contracts");
+rs.mock("../state/server", () => {
+  const actual = actualStateServer;
+  const { Atom } = effectReactivity;
+  const { compileResolvedKeybindingsConfig } = t3toolsSharedKeybindings;
+  const { THREAD_JUMP_KEYBINDING_COMMANDS } = t3toolsContracts;
   // The default jump bindings are desktop-only; these hold in the browser too.
   const jumpBindings = compileResolvedKeybindingsConfig(
     THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
@@ -31,8 +43,8 @@ vi.mock("../state/server", async (original) => {
   );
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(jumpBindings) };
 });
-vi.mock("../hooks/useHandleNewThread", async (original) => {
-  const actual = await original<typeof import("../hooks/useHandleNewThread")>();
+rs.mock("../hooks/useHandleNewThread", () => {
+  const actual = actualHooksUseHandleNewThread;
   return {
     ...actual,
     useHandleNewThread: () => ({
@@ -42,8 +54,8 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
     }),
   };
 });
-vi.mock("../state/entities", async (original) => ({
-  ...(await original<typeof import("../state/entities")>()),
+rs.mock("../state/entities", () => ({
+  ...actualStateEntities,
   useProjects: () => entities.projects,
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
@@ -144,21 +156,21 @@ describe("CommandPalette open intents", () => {
     openCommandPalette({ query: "Acme" });
     await page.getByRole("option", { name: /Acme/ }).first().click();
 
-    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
+    await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
   });
 
   it("numbers filtered New thread in... rows from 1 and jumps to them", async () => {
-    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     setup({ projects: [makeProject("server"), makeProject("lima")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({ open: "new-thread-in" });
-    await userEvent.fill(page.getByPlaceholder("Search..."), "li");
-    await expect.element(page.getByRole("option", { name: /server/ })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("option", { name: /lima/ })).toMatchTextContent("Ctrl1");
-    await userEvent.keyboard("{Control>}1{/Control}");
+    await page.getByPlaceholder("Search...").fill("li");
+    await expect.element(page.getByRole("option", { name: /server/ })).not.toBeAttached();
+    await expect.element(page.getByRole("option", { name: /lima/ })).toContainText("Ctrl1");
+    await pressKeys("{Control>}1{/Control}");
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(entities.handleNewThread).toHaveBeenCalledWith({
         environmentId: EnvironmentId.make("local"),
         projectId: ProjectId.make("lima"),
@@ -174,14 +186,14 @@ describe("CommandPalette open intents", () => {
     const input = page.getByRole("combobox");
     await expect.element(input).toHaveValue("lima");
     await expect.element(page.getByRole("option", { name: /lima/ }).first()).toBeVisible();
-    const element = input.element() as HTMLInputElement;
+    const element = within(document.body).getByRole("combobox") as HTMLInputElement;
     element.setSelectionRange(4, 4);
 
-    await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+    await pressKeys("{Shift>}{Home}{/Shift}");
     expect([element.selectionStart, element.selectionEnd]).toEqual([0, 4]);
 
     element.setSelectionRange(0, 0);
-    await userEvent.keyboard("{Shift>}{End}{/Shift}");
+    await pressKeys("{Shift>}{End}{/Shift}");
     expect([element.selectionStart, element.selectionEnd]).toEqual([0, 4]);
   });
 

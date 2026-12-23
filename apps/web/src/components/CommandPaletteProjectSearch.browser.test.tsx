@@ -1,3 +1,4 @@
+import { page } from "@rstest/browser";
 import "../index.css";
 import { RegistryContext } from "@effect/atom-react";
 import {
@@ -12,17 +13,17 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useRouterState } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+
 import { render } from "../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   queries: [] as Array<{ kind: string; input: unknown }>,
 }));
 
-vi.mock(import("../state/server"), async (importOriginal) => {
-  const actual = await importOriginal();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../state/server"), () => {
+  const actual = actualStateServer;
+  const { Atom } = effectReactivity;
   return {
     ...actual,
     primaryServerKeybindingsAtom: Atom.make([]),
@@ -36,7 +37,7 @@ vi.mock(import("../state/server"), async (importOriginal) => {
     },
   } as never;
 });
-vi.mock(
+rs.mock(
   import("../state/projectKnowledge"),
   () =>
     ({
@@ -48,7 +49,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../state/orchestration"),
   () =>
     ({
@@ -140,7 +141,7 @@ const codeResult: ProjectCodeQueryResult = {
     limitations: [],
   },
 };
-vi.mock(
+rs.mock(
   import("../state/projectCode"),
   () =>
     ({
@@ -155,7 +156,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../state/entities"),
   () =>
     ({
@@ -166,8 +167,8 @@ vi.mock(
       ],
     }) as never,
 );
-vi.mock(import("../hooks/useHandleNewThread"), () => ({ useHandleNewThread: () => ({}) }) as never);
-vi.mock(
+rs.mock(import("../hooks/useHandleNewThread"), () => ({ useHandleNewThread: () => ({}) }) as never);
+rs.mock(
   import("./projectKnowledge/ProjectMemoryPanel"),
   () => ({ useOpenProjectMemory: () => () => {} }) as never,
 );
@@ -176,6 +177,10 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanel
 import { OpenProjectSearchPalette, type ProjectSearchTarget } from "./CommandPaletteProjectSearch";
 import { ThreadFindBar } from "./chat/ThreadFindBar";
 import { useThreadFind } from "./chat/useThreadFind";
+import * as actualStateServer from "../state/server" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import { accessibleName } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const target: ProjectSearchTarget = {
   environmentId: EnvironmentId.make("env"),
@@ -207,7 +212,7 @@ function ThreadFindView(props: { readonly threadId: ThreadId }) {
 function setup() {
   state.queries.length = 0;
   useRightPanelStore.setState({ byThreadKey: {} });
-  return { registry: AtomRegistry.make(), setOpen: vi.fn() };
+  return { registry: AtomRegistry.make(), setOpen: rs.fn() };
 }
 
 it("keeps each group independent when one source fails, and opens symbols and conversations", async () => {
@@ -220,7 +225,7 @@ it("keeps each group independent when one source fails, and opens symbols and co
     { router: "/env/thread-a" },
   );
 
-  await userEvent.fill(screen.getByRole("combobox"), "refresh token");
+  await screen.getByRole("combobox").fill("refresh token");
 
   // Facts fail on their own; the other groups still render their results.
   await expect.element(screen.getByText("Fact storage is offline.")).toBeVisible();
@@ -244,17 +249,19 @@ it("keeps each group independent when one source fails, and opens symbols and co
   ).toMatchObject({ relativePath: "src/auth.ts", revealLine: 42 });
 
   await screen.getByText("Auth refresh bug").click();
-  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env/thread-b"));
+  await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env/thread-b"));
   // The conversation lands on its message, finding the query's longest word since the
   // snippet does not hold the whole query as typed.
   await expect.element(screen.getByPlaceholder("Find in thread")).toHaveValue("refresh");
   await expect
     .element(screen.getByRole("status", { name: "Active match" }))
-    .toHaveTextContent("message-b");
-  const findBar = screen.getByRole("search", { name: "Find in thread" }).element();
+    .toContainText("message-b");
+  const findBar = within(screen.container).getByRole("search", {
+    name: accessibleName("Find in thread", false),
+  });
   await expect
-    .element(findBar.querySelector<HTMLSpanElement>("span[aria-hidden]"))
-    .toHaveTextContent("2/3");
+    .element(page.elementLocator(findBar).locator("span[aria-hidden]"))
+    .toContainText("2/3");
   expect(state.queries.find((query) => query.kind === "thread-find")?.input).toMatchObject({
     threadId: "thread-b",
     query: "refresh",

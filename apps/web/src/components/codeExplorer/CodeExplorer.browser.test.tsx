@@ -13,10 +13,10 @@ import {
   type ProjectCodeSymbol,
 } from "@t3tools/contracts";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   respond: (_query: unknown): unknown => undefined,
   freshness: null as unknown,
   atoms: new Map<string, unknown>(),
@@ -24,7 +24,7 @@ const state = vi.hoisted(() => ({
   capabilities: {} as Record<string, boolean>,
   freshnessRequests: 0,
 }));
-vi.mock(
+rs.mock(
   import("../../state/server"),
   () =>
     ({
@@ -33,7 +33,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/projectCode"),
   () =>
     ({
@@ -72,6 +72,8 @@ vi.mock(
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { CodeExplorerDialogHost } from "./CodeExplorerDialogHost";
 import { codeExplorerRequestAtom } from "./openCodeExplorer";
+import { accessibleName } from "../../../test/browserActions";
+import { within as within2 } from "@testing-library/dom";
 
 const environmentId = EnvironmentId.make("explorer-browser");
 const projectId = ProjectId.make("project");
@@ -286,16 +288,47 @@ it("centers the symbol with callers left and callees right, and lists the same s
   const callGraph = graph(screen, "greet");
   await expect.element(callGraph).toBeVisible();
 
-  const focusNode = callGraph.getByRole("button", { name: /Open greet at src\/defs\.ts:4/ });
-  const callerNode = callGraph.getByRole("button", { name: /Re-center on caller, caller 1 hop/ });
-  const calleeNode = callGraph.getByRole("button", { name: /Re-center on format, callee 1 hop/ });
-  expect(left(callerNode.element())).toBeLessThan(left(focusNode.element()));
-  expect(left(focusNode.element())).toBeLessThan(left(calleeNode.element()));
+  expect(
+    left(
+      within2(
+        within2(screen.container).getByRole("group", {
+          name: accessibleName("Call graph around greet", false),
+        }),
+      ).getByRole("button", { name: /Re-center on caller, caller 1 hop/ }),
+    ),
+  ).toBeLessThan(
+    left(
+      within2(
+        within2(screen.container).getByRole("group", {
+          name: accessibleName("Call graph around greet", false),
+        }),
+      ).getByRole("button", { name: /Open greet at src\/defs\.ts:4/ }),
+    ),
+  );
+  expect(
+    left(
+      within2(
+        within2(screen.container).getByRole("group", {
+          name: accessibleName("Call graph around greet", false),
+        }),
+      ).getByRole("button", { name: /Open greet at src\/defs\.ts:4/ }),
+    ),
+  ).toBeLessThan(
+    left(
+      within2(
+        within2(screen.container).getByRole("group", {
+          name: accessibleName("Call graph around greet", false),
+        }),
+      ).getByRole("button", { name: /Re-center on format, callee 1 hop/ }),
+    ),
+  );
 
   // Each connector carries its evidence grade.
-  const grades = [...callGraph.element().querySelectorAll("path[data-grade]")].map((path) =>
-    path.getAttribute("data-grade"),
-  );
+  const grades = [
+    ...within2(screen.container)
+      .getByRole("group", { name: accessibleName("Call graph around greet", false) })
+      .querySelectorAll("path[data-grade]"),
+  ].map((path) => path.getAttribute("data-grade"));
   expect(grades.toSorted()).toEqual(["compiler-indexed", "static-candidate"]);
 
   // The text list is the same neighbourhood, with grades and call-site lines spelled out.
@@ -316,7 +349,9 @@ it("expands to two hops and stops drawing at the cap, saying what it left out", 
   const registry = setup();
   await using screen = await renderHost(registry);
   await expect.element(graph(screen, "greet")).toBeVisible();
-  expect(screen.getByText(/More were found than the explorer draws/).query()).toBeNull();
+  expect(
+    within2(screen.container).queryByText(/More were found than the explorer draws/),
+  ).toBeNull();
 
   await screen.getByRole("button", { name: "2 hops" }).click();
   await expect
@@ -331,8 +366,11 @@ it("expands to two hops and stops drawing at the cap, saying what it left out", 
       ),
     )
     .toBeVisible();
-  const calleeRows = screen.getByRole("region", { name: "Callees" }).getByRole("listitem");
-  expect(calleeRows.elements()).toHaveLength(30);
+  expect(
+    within2(
+      within2(screen.container).getByRole("region", { name: accessibleName("Callees", false) }),
+    ).queryAllByRole("listitem"),
+  ).toHaveLength(30);
   expect(state.queries).toContainEqual(
     expect.objectContaining({ operation: "callees", depth: 2, limit: 30 }),
   );
@@ -356,7 +394,7 @@ it("re-centers on a clicked node, goes back, and opens a symbol at its line", as
 
   // A caller opens at its call site and the explorer gets out of the way.
   await screen.getByRole("button", { name: "Open caller at src/use.ts:12" }).click();
-  await expect.element(graph(screen, "greet")).not.toBeInTheDocument();
+  await expect.element(graph(screen, "greet")).not.toBeAttached();
   expect(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
   ).toMatchObject({ relativePath: "src/use.ts", revealLine: 12 });
@@ -374,9 +412,12 @@ it("answers a path query and states the bound of a miss", async () => {
   const route = screen.getByRole("list", { name: "Call path from main to greet" });
   await expect.element(route).toBeVisible();
   expect(
-    route
-      .getByRole("button")
-      .elements()
+    within2(
+      within2(screen.container).getByRole("list", {
+        name: accessibleName("Call path from main to greet", false),
+      }),
+    )
+      .queryAllByRole("button")
       .map((row) => row.textContent),
   ).toEqual([
     "mainsrc/main.ts:1start",
@@ -417,7 +458,11 @@ it("says the index is not ready instead of drawing an empty graph", async () => 
     )
     .toBeVisible();
   await expect.element(screen.getByText(/No static callers or callees found/)).toBeVisible();
-  expect(graph(screen, "greet").query()).toBeNull();
+  expect(
+    within2(screen.container).queryByRole("group", {
+      name: accessibleName("Call graph around greet", false),
+    }),
+  ).toBeNull();
   await expect.element(screen.getByText("Not indexed")).toBeVisible();
 });
 
@@ -427,7 +472,11 @@ it("keeps the legacy explorer usable without sending unsupported path or freshne
   await using screen = await renderHost(registry);
   await expect.element(graph(screen, "greet")).toBeVisible();
   await expect.element(screen.getByText("Update the server to use call paths.")).toBeVisible();
-  expect(screen.getByRole("searchbox", { name: "Path target symbol" }).query()).toBeNull();
+  expect(
+    within2(screen.container).queryByRole("searchbox", {
+      name: accessibleName("Path target symbol", false),
+    }),
+  ).toBeNull();
   expect(state.queries).not.toContainEqual(expect.objectContaining({ operation: "path" }));
   expect(state.queries).not.toContainEqual(expect.objectContaining({ operation: "search" }));
   expect(state.freshnessRequests).toBe(0);

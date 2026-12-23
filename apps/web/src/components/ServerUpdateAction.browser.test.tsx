@@ -4,21 +4,21 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render, type Screen } from "../../test/render";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
-const testState = vi.hoisted(() => ({
-  updateServer: vi.fn(),
-  toast: vi.fn(),
-  clipboard: vi.fn(),
+const testState = rs.hoisted(() => ({
+  updateServer: rs.fn(),
+  toast: rs.fn(),
+  clipboard: rs.fn(),
   sessionAtom: null as unknown,
   serverVersions: new Map<string, string>(),
 }));
 
-vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/hooks/useCopyToClipboard"), () => ({
+  ...actualHooksUseCopyToClipboard,
   useCopyToClipboard: ((options: { onCopy: (context: { command: string }) => void }) => ({
     copyToClipboard: (command: string, context: { command: string }) => {
       testState.clipboard(command);
@@ -27,8 +27,8 @@ vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
     isCopied: false,
   })) as never,
 }));
-vi.mock(import("~/state/session"), async (original) => {
-  const actual = await original();
+rs.mock(import("~/state/session"), () => {
+  const actual = actualStateSession;
   return {
     ...actual,
     environmentSession: {
@@ -37,8 +37,8 @@ vi.mock(import("~/state/session"), async (original) => {
     },
   };
 });
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/entities"), () => ({
+  ...actualStateEntities,
   useServerConfigs: (() =>
     new Map(
       [...testState.serverVersions].map(([id, serverVersion]) => [
@@ -47,12 +47,18 @@ vi.mock(import("~/state/entities"), async (original) => ({
       ]),
     )) as never,
 }));
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: (() => testState.updateServer) as never,
 }));
-vi.mock(import("./ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("./ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } };
 });
 
@@ -63,6 +69,21 @@ import {
   ServerUpdatesAction,
   type ServerUpdateTarget,
 } from "./ServerUpdateAction";
+import * as actualHooksUseCopyToClipboard from "~/hooks/useCopyToClipboard" with {
+  rstest: "importActual",
+};
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+import * as actualStateEntities from "~/state/entities" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
+  rstest: "importActual",
+};
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "./ui/toast" with { rstest: "importActual" };
 
 const decodeSessionState = Schema.decodeUnknownSync(AuthSessionState);
 

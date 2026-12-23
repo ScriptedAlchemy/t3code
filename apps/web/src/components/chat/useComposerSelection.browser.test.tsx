@@ -13,20 +13,20 @@ import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contrac
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   setModelSelection: null as ((value: unknown) => Promise<AtomCommandResult<void, unknown>>) | null,
 }));
 
-vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/use-orchestration-command"), () => ({
+  ...actualStateUseOrchestrationCommand,
   useOrchestrationCommand: (() => (value: unknown) => mocks.setModelSelection?.(value)) as never,
 }));
 
-vi.mock(import("../../state/threads"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/threads"), () => {
+  const actual = actualStateThreads;
   return {
     ...actual,
     environmentThreadShells: {
@@ -40,12 +40,16 @@ import { render } from "../../../test/render";
 import { queuedRunEditDraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { useComposerSelection } from "./useComposerSelection";
+import * as actualStateUseOrchestrationCommand from "../../state/use-orchestration-command" with {
+  rstest: "importActual",
+};
+import * as actualStateThreads from "../../state/threads" with { rstest: "importActual" };
 
 // Kept alive so a shell set before the hook mounts is still there when it saves a pick.
 const shellAtom = Atom.family((_threadId: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
 
 function setup() {
-  const setModelSelection = vi.fn<(value: unknown) => Promise<AtomCommandResult<void, unknown>>>();
+  const setModelSelection = rs.fn<(value: unknown) => Promise<AtomCommandResult<void, unknown>>>();
   mocks.setModelSelection = setModelSelection;
   return { setModelSelection };
 }
@@ -133,7 +137,7 @@ it("saves a re-picked model again when its first save failed", async () => {
   );
   const pick = page.getByRole("button", { name: "Pick the model" });
   await pick.click();
-  await vi.waitFor(() => expect(setModelSelection).toHaveBeenCalledTimes(1));
+  await rs.waitFor(() => expect(setModelSelection).toHaveBeenCalledTimes(1));
   await pick.click();
 
   const autoSave = expect.objectContaining({
@@ -142,7 +146,7 @@ it("saves a re-picked model again when its first save failed", async () => {
       modelSelection: expect.objectContaining({ instanceId: cursor, model: "auto-smart" }),
     },
   });
-  await vi.waitFor(() => expect(setModelSelection.mock.calls).toEqual([[autoSave], [autoSave]]));
+  await rs.waitFor(() => expect(setModelSelection.mock.calls).toEqual([[autoSave], [autoSave]]));
 });
 
 it("keeps a queued edit's model pick in its own draft", async () => {

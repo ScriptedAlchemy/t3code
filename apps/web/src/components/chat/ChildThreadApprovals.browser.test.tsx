@@ -2,23 +2,24 @@ import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-r
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({ respond: vi.fn(), approvalsAtom: null as unknown }));
+const state = rs.hoisted(() => ({ respond: rs.fn(), approvalsAtom: null as unknown }));
 
-vi.mock("../../state/session", async (original) => ({
-  ...(await original<typeof import("../../state/session")>()),
+rs.mock("../../state/session", () => ({
+  ...actualStateSession,
   useEnvironmentScope: () => true,
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.respond }));
-vi.mock("../../state/threads", () => ({
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.respond }));
+rs.mock("../../state/threads", () => ({
   childThreadApprovalsAtom: () => state.approvalsAtom,
   threadEnvironment: { respondToApproval: {} },
 }));
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
 
 function setup() {
   state.respond.mockReset();
@@ -49,7 +50,7 @@ it("shows a failed decision and clears the error when the user retries", async (
   const thread = setup();
   await using screen = await render(<ChildThreadApprovals threadRef={thread} />);
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
+  await expect.element(screen.getByRole("alert")).toContainText("Child environment offline");
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("alert")).not.toBeAttached();
 });

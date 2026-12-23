@@ -1,5 +1,5 @@
 import { setLocale } from "gt-react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { readMediaBlob } from "./mediaContent";
 
@@ -8,7 +8,7 @@ it("reports a failed fetch in the language on screen when it fails", async () =>
   await using _english = { [Symbol.asyncDispose]: () => setLocale("en") };
   const response = Promise.withResolvers<Response>();
   const switched = Promise.withResolvers<void>();
-  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+  using _fetch = rs.spyOn(globalThis, "fetch").mockImplementation(() => {
     void setLocale("de").then(switched.resolve);
     return response.promise;
   });

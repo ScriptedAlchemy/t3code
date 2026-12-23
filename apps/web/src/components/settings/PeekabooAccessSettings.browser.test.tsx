@@ -6,8 +6,8 @@ import {
   type PeekabooAccessStatus,
 } from "@t3tools/contracts";
 import { useState } from "react";
-import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { render } from "../../../test/render";
 import { PeekabooAccessDetails, type PeekabooPluginState } from "./PeekabooAccessSettings";
@@ -59,7 +59,7 @@ it("turns on full access once for the named Mac, then restricts and revokes it",
   await expect
     .element(page.getByRole("listitem").filter({ hasText: "Accessibility" }))
     .toBeVisible();
-  await expect.element(page.getByText("Screen Recording")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Screen Recording")).not.toBeAttached();
 
   await enable.click();
   expect(requests.at(-1)).toEqual({
@@ -119,7 +119,7 @@ it("allows a settings-only connection to restrict, revoke and retry without offe
     .toBeVisible();
   await page.getByRole("button", { name: "Observe only" }).click();
   await screen.rerender(details({ ...grant, level: "observe" }, "observe"));
-  await expect.element(page.getByRole("radio", { name: /Full access/ })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("radio", { name: /Full access/ })).not.toBeAttached();
   await expect.element(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Retry save" }).click();
   await page.getByRole("button", { name: "Turn off Peekaboo access" }).click();
@@ -128,7 +128,7 @@ it("allows a settings-only connection to restrict, revoke and retry without offe
   await screen.rerender(details(null));
   await expect
     .element(page.getByRole("button", { name: /Turn on full access/ }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   expect(requests).toEqual([
     { action: "set-level", level: "observe" },
     { action: "set-level", level: "observe" },
@@ -154,17 +154,17 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   const missing = { state: "unknown", reason: "peekaboo-not-installed" } as const;
   await using screen = await render(details("absent", missing));
   await expect.element(page.getByText(/Install and enable the Peekaboo plugin/)).toBeVisible();
-  await expect.element(page.getByText(/Peekaboo CLI/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Peekaboo CLI/)).not.toBeAttached();
   // The running server reports "disabled" after an uninstall too, and "absent" until the restart.
   const enable = page.getByRole("button", { name: /Turn on full access/ });
   await screen.rerender(details("disabled", missing, "absent"));
   await expect.element(page.getByText(/Install and enable the Peekaboo plugin/)).toBeVisible();
-  await expect.element(enable).not.toBeInTheDocument();
+  await expect.element(enable).not.toBeAttached();
   await screen.rerender(details("absent", missing, "absent"));
-  await expect.element(enable).not.toBeInTheDocument();
+  await expect.element(enable).not.toBeAttached();
   await screen.rerender(details("absent", missing, "disabled"));
   await expect.element(page.getByText(/^Enable the Peekaboo plugin/)).toBeVisible();
-  await expect.element(enable).not.toBeInTheDocument();
+  await expect.element(enable).not.toBeAttached();
   await screen.rerender(details("absent", missing, "enabled"));
   await expect.element(page.getByText(/Restart T3 Code to use/)).toBeVisible();
   await expect.element(enable).toBeVisible();
@@ -174,7 +174,7 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   await expect.element(page.getByText(/plugin could not load/)).toBeVisible();
   await screen.rerender(details("installed", missing));
   await expect.element(page.getByText(/Install the Peekaboo CLI/)).toBeVisible();
-  await expect.element(page.getByText(/Install and enable/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Install and enable/)).not.toBeAttached();
   await screen.rerender(
     details("installed", { state: "unknown", reason: "peekaboo-bridge-unavailable" }),
   );
@@ -186,7 +186,7 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   await expect.element(permissions.getByText(/Accessibility/)).toBeVisible();
   await expect
     .element(permissions.getByText(/Screen Recording|Event Synthesizing/))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   await screen.rerender(
     details("installed", {
       state: "missing",

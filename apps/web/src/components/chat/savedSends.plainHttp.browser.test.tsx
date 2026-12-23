@@ -1,6 +1,6 @@
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { fakeTimers, render } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
@@ -8,7 +8,7 @@ import { selectSavedSends, settleSavedSend, useComposerDraftStore } from "../../
 import { endSavedSend, useSavedSends } from "./savedSends";
 
 // Browsers offer locks on secure origins only, and the module looks for them once.
-vi.hoisted(() => {
+rs.hoisted(() => {
   Object.defineProperty(navigator, "locks", { value: undefined, configurable: true });
 });
 const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
@@ -70,12 +70,12 @@ it("over plain HTTP, a window waits while another says that it is sending the me
   window.dispatchEvent(new Event("beforeunload"));
   await useComposerDraftStore.persist.rehydrate();
   await using _page = await renderPage();
-  await vi.waitFor(() => expect(asked).toEqual([true, true]), 4_000);
+  await rs.waitFor(() => expect(asked).toEqual([true, true]), 4_000);
   expect(saved()).toMatchObject([{ status: "unconfirmed" }]);
   expect(saved()[0]!.shown).toBeUndefined();
   sending = false;
   // This page has no connection to ask over, so it also waits for that in vain.
-  await vi.waitFor(() => expect(saved()).toMatchObject([{ shown: {} }]), 9_000);
+  await rs.waitFor(() => expect(saved()).toMatchObject([{ shown: {} }]), 9_000);
   expect(store.getComposerDraft(threadRef)?.prompt).toBe("Sent there");
 });
 
@@ -85,10 +85,10 @@ it("a message comes back when its send fails long after it began, beside a new d
   await using _page = await renderPage();
   store.setPrompt(threadRef, "Sent here");
   send();
-  await vi.advanceTimersByTimeAsync(LONG_MS);
+  await rs.advanceTimersByTimeAsync(LONG_MS);
   store.setPrompt(threadRef, "Next");
   endSavedSend(id, "failed");
   expect(saved()).toMatchObject([{ status: "unconfirmed" }]);
-  await vi.advanceTimersByTimeAsync(LONG_MS);
+  await rs.advanceTimersByTimeAsync(LONG_MS);
   expect(saved()).toMatchObject([{ status: "returned" }]);
 });

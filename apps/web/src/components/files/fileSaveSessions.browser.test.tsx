@@ -3,22 +3,22 @@ import { AuthFilesystemWriteScope, type AuthSessionState, EnvironmentId } from "
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
-const { runAtomCommand, getUnsavedFile, sessionState } = vi.hoisted(() => ({
-  runAtomCommand: vi.fn(),
-  getUnsavedFile: vi.fn(),
+const { runAtomCommand, getUnsavedFile, sessionState } = rs.hoisted(() => ({
+  runAtomCommand: rs.fn(),
+  getUnsavedFile: rs.fn(),
   sessionState: { atom: null as unknown },
 }));
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
+  ...actualT3toolsClientRuntimeStateRuntime,
   runAtomCommand: runAtomCommand as never,
 }));
 // The real session atom boots the connection runtime, whose endless discovery poll
 // would keep vi.runAllTimersAsync from ever draining once its timers are faked.
-vi.mock(import("~/state/session"), async (original) => {
-  const actual = await original();
-  const reactivity = await import("effect/reactivity");
+rs.mock(import("~/state/session"), () => {
+  const actual = actualStateSession;
+  const reactivity = effectReactivity;
   const sessionAtom = reactivity.Atom.make(reactivity.AsyncResult.initial<AuthSessionState>());
   sessionState.atom = sessionAtom;
   return {
@@ -27,21 +27,29 @@ vi.mock(import("~/state/session"), async (original) => {
     readEnvironmentScope: () => true,
   };
 });
-vi.mock(import("./projectFilesQueryState"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./projectFilesQueryState"), () => ({
+  ...actualProjectFilesQueryState,
   confirmProjectFileQueryData: () => true,
   getUnsavedProjectFileQueryData: getUnsavedFile,
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
+  rstest: "importActual",
+};
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as actualProjectFilesQueryState from "./projectFilesQueryState" with {
+  rstest: "importActual",
+};
 
 const target = {
   environmentId: EnvironmentId.make("file-save-sessions-browser"),
   cwd: "/workspace",
   relativePath: "README.md",
 };
-const onPendingChange = vi.fn();
+const onPendingChange = rs.fn();
 
 // The editor and rendered-markdown surfaces are different component types, so
 // switching between them unmounts one session holder and mounts another.
@@ -82,7 +90,7 @@ describe("file save sessions in React", () => {
     );
     finishWrite();
     getUnsavedFile.mockReturnValue(null);
-    await vi.runAllTimersAsync();
+    await rs.runAllTimersAsync();
 
     expect(runAtomCommand.mock.calls.map(([, , request]) => request)).toEqual([
       {
@@ -112,12 +120,12 @@ describe("file save sessions in React", () => {
     appAtomRegistry.set(sessionAtom, AsyncResult.waiting(AsyncResult.success(session)));
     getUnsavedFile.mockReturnValue({ contents: "- jam" });
     changeFileSaveSession(target, "- jam");
-    await vi.runAllTimersAsync();
+    await rs.runAllTimersAsync();
     expect(runAtomCommand).toHaveBeenCalledOnce();
 
     // Reconnecting fetches the same grant again; the unsaved draft must be written.
     appAtomRegistry.set(sessionAtom, AsyncResult.success(session));
-    await vi.runAllTimersAsync();
+    await rs.runAllTimersAsync();
 
     expect(runAtomCommand.mock.calls.map(([, , request]) => request.input.contents)).toEqual([
       "- jam",

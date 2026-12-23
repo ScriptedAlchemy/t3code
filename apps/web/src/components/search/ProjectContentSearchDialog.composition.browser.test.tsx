@@ -1,19 +1,23 @@
 import "~/index.css";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { act, render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { ProjectContentSearchDialog } from "./ProjectContentSearchDialog";
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+import * as actualStateQueries from "~/state/queries" with { rstest: "importActual" };
+import { within } from "@testing-library/dom";
+import { pressKeys } from "../../../test/browserActions";
 
 const threadRef = {
   environmentId: EnvironmentId.make("local"),
   threadId: ThreadId.make("thread"),
 };
 
-const { search } = vi.hoisted(() => ({
+const { search } = rs.hoisted(() => ({
   search: {
     canReadFiles: true,
     isCheckingAccess: false,
@@ -30,7 +34,7 @@ const { search } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("~/hooks/useActiveProjectTarget", () => ({
+rs.mock("~/hooks/useActiveProjectTarget", () => ({
   useActiveProjectTarget: () => ({
     environmentId: threadRef.environmentId,
     cwd: "/workspace",
@@ -38,22 +42,22 @@ vi.mock("~/hooks/useActiveProjectTarget", () => ({
     threadRef,
   }),
 }));
-vi.mock("~/hooks/useTheme", () => ({
+rs.mock("~/hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
 }));
-vi.mock("~/state/session", async (original) => ({
-  ...(await original<typeof import("~/state/session")>()),
+rs.mock("~/state/session", () => ({
+  ...actualStateSession,
   readEnvironmentScope: () => true,
 }));
-vi.mock("~/state/queries", async (original) => ({
-  ...(await original<typeof import("~/state/queries")>()),
+rs.mock("~/state/queries", () => ({
+  ...actualStateQueries,
   useProjectContentSearch: () => search,
 }));
 
 it("ignores composing keys in the search", async () => {
-  using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
-  const onOpenChange = vi.fn();
+  using openFile = rs.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
+  const onOpenChange = rs.fn();
   await using _screen = await render(<ProjectContentSearchDialog onOpenChange={onOpenChange} />);
   const input = page.getByRole("combobox");
   await input.fill("計画");
@@ -65,12 +69,12 @@ it("ignores composing keys in the search", async () => {
     { key: "Enter", isComposing: false, keyCode: 229 },
   ]) {
     const event = new KeyboardEvent("keydown", { ...composition, bubbles: true, cancelable: true });
-    await act(() => input.element().dispatchEvent(event));
+    await act(() => within(document.body).getByRole("combobox").dispatchEvent(event));
   }
   expect(onOpenChange).not.toHaveBeenCalled();
   expect(openFile).not.toHaveBeenCalled();
 
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
 });
@@ -84,7 +88,7 @@ it("counts every match of a file, not only the rendered ones", async () => {
     matchRanges: [],
   }));
   try {
-    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={rs.fn()} />);
     await page.getByRole("combobox").fill("計画");
     await expect.element(page.getByText("150", { exact: true })).toBeVisible();
   } finally {

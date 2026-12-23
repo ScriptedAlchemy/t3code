@@ -6,29 +6,29 @@ import {
   type ProviderInstallState,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
-import { describe, expect, it, vi } from "vite-plus/test";
+
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render, type Screen } from "../../../test/render";
 
-const setup = vi.hoisted(() => ({
+const setup = rs.hoisted(() => ({
   auth: null as ProviderAuthState | null,
   installation: null as ProviderInstallState | null,
-  authState: vi.fn(() => "auth"),
-  installState: vi.fn(() => "installation"),
-  startAuth: vi.fn(),
-  completeAuth: vi.fn(),
-  respondAuth: vi.fn(),
-  cancelAuth: vi.fn(),
-  logoutAuth: vi.fn(),
-  startInstall: vi.fn(),
-  cancelInstall: vi.fn(),
-  removeInstall: vi.fn(),
-  confirm: vi.fn(),
+  authState: rs.fn(() => "auth"),
+  installState: rs.fn(() => "installation"),
+  startAuth: rs.fn(),
+  completeAuth: rs.fn(),
+  respondAuth: rs.fn(),
+  cancelAuth: rs.fn(),
+  logoutAuth: rs.fn(),
+  startInstall: rs.fn(),
+  cancelInstall: rs.fn(),
+  removeInstall: rs.fn(),
+  confirm: rs.fn(),
 }));
 
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/server"), () => {
+  const actual = actualStateServer;
   return {
     ...actual,
     serverEnvironment: {
@@ -46,26 +46,26 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: ((command: unknown) => command) as never,
 }));
-const queryListeners = vi.hoisted(() => new Set<() => void>());
-vi.mock(import("../../state/query"), async (original) => {
-  const { useSyncExternalStore } = await import("react");
+const queryListeners = rs.hoisted(() => new Set<() => void>());
+rs.mock(import("../../state/query"), () => {
+  const { useSyncExternalStore } = react2;
   const subscribe = (listener: () => void) => {
     queryListeners.add(listener);
     return () => queryListeners.delete(listener);
   };
   return {
-    ...(await original()),
+    ...actualStateQuery,
     useEnvironmentQuery: ((atom: string) => ({
       data: useSyncExternalStore(subscribe, () =>
         atom === "auth" ? setup.auth : setup.installation,
       ),
       error: null,
       isPending: false,
-      refresh: vi.fn(),
+      refresh: rs.fn(),
     })) as never,
   };
 });
@@ -73,13 +73,21 @@ const publish = () =>
   act(async () => {
     for (const listener of queryListeners) listener();
   });
-vi.mock(import("../../localApi"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../localApi"), () => ({
+  ...actualLocalApi,
   ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
 }));
 
 import { CodexManagedRuntimeFields } from "./CodexSetupSection";
 import { ProviderSetupSection } from "./ProviderSetupSection";
+import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as react2 from "react" with { rstest: "importActual" };
+import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
+import * as actualLocalApi from "../../localApi" with { rstest: "importActual" };
+import { asLocator } from "../../../test/browserActions";
 
 const environmentId = EnvironmentId.make("remote-google");
 const instanceId = ProviderInstanceId.make("antigravity_work");
@@ -127,7 +135,7 @@ function section(options: SectionOptions = {}) {
       binaryPath={options.binaryPath}
       enabled={options.enabled ?? true}
       readOnly={options.readOnly ?? false}
-      onEnable={vi.fn()}
+      onEnable={rs.fn()}
       displayName="Antigravity"
       managedRuntime
     />
@@ -159,7 +167,7 @@ async function renderSetup(options: SectionOptions = {}) {
 }
 
 function resetSetup() {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   setup.auth = authState();
   setup.installation = {
     driver: ProviderDriverKind.make("antigravity"),
@@ -191,7 +199,7 @@ describe("Antigravity setup", () => {
     resetSetup();
     const callbackUrl = "http://127.0.0.1:5555/?state=test-only&code=test-only";
     await using screen = await renderSetup();
-    await userEvent.fill(screen.callbackInput(), callbackUrl);
+    await asLocator(screen.callbackInput()).fill(callbackUrl);
     await screen.click("Continue");
 
     expect(setup.completeAuth).toHaveBeenCalledWith({

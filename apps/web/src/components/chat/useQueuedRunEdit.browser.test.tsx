@@ -11,7 +11,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useImperativeHandle, useLayoutEffect, useRef, type RefObject } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextRecord,
@@ -28,6 +28,7 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 interface RunStatus {
   readonly id: RunId;
@@ -36,13 +37,13 @@ interface RunStatus {
   readonly activeAttemptId?: string;
 }
 
-const mocks = await vi.hoisted(async () => {
+const mocks = await rs.hoisted(async () => {
   const { Atom } = await import("effect/reactivity");
   return {
-    editQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
-    promoteQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
+    editQueuedRun: rs.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
+    promoteQueuedRun: rs.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
     promoteCommand: {},
-    cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
+    cancelQueuedRun: rs.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
@@ -51,7 +52,7 @@ const mocks = await vi.hoisted(async () => {
   };
 });
 
-vi.mock("../../state/use-atom-command", () => ({
+rs.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) =>
     command === mocks.promoteCommand
       ? mocks.promoteQueuedRun
@@ -60,14 +61,14 @@ vi.mock("../../state/use-atom-command", () => ({
         : mocks.editQueuedRun,
 }));
 
-vi.mock("../../hooks/useSettings", () => ({
+rs.mock("../../hooks/useSettings", () => ({
   useEnvironmentIdentificationMode: () => "none",
 }));
 
 const runsKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
-vi.mock("../../state/threads", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("../../state/threads", () => {
+  const { Atom } = effectReactivity;
   const key = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
   return {
     threadEnvironment: {
@@ -273,15 +274,15 @@ describe("useQueuedRunEdit", () => {
         requested.resolve();
         return reply.promise;
       });
-      const focusAtEnd = vi.fn();
-      const resetCursorState = vi.fn();
+      const focusAtEnd = rs.fn();
+      const resetCursorState = rs.fn();
       const composer: ComposerRefs = {
         promptRef: { current: "changed" },
         composerRef: { current: null },
       };
       await using screen = await render(view(THREAD_A, "queued", hook, [], composer));
       const frames: FrameRequestCallback[] = [];
-      using _frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      using _frame = rs.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
         frames.push(callback);
         return 0;
       });
@@ -294,7 +295,7 @@ describe("useQueuedRunEdit", () => {
         resetCursorState,
       } as unknown as ChatComposerHandle;
 
-      const setThreadError = vi.fn();
+      const setThreadError = rs.fn();
       const saved = requireHook(hook).saveEdit(savedContent("changed"), setThreadError);
       await requested.promise;
       const openOtherThread = async () => {
@@ -336,7 +337,7 @@ describe("useQueuedRunEdit", () => {
       const { hook } = setup();
       mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
       await using screen = await render(view(THREAD_A, "queued", hook));
-      using toast = vi.spyOn(toastManager, "add");
+      using toast = rs.spyOn(toastManager, "add");
       const attachments = [
         {
           type: "image" as const,
@@ -373,7 +374,7 @@ describe("useQueuedRunEdit", () => {
       const update = screen.getByRole("button", { name: "Update queued message" });
       await expect.element(update).toBeEnabled();
       await update.click();
-      await vi.waitFor(() => expect(mocks.editQueuedRun).toHaveBeenCalledOnce());
+      await rs.waitFor(() => expect(mocks.editQueuedRun).toHaveBeenCalledOnce());
       expect(mocks.editQueuedRun).toHaveBeenCalledWith(
         expect.objectContaining({
           input: expect.objectContaining({
@@ -453,7 +454,7 @@ describe("useQueuedRunEdit", () => {
       await using _screen = await render(view(THREAD_A, "queued", hook, [], composer));
       await beginChangedEdit(hook);
       const editTarget = requireHook(hook).draftTarget;
-      const move = { unstash: vi.fn(), clearComposer: vi.fn() };
+      const move = { unstash: rs.fn(), clearComposer: rs.fn() };
       const stashedFile = new File(["report"], "report.pdf", { type: "application/pdf" });
       if (typed) {
         useComposerDraftStore.getState().addFiles(editTarget, [
@@ -693,10 +694,10 @@ describe("useQueuedRunEdit", () => {
     await using screen = await render(view(THREAD_A, "queued", hook));
     await beginChangedEdit(hook);
 
-    const setThreadError = vi.fn();
+    const setThreadError = rs.fn();
     // Not inside act(): act would hold the projection update until the save settles.
     const saved = requireHook(hook).saveEdit(savedContent("changed"), setThreadError);
-    await vi.waitFor(() => expect(mocks.editQueuedRun).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(mocks.editQueuedRun).toHaveBeenCalledOnce());
     // The server applied the edit; the projection or the user moves on before its acknowledgement.
     await scenario.act({ hook, screen });
     finishSave({ _tag: scenario.reply ?? "Success" });

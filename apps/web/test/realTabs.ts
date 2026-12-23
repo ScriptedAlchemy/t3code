@@ -1,8 +1,9 @@
 import type { BrowserContext, CDPSession, Page } from "playwright";
 
+import { realTabBundle, realTabPage } from "./realTabFixture";
+
 export type RealTabAction =
-  /** Loads modules of the app and puts their exports on `window.app`. */
-  | { readonly type: "open"; readonly modules: ReadonlyArray<string> }
+  | { readonly type: "open" }
   /** What the browser's "Duplicate tab" does: a copy with the same session storage. */
   | { readonly type: "duplicate"; readonly from: string }
   /** Runs the body of an async function there, with `app` and `arg`. */
@@ -11,16 +12,25 @@ export type RealTabAction =
 
 interface Tab {
   readonly page: Page;
-  readonly modules: ReadonlyArray<string>;
   cdp?: CDPSession;
 }
 const tabs = new Map<string, Tab>();
 
-const load = (page: Page, modules: ReadonlyArray<string>) =>
-  page.evaluate(async (paths) => {
-    const loaded = await Promise.all(paths.map((path) => import(/* @vite-ignore */ path)));
-    Object.assign(window, { app: Object.assign({}, ...loaded) });
-  }, modules);
+const load = async (page: Page) => {
+  const errors: Error[] = [];
+  const record = (error: Error) => errors.push(error);
+  page.on("pageerror", record);
+  try {
+    await page.addScriptTag({ url: new URL(realTabBundle, page.url()).href });
+    if (!(await page.evaluate(() => "app" in window))) {
+      throw new Error(
+        `The draft tab bundle did not initialize: ${errors[0]?.message ?? "no script error"}`,
+      );
+    }
+  } finally {
+    page.off("pageerror", record);
+  }
+};
 
 const session = async (context: BrowserContext, tab: Tab) =>
   (tab.cdp ??= await context.newCDPSession(tab.page));
@@ -34,21 +44,21 @@ export async function realTab(
   if (action.type === "open") {
     const page = await context.newPage();
     // Playwright routing disables the HTTP cache for every module the tab imports.
-    await page.goto(new URL("/test/real-tab.html", testPage.url()).href);
-    tabs.set(name, { page, modules: action.modules });
-    await load(page, action.modules);
+    await page.goto(new URL(realTabPage, testPage.url()).href);
+    tabs.set(name, { page });
+    await load(page);
     return undefined;
   }
   if (action.type === "duplicate") {
-    const { page: from, modules } = tabs.get(action.from)!;
+    const { page: from } = tabs.get(action.from)!;
     const stored = await from.evaluate(() => Object.entries(sessionStorage));
-    await realTab({ context, page: testPage }, name, { type: "open", modules: [] });
-    const { page } = tabs.get(name)!;
+    const page = await context.newPage();
+    await page.goto(new URL(realTabPage, testPage.url()).href);
     await page.evaluate((entries) => {
       for (const [key, value] of entries) sessionStorage.setItem(key!, value!);
     }, stored);
-    tabs.set(name, { page, modules });
-    await load(page, modules);
+    tabs.set(name, { page });
+    await load(page);
     return undefined;
   }
   const tab = tabs.get(name)!;
@@ -64,7 +74,7 @@ export async function realTab(
       );
     case "reload":
       await tab.page.reload();
-      await load(tab.page, tab.modules);
+      await load(tab.page);
       return undefined;
     case "freeze":
     case "wake": {

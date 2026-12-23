@@ -2,26 +2,26 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AsyncResult, type Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render, stubGlobal } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   projects: [] as EnvironmentProject[],
   routeParams: {} as Record<string, string>,
-  preview: vi.fn(),
-  openLink: vi.fn(async () => undefined),
-  navigate: vi.fn(async (): Promise<void> => undefined),
-  openScratchProject: vi.fn(async () => null),
-  confirm: vi.fn(async (_message: string) => true),
-  connectPairing: vi.fn(async (_input: { pairingUrl: string }) => ({ _tag: "Success" })),
+  preview: rs.fn(),
+  openLink: rs.fn(async () => undefined),
+  navigate: rs.fn(async (): Promise<void> => undefined),
+  openScratchProject: rs.fn(async () => null),
+  confirm: rs.fn(async (_message: string) => true),
+  connectPairing: rs.fn(async (_input: { pairingUrl: string }) => ({ _tag: "Success" })),
   localEnvironmentDisabled: false,
 }));
 
 // One connected primary environment that can read pull requests. Its project list and
 // discovery flag start empty so a test can deliver links before they arrive.
-vi.mock(import("@tanstack/react-router"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@tanstack/react-router"), () => ({
+  ...actualTanstackReactRouter,
   useNavigate: (() => state.navigate) as never,
   useRouter: (() => ({
     navigate: state.navigate,
@@ -29,8 +29,8 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
     state: { matches: [{ params: state.routeParams }] },
   })) as never,
 }));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/environments"), () => ({
+  ...actualStateEnvironments,
   usePrimaryEnvironmentId: () => "local" as EnvironmentId,
   usePrimaryEnvironment: (() =>
     state.localEnvironmentDisabled
@@ -41,35 +41,35 @@ vi.mock(import("../../state/environments"), async (original) => ({
           serverConfig: {},
         }) as never,
 }));
-vi.mock(import("../../localEnvironment"), () => ({
+rs.mock(import("../../localEnvironment"), () => ({
   isLocalEnvironmentDisabled: () => state.localEnvironmentDisabled,
 }));
-vi.mock(import("../../state/server"), async (original) => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../../state/server"), () => {
+  const { Atom } = effectReactivity;
   const capabilities = { pullRequests: true, threadPullRequests: true };
   return {
-    ...(await original()),
+    ...actualStateServer,
     environmentServerConfigsAtom: Atom.make(
       new Map([["local", { environment: { capabilities } }]]),
     ) as never,
   };
 });
-vi.mock(import("../../state/shell"), async (original) => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../../state/shell"), () => {
+  const { Atom } = effectReactivity;
   return {
-    ...(await original()),
+    ...actualStateShell,
     allReachableShellsLiveAtom: Atom.make(false).pipe(Atom.keepAlive),
   };
 });
-vi.mock(import("../../state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/entities"), () => ({
+  ...actualStateEntities,
   readProjects: () => state.projects,
   readThreadShell: (ref: { threadId: string }) =>
     ref.threadId === "thread" ? ({ projectId: "effect", worktreePath: null } as never) : null,
   readProject: () => state.projects[0] ?? null,
 }));
-vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../hooks/useScratchProject"), () => ({
+  ...actualHooksUseScratchProject,
   useScratchProject: (() => ({
     scratchEnvironmentId: () => "local",
     scratchWorkspaceRootFor: () => "/scratch",
@@ -77,20 +77,20 @@ vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
   })) as never,
 }));
 
-vi.mock("../../state/use-atom-query-runner", () => ({
+rs.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: () => state.preview,
 }));
-vi.mock("../../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
-vi.mock(import("../../confirmDialog"), async (original) => ({
-  ...(await original()),
+rs.mock("../../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
+rs.mock(import("../../confirmDialog"), () => ({
+  ...actualConfirmDialog,
   requestConfirmDialog: state.confirm,
 }));
-vi.mock(import("../../connection/onboarding"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../connection/onboarding"), () => ({
+  ...actualConnectionOnboarding,
   connectPairing: "connectPairing" as never,
 }));
-vi.mock(import("../../state/use-atom-command"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/use-atom-command"), () => {
+  const actual = actualStateUseAtomCommand;
   return {
     ...actual,
     useAtomCommand: ((command: unknown, options: never) =>
@@ -105,6 +105,22 @@ import { allReachableShellsLiveAtom } from "../../state/shell";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../../diffPanelStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
+import * as actualTanstackReactRouter from "@tanstack/react-router" with { rstest: "importActual" };
+import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
+import * as actualStateShell from "../../state/shell" with { rstest: "importActual" };
+import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
+import * as actualHooksUseScratchProject from "../../hooks/useScratchProject" with {
+  rstest: "importActual",
+};
+import * as actualConfirmDialog from "../../confirmDialog" with { rstest: "importActual" };
+import * as actualConnectionOnboarding from "../../connection/onboarding" with {
+  rstest: "importActual",
+};
+import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
 
 const discoverySettled = allReachableShellsLiveAtom as Atom.Writable<boolean>;
 const environmentId = EnvironmentId.make("local");
@@ -142,7 +158,7 @@ const pairingUrl = "https://vps.example.com/pair#token=ABC123";
 const pairLink = `t3code://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`;
 
 function setup() {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   state.confirm.mockResolvedValue(true);
   state.localEnvironmentDisabled = false;
   state.projects = [];
@@ -226,7 +242,7 @@ it.each([["github.com", "pull/9339/commits"]])(
       } as EnvironmentProject,
     ];
     await act(async () => appAtomRegistry.set(discoverySettled, true));
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, threadRef)).toBe(
         "diff",
       );
@@ -248,14 +264,14 @@ it("starts a webpage's browser thread on the backend of the thread on screen", a
   setup();
   state.routeParams = { environmentId: "vps", threadId: "remote-thread" };
   await using _coordinator = await mount("https://example.com/docs");
-  await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalled());
+  await rs.waitFor(() => expect(state.openScratchProject).toHaveBeenCalled());
   expect(state.openScratchProject).toHaveBeenCalledExactlyOnceWith("vps", expect.any(String));
 });
 
 it("adds the backend from a pairing link after the user confirms its host", async () => {
   setup();
   await using _coordinator = await mount(pairLink);
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({ pairingUrl }),
   );
   expect(state.confirm).toHaveBeenCalledExactlyOnceWith(
@@ -272,7 +288,7 @@ it("does not spend the pairing token when the user declines", async () => {
     pairLink,
     `t3code://pair?pairingUrl=${encodeURIComponent(otherPairingUrl)}`,
   );
-  await vi.waitFor(() => expect(state.connectPairing).toHaveBeenCalled());
+  await rs.waitFor(() => expect(state.connectPairing).toHaveBeenCalled());
   expect(state.confirm).toHaveBeenCalledTimes(2);
   expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({ pairingUrl: otherPairingUrl });
 });

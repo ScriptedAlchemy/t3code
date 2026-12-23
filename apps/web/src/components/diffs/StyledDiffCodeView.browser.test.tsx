@@ -1,24 +1,25 @@
 import type { CodeViewHandle } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import { useState, type Ref } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 
-vi.mock(import("../../hooks/useTheme"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../hooks/useTheme"), () => ({
+  ...actualHooksUseTheme,
   useRenderedAppearance: (() => "dark") as never,
 }));
 
 import { buildFileDiffEntries, getRenderablePatch } from "../../lib/diffRendering";
 import { getDiffHeaderClickAction } from "./diffHeaderClick";
 import { StyledDiffCodeView } from "./StyledDiffCodeView";
+import * as actualHooksUseTheme from "../../hooks/useTheme" with { rstest: "importActual" };
 
 /** Records each worker pool's initialization so the test can wait for highlighting. */
 function captureWorkerPools() {
   const pools = new Map<WorkerPoolManager, Promise<void>>();
   const initialize = WorkerPoolManager.prototype.initialize;
-  const spy = vi.spyOn(WorkerPoolManager.prototype, "initialize").mockImplementation(function (
+  const spy = rs.spyOn(WorkerPoolManager.prototype, "initialize").mockImplementation(function (
     this: WorkerPoolManager,
     ...args
   ) {
@@ -97,7 +98,7 @@ describe("repeated diff blocks", () => {
     using captured = captureWorkerPools();
     const { pools } = captured;
     const entries = buildFileDiffEntries(parsed.files);
-    const onOpen = vi.fn();
+    const onOpen = rs.fn();
     let viewer: CodeViewHandle<undefined, undefined> | null = null;
     await using _screen = await render(
       <RepeatedDiffs
@@ -126,13 +127,13 @@ describe("repeated diff blocks", () => {
       await flush();
     };
     const expectExpanded = async (expanded: boolean[]) => {
-      await vi.waitFor(() => {
+      await rs.waitFor(() => {
         expect(blocks()).toHaveLength(3);
         expect(blocks().map((_, index) => body(index) !== null)).toEqual(expanded);
       });
     };
     await expectExpanded([true, true, true]);
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       expect(body(0)?.textContent).toContain("first");
       expect(body(1)?.textContent).toContain("second");
       expect(body(2)?.textContent).toContain("second");

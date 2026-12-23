@@ -10,26 +10,26 @@ import {
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import type { NewProjectScriptInput } from "../projectScriptEditor";
 
-const commands = vi.hoisted(() => ({
-  updateSettings: vi.fn(),
-  upsertKeybinding: vi.fn(),
-  removeKeybinding: vi.fn(),
+const commands = rs.hoisted(() => ({
+  updateSettings: rs.fn(),
+  upsertKeybinding: rs.fn(),
+  removeKeybinding: rs.fn(),
 }));
 
-vi.mock(import("../../state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/session"), () => ({
+  ...actualStateSession,
   readEnvironmentScope: () => true,
 }));
-vi.mock(import("../../state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/entities"), () => ({
+  ...actualStateEntities,
   useProjects: () => [],
 }));
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/server"), () => {
+  const actual = actualStateServer;
   return {
     ...actual,
     serverEnvironment: {
@@ -40,12 +40,18 @@ vi.mock(import("../../state/server"), async (original) => {
     } as unknown as typeof actual.serverEnvironment,
   };
 });
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: ((command: keyof typeof commands) => commands[command]) as never,
 }));
 
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
+import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
+import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
+import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
 
 const environmentId = EnvironmentId.make("remote");
 const lint: ProjectScript = {
@@ -130,7 +136,7 @@ async function submitInAct(
   return result!;
 }
 function setup() {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   for (const command of Object.values(commands))
     command.mockResolvedValue(AsyncResult.success(undefined));
 }

@@ -1,28 +1,28 @@
 import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render as renderUi } from "../../../test/render";
 import type { RemoteOpenState } from "../../remoteOpen";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   allowed: new Set<string>(),
   remote: { mode: "local-exec" } as RemoteOpenState,
   clientEditors: ["vscode"] as readonly EditorId[],
-  run: vi.fn(),
-  openUrl: vi.fn(),
-  setPreferred: vi.fn(),
-  markHintSeen: vi.fn(),
+  run: rs.fn(),
+  openUrl: rs.fn(),
+  setPreferred: rs.fn(),
+  markHintSeen: rs.fn(),
   listeners: new Set<() => void>(),
 }));
 
-vi.mock(import("../../state/session"), async (importOriginal) => {
-  const { useSyncExternalStore } = await import("react");
+rs.mock(import("../../state/session"), () => {
+  const { useSyncExternalStore } = react2;
   const readEnvironmentScope = (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId);
   return {
-    ...(await importOriginal()),
+    ...actualStateSession,
     readEnvironmentScope: readEnvironmentScope as never,
     useEnvironmentScope: ((environmentId: string, scope: string) =>
       useSyncExternalStore(
@@ -34,16 +34,16 @@ vi.mock(import("../../state/session"), async (importOriginal) => {
       )) as never,
   };
 });
-vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: (() => state.run) as never,
 }));
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/environments"), () => ({
+  ...actualStateEnvironments,
   useEnvironment: (() => ({ label: "Test host" })) as never,
 }));
-vi.mock(import("../../editorPreferences"), async (importOriginal) => {
-  const actual = await importOriginal();
+rs.mock(import("../../editorPreferences"), () => {
+  const actual = actualEditorPreferences;
   return {
     ...actual,
     usePreferredEditor: (available: readonly EditorId[]) => {
@@ -56,8 +56,8 @@ vi.mock(import("../../editorPreferences"), async (importOriginal) => {
     },
   };
 });
-vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../remoteOpen"), () => ({
+  ...actualRemoteOpen,
   useRemoteOpenState: () => state.remote,
   useRemoteCapableEditors: () => state.clientEditors,
   useRemoteOpenHint: () => [false, state.markHintSeen] as const,
@@ -70,6 +70,14 @@ import {
   registerOpenFavoriteEditorCommand,
   useOpenFavoriteEditorShortcut,
 } from "./OpenInPickerShortcut";
+import * as react2 from "react" with { rstest: "importActual" };
+import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
+import * as actualEditorPreferences from "../../editorPreferences" with { rstest: "importActual" };
+import * as actualRemoteOpen from "../../remoteOpen" with { rstest: "importActual" };
 
 const primary = EnvironmentId.make("primary");
 const selected = EnvironmentId.make("selected");
@@ -87,7 +95,7 @@ async function setup() {
   window.localStorage.clear();
 
   await using stack = new AsyncDisposableStack();
-  const _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
+  const _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
   stack.use(_platform);
   const _storage = { [Symbol.dispose]: () => window.localStorage.clear() };
   stack.use(_storage);

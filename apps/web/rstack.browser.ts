@@ -1,0 +1,66 @@
+import * as NodeURL from "node:url";
+
+import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
+import * as Hash from "effect/Hash";
+import { defineInlineProject } from "rstack/test";
+
+import {
+  pluginPdfjsGlobRealPath,
+  pluginQueryImports,
+  pluginWholeCjkFontsOnly,
+} from "./rsbuild/assets";
+import { publicEnvDefine } from "./rsbuild/publicEnv";
+import { pluginReactCompiler } from "./rsbuild/reactCompiler";
+import { browserCommands } from "./test/browserCommands";
+import { realTabFixture } from "./test/realTabFixture";
+
+const root = import.meta.dirname;
+const fromWeb = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url));
+
+export const browserProject = defineInlineProject({
+  name: "browser",
+  root,
+  include: ["src/**/*.browser.test.{ts,tsx}"],
+  setupFiles: [fromWeb("./test/browserSetup.ts")],
+  hookTimeout: 15_000,
+  testTimeout: 15_000,
+  source: { define: publicEnvDefine(false) },
+  resolve: {
+    dedupe: ["react", "react-dom"],
+    alias: {
+      "~": fromWeb("./src"),
+      "@pierre/words/core$": fromWeb("./node_modules/@pierre/words/dist/core.js"),
+      "@pierre/words/wasm$": fromWeb("./node_modules/@pierre/words/dist/words.wasm.mjs"),
+    },
+  },
+  plugins: [
+    pluginTailwindcss(),
+    pluginQueryImports(),
+    pluginWholeCjkFontsOnly(),
+    pluginPdfjsGlobRealPath(root),
+    pluginReactCompiler(),
+    realTabFixture(root),
+  ],
+  tools: {
+    swc: { jsc: { transform: { react: { runtime: "automatic" } } } },
+    rspack: {
+      module: {
+        parser: { javascript: { worker: ["*audioWorklet.addModule()", "..."] } },
+        rules: [
+          { test: /\.(?:dmg|heic)$/, resourceQuery: /[?&]url(?:&|$)/, type: "asset/resource" },
+        ],
+      },
+    },
+  },
+  browser: {
+    enabled: true,
+    provider: "playwright",
+    headless: true,
+    instances: [{ browserName: "chromium" }],
+    viewport: { width: 414, height: 896 },
+    port: 20_000 + ((Hash.string(root) >>> 0) % 4_000),
+    strictPort: false,
+    screenshotFailures: false,
+    commands: browserCommands,
+  },
+});

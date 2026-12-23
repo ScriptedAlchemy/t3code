@@ -7,14 +7,13 @@ import {
   type PullRequestRef,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
 
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 
-const harness = vi.hoisted(() => ({
+const harness = rs.hoisted(() => ({
   activityCalls: [] as number[],
   detailAtoms: new Map<
     number,
@@ -24,42 +23,42 @@ const harness = vi.hoisted(() => ({
     number,
     Atom.Writable<AsyncResult.AsyncResult<PullRequestActivity, unknown>>
   >(),
-  command: vi.fn(),
+  command: rs.fn(),
 }));
 
-vi.mock(import("~/hooks/useHandleNewThread"), () => ({
-  useNewThreadHandler: (() => vi.fn()) as never,
+rs.mock(import("~/hooks/useHandleNewThread"), () => ({
+  useNewThreadHandler: (() => rs.fn()) as never,
 }));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...actualStateSession,
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
-vi.mock(import("~/state/sourceControlActions"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/sourceControlActions"), () => ({
+  ...actualStateSourceControlActions,
   usePreparePullRequestThreadAction: (() => ({
     isAllowed: true,
-    run: vi.fn(),
+    run: rs.fn(),
     error: null,
   })) as never,
 }));
-vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/usePullRequestStack"), () => ({
+  ...actualStateUsePullRequestStack,
   usePullRequestStack: (() => ({
     data: null,
     isFresh: true,
     isPending: false,
     error: null,
-    refresh: vi.fn(),
+    refresh: rs.fn(),
   })) as never,
 }));
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: (() => harness.command) as never,
 }));
-vi.mock(import("~/state/pullRequests"), async (original) => {
-  const actual = await original();
-  const { AsyncResult: AR, Atom: At } = await import("effect/reactivity");
+rs.mock(import("~/state/pullRequests"), () => {
+  const actual = actualStatePullRequests;
+  const { AsyncResult: AR, Atom: At } = effectReactivity;
   const idle = At.make(AR.initial<never, never>(false));
   const allowed = At.make(true);
   const getDetailAtom = (number: number) => {
@@ -100,6 +99,20 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 });
 
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+import * as actualStateSourceControlActions from "~/state/sourceControlActions" with {
+  rstest: "importActual",
+};
+import * as actualStateUsePullRequestStack from "~/state/usePullRequestStack" with {
+  rstest: "importActual",
+};
+import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as actualStatePullRequests from "~/state/pullRequests" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import { accessibleName, asLocator } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const environmentId = EnvironmentId.make("environment");
 const projectId = ProjectId.make("project");
@@ -225,11 +238,13 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   await expect.element(screen.getByText("Original comment body")).toBeVisible();
   expect(harness.activityCalls).toContain(1);
 
-  await userEvent.click(screen.getByRole("button", { name: "Edit comment" }));
+  await screen.getByRole("button", { name: "Edit comment" }).click();
   const editor = screen.getByRole("textbox", { name: "Edit comment" });
   await expect.element(editor).toBeVisible();
-  const editorElement = editor.element();
-  await userEvent.fill(editor, "Original comment body + unsaved draft");
+  const editorElement = within(screen.container).getByRole("textbox", {
+    name: accessibleName("Edit comment", false),
+  });
+  await asLocator(editor).fill("Original comment body + unsaved draft");
   await expect.element(editor).toHaveValue("Original comment body + unsaved draft");
 
   // Navigating to Settings/Usage marks the thread as backgrounded (loadActivity becomes false).
@@ -237,8 +252,10 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   await screen.rerender(renderPanel(1, true));
   // Network reads stay deferred while backgrounded, yet the editor stays mounted with its draft.
   expect(harness.activityCalls).toEqual([]);
-  await expect.element(editor).toBeInTheDocument();
-  expect(editor.element()).toBe(editorElement);
+  await expect.element(editor).toBeAttached();
+  expect(
+    within(screen.container).getByRole("textbox", { name: accessibleName("Edit comment", false) }),
+  ).toBe(editorElement);
   await expect.element(editor).toHaveValue("Original comment body + unsaved draft");
 
   // Simulate the activity atom restarting as pending when returning to the visible thread.
@@ -248,7 +265,9 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
   await screen.rerender(renderPanel(1, false));
   expect(harness.activityCalls).toContain(1);
   await expect.element(editor).toBeVisible();
-  expect(editor.element()).toBe(editorElement);
+  expect(
+    within(screen.container).getByRole("textbox", { name: accessibleName("Edit comment", false) }),
+  ).toBe(editorElement);
   await expect.element(editor).toHaveValue("Original comment body + unsaved draft");
 
   // Settling the refreshed activity still preserves the mounted editor and draft.
@@ -256,11 +275,13 @@ it("keeps an open comment editor mounted with its unsaved draft when backgroundi
     appAtomRegistry.set(activityAtom1, AsyncResult.success(activity1));
   });
   await expect.element(editor).toBeVisible();
-  expect(editor.element()).toBe(editorElement);
+  expect(
+    within(screen.container).getByRole("textbox", { name: accessibleName("Edit comment", false) }),
+  ).toBe(editorElement);
   await expect.element(editor).toHaveValue("Original comment body + unsaved draft");
 
   // Switching to a different PR resets retained activity so PR #1's comment never leaks into PR #2.
   await screen.rerender(renderPanel(2, false));
   await expect.element(screen.getByRole("heading", { name: "Pull request #2" })).toBeVisible();
-  await expect.element(screen.getByText("Original comment body")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Original comment body")).not.toBeAttached();
 });

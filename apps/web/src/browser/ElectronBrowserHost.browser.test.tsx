@@ -7,28 +7,28 @@ import {
   type DesktopPreviewBridge,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../test/render";
 
-const mocks = vi.hoisted(() => ({
-  getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
-  setClientSettings: vi.fn<(settings: ClientSettings) => Promise<void>>(),
-  createTab: vi.fn<DesktopPreviewBridge["createTab"]>(),
-  closeTab: vi.fn<DesktopPreviewBridge["closeTab"]>(),
-  registerWebview: vi.fn<DesktopPreviewBridge["registerWebview"]>(),
-  getPreviewConfig: vi.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
+const mocks = rs.hoisted(() => ({
+  getClientSettings: rs.fn<() => Promise<ClientSettings | null>>(),
+  setClientSettings: rs.fn<(settings: ClientSettings) => Promise<void>>(),
+  createTab: rs.fn<DesktopPreviewBridge["createTab"]>(),
+  closeTab: rs.fn<DesktopPreviewBridge["closeTab"]>(),
+  registerWebview: rs.fn<DesktopPreviewBridge["registerWebview"]>(),
+  getPreviewConfig: rs.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
 }));
 
-vi.mock(import("~/env"), async (original) => ({ ...(await original()), isElectron: true }));
+rs.mock(import("~/env"), () => ({ ...actualEnv, isElectron: true }));
 
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...actualStateSession,
   useEnvironmentScope: () => true,
 }));
 
-vi.mock(import("~/localApi"), async (original) => {
-  const actual = await original();
+rs.mock(import("~/localApi"), () => {
+  const actual = actualLocalApi;
   return {
     ...actual,
     ensureLocalApi: () => ({ ...actual.ensureLocalApi(), persistence: mocks as never }),
@@ -36,8 +36,8 @@ vi.mock(import("~/localApi"), async (original) => {
 });
 
 // The Electron desktop bridge; a browser has none.
-vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/components/preview/previewBridge"), () => ({
+  ...actualComponentsPreviewPreviewBridge,
   previewBridge: {
     createTab: mocks.createTab,
     closeTab: mocks.closeTab,
@@ -47,8 +47,8 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
   } as never,
 }));
 
-vi.mock(import("~/components/preview/usePreviewBridge"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/components/preview/usePreviewBridge"), () => ({
+  ...actualComponentsPreviewUsePreviewBridge,
   usePreviewBridge: () => undefined,
 }));
 
@@ -59,6 +59,15 @@ import {
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
+import * as actualEnv from "~/env" with { rstest: "importActual" };
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+import * as actualLocalApi from "~/localApi" with { rstest: "importActual" };
+import * as actualComponentsPreviewPreviewBridge from "~/components/preview/previewBridge" with {
+  rstest: "importActual",
+};
+import * as actualComponentsPreviewUsePreviewBridge from "~/components/preview/usePreviewBridge" with {
+  rstest: "importActual",
+};
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("host-webview-order"),
@@ -107,7 +116,7 @@ async function renderHost() {
   stack.defer(async () => {
     using _timers = fakeTimers();
     await screen.unmount();
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
   });
   await act(() => ensureClientSettingsHydrated());
   const environment = stack.move();

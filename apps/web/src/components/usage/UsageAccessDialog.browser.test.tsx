@@ -1,18 +1,18 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
-  mutateProviderInstance: vi.fn(),
+const state = rs.hoisted(() => ({
+  mutateProviderInstance: rs.fn(),
   config: null as unknown,
 }));
 
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/server"), () => {
+  const actual = actualStateServer;
   return {
     ...actual,
     serverEnvironment: {
@@ -22,13 +22,17 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: ((command: "mutateProviderInstance") => state[command]) as never,
 }));
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
+import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
 
 const environmentId = EnvironmentId.make("primary");
 const prompt = (driver: string): UsageAccessPrompt => ({
@@ -51,7 +55,7 @@ it("says what each agent's access reads and saves only the agents left on", asyn
 
   await screen.getByRole("switch", { name: /Codex/ }).click();
   await screen.getByRole("button", { name: "Allow", exact: true }).click();
-  await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledTimes(2));
+  await rs.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledTimes(2));
 
   const saved = state.mutateProviderInstance.mock.calls.map(
     ([call]) => call.input.providerInstanceMutation.instance,

@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   injectMcpAppDocumentBootstrap,
@@ -36,15 +36,15 @@ ask(2, "tools/call", { name: "list", arguments: {} });
 ask(3, "ui/update-model-context", { content: [{ type: "text", text: "note" }] });
 ${sizeChanged(777)}`;
 
-const asset = vi.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
-const commands = vi.hoisted(() => ({ labels: [] as Array<string> }));
+const asset = rs.hoisted(() => ({ html: "", proof: undefined as string | undefined }));
+const commands = rs.hoisted(() => ({ labels: [] as Array<string> }));
 const setup = (html: string, proof: string | null = DOCUMENT_PROOF) => {
   asset.html = html;
   asset.proof = proof ?? undefined;
   commands.labels = [];
 };
 
-vi.mock(import("~/state/use-atom-command"), () => ({
+rs.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: ((command: { readonly label: string }) => async () => {
     commands.labels.push(command.label);
     return {
@@ -54,7 +54,7 @@ vi.mock(import("~/state/use-atom-command"), () => ({
   }) as never,
 }));
 
-vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
+rs.mock(import("~/assets/longLivedAssetUrls"), () => ({
   useLongLivedAssetUrl: () => ({
     _tag: "Success",
     url: `data:text/html,${encodeURIComponent(asset.html)}`,
@@ -65,6 +65,7 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
 
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
+import { within } from "@testing-library/dom";
 
 describe("McpAppFrame", () => {
   it("stops the bridge when the app navigates away", async () => {
@@ -86,17 +87,20 @@ describe("McpAppFrame", () => {
       />
     );
     await using screen = await render(element());
-    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    const frame = within(screen.container).getByTitle("Demo app", {
+      exact: false,
+    }) as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     // The app resizes only after the host's answer reached it, so the bridge works both ways.
-    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
+    await expect.element(row).toHaveCSS("height", "321px");
+    await expect.element(row).toHaveCSS("border-top-width", "0px");
 
     // A tool update hands the row an equal app in a new object, which re-attaches the host.
     await screen.rerender(element());
     frame.contentWindow!.postMessage("leave", "*");
     await expect
       .element(screen.getByText("The Demo app left its page and was stopped"))
-      .toBeInTheDocument();
+      .toBeAttached();
     expect(row.style.height).toBe("321px");
   });
 
@@ -125,8 +129,8 @@ describe("McpAppFrame", () => {
           "The Demo app needs a newer T3 Code server on this environment. Update the server to use it.",
         ),
       )
-      .toBeInTheDocument();
-    expect(screen.getByTitle("Demo app").query()).toBeNull();
+      .toBeAttached();
+    expect(within(screen.container).queryByTitle("Demo app", { exact: false })).toBeNull();
     expect(commands.labels).toEqual([]);
   });
 
@@ -150,13 +154,17 @@ describe("McpAppFrame", () => {
       />
     );
     await using screen = await render(renderFrame(true));
-    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    const frame = within(screen.container).getByTitle("Demo app", {
+      exact: false,
+    }) as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
-    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "1px" });
+    await expect.element(row).toHaveCSS("height", "321px");
+    await expect.element(row).toHaveCSS("border-top-width", "1px");
     expect(frame.clientHeight).toBe(321);
 
     await screen.rerender(renderFrame(false));
-    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
+    await expect.element(row).toHaveCSS("height", "321px");
+    await expect.element(row).toHaveCSS("border-top-width", "0px");
   });
 
   it("answers an app whose document carries the bootstrap", async () => {
@@ -177,9 +185,11 @@ describe("McpAppFrame", () => {
         onSendMessage={undefined}
       />,
     );
-    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
-    await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "777px" });
-    await vi.waitFor(() =>
+    const frame = within(screen.container).getByTitle("Demo app", {
+      exact: false,
+    }) as HTMLIFrameElement;
+    await expect.element(frame.parentElement!.parentElement!).toHaveCSS("height", "777px");
+    await rs.waitFor(() =>
       expect(commands.labels.toSorted()).toEqual([
         "environment-command:mcp-apps:call-tool",
         "environment-command:mcp-apps:read-resource",
@@ -204,7 +214,7 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
         DOCUMENT_PROOF,
       ),
     );
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const open = rs.spyOn(window, "open").mockReturnValue(null);
     await using screen = await render(
       <McpAppFrame
         environmentId={EnvironmentId.make("environment")}
@@ -221,8 +231,10 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
         onSendMessage={undefined}
       />,
     );
-    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
-    await expect.element(frame.parentElement!.parentElement!).toHaveStyle({ height: "200px" });
+    const frame = within(screen.container).getByTitle("Demo app", {
+      exact: false,
+    }) as HTMLIFrameElement;
+    await expect.element(frame.parentElement!.parentElement!).toHaveCSS("height", "200px");
     const answered = new Promise((resolve) =>
       addEventListener("message", (event) => event.data?.answered && resolve(event.data.answered)),
     );
@@ -248,9 +260,9 @@ describe("McpApp document link", () => {
     const frame = document.createElement("iframe");
     document.body.append(frame);
     const channel = new MessageChannel();
-    const close = vi.spyOn(channel.port1, "close");
-    const stop = vi.fn();
-    const deliver = vi.fn();
+    const close = rs.spyOn(channel.port1, "close");
+    const stop = rs.fn();
+    const deliver = rs.fn();
     const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
     try {
       window.dispatchEvent(
@@ -273,11 +285,11 @@ describe("McpApp document link", () => {
   it("stops a loaded frame with no bootstrap", () => {
     using _timers = fakeTimers();
     const frame = document.createElement("iframe");
-    const stop = vi.fn();
-    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, vi.fn(), stop);
+    const stop = rs.fn();
+    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, rs.fn(), stop);
     try {
       frame.dispatchEvent(new Event("load"));
-      vi.advanceTimersByTime(MCP_APP_DOCUMENT_TIMEOUT_MS);
+      rs.advanceTimersByTime(MCP_APP_DOCUMENT_TIMEOUT_MS);
       expect(stop).toHaveBeenCalledExactlyOnceWith("missing");
     } finally {
       link.dispose();

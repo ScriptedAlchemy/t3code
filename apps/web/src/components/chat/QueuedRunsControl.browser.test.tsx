@@ -4,23 +4,23 @@ import { RunId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
   commandResult: undefined as unknown,
   commandCalls: 0,
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("@t3tools/client-runtime/state/thread-workflows"), () => ({
+  ...actualT3toolsClientRuntimeStateThreadWorkflows,
   deriveThreadQueueWorkflowState: (() => state.workflow) as never,
 }));
 
-vi.mock(import("../../state/entities"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/entities"), () => ({
+  ...actualStateEntities,
   // The linked environment is connected, but its thread is not in the loaded shell.
   useQuietThreadShell: ((target: { readonly environmentId: string } | null) =>
     target === null || target.environmentId === "environment:linked"
@@ -28,26 +28,26 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
       : { title: "Release lead" }) as never,
 }));
 
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/environments"), () => ({
+  ...actualStateEnvironments,
   useEnvironment: ((environmentId: string | null) =>
     environmentId === "environment:linked" ? { environmentId } : null) as never,
 }));
 
-vi.mock(import("../../state/query"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/query"), () => ({
+  ...actualStateQuery,
   useEnvironmentQuery: (() => ({
     data: { tasks: [{ id: "task:webhook", title: "PR dispatcher" }] },
   })) as never,
 }));
 
 // The thread detail atoms are real, fed by one state atom the test writes.
-vi.mock(import("../../state/threads"), async (importOriginal) => {
+rs.mock(import("../../state/threads"), () => {
   const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } =
-    await import("@t3tools/client-runtime/state/threads");
-  const { AsyncResult, Atom } = await import("effect/reactivity");
-  const Option = await import("effect/Option");
-  const { makeThreadProjectionFixture } = await import("../../test-fixtures");
+    t3toolsClientRuntimeStateThreads;
+  const { AsyncResult, Atom } = effectReactivity;
+  const Option = effectOption;
+  const { makeThreadProjectionFixture } = testFixtures;
   state.threadState = Atom.make<AsyncResult.AsyncResult<EnvironmentThreadState>>(
     AsyncResult.success({
       ...EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -55,21 +55,21 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
     }),
   ).pipe(Atom.keepAlive);
   return {
-    ...(await importOriginal()),
+    ...actualStateThreads,
     environmentThreadDetails: createEnvironmentThreadDetailAtoms(() => state.threadState),
   };
 });
 
-vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: (() => async () => {
     state.commandCalls += 1;
     return state.commandResult;
   }) as never,
 }));
 
-vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../assets/assetUrls"), () => ({
+  ...actualAssetsAssetUrls,
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
     resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
 }));
@@ -80,6 +80,24 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/th
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
+import * as actualT3toolsClientRuntimeStateThreadWorkflows from "@t3tools/client-runtime/state/thread-workflows" with {
+  rstest: "importActual",
+};
+import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
+import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
+import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
+import * as t3toolsClientRuntimeStateThreads from "@t3tools/client-runtime/state/threads" with {
+  rstest: "importActual",
+};
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as effectOption from "effect/Option" with { rstest: "importActual" };
+import * as testFixtures from "../../test-fixtures" with { rstest: "importActual" };
+import * as actualStateThreads from "../../state/threads" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as actualAssetsAssetUrls from "../../assets/assetUrls" with { rstest: "importActual" };
+import { within } from "@testing-library/dom";
 
 function setup() {
   state.workflow = null;
@@ -201,7 +219,7 @@ it("keeps the send shortcut without sending while editing the first queued messa
   const moveDown = page.getByRole("button", { name: "Move down" });
   await expect.element(moveDown).toBeEnabled();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
-  await expect.element(moveDown).not.toBeInTheDocument();
+  await expect.element(moveDown).not.toBeAttached();
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {
@@ -223,5 +241,7 @@ it("shows a queued code fragment with its first line's indentation", async () =>
 
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
-  expect(bubble.element().textContent).toBe(fragment);
+  expect(within(document.body).getByText("retries: 3", { exact: false }).textContent).toBe(
+    fragment,
+  );
 });

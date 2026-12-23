@@ -16,11 +16,11 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { projectOverridesPatch } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render, type Screen } from "../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   catalog: null as unknown as Atom.Writable<{
     readonly isReady: boolean;
     readonly entries: ReadonlyMap<string, unknown>;
@@ -30,12 +30,12 @@ const state = vi.hoisted(() => ({
     EnvironmentId,
     Atom.Writable<AsyncResult.AsyncResult<SupervisorConnectionState>>
   >(),
-  persist: vi.fn(),
+  persist: rs.fn(),
 }));
 
-vi.mock(import("~/connection/catalog"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("~/connection/catalog"), () => {
+  const actual = actualConnectionCatalog;
+  const { Atom } = effectReactivity;
   state.catalog = Atom.keepAlive(
     Atom.make<{ readonly isReady: boolean; readonly entries: ReadonlyMap<string, unknown> }>({
       isReady: true,
@@ -51,7 +51,7 @@ vi.mock(import("~/connection/catalog"), async (original) => {
     },
   };
 });
-vi.mock("~/localApi", () => ({
+rs.mock("~/localApi", () => ({
   ensureLocalApi: () => ({
     persistence: {
       getClientSettings: async () => ({ favorites: [{ provider, model }] }),
@@ -59,9 +59,9 @@ vi.mock("~/localApi", () => ({
   }),
 }));
 
-vi.mock(import("~/state/server"), async (original) => {
-  const actual = await original();
-  const Effect = await import("effect/Effect");
+rs.mock(import("~/state/server"), () => {
+  const actual = actualStateServer;
+  const Effect = effectEffect;
   return {
     ...actual,
     serverEnvironment: {
@@ -86,12 +86,12 @@ vi.mock(import("~/state/server"), async (original) => {
     },
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: (() => state.persist) as never,
 }));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...actualStateSession,
   readEnvironmentScope: () => true,
 }));
 
@@ -102,6 +102,14 @@ import {
   useToggleEnvironmentModelFavorite,
   useUpdateEnvironmentSettings,
 } from "./useSettings";
+import * as actualConnectionCatalog from "~/connection/catalog" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
+import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
 
 const primaryId = EnvironmentId.make("primary");
 const remoteId = EnvironmentId.make("remote");

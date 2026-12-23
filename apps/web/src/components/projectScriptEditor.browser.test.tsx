@@ -1,12 +1,12 @@
 import { act, render, type Screen } from "../../test/render";
 import { EnvironmentId, type ProjectScript } from "@t3tools/contracts";
 import { StrictMode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { isMacPlatform } from "~/lib/utils";
 
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...actualStateSession,
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
@@ -16,10 +16,13 @@ import {
   ProjectScriptEditorDialog,
   type ProjectScriptEditorRequest,
 } from "./projectScriptEditor";
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+import { pressKeys, accessibleName } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
-const onSubmit = vi.fn<Parameters<typeof ProjectScriptEditorDialog>[0]["onSubmit"]>();
-const onClose = vi.fn();
-const onDelete = vi.fn();
+const onSubmit = rs.fn<Parameters<typeof ProjectScriptEditorDialog>[0]["onSubmit"]>();
+const onClose = rs.fn();
+const onDelete = rs.fn();
 
 const open = (screen: Screen, nextRequest: ProjectScriptEditorRequest) =>
   screen.rerender(
@@ -48,20 +51,20 @@ describe("project action editor keybinding capture", () => {
     await open(screen, { scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT });
     await expect.element(page.getByRole("dialog")).toBeVisible();
 
-    const field = page.getByLabelText("Keybinding");
+    const field = page.getByLabel("Keybinding");
     await expect.element(field).toHaveAttribute("data-keybinding-capture", "");
     await field.click();
-    await expect.element(field).toHaveFocus();
+    await expect.element(field).toBeFocused();
 
     const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-    await userEvent.keyboard(`{${mod}>}{Backspace}{/${mod}}`);
+    await pressKeys(`{${mod}>}{Backspace}{/${mod}}`);
     await expect.element(field).toHaveValue("mod+backspace");
-    await userEvent.keyboard("{Backspace}");
+    await pressKeys("{Backspace}");
     await expect.element(field).toHaveValue("");
 
-    await userEvent.keyboard("{Alt>}{Delete}{/Alt}");
+    await pressKeys("{Alt>}{Delete}{/Alt}");
     await expect.element(field).toHaveValue("alt+delete");
-    await userEvent.keyboard("{Delete}");
+    await pressKeys("{Delete}");
     await expect.element(field).toHaveValue("");
 
     const metaKey = mod === "Meta";
@@ -77,12 +80,12 @@ describe("project action editor keybinding capture", () => {
         bubbles: true,
       });
       await act(() => {
-        field.element().dispatchEvent(keydown);
+        within(document.body).getByLabelText("Keybinding", { exact: false }).dispatchEvent(keydown);
       });
       await expect.element(field).toHaveValue(expected);
     }
 
-    await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+    await pressKeys("{Shift>}{Escape}{/Shift}");
     await expect.element(field).toHaveValue("shift+esc");
     expect(onClose).not.toHaveBeenCalled();
 
@@ -96,13 +99,13 @@ describe("project action editor keybinding capture", () => {
         cancelable: true,
       });
       await act(() => {
-        field.element().dispatchEvent(keydown);
+        within(document.body).getByLabelText("Keybinding", { exact: false }).dispatchEvent(keydown);
       });
       expect(keydown.defaultPrevented).toBe(false);
       await expect.element(field).toHaveValue("shift+esc");
     }
 
-    await userEvent.keyboard("{Escape}");
+    await pressKeys("{Escape}");
     await expect.element(field).toHaveValue("shift+esc");
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -143,10 +146,14 @@ describe("project action editor delete", () => {
       initial: { ...EMPTY_PROJECT_SCRIPT_INPUT, name: "Test", command: "bun test" },
     });
     await expect.element(page.getByRole("dialog")).toBeVisible();
-    const nameField = page.getByLabelText("Name");
+    const nameField = page.getByLabel("Name");
     await expect.element(nameField).toHaveValue("Test");
     await nameField.fill("Lint");
-    (page.getByRole("button", { name: "Delete", exact: true }).element() as HTMLElement).click();
+    (
+      within(document.body).getByRole("button", {
+        name: accessibleName("Delete", true),
+      }) as HTMLElement
+    ).click();
 
     await expect.element(page.getByText('Delete action "Test"?')).toBeVisible();
   });
@@ -185,7 +192,11 @@ describe("project action editor removed elsewhere", () => {
     // Another window deletes the action, then adds a new one with the same name.
     await show([]);
     await show([build("bun run build:prod")]);
-    (page.getByRole("button", { name: "Save changes" }).element() as HTMLElement).click();
+    (
+      within(document.body).getByRole("button", {
+        name: accessibleName("Save changes", false),
+      }) as HTMLElement
+    ).click();
 
     await expect.element(page.getByRole("alert").getByText("Script not found.")).toBeVisible();
     expect(onSubmit).not.toHaveBeenCalled();

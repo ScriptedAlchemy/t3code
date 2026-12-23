@@ -1,5 +1,5 @@
 import type { SensorProps } from "@dnd-kit/core";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { fakeTimers } from "../../test/render";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 
@@ -21,18 +21,18 @@ function gesture(
   extraOptions: Partial<ConstructorParameters<typeof SidebarPointerSensor>[0]["options"]> = {},
 ) {
   const callbacks = {
-    onStart: vi.fn(),
-    onMove: vi.fn(),
-    onEnd: vi.fn(),
-    onCancel: vi.fn(),
-    onAbort: vi.fn(),
-    onPending: vi.fn(),
+    onStart: rs.fn(),
+    onMove: rs.fn(),
+    onEnd: rs.fn(),
+    onCancel: rs.fn(),
+    onAbort: rs.fn(),
+    onPending: rs.fn(),
   };
-  const onFinish = vi.fn();
+  const onFinish = rs.fn();
   const props = {
     active: "thread",
     event: pointer("pointerdown"),
-    options: { distance: 6, onAttach: vi.fn(), onFinish, ...extraOptions },
+    options: { distance: 6, onAttach: rs.fn(), onFinish, ...extraOptions },
     ...callbacks,
   } as unknown as SensorProps<ConstructorParameters<typeof SidebarPointerSensor>[0]["options"]>;
   const sensor = new SidebarPointerSensor(props);
@@ -47,7 +47,7 @@ function setup() {
     for (const sensor of sensors.splice(0)) sensor.cancel();
     // Cancelled sensors keep suppressing clicks on the shared document until the next press.
     document.dispatchEvent(pointer("pointerdown"));
-    vi.runAllTimers();
+    rs.runAllTimers();
   });
   return stack;
 }
@@ -55,7 +55,7 @@ function setup() {
 describe("sidebar pointer lifecycle", () => {
   it("drops context when a zero-button move precedes pointerup", () => {
     using _environment = setup();
-    const onDrop = vi.fn((point: { x: number; y: number }) => point.x > 50);
+    const onDrop = rs.fn((point: { x: number; y: number }) => point.x > 50);
     const drag = gesture({ onMove: (point) => point.x > 50, onDrop });
     document.dispatchEvent(pointer("pointermove", { clientY: 20 }));
     document.dispatchEvent(pointer("pointermove", { clientX: 90, clientY: 30 }));
@@ -78,7 +78,7 @@ describe("sidebar pointer lifecycle", () => {
     document.dispatchEvent(pointer("pointermove", { clientX: 11 }));
     document.dispatchEvent(pointer("pointermove", { buttons: 0, clientX: 12 }));
     document.dispatchEvent(pointer("pointerup", { buttons: 0, clientX: 12 }));
-    const onClick = vi.fn();
+    const onClick = rs.fn();
     document.body.addEventListener("click", onClick);
     document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     document.body.removeEventListener("click", onClick);

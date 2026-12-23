@@ -1,7 +1,7 @@
 import type { CodeViewDiffItem, FileDiffMetadata, SelectedLineRange } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import { StrictMode, type ComponentProps } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 
@@ -20,7 +20,7 @@ type ViewerProps = Omit<ComponentProps<typeof StyledDiffCodeView<unknown>>, "opt
 };
 
 // Replace only the virtualized viewer; comment editing and submission use the real components.
-vi.mock("./StyledDiffCodeView", () => ({
+rs.mock("./StyledDiffCodeView", () => ({
   StyledDiffCodeView: (props: ViewerProps) =>
     props.items
       ?.filter((item) => item.type === "diff")

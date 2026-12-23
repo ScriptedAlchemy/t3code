@@ -2,22 +2,23 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { useRouterState } from "@tanstack/react-router";
 import { useRef } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { useTimelineRewind } from "./useTimelineRewind";
+import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
 
-const mocks = vi.hoisted(() => ({
-  waitForThreadShell: vi.fn<(threadRef: ScopedThreadRef) => Promise<boolean>>(),
+const mocks = rs.hoisted(() => ({
+  waitForThreadShell: rs.fn<(threadRef: ScopedThreadRef) => Promise<boolean>>(),
 }));
 
-vi.mock(import("../../state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/entities"), () => ({
+  ...actualStateEntities,
   waitForThreadShell: mocks.waitForThreadShell,
 }));
 
-vi.mock("../../state/use-atom-command", () => ({
+rs.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => async () => ({ _tag: "Success" }),
 }));
 

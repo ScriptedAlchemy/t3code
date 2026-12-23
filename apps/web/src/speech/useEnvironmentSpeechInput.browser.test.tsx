@@ -1,6 +1,6 @@
 import { useLayoutEffect } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -27,8 +27,13 @@ import {
   pendingCloudAudioChoice,
 } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
+import * as actualT3toolsClientRuntimeVoiceInput from "@t3tools/client-runtime/voice-input" with {
+  rstest: "importActual",
+};
+import { accessibleName } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
   settings: {} as Record<string, unknown>,
   connected: new Set<string>(),
@@ -44,19 +49,19 @@ const mocks = vi.hoisted(() => ({
   statusModelId: "test-model",
   models: [] as EnvironmentSpeechModel[],
   catalogOffline: false,
-  download: vi.fn<(modelId: string) => Promise<boolean | void>>(),
+  download: rs.fn<(modelId: string) => Promise<boolean | void>>(),
   selected: [] as string[],
   selectionFails: false,
   platforms: [] as string[],
   microphoneRequests: [] as string[],
   transcribeCalls: [] as string[],
   cleanupCalls: [] as string[],
-  cleanupDraft: vi.fn(),
+  cleanupDraft: rs.fn(),
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
   projectWords: {} as Record<string, SpeechCustomWords>,
   transcripts: [] as Array<string | Error>,
-  committed: vi.fn(),
+  committed: rs.fn(),
   draft: "",
   appleSpeech: false,
   storedDraft: "" as string | null,
@@ -64,10 +69,10 @@ const mocks = vi.hoisted(() => ({
   onLevel: undefined as ((level: number) => void) | undefined,
 }));
 
-vi.mock("../components/sidebar/mainAppLocation", () => ({
+rs.mock("../components/sidebar/mainAppLocation", () => ({
   useCloseAppModal: () => () => Promise.resolve(),
 }));
-vi.mock("../state/session", () => ({
+rs.mock("../state/session", () => ({
   useEnvironmentScope: (id: string) => mocks.canDictate.has(id),
   usePreparedConnection: (environmentId: string | null) => {
     if (!environmentId || !mocks.connected.has(environmentId)) return Option.none();
@@ -79,8 +84,8 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
-vi.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
-vi.mock("../state/environments", () => ({
+rs.mock("../state/clientHostEnvironment", () => ({ useIsClientHostEnvironment: () => false }));
+rs.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
   useEnvironment: (environmentId: string | null) =>
     environmentId && mocks.connected.has(environmentId)
@@ -97,8 +102,8 @@ vi.mock("../state/environments", () => ({
         }
       : null,
 }));
-vi.mock("../hooks/useSettings", () => ({
-  updateClientSettings: vi.fn(),
+rs.mock("../hooks/useSettings", () => ({
+  updateClientSettings: rs.fn(),
   getClientSettings: () => ({ ...DEFAULT_CLIENT_SETTINGS, ...mocks.settings }),
   isClientSettingsHydrated: () => true,
   useClientSettingsHydrated: () => true,
@@ -119,10 +124,10 @@ vi.mock("../hooks/useSettings", () => ({
       ),
     }),
 }));
-vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
-vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
-vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
+rs.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
+rs.mock("../components/ui/toast", () => ({ toastManager: { add: rs.fn() } }));
+rs.mock("@t3tools/client-runtime/voice-input", () => ({
+  ...actualT3toolsClientRuntimeVoiceInput,
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
     Effect.sync(() => {
       mocks.statusRequests.push(prepared.environmentId);
@@ -153,7 +158,7 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
       mocks.statusModelId = modelId;
       return { models: mocks.models };
     }),
-  getEnvironmentSpeechModels: vi.fn((_prepared: PreparedConnection, includeBenchmarks = false) =>
+  getEnvironmentSpeechModels: rs.fn((_prepared: PreparedConnection, includeBenchmarks = false) =>
     Effect.sync(() => {
       if (mocks.catalogOffline) throw new Error("Catalog offline");
       return {
@@ -176,10 +181,10 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
       return { text: `Cleaned ${transcript}` };
     }),
 }));
-vi.mock("./appleSpeech", () => ({
+rs.mock("./appleSpeech", () => ({
   useAppleSpeechLocales: () => (mocks.appleSpeech ? ["en-US"] : []),
 }));
-vi.mock("./browserVoiceInput", () => ({
+rs.mock("./browserVoiceInput", () => ({
   createAppleSpeechVoiceInputPlatform: (
     input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
   ) => mockPlatform("apple-speech", input),
@@ -442,7 +447,11 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
     await act(() => mocks.voice.start());
     expect(mocks.voice.state.phase).toBe("recording");
     // The indicator stays away while the recording's own editor is on screen.
-    expect(page.getByRole("button", { name: "Stop voice input" }).query()).toBeNull();
+    expect(
+      within(document.body).queryByRole("button", {
+        name: accessibleName("Stop voice input", false),
+      }),
+    ).toBeNull();
 
     await screen.rerender(view("thread-b"));
     // One microphone: thread-b cannot start its own recording while thread-a's runs.
@@ -450,14 +459,14 @@ it.each([["a stored thread draft keeps recording into it", true, false]])(
     if (!persistent) {
       await expect
         .element(page.getByRole("button", { name: "Stop voice input" }))
-        .not.toBeInTheDocument();
+        .not.toBeAttached();
       expect(mocks.transcribeCalls).toEqual([]);
       expect(mocks.storedDraft).toBe("Earlier text");
       return;
     }
     await page.getByRole("button", { name: "Stop voice input" }).click();
 
-    await vi.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
+    await rs.waitFor(() => expect(mocks.storedDraft).toBe("Earlier text dictated"));
     expect(mocks.transcribeCalls).toEqual([onDevice ? "apple-speech" : "env-a"]);
     expect(mocks.committed).not.toHaveBeenCalled();
   },
@@ -498,7 +507,7 @@ it.each([["the browser prefers German", ["de-DE"], undefined, "auto", "accelerat
     setup({ destination: "env-a" });
     mocks.settings = { speechLanguage };
     mocks.statusTier = tier as "cpu" | "accelerated";
-    using _languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(languages);
+    using _languages = rs.spyOn(navigator, "languages", "get").mockReturnValue(languages);
     using _bridge = stubGlobal("desktopBridge", bridge);
     const englishDefault = "handy-computer/parakeet-unified-en-0.6b-gguf";
     const german = "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf";
@@ -538,7 +547,7 @@ it.each([
   ],
 ] as const)("%s", async (_, landedState, selected, error, cancelled, initialModelId) => {
   setup({ destination: "env-a" });
-  using _languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["de-DE"]);
+  using _languages = rs.spyOn(navigator, "languages", "get").mockReturnValue(["de-DE"]);
   mocks.selectionFails = error !== null && !cancelled;
   mocks.modelState = "missing-model";
   mocks.statusModelId = initialModelId;
@@ -582,7 +591,7 @@ it("reopens setup on a running download without abandoning it", async () => {
   await using _screen = await render(<Probe />);
   await act(() => mocks.voice.start());
   const download = mocks.voice.setup.download();
-  await vi.waitFor(() => expect(mocks.voice.setup.downloading).toBe(true));
+  await rs.waitFor(() => expect(mocks.voice.setup.downloading).toBe(true));
   await act(() => mocks.voice.setup.setOpen(false));
   await act(() => mocks.voice.start());
   expect(mocks.voice.setup.open).toBe(true);
@@ -592,7 +601,7 @@ it("reopens setup on a running download without abandoning it", async () => {
     finish();
     await download;
   });
-  await vi.waitFor(() => expect(mocks.voice.setup.step).toBe(1));
+  await rs.waitFor(() => expect(mocks.voice.setup.step).toBe(1));
   expect(mocks.download).toHaveBeenCalledOnce();
   expect(mocks.voice.setup.downloading).toBe(false);
 });
@@ -621,7 +630,7 @@ it("revokes across windows even before the storage event and survives stale pref
     expect(storage.getItem(key)).toBeNull();
     expect(canSend()).toBe(false);
     writeBrowserClientSettings({ ...DEFAULT_CLIENT_SETTINGS, wordWrap: false });
-    await vi.waitFor(() => expect(mocks.voice.transcriptionEnvironmentId).toBeNull());
+    await rs.waitFor(() => expect(mocks.voice.transcriptionEnvironmentId).toBeNull());
     expect(mocks.voice.state.phase).toBe("idle");
     await act(() => mocks.voice.stop());
     expect(mocks.transcribeCalls).toEqual([]);
@@ -750,8 +759,8 @@ it("retries the saved dictation after switching to an audio model", async () => 
 
 it("delivers a queued submission for a persistent draft after switching owners", async () => {
   setup({ destination: "env-a" });
-  const staleSubmit = vi.fn();
-  const submit = vi.fn();
+  const staleSubmit = rs.fn();
+  const submit = rs.fn();
   await using screen = await render(<Probe ownerKey="thread-a" persistent />);
   await act(() => mocks.voice.start());
   expect(mocks.voice.state.phase).toBe("recording");
@@ -760,7 +769,7 @@ it("delivers a queued submission for a persistent draft after switching owners",
     mocks.voice.submitAfterDictation(submit);
     await screen.rerender(<Probe ownerKey="thread-b" persistent />);
   });
-  await vi.waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith("dictated"));
+  await rs.waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith("dictated"));
   expect(staleSubmit).not.toHaveBeenCalled();
   expect(mocks.storedDraft).toBe("dictated");
 });
@@ -772,7 +781,7 @@ it("cancels a persistent recording immediately on owner switch when the stored d
   expect(mocks.voice.state.phase).toBe("recording");
   mocks.storedDraft = null;
   await screen.rerender(<Probe ownerKey="thread-b" persistent />);
-  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+  await rs.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
   expect(mocks.transcribeCalls).toEqual([]);
 });
 
@@ -791,7 +800,7 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     expect(mocks.voice.state.phase).toBe("recording");
     using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
     await act(() => mocks.voice.stop());
-    await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
     expect(mocks.transcribeCalls).toEqual([]);
   } finally {
     localStorage.removeItem(key);

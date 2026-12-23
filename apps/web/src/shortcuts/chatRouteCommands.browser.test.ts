@@ -1,6 +1,6 @@
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type { AnyRouter } from "@tanstack/react-router";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { subscribePreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import * as chatThreadActions from "../lib/chatThreadActions";
@@ -11,8 +11,8 @@ import * as session from "../state/session";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { installChatRouteCommands } from "./chatRouteCommands";
 
-vi.mock(import("../state/session"), { spy: true });
-vi.mock(import("../lib/chatThreadActions"), { spy: true });
+rs.mock(import("../state/session"), { spy: true });
+rs.mock(import("../lib/chatThreadActions"), { spy: true });
 
 type Match = {
   readonly routeId: string;
@@ -110,7 +110,7 @@ describe("chat route commands", () => {
         params: { environmentId: "local", threadId: "thread-1" },
       },
     ]);
-    using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
+    using _scope = rs.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
     using stack = new DisposableStack();
     stack.defer(installChatRouteCommands(router));
     const actions: PreviewAction[] = [];
@@ -155,11 +155,11 @@ describe("chat route commands", () => {
       { key: "mod+j", command: "chat.newLocal", when: "draftThreadRoute" },
     ]);
     const get = appAtomRegistry.get.bind(appAtomRegistry);
-    using _keybindings = vi
+    using _keybindings = rs
       .spyOn(appAtomRegistry, "get")
       .mockImplementation(((atom: Parameters<typeof get>[0]) =>
         atom === primaryServerKeybindingsAtom ? keybindings : get(atom)) as typeof get);
-    using startNewThread = vi
+    using startNewThread = rs
       .spyOn(chatThreadActions, "startNewThreadFromContext")
       .mockResolvedValue(true);
     using stack = new DisposableStack();

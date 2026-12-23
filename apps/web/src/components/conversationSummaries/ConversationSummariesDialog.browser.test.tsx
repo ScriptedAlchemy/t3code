@@ -16,18 +16,18 @@ import {
   type ConversationSummaryListInput,
 } from "@t3tools/contracts";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   config: null as unknown,
   list: null as unknown,
   expand: null as unknown,
   lists: [] as { environmentId: EnvironmentId; input: ConversationSummaryListInput }[],
-  updateSettings: vi.fn(),
+  updateSettings: rs.fn(),
 }));
-vi.mock(
+rs.mock(
   import("../../state/server"),
   () =>
     ({
@@ -37,9 +37,9 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(import("../../state/session"), () => ({ useEnvironmentScope: () => true }) as never);
-vi.mock(import("../../state/entities"), () => ({ useProject: () => null }) as never);
-vi.mock(
+rs.mock(import("../../state/session"), () => ({ useEnvironmentScope: () => true }) as never);
+rs.mock(import("../../state/entities"), () => ({ useProject: () => null }) as never);
+rs.mock(
   import("../../state/conversationSummaries"),
   () =>
     ({
@@ -52,7 +52,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/use-atom-command"),
   () => ({ useAtomCommand: () => state.updateSettings }) as never,
 );
@@ -177,7 +177,7 @@ it("shows current summaries with their sources, hides outdated text, and opts th
   const { registry, config } = setup();
   await using _screen = await render(
     <RegistryContext.Provider value={registry}>
-      <ConversationSummariesDialog {...scope} open onOpenChange={vi.fn()} />
+      <ConversationSummariesDialog {...scope} open onOpenChange={rs.fn()} />
     </RegistryContext.Provider>,
   );
 
@@ -188,16 +188,16 @@ it("shows current summaries with their sources, hides outdated text, and opts th
     .toBeVisible();
   await expect.element(page.getByText(/Outdated: Source changed\./)).toBeVisible();
 
-  await userEvent.click(page.getByRole("button", { name: "Show sources" }).first());
+  await page.getByRole("button", { name: "Show sources" }).first().click();
   await expect.element(page.getByText("Please sign every release bundle.")).toBeVisible();
   await expect.element(page.getByText("Source deleted.")).toBeVisible();
   await expect.element(page.getByText("#3 · Tool")).toBeVisible();
   await expect.element(page.getByText("Release signature verified.")).toBeVisible();
-  await expect.element(page.getByText(/The user wants releases signed\./)).not.toBeInTheDocument();
-  await userEvent.click(page.getByRole("button", { name: "Hide sources" }));
-  await expect.element(page.getByText(/The user wants releases signed\./)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/The user wants releases signed\./)).not.toBeAttached();
+  await page.getByRole("button", { name: "Hide sources" }).click();
+  await expect.element(page.getByText(/The user wants releases signed\./)).not.toBeAttached();
 
-  await userEvent.click(page.getByRole("switch", { name: "Summarize older messages" }));
+  await page.getByRole("switch", { name: "Summarize older messages" }).click();
   expect(state.updateSettings).toHaveBeenCalledWith({
     environmentId: scope.environmentId,
     input: {
@@ -208,25 +208,23 @@ it("shows current summaries with their sources, hides outdated text, and opts th
     },
   });
 
-  await userEvent.click(page.getByRole("button", { name: "Later", exact: true }));
+  await page.getByRole("button", { name: "Later", exact: true }).click();
   expect(state.lists.at(-1)?.input.cursor).toBe(`summary:${"c".repeat(64)}`);
-  await userEvent.fill(page.getByRole("textbox", { name: "Search summaries" }), "signed");
-  await userEvent.click(page.getByRole("button", { name: "Search", exact: true }));
+  await page.getByRole("textbox", { name: "Search summaries" }).fill("signed");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   expect(state.lists.at(-1)?.input).toEqual({
     projectId: scope.projectId,
     threadId: scope.threadId,
     limit: 20,
     query: "signed",
   });
-  await userEvent.click(page.getByRole("button", { name: "Clear", exact: true }));
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
   expect(state.lists.at(-1)?.input.query).toBeUndefined();
-  await userEvent.fill(page.getByRole("textbox", { name: "Search summaries" }), "bundle");
-  await userEvent.click(page.getByRole("button", { name: "Search", exact: true }));
+  await page.getByRole("textbox", { name: "Search summaries" }).fill("bundle");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   registry.set(config, configFor(false));
   await expect.element(page.getByText("Update this server to search summaries.")).toBeVisible();
-  await expect
-    .element(page.getByRole("textbox", { name: "Search summaries" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("textbox", { name: "Search summaries" })).not.toBeAttached();
   expect(state.lists.at(-1)?.input.query).toBeUndefined();
   expect(state.lists.at(-1)?.input.cursor).toBeUndefined();
 });

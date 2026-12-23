@@ -1,14 +1,14 @@
 import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   startedTurn: null as ReturnType<typeof deferred<unknown>> | null,
 }));
 
-vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/use-orchestration-command"), () => ({
+  ...actualStateUseOrchestrationCommand,
   useOrchestrationCommand: (() => async (value: { readonly input: unknown }) => {
     state.startedTurn?.resolve(value.input);
     return AsyncResult.success(undefined);
@@ -18,6 +18,9 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 import { render } from "../../../test/render";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { useComposerResume } from "./useComposerResume";
+import * as actualStateUseOrchestrationCommand from "../../state/use-orchestration-command" with {
+  rstest: "importActual",
+};
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

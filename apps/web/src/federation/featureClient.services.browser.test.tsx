@@ -13,7 +13,7 @@ import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, type ComponentProps } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { mountServiceClient, setSession } from "../../test/feature-service-client";
 import { act, fakeTimers, render } from "../../test/render";
@@ -23,6 +23,7 @@ import { HostFeatureClientProvider } from "./featureClient";
 import { installUiComposition } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
 import { createWebServiceContainer } from "./webServices";
+import { within } from "@testing-library/dom";
 
 const label = defineFeatureService({
   id: "example/label",
@@ -155,14 +156,14 @@ it("limits a localized acquisition failure to its owner and clears it on session
   await expect(call(failed)).resolves.toMatchObject({ ok: false, code: "unavailable" });
   await expect
     .element(status)
-    .toHaveTextContent(
+    .toContainText(
       "Die Erweiterung example/label-consumer ist nicht verfügbar, weil ein Plugin, das einen von ihr benötigten Dienst bereitstellt, nicht verfügbar ist.",
     );
-  expect(status.elements()).toHaveLength(1);
+  expect(within(screen.container).queryAllByRole("status")).toHaveLength(1);
   await setSession(Object.freeze({}) as RpcSession);
   await expect(call(failed)).resolves.toMatchObject({ ok: false, code: "cancelled" });
   await expect(call(view.client())).resolves.toEqual({ ok: true, value: "probe:2" });
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
   expect(events).toEqual(["acquire:1", "dispose:1", "acquire:2", "call:2"]);
 });
 
@@ -227,7 +228,7 @@ it.each([
   );
   using _composition = { [Symbol.dispose]: installUiComposition(registry) };
   await using screen = await render(<UnavailableExtensionsNotice />, { locale });
-  await expect.element(screen.getByRole("status")).toHaveTextContent(text);
+  await expect.element(screen.getByRole("status")).toContainText(text);
 });
 
 it("runs only live validators for a draft and keeps pending input independent", async () => {
@@ -440,31 +441,32 @@ it("runs healthy extensions beside a slow one, reports that one, and adds it onc
     },
   };
   // `act` has flushed every update, so these need no retrying and fail at once.
-  expect(screen.getByText("example/healthy").elements()).toHaveLength(1);
-  expect(screen.getByText("example/slow").elements()).toHaveLength(0);
+  expect(within(screen.container).queryAllByText("example/healthy", { exact: false })).toHaveLength(
+    1,
+  );
+  expect(within(screen.container).queryAllByText("example/slow", { exact: false })).toHaveLength(0);
   expect(installed.registry.validate(intent)).toMatchObject(refusal);
   expect(events).toEqual(["example/healthy"]);
-  expect(screen.getByRole("status").elements()).toHaveLength(0);
+  expect(within(screen.container).queryAllByRole("status")).toHaveLength(0);
 
-  await act(() => vi.advanceTimersByTimeAsync(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
+  await act(() => rs.advanceTimersByTimeAsync(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
   expect(
-    screen
-      .getByRole("status")
-      .elements()
+    within(screen.container)
+      .queryAllByRole("status")
       .map((element) => element.textContent),
   ).toEqual([
     "The example/slow extension is unavailable because a plugin providing a service it needs is unavailable.",
   ]);
-  expect(screen.getByText("example/healthy", { exact: true }).elements()).toHaveLength(1);
+  expect(within(screen.container).queryAllByText("example/healthy")).toHaveLength(1);
   expect(installed.registry.validate(intent)).toMatchObject(refusal);
-  expect(screen.getByText("example/slow", { exact: true }).elements()).toHaveLength(0);
+  expect(within(screen.container).queryAllByText("example/slow")).toHaveLength(0);
 
   await act(async () => {
     slow.resolve();
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
   });
-  expect(screen.getByText("example/slow", { exact: true }).elements()).toHaveLength(1);
-  expect(screen.getByRole("status").elements()).toHaveLength(0);
+  expect(within(screen.container).queryAllByText("example/slow")).toHaveLength(1);
+  expect(within(screen.container).queryAllByRole("status")).toHaveLength(0);
   events.length = 0;
   expect(installed.registry.validate(intent)).toEqual({ decision: "allow" });
   expect(events).toEqual(["example/healthy", "example/slow"]);
@@ -526,9 +528,9 @@ it("answers an optional service called from a layout effect, on mount and after 
     { router: false },
   );
   const answered = { ok: true, value: "probe" };
-  await vi.waitFor(() => expect(results).toEqual([answered]));
+  await rs.waitFor(() => expect(results).toEqual([answered]));
   await setSession(Object.freeze({}) as RpcSession);
-  await vi.waitFor(() => expect(results).toEqual([answered, answered]));
+  await rs.waitFor(() => expect(results).toEqual([answered, answered]));
 });
 
 it("replaces the service container for a mounted owner without changing the session", async () => {

@@ -6,23 +6,22 @@ import type {
   PreviewStreamEvents,
   PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../test/render";
 
-const mocks = vi.hoisted(() => ({
-  createClient: vi.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
-  setPaused: vi.fn<(paused: boolean) => void>(),
-  setFrameCap: vi.fn<(maxWidth: number, maxHeight: number) => boolean>(),
-  stopClient: vi.fn<() => void>(),
+const mocks = rs.hoisted(() => ({
+  createClient: rs.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
+  setPaused: rs.fn<(paused: boolean) => void>(),
+  setFrameCap: rs.fn<(maxWidth: number, maxHeight: number) => boolean>(),
+  stopClient: rs.fn<() => void>(),
   sent: [] as PreviewStreamInput[],
   access: { url: "ws://preview.test", token: "test" },
   painted: null as (() => void) | null,
 }));
 
-vi.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), () => ({
+  ...actualT3toolsClientRuntimePreviewServerBrowserStream,
   createPreviewStreamClient: mocks.createClient as never,
   createPreviewFramePainter: (_canvas, onPainted) => {
     mocks.painted = onPainted ?? null;
@@ -30,12 +29,17 @@ vi.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), async (
   },
 }));
 
-vi.mock(import("~/state/previewStream"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/previewStream"), () => ({
+  ...actualStatePreviewStream,
   usePreviewStreamAccess: () => mocks.access as never,
 }));
 
 import { ServerBrowserSurface } from "./ServerBrowserSurface";
+import * as actualT3toolsClientRuntimePreviewServerBrowserStream from "@t3tools/client-runtime/preview/server-browser-stream" with {
+  rstest: "importActual",
+};
+import * as actualStatePreviewStream from "~/state/previewStream" with { rstest: "importActual" };
+import { asLocator, pressKeys } from "../../test/browserActions";
 
 function setup() {
   mocks.sent.length = 0;
@@ -68,7 +72,7 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
       { container },
     ),
   );
-  await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+  await rs.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
   const handlers = mocks.createClient.mock.calls.at(-1)![1];
   await act(() =>
     handlers.onControl?.({ canOperate: true, controller, generation: 1, dialog: null }),
@@ -87,7 +91,7 @@ describe("ServerBrowserSurface clipboard commands", () => {
     setup();
     const { screen, input, canvas } = await renderSurface("you");
     await using _screen = screen;
-    await userEvent.click(canvas);
+    await asLocator(canvas).click();
     input.focus();
     const prevented: boolean[] = [];
     const onKeyDown = (event: KeyboardEvent) => {
@@ -107,7 +111,7 @@ describe("ServerBrowserSurface clipboard commands", () => {
     ] as const) {
       mocks.sent.length = 0;
       prevented.length = 0;
-      await userEvent.keyboard(shortcut);
+      await pressKeys(shortcut);
       expect(prevented, shortcut).toEqual([cancels]);
       expect(keys().filter((key) => /^[cx]$/i.test(key.key)).length, shortcut).toBe(2);
       expect(input.value).toBe("\u200b");
@@ -134,20 +138,20 @@ describe("ServerBrowserSurface page copies without the async clipboard", () => {
       [Symbol.dispose]: () => Reflect.deleteProperty(navigator, "clipboard"),
     };
     const copied: string[] = [];
-    using _execCommand = vi.spyOn(document, "execCommand").mockImplementation(() => {
+    using _execCommand = rs.spyOn(document, "execCommand").mockImplementation(() => {
       copied.push((document.activeElement as HTMLTextAreaElement).value);
       return true;
     });
 
     await act(() => handlers.onClipboard?.("copied from the page"));
-    await vi.waitFor(() => expect(copied).toEqual(["copied from the page"]));
+    await rs.waitFor(() => expect(copied).toEqual(["copied from the page"]));
   });
 });
 
 describe("ServerBrowserSurface frames", () => {
   it("reports a connected stream that never delivers a frame until one arrives", async () => {
     setup();
-    const onNoFrames = vi.fn();
+    const onNoFrames = rs.fn();
     const container = document.createElement("div");
     container.style.cssText = "width: 400px; height: 300px; display: flex;";
     await using _screen = await render(
@@ -162,15 +166,15 @@ describe("ServerBrowserSurface frames", () => {
       />,
       { container },
     );
-    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+    await rs.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
     using _timers = fakeTimers();
     const handlers = mocks.createClient.mock.calls.at(-1)![1];
     await act(() => handlers.onConnectedChange(true));
-    await act(() => vi.advanceTimersByTime(9_999));
+    await act(() => rs.advanceTimersByTime(9_999));
     expect(onNoFrames).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')).toBeNull();
 
-    await act(() => vi.advanceTimersByTime(1));
+    await act(() => rs.advanceTimersByTime(1));
     expect(onNoFrames).toHaveBeenCalledOnce();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("not drawing it");
 
@@ -181,8 +185,8 @@ describe("ServerBrowserSurface frames", () => {
   it("pauses frame streaming while document.hidden is true without detaching the viewer", async () => {
     setup();
     let hidden = false;
-    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
-    const onNoFrames = vi.fn();
+    using _hidden = rs.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    const onNoFrames = rs.fn();
     const container = document.createElement("div");
     container.style.cssText = "width: 400px; height: 300px; display: flex;";
     await using _screen = await render(
@@ -197,7 +201,7 @@ describe("ServerBrowserSurface frames", () => {
       />,
       { container },
     );
-    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(1));
+    await rs.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(1));
     expect(mocks.createClient.mock.calls[0]?.[0]).toMatchObject({ paused: false });
     expect(mocks.stopClient).not.toHaveBeenCalled();
 
@@ -213,7 +217,7 @@ describe("ServerBrowserSurface frames", () => {
     expect(mocks.setPaused).toHaveBeenLastCalledWith(true);
 
     // Pausing while hidden must not report stalled frames.
-    await act(() => vi.advanceTimersByTime(15_000));
+    await act(() => rs.advanceTimersByTime(15_000));
     expect(onNoFrames).not.toHaveBeenCalled();
 
     hidden = false;
@@ -224,14 +228,14 @@ describe("ServerBrowserSurface frames", () => {
     expect(mocks.setPaused).toHaveBeenLastCalledWith(false);
 
     // Once resumed without a painted frame, the no-frame timeout arms again.
-    await act(() => vi.advanceTimersByTime(10_000));
+    await act(() => rs.advanceTimersByTime(10_000));
     expect(onNoFrames).toHaveBeenCalledOnce();
   });
 
   it("releases held mouse buttons and keys before pausing when document becomes hidden", async () => {
     setup();
     let hidden = false;
-    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    using _hidden = rs.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
     const { screen, input, canvas } = await renderSurface("you");
     await using _screen = screen;
     canvas.width = 400;
@@ -422,19 +426,19 @@ describe("ServerBrowserSurface frames", () => {
     };
 
     await emitControl(authDialog);
-    await userEvent.fill(screen.getByRole("textbox", { name: "Username" }), "alice");
-    await userEvent.fill(screen.getByLabelText("Password"), "s3cr3t");
+    await screen.getByRole("textbox", { name: "Username" }).fill("alice");
+    await screen.getByLabel("Password").fill("s3cr3t");
 
     // Reconnecting while the same auth challenge is still open keeps the draft.
     await reconnect();
     await emitControl(authDialog);
     await expect.element(screen.getByRole("textbox", { name: "Username" })).toHaveValue("alice");
-    await expect.element(screen.getByLabelText("Password")).toHaveValue("s3cr3t");
+    await expect.element(screen.getByLabel("Password")).toHaveValue("s3cr3t");
 
     // A different auth challenge resets both username and password.
     await emitControl({ ...authDialog, dialogId: "dialog-auth-2", authChallengeId: "auth-2" });
     await expect.element(screen.getByRole("textbox", { name: "Username" })).toHaveValue("");
-    await expect.element(screen.getByLabelText("Password")).toHaveValue("");
+    await expect.element(screen.getByLabel("Password")).toHaveValue("");
 
     // JS prompt drafts survive reconnects only for the same dialogId.
     const promptDialog = {
@@ -447,7 +451,7 @@ describe("ServerBrowserSurface frames", () => {
     await expect
       .element(screen.getByRole("textbox", { name: "Dialog response" }))
       .toHaveValue("initial");
-    await userEvent.fill(screen.getByRole("textbox", { name: "Dialog response" }), "draft-token");
+    await screen.getByRole("textbox", { name: "Dialog response" }).fill("draft-token");
 
     await reconnect();
     await emitControl(promptDialog);
@@ -465,14 +469,14 @@ describe("ServerBrowserSurface frames", () => {
     // A prompt without a dialog instance ID never inherits an earlier draft across reconnects,
     // but keeps its draft when control state re-emits on the same connection for an older server.
     const legacyPrompt = { type: "prompt", message: "Enter token", defaultValue: "initial" };
-    await userEvent.fill(screen.getByRole("textbox", { name: "Dialog response" }), "draft-two");
+    await screen.getByRole("textbox", { name: "Dialog response" }).fill("draft-two");
     await reconnect();
     await emitControl(legacyPrompt);
     await expect
       .element(screen.getByRole("textbox", { name: "Dialog response" }))
       .toHaveValue("initial");
 
-    await userEvent.fill(screen.getByRole("textbox", { name: "Dialog response" }), "legacy-draft");
+    await screen.getByRole("textbox", { name: "Dialog response" }).fill("legacy-draft");
     await emitControl(legacyPrompt);
     await expect
       .element(screen.getByRole("textbox", { name: "Dialog response" }))
@@ -483,7 +487,7 @@ describe("ServerBrowserSurface frames", () => {
       .element(screen.getByRole("textbox", { name: "Dialog response" }))
       .toHaveValue("other");
 
-    await userEvent.fill(screen.getByRole("textbox", { name: "Dialog response" }), "other-draft");
+    await screen.getByRole("textbox", { name: "Dialog response" }).fill("other-draft");
     await reconnect();
     await emitControl({ type: "prompt", message: "Enter backup code", defaultValue: "other" });
     await expect
@@ -497,12 +501,12 @@ async function growPanel(screen: Awaited<ReturnType<typeof renderSurface>>["scre
   let observed = 0;
   const observer = new ResizeObserver(() => observed++);
   observer.observe(screen.container.querySelector("canvas")!.parentElement!);
-  await vi.waitFor(() => expect(observed).toBe(1));
+  await rs.waitFor(() => expect(observed).toBe(1));
   screen.container.style.width = "800px";
   screen.container.style.height = "600px";
-  await vi.waitFor(() => expect(observed).toBe(2));
+  await rs.waitFor(() => expect(observed).toBe(2));
   observer.disconnect();
-  await act(() => vi.advanceTimersByTime(1_000));
+  await act(() => rs.advanceTimersByTime(1_000));
 }
 
 describe("ServerBrowserSurface frame cap", () => {
@@ -511,7 +515,7 @@ describe("ServerBrowserSurface frame cap", () => {
     using _timers = fakeTimers({ shouldAdvanceTime: true });
     const { screen } = await renderSurface("you");
     await using _screen = screen;
-    await act(() => vi.advanceTimersByTime(1_000));
+    await act(() => rs.advanceTimersByTime(1_000));
     expect(mocks.createClient).toHaveBeenCalledOnce();
 
     await growPanel(screen);
@@ -527,7 +531,7 @@ describe("ServerBrowserSurface frame cap", () => {
     using _timers = fakeTimers({ shouldAdvanceTime: true });
     const { screen } = await renderSurface("you");
     await using _screen = screen;
-    await act(() => vi.advanceTimersByTime(1_000));
+    await act(() => rs.advanceTimersByTime(1_000));
     expect(mocks.createClient).toHaveBeenCalledOnce();
 
     await growPanel(screen);

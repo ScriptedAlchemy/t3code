@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 import {
@@ -17,9 +17,12 @@ import {
 } from "../../promptStashStore";
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
+import * as actualLibAttachmentUploadQueue from "../../lib/attachmentUploadQueue" with {
+  rstest: "importActual",
+};
 
-vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../lib/attachmentUploadQueue"), () => ({
+  ...actualLibAttachmentUploadQueue,
   verifyStashedAttachmentUpload: async ({ attachmentId }: { attachmentId: string }) =>
     attachmentId.startsWith("expired-")
       ? { status: "missing" as const }
@@ -61,10 +64,10 @@ function queuedEditInput(
     composerEditorRef: { current: null },
     isRevertingCheckpoint: () => false,
     pendingThreadImportsRef: { current: new Map() },
-    setComposerCursor: vi.fn(),
-    setComposerTrigger: vi.fn(),
+    setComposerCursor: rs.fn(),
+    setComposerTrigger: rs.fn(),
     importContextRecords: () => new Map(),
-    expandMobileComposer: vi.fn(),
+    expandMobileComposer: rs.fn(),
     ...(editingQueuedMessage ? { editingQueuedMessage } : {}),
   };
 }
@@ -88,7 +91,7 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
     },
   };
   const promptRef = { current: "Queued follow-up, edited" };
-  const onMovedToStash = vi.fn(async (move: QueuedMessageStashMove) => {
+  const onMovedToStash = rs.fn(async (move: QueuedMessageStashMove) => {
     move.clearComposer();
     return true;
   });
@@ -100,12 +103,12 @@ it("moves an edited queued message to the stash and ends the edit", async () => 
 
   await act(pressStashShortcut);
 
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
       "Queued follow-up, edited",
     ]);
   });
-  await vi.waitFor(() => expect(promptRef.current).toBe(""));
+  await rs.waitFor(() => expect(promptRef.current).toBe(""));
   expect(onMovedToStash).toHaveBeenCalledTimes(1);
 });
 
@@ -125,13 +128,13 @@ it("restores a stashed code fragment with its first-line indentation", async () 
   await using _screen = await render(<Harness input={queuedEditInput(target, promptRef)} />);
 
   await act(pressStashShortcut);
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([original]);
   });
   expect(promptRef.current).toBe("");
 
   await act(pressStashShortcut);
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
   expect(promptRef.current).toBe(original);
@@ -202,12 +205,12 @@ it("keeps a stashed prompt in the stash until its images finish saving", async (
     "Look at this screenshot",
   ]);
   expect(promptRef.current).toBe("");
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(document.body.textContent).toContain("Restore this prompt once its images are saved.");
   });
 
   finishReading();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(usePromptStashStore.getState().entries[0]?.attachments.map((image) => image.id)).toEqual(
       ["stashed-screenshot"],
     );
@@ -216,7 +219,7 @@ it("keeps a stashed prompt in the stash until its images finish saving", async (
     screen.container.querySelector("button")!.click();
   });
 
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
   expect(promptRef.current).toBe("Look at this screenshot");
@@ -249,7 +252,7 @@ it("keeps a stashed thread mention from an unlinked environment in the stash", a
     threadId: ThreadId.make("foreign-thread"),
   };
   const promptRef = { current: "Compare with the other thread" };
-  const importContextRecords = vi.fn(() => new Map());
+  const importContextRecords = rs.fn(() => new Map());
   await using screen = await render(
     <ToastProvider timeout={0}>
       <RestoreHarness
@@ -263,13 +266,13 @@ it("keeps a stashed thread mention from an unlinked environment in the stash", a
   );
 
   await act(pressStashShortcut);
-  await vi.waitFor(() => expect(promptRef.current).toBe(""));
+  await rs.waitFor(() => expect(promptRef.current).toBe(""));
 
   await act(() => {
     screen.container.querySelector("button")!.click();
   });
 
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(document.body.textContent).toContain(
       "Stashed thread mentions belong to another environment",
     );
@@ -317,7 +320,7 @@ it("leaves the composer draft alone on Mod+S while a file editor outside the com
 
   promptRef.current = "Draft stashed from the composer";
   await act(pressStashShortcut);
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
       "Draft stashed from the composer",
     ]);

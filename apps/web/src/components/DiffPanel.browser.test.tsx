@@ -20,8 +20,8 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { act, render } from "../../test/render";
@@ -29,7 +29,7 @@ import { makeThreadFixture } from "~/test-fixtures";
 
 type ResultAtom<A> = Atom.Atom<AsyncResult.AsyncResult<A, Error>>;
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   thread: null as ReturnType<typeof makeThreadFixture> | null,
   threadRef: null as ScopedThreadRef | null,
   previews: new Map<string | null, ResultAtom<ReviewDiffPreviewResult>>(),
@@ -55,10 +55,10 @@ const state = vi.hoisted(() => ({
   editorOpens: [] as string[],
 }));
 
-vi.mock("~/state/server", () => ({
+rs.mock("~/state/server", () => ({
   serverEnvironment: { configValueAtom: () => state.config },
 }));
-vi.mock("~/state/review", () => ({
+rs.mock("~/state/review", () => ({
   reviewEnvironment: {
     diffPreview: ({ input }: { input: { baseRef?: string } }) =>
       state.previews.get(input.baseRef ?? null)!,
@@ -67,7 +67,7 @@ vi.mock("~/state/review", () => ({
     diffFileContents: {},
   },
 }));
-vi.mock("~/state/vcs", () => ({
+rs.mock("~/state/vcs", () => ({
   vcsEnvironment: {
     status: ({ input }: { input: { cwd: string } }) =>
       state.statusByCwd.get(input.cwd) ?? state.status,
@@ -75,7 +75,7 @@ vi.mock("~/state/vcs", () => ({
       input.refKind === "local" ? state.localRefs : state.remoteRefs,
   },
 }));
-vi.mock("~/state/entities", () => ({
+rs.mock("~/state/entities", () => ({
   useThreadWorkspace: () =>
     state.thread === null
       ? null
@@ -85,21 +85,21 @@ vi.mock("~/state/entities", () => ({
   useQuietThreadVisibleTurnItems: () => [],
   useQuietThreadProjection: () => null,
 }));
-vi.mock("~/state/filesystem", () => ({
+rs.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
   filesystemEnvironment: { taskFolder: () => state.taskFolder },
 }));
-vi.mock("~/hooks/useSettings", () => ({
+rs.mock("~/hooks/useSettings", () => ({
   useClientSettings: (select: (settings: ClientSettings) => unknown) =>
     select({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: state.diffFilesCollapsed }),
   updateClientSettings: async () => {},
 }));
-vi.mock("~/hooks/useTheme", () => ({
+rs.mock("~/hooks/useTheme", () => ({
   useRenderedAppearance: () => "dark",
   getRenderedAppearance: () => "dark",
   subscribeRenderedAppearance: () => () => {},
 }));
-vi.mock("~/state/queries", () => ({
+rs.mock("~/state/queries", () => ({
   useCheckpointDiff: (_input: unknown, options?: { readonly enabled?: boolean }) => {
     if (options?.enabled) state.checkpointDiffReads += 1;
     return { data: state.checkpointDiff, error: null, isPending: false };
@@ -114,16 +114,16 @@ vi.mock("~/state/queries", () => ({
   },
   useDebouncedValue: <A,>(value: A) => value,
 }));
-vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
-vi.mock("~/editorPreferences", () => ({
+rs.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
+rs.mock("~/editorPreferences", () => ({
   useOpenInPreferredEditor: () => async (target: string) => {
     state.editorOpens.push(target);
     return { _tag: "Success" };
   },
 }));
-vi.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
-vi.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
-vi.mock("./diffs/DiffCommentAnnotation", () => ({
+rs.mock("~/fileContextMenu", () => ({ useFileContextMenuHandler: () => () => {} }));
+rs.mock("~/browser/useOpenLink", () => ({ useOpenLink: () => async () => {} }));
+rs.mock("./diffs/DiffCommentAnnotation", () => ({
   DiffCommentAnnotation: ({
     kind,
     text,
@@ -141,8 +141,8 @@ vi.mock("./diffs/DiffCommentAnnotation", () => ({
       />
     ) : null,
 }));
-vi.mock(import("~/assets/assetUrls"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/assets/assetUrls"), () => ({
+  ...actualAssetsAssetUrls,
   useAssetUrlState: (
     environmentId: EnvironmentId | null,
     resource: AssetResource | null,
@@ -167,13 +167,15 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
     };
   },
 }));
-vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
-vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
+rs.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
+rs.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
+import * as actualAssetsAssetUrls from "~/assets/assetUrls" with { rstest: "importActual" };
+import { asLocator, typeKeys, pressKeys } from "../../test/browserActions";
 
 const cwd = "/project-worktree";
 const errorMessage = "Could not find a common commit between 'origin/orphan' and HEAD.";
@@ -330,7 +332,7 @@ it.each([
       </div>
     </RegistryContext.Provider>,
   );
-  await userEvent.click(screen.getByText(path, { exact: true }));
+  await screen.getByText(path, { exact: true }).click();
   const { activeSurfaceId } = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,
     context.threadRef,
@@ -412,7 +414,7 @@ it.each([{ checkout: "the thread folder", repository: null }])(
     const readsBeforeCommit = reads;
     // The commit leaves nothing uncommitted, and status says so.
     context.registry.set(status, dirty(0));
-    await vi.waitFor(() => expect(reads).toBeGreaterThan(readsBeforeCommit));
+    await rs.waitFor(() => expect(reads).toBeGreaterThan(readsBeforeCommit));
   },
 );
 
@@ -443,7 +445,7 @@ it.each([false])(
     );
     const toggle = screen.getByRole("button", { name: `Expand ${path}`, exact: true });
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(toggle);
+    await asLocator(toggle).click();
     await act(() =>
       context.registry.set(
         context.patch,
@@ -456,7 +458,7 @@ it.each([false])(
     const loadedToggle = screen.getByRole("button", { name: `Collapse ${path}`, exact: true });
     await expect.element(loadedToggle).toHaveAttribute("aria-expanded", "true");
     await expect.element(screen.getByText("after", { exact: true })).toBeVisible();
-    await userEvent.click(loadedToggle);
+    await asLocator(loadedToggle).click();
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   },
 );
@@ -532,8 +534,8 @@ it("opens a tool call diff expanded and uses the path its agent recorded", async
   await expect
     .element(screen.getByRole("button", { name: "Collapse src/a.ts", exact: true }))
     .toHaveAttribute("aria-expanded", "true");
-  await userEvent.click(screen.getByText("src/a.ts", { exact: true }));
-  await vi.waitFor(() =>
+  await screen.getByText("src/a.ts", { exact: true }).click();
+  await rs.waitFor(() =>
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
     ).toMatchObject({ activeSurfaceId: "file:src/a.ts" }),
@@ -553,14 +555,14 @@ it("selects the first matching base ref on Enter after searching", async () => {
       />
     </RegistryContext.Provider>,
   );
-  await userEvent.click(screen.getByRole("combobox", { name: /Change comparison target/ }));
+  await screen.getByRole("combobox", { name: /Change comparison target/ }).click();
   const searchInput = page.getByPlaceholder("Search refs...");
-  await userEvent.type(searchInput, "orphan");
+  await typeKeys(searchInput, "orphan");
   await expect.element(page.getByRole("option", { name: /origin\/orphan/ })).toBeVisible();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(searchInput).not.toBeInTheDocument();
+  await pressKeys("{Enter}");
+  await expect.element(searchInput).not.toBeAttached();
   const key = scopedThreadKey(context.threadRef);
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(useDiffPanelStore.getState().byThreadKey[key]).toEqual({
       kind: "branch",
       baseRef: "origin/orphan",
@@ -712,8 +714,8 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
   expect(remoteRefReads).toBe(0);
   expect(commitReads).toBe(0);
 
-  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
-  await vi.waitFor(() => expect(commitReads).toBeGreaterThan(0));
+  await screen.getByRole("button", { name: /^Diff scope:/ }).click();
+  await rs.waitFor(() => expect(commitReads).toBeGreaterThan(0));
 });
 
 it("defers listRefs queries until the base-ref picker is opened", async () => {
@@ -748,7 +750,7 @@ it("defers listRefs queries until the base-ref picker is opened", async () => {
   expect(localRefReads).toBe(0);
   expect(remoteRefReads).toBe(0);
 
-  await userEvent.click(combobox);
+  await asLocator(combobox).click();
   await expect.element(page.getByRole("option", { name: "main", exact: true })).toBeVisible();
   await expect.element(page.getByRole("option", { name: /origin\/orphan/ })).toBeVisible();
   expect(localRefReads).toBeGreaterThan(0);
@@ -796,19 +798,19 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
 
   const addedLine = screen.getByText("after", { exact: true });
   await expect.element(addedLine).toBeVisible();
-  await userEvent.hover(addedLine);
-  const gutterButton = await vi.waitFor(() => {
+  await asLocator(addedLine).hover();
+  const gutterButton = await rs.waitFor(() => {
     const button = screen.container
       .querySelector("diffs-container")
       ?.shadowRoot?.querySelector<HTMLButtonElement>("[data-utility-button]");
     expect(button).not.toBeNull();
     return button!;
   });
-  await userEvent.click(gutterButton);
+  await asLocator(gutterButton).click();
 
   const draftBox = screen.getByRole("textbox", { name: "Draft review comment", exact: true });
   await expect.element(draftBox).toBeVisible();
-  await userEvent.fill(draftBox, "Keep this unsaved comment");
+  await asLocator(draftBox).fill("Keep this unsaved comment");
   await expect.element(draftBox).toHaveValue("Keep this unsaved comment");
 
   const previewReadsBeforeHide = previewReads;
@@ -874,5 +876,5 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   await act(() => {
     useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
   });
-  await expect.element(draftBox).not.toBeInTheDocument();
+  await expect.element(draftBox).not.toBeAttached();
 });

@@ -7,8 +7,8 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 
@@ -17,6 +17,8 @@ import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
+import { within } from "@testing-library/dom";
+import { pressKeys } from "../../../test/browserActions";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
 const models: ReadonlyArray<ServerProviderModel> = [
@@ -96,37 +98,37 @@ function Column() {
 it("draws an agent's reasoning as bars and keeps its mode out of the levels", async () => {
   await using screen = await render(<Column />, { router: false }); // no routes involved
   const status = screen.getByRole("status");
-  expect(status.element().querySelector("[data-composer-effort-glyph]")).not.toBeNull();
-  await expect.element(status).toHaveTextContent("");
+  expect(
+    within(screen.container).getByRole("status").querySelector("[data-composer-effort-glyph]"),
+  ).not.toBeNull();
+  await expect.element(status).toContainText("");
 
   const levels = screen.getByRole("radiogroup", { name: "Thinking" });
-  await expect.element(levels.getByRole("radio")).toHaveLength(3);
-  await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeInTheDocument();
+  await expect.element(levels.getByRole("radio")).toHaveCount(3);
+  await expect.element(screen.getByRole("radio", { name: "Plan" })).not.toBeAttached();
 
   // Up and Down walk from the levels through the option rows without opening their menus.
-  await userEvent.tab();
-  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
-  await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+  await page.keyboard.tab();
+  await expect.element(screen.getByRole("radio", { name: "Medium" })).toBeFocused();
+  await pressKeys("{ArrowDown}{ArrowDown}{ArrowDown}");
   const speed = screen.getByRole("button", { name: "Speed: Standard" });
-  await expect.element(speed).toHaveFocus();
-  await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
-  await userEvent.keyboard("{ArrowRight}");
-  await expect.element(page.getByRole("menuitemradio", { name: "Standard" })).toHaveFocus();
-  await userEvent.keyboard("{ArrowLeft}");
-  await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
-  await expect.element(speed).toHaveFocus();
+  await expect.element(speed).toBeFocused();
+  await expect.element(page.getByRole("menuitemradio")).not.toBeAttached();
+  await pressKeys("{ArrowRight}");
+  await expect.element(page.getByRole("menuitemradio", { name: "Standard" })).toBeFocused();
+  await pressKeys("{ArrowLeft}");
+  await expect.element(page.getByRole("menuitemradio")).not.toBeAttached();
+  await expect.element(speed).toBeFocused();
 
-  await userEvent.click(screen.getByText("Auto-approve tools"));
+  await screen.getByText("Auto-approve tools").click();
   await expect
     .element(screen.getByRole("switch", { name: "Auto-approve tools" }))
     .toHaveAttribute("aria-checked", "true");
 
-  await userEvent.click(screen.getByRole("button", { name: "Session Mode: Bypass Permissions" }));
-  await userEvent.click(page.getByRole("menuitemradio", { name: "Plan" }));
-  await expect
-    .element(screen.getByRole("button", { name: "Session Mode: Plan" }))
-    .toBeInTheDocument();
-  await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Session Mode: Bypass Permissions" }).click();
+  await page.getByRole("menuitemradio", { name: "Plan" }).click();
+  await expect.element(screen.getByRole("button", { name: "Session Mode: Plan" })).toBeAttached();
+  await expect.element(page.getByRole("menuitemradio")).not.toBeAttached();
 });
 
 it("moves between effort and option rows with arrow keys in a thread pop-out", async () => {

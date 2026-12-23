@@ -1,7 +1,6 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { resetBrowserHistoryForTests, useBrowserHistoryStore } from "./browserHistoryStore";
-import { randomUUID } from "./lib/utils";
 
 const storageKey = "t3code:browser-history:v1";
 const oldEntry = { url: "http://example.test/removed", lastVisitedAt: 1 };
@@ -55,7 +54,7 @@ it.each([
     using fixture = new DisposableStack();
     const db = await openHistoryFixture(fixture);
     useBrowserHistoryStore.getState().recordVisit("a", oldEntry.url, oldEntry.lastVisitedAt);
-    await vi.waitFor(async () =>
+    await rs.waitFor(async () =>
       expect(await readHistoryFixture(db)).toMatchObject({ byProjectKey: { a: [oldEntry] } }),
     );
 
@@ -66,7 +65,7 @@ it.each([
     });
     change();
 
-    await vi.waitFor(async () => {
+    await rs.waitFor(async () => {
       const saved = await readHistoryFixture(db);
       expect(saved).toHaveProperty("byProjectKey", expected.byProjectKey);
       expect(saved).toHaveProperty(
@@ -74,7 +73,7 @@ it.each([
         useBrowserHistoryStore.getState().projectKeyByThreadKey,
       );
     });
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(useBrowserHistoryStore.getState().byProjectKey).toEqual(expected.byProjectKey),
     );
   } finally {
@@ -85,11 +84,8 @@ it.each([
 // A fresh module instance stands in for another tab: it gets its own store, IndexedDB connection
 // and BroadcastChannel without an iframe reloading the app's whole module graph.
 async function openHistoryDocument() {
-  const source = new URL("./browserHistoryStore.ts", import.meta.url);
-  source.searchParams.set("document", randomUUID());
-  const module: typeof import("./browserHistoryStore") = await import(
-    /* @vite-ignore */ source.href
-  );
+  rs.resetModules();
+  const module = await import("./browserHistoryStore");
   return module.useBrowserHistoryStore;
 }
 
@@ -115,13 +111,13 @@ it("moves the legacy snapshot into the shared database", async () => {
   );
   try {
     const first = await openHistoryDocument();
-    await vi.waitFor(() => expect(first.getState().byProjectKey).toEqual({ a: [page] }));
+    await rs.waitFor(() => expect(first.getState().byProjectKey).toEqual({ a: [page] }));
     expect(localStorage.getItem(storageKey)).toBeNull();
     first.getState().recordVisit("b", otherEntry.url, otherEntry.lastVisitedAt);
-    await vi.waitFor(() => expect(first.getState().byProjectKey.b).toEqual([otherEntry]));
+    await rs.waitFor(() => expect(first.getState().byProjectKey.b).toEqual([otherEntry]));
 
     const reopened = await openHistoryDocument();
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(reopened.getState().byProjectKey).toEqual({ a: [page], b: [otherEntry] }),
     );
   } finally {

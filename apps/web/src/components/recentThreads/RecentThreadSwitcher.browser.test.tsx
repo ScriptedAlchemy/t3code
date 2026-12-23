@@ -1,3 +1,4 @@
+import { within } from "@testing-library/dom";
 import { RegistryContext } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { scopeProject, scopeThreadShell } from "@t3tools/client-runtime/state/models";
@@ -21,8 +22,8 @@ import {
 } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -34,6 +35,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { RecentThreadSwitcher } from "./RecentThreadSwitcher";
 import { readThreadVisits } from "./recentThreadVisitsStore";
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-render");
 const PROJECT_ID = ProjectId.make("project-render");
@@ -200,7 +202,7 @@ function createTestRegistry() {
 
 /** Visits A, B and C in turn, then focuses C's composer. */
 async function renderAfterVisitingThreeThreads() {
-  const onStash = vi.fn();
+  const onStash = rs.fn();
   const registry = createTestRegistry();
   const router = createTestRouter(onStash);
   await router.load();
@@ -229,7 +231,7 @@ async function renderAfterVisitingThreeThreads() {
     await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   }
   const composer = page.getByTestId("composer-editor");
-  await userEvent.click(composer);
+  await asLocator(composer).click();
   return { router, composer, onStash, app: stack.move() };
 }
 
@@ -251,76 +253,78 @@ it("taps back to the previous thread without drawing the list", async () => {
   }
   using _timers = fakeTimers();
 
-  await userEvent.keyboard("{Control>}{Tab}");
-  await act(() => vi.advanceTimersByTime(199));
+  await pressKeys("{Control>}{Tab}");
+  await act(() => rs.advanceTimersByTime(199));
   expect(document.querySelector('[role="listbox"]')).toBeNull();
-  await userEvent.keyboard("{/Control}");
-  await act(() => vi.advanceTimersByTime(300));
+  await pressKeys("{/Control}");
+  await act(() => rs.advanceTimersByTime(300));
 
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
+  await rs.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
   expect(document.querySelector('[role="listbox"]')).toBeNull();
 });
 
 it("shows the list on a held second Tab and opens the highlighted thread on release", async () => {
   const { router, composer, onStash, app } = await renderAfterVisitingThreeThreads();
   await using _app = app;
-  await userEvent.keyboard("draft");
+  await pressKeys("draft");
   const keysReachingComposer: string[] = [];
-  composer.element().addEventListener("keydown", (event) => {
-    if (event instanceof KeyboardEvent) keysReachingComposer.push(event.key);
-  });
+  within(document.body)
+    .getByTestId("composer-editor")
+    .addEventListener("keydown", (event) => {
+      if (event instanceof KeyboardEvent) keysReachingComposer.push(event.key);
+    });
 
-  await userEvent.keyboard("{Control>}{Tab}{Tab}");
+  await pressKeys("{Control>}{Tab}{Tab}");
   await expect.element(recentThreads()).toBeVisible();
   // The composer's stash scope registers after the switcher's, so it would run first.
-  await userEvent.keyboard("s");
+  await pressKeys("s");
   expect(onStash).not.toHaveBeenCalled();
   expect(keysReachingComposer).toEqual(["Control"]);
   await expect.element(composer).toHaveValue("draft");
   const options = recentThreads().getByRole("option");
   await expect.element(options.nth(2)).toHaveAttribute("aria-selected", "true");
   await expect.element(options.nth(2)).toHaveAccessibleName(/Thread thread-a/);
-  await userEvent.keyboard("{/Control}");
+  await pressKeys("{/Control}");
 
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
-  await expect.element(recentThreads()).not.toBeInTheDocument();
+  await rs.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
+  await expect.element(recentThreads()).not.toBeAttached();
 });
 
 it("follows both configured reverse shortcuts while Ctrl stays held", async () => {
   const { router, app } = await renderAfterVisitingThreeThreads();
   await using _app = app;
 
-  await userEvent.keyboard("{Control>}j{Shift>}j{/Shift}");
+  await pressKeys("{Control>}j{Shift>}j{/Shift}");
   const selected = recentThreads().getByRole("option", { selected: true });
   await expect.element(selected).toHaveAccessibleName(/Thread thread-c/);
-  await userEvent.keyboard("k");
+  await pressKeys("k");
   await expect.element(selected).toHaveAccessibleName(/Thread thread-a/);
-  await userEvent.keyboard("{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
+  await pressKeys("{/Control}");
+  await rs.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
 });
 
 it("cancels on Escape, window blur and a press before the list shows", async () => {
   const { router, app } = await renderAfterVisitingThreeThreads();
   await using _app = app;
 
-  await userEvent.keyboard("{Control>}{Tab}{Tab}");
+  await pressKeys("{Control>}{Tab}{Tab}");
   await expect.element(recentThreads()).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(recentThreads()).not.toBeInTheDocument();
-  await userEvent.keyboard("{/Control}");
+  await pressKeys("{Escape}");
+  await expect.element(recentThreads()).not.toBeAttached();
+  await pressKeys("{/Control}");
   expect(router.history.location.pathname).toBe(pathOf(threadC));
 
-  await userEvent.keyboard("{Control>}{Tab}{Tab}");
+  await pressKeys("{Control>}{Tab}{Tab}");
   await expect.element(recentThreads()).toBeVisible();
   await act(() => window.dispatchEvent(new Event("blur")));
-  await expect.element(recentThreads()).not.toBeInTheDocument();
-  await userEvent.keyboard("{/Control}");
+  await expect.element(recentThreads()).not.toBeAttached();
+  await pressKeys("{/Control}");
   expect(router.history.location.pathname).toBe(pathOf(threadC));
 
   using _timers = fakeTimers();
-  await userEvent.keyboard("{Control>}{Tab}");
+  await pressKeys("{Control>}{Tab}");
   await act(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
-  await userEvent.keyboard("{/Control}");
+  await pressKeys("{/Control}");
   expect(router.history.location.pathname).toBe(pathOf(threadC));
 });
 
@@ -348,6 +352,6 @@ it("returns to the starting thread on two taps before the first switch resolves"
   // The visit counts as soon as the switch starts, so the second tap sees where the first went.
   expect(visitedBeforeResolving).toEqual([threadKeyOf(threadB), threadKeyOf(threadC)]);
 
-  await vi.waitFor(() => expect(paths).toEqual([pathOf(threadB), pathOf(threadC)]));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
+  await rs.waitFor(() => expect(paths).toEqual([pathOf(threadB), pathOf(threadC)]));
+  await rs.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
 });

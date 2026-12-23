@@ -1,12 +1,12 @@
 import { EnvironmentId, ThreadId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render, type Screen } from "../../../test/render";
 
-const { read, toast } = vi.hoisted(() => ({
-  read: vi.fn<(input: unknown) => Promise<unknown>>(),
-  toast: vi.fn(),
+const { read, toast } = rs.hoisted(() => ({
+  read: rs.fn<(input: unknown) => Promise<unknown>>(),
+  toast: rs.fn(),
 }));
 
 const childEnvironmentId = EnvironmentId.make("child-environment");
@@ -25,13 +25,13 @@ const child = {
   },
 } as Partial<OrchestrationV2ThreadShell> as OrchestrationV2ThreadShell;
 
-vi.mock(import("../../state/orchestration"), async (original) => {
-  const Effect = await import("effect/Effect");
+rs.mock(import("../../state/orchestration"), () => {
+  const Effect = effectEffect;
   type Reply =
     | { readonly _tag: "Success"; readonly value: unknown }
     | { readonly _tag: "Failure"; readonly cause: Cause.Cause<Error> };
   return {
-    ...(await original()),
+    ...actualStateOrchestration,
     threadTitlesRead: {
       label: "thread-titles-read",
       run: (_registry: unknown, input: unknown) =>
@@ -43,23 +43,42 @@ vi.mock(import("../../state/orchestration"), async (original) => {
     } as never,
   };
 });
-vi.mock(import("../../state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/entities"), () => ({
+  ...actualStateEntities,
   useThreadProjection: () => null,
   useThreadRelationshipShells: () => [child],
   // The parent is absent from this client's shell, as for a parent never loaded here.
   useQuietThreadShell: () => null,
 }));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/environments"), () => ({
+  ...actualStateEnvironments,
   useEnvironment: (() => ({ label: "Linked" })) as never,
 }));
-vi.mock(import("../ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("../ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return { ...actual, toastManager: { ...actual.toastManager, add: toast } };
 });
 
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
+import * as actualStateOrchestration from "../../state/orchestration" with {
+  rstest: "importActual",
+};
+import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
+import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "../ui/toast" with { rstest: "importActual" };
 
 const childPath = `/${childEnvironmentId}/${childThreadId}`;
 const parentPath = `/${parentEnvironmentId}/parent-thread`;
@@ -87,6 +106,6 @@ const parentRow = (screen: Screen) => screen.getByRole("button", { name: /Parent
 it("opens a remote parent this client has not loaded", async () => {
   await using screen = await renderChild(live);
   await parentRow(screen).click();
-  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(parentPath));
+  await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe(parentPath));
   expect(toast).not.toHaveBeenCalled();
 });

@@ -12,8 +12,8 @@ import {
 } from "@t3tools/contracts";
 import { useState } from "react";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+
 import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { readBrowserClientSettings } from "../../clientPersistenceStorage";
@@ -26,20 +26,32 @@ import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
+import * as t3toolsClientRuntimeRelay from "@t3tools/client-runtime/relay" with {
+  rstest: "importActual",
+};
+import * as t3toolsClientRuntimeRpc from "@t3tools/client-runtime/rpc" with {
+  rstest: "importActual",
+};
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as effectContext from "effect/Context" with { rstest: "importActual" };
+import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
+import * as effectLayer from "effect/Layer" with { rstest: "importActual" };
+import { accessibleName, pressKeys, asLocator, typeKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
-vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
-vi.mock(import("../../state/session"), { spy: true });
+rs.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
+rs.mock(import("../../state/session"), { spy: true });
 
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
-vi.mock("../../connection/runtime", async () => {
-  const [{ ManagedRelay }, rpc, { Atom }, Context, Effect, Layer] = await Promise.all([
-    import("@t3tools/client-runtime/relay"),
-    import("@t3tools/client-runtime/rpc"),
-    import("effect/reactivity"),
-    import("effect/Context"),
-    import("effect/Effect"),
-    import("effect/Layer"),
-  ]);
+rs.mock("../../connection/runtime", () => {
+  const [{ ManagedRelay }, rpc, { Atom }, Context, Effect, Layer] = [
+    t3toolsClientRuntimeRelay,
+    t3toolsClientRuntimeRpc,
+    effectReactivity,
+    effectContext,
+    effectEffect,
+    effectLayer,
+  ];
   type AuthorizedHttp =
     import("@t3tools/client-runtime/authorization").AuthorizedRemoteHttpEnvironment;
   // Services resolve by key, and client-runtime does not export this one.
@@ -151,7 +163,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
     const cpuBenchmark = `Speed: ${secondsPer30s.cpu === undefined ? "update server for this benchmark" : secondsPer30s.cpu === null ? "not benchmarked" : `${secondsPer30s.cpu} s / 30 s`}`;
     const gpuBenchmark = `Speed: ${secondsPer30s.accelerated === null ? "not benchmarked" : `${secondsPer30s.accelerated} s / 30 s`}`;
     const fetch = globalThis.fetch;
-    using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    using _network = rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = new URL(input instanceof Request ? input.url : input, window.location.href);
       if (url.pathname === "/api/voice/status") {
         if (url.origin === remote.httpBaseUrl) {
@@ -164,7 +176,7 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         return Promise.resolve(Response.json({ models: [model] }));
       return fetch(input, init);
     });
-    await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
+    await rs.mocked(useVoiceTranscriptionDestination).withImplementation(
       () => ({
         environmentId: prepared.environmentId,
         label: prepared.label,
@@ -183,18 +195,20 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         );
         await using screen = await render(panel());
         // Advanced stays open across destination switches.
-        await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+        await screen.getByRole("button", { name: "Advanced", exact: true }).click();
         await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
         const streaming = screen.getByRole("switch", { name: "Streaming transcription" });
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).toBeChecked();
-        streaming.element().focus();
-        await userEvent.keyboard(" ");
-        await vi.waitFor(() => expect(readBrowserClientSettings()?.speechStreaming).toBe(false));
+        within(screen.container)
+          .getByRole("switch", { name: accessibleName("Streaming transcription", false) })
+          .focus();
+        await pressKeys(" ");
+        await rs.waitFor(() => expect(readBrowserClientSettings()?.speechStreaming).toBe(false));
         prepared = remote;
         await screen.rerender(panel());
         await remoteRequested.promise;
-        await expect.element(screen.getByText(cpuBenchmark)).not.toBeInTheDocument();
+        await expect.element(screen.getByText(cpuBenchmark)).not.toBeAttached();
         remoteStatus.resolve(
           Response.json({
             ...status,
@@ -212,12 +226,14 @@ it.each([{ cpu: null, accelerated: 2.1 }])(
         prepared = local;
         await screen.rerender(panel());
         await expect.element(screen.getByText(cpuBenchmark)).toBeVisible();
-        await expect.element(screen.getByText(gpuBenchmark)).not.toBeInTheDocument();
+        await expect.element(screen.getByText(gpuBenchmark)).not.toBeAttached();
         await expect.element(streaming).toBeEnabled();
         await expect.element(streaming).not.toBeChecked();
-        streaming.element().focus();
-        await userEvent.keyboard(" ");
-        await vi.waitFor(() => expect(readBrowserClientSettings()?.speechStreaming).toBe(true));
+        within(screen.container)
+          .getByRole("switch", { name: accessibleName("Streaming transcription", false) })
+          .focus();
+        await pressKeys(" ");
+        await rs.waitFor(() => expect(readBrowserClientSettings()?.speechStreaming).toBe(true));
       },
     );
   },
@@ -261,7 +277,7 @@ it("tests the selected model after download and preserves its transcript across 
   } satisfies EnvironmentSpeechStatus;
   let installed = false;
   const fetch = globalThis.fetch;
-  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+  using _network = rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, window.location.href);
     if (url.pathname === "/api/voice/status")
       return Promise.resolve(
@@ -300,11 +316,11 @@ it("tests the selected model after download and preserves its transcript across 
     return fetch(input, init);
   });
   const transcript = "Keep this transcript.";
-  using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
-  await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
+  using _scope = rs.mocked(useEnvironmentScope).mockReturnValue(true);
+  await rs.mocked(useVoiceTranscriptionDestination).withImplementation(
     () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
     async () => {
-      await vi.mocked(useEnvironmentSpeechInput).withImplementation(
+      await rs.mocked(useEnvironmentSpeechInput).withImplementation(
         (input) => ({
           available: true,
           rawAudio: false,
@@ -355,52 +371,64 @@ it("tests the selected model after download and preserves its transcript across 
           const download = screen.getByRole("button", { name: "Download", exact: true });
           await expect.element(download).toBeVisible();
           await expect.element(screen.getByText("Not downloaded", { exact: true })).toBeVisible();
-          expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
-          await userEvent.click(download);
+          expect(
+            within(screen.container).queryByRole("button", {
+              name: accessibleName("Set up voice input", false),
+            }),
+          ).toBeNull();
+          await asLocator(download).click();
           await expect.element(screen.getByText("Ready", { exact: true })).toBeVisible();
-          await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+          await screen.getByRole("button", { name: "Advanced", exact: true }).click();
           await expect.element(testModel).toBeVisible();
-          expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
-          await userEvent.click(testModel);
+          expect(
+            within(screen.container).queryByRole("button", {
+              name: accessibleName("Set up voice input", false),
+            }),
+          ).toBeNull();
+          await asLocator(testModel).click();
           const result = screen.getByRole("status", { name: "Test transcript" });
-          await expect.element(result).toHaveTextContent(transcript);
+          await expect.element(result).toContainText(transcript);
 
           const search = screen.getByRole("searchbox", { name: "Search transcription models" });
-          await userEvent.fill(search, "no matching model");
+          await asLocator(search).fill("no matching model");
           await expect.element(screen.getByText("No models match.")).toBeVisible();
-          await userEvent.clear(search);
+          await asLocator(search).clear();
           const languages = screen.getByRole("button", { name: /^Filter by language/ });
           const languageSearch = screen.getByPlaceholder("Search languages");
-          await userEvent.click(languages);
-          await userEvent.fill(languageSearch, "bokmal");
+          await asLocator(languages).click();
+          await asLocator(languageSearch).fill("bokmal");
           await expect
             .element(
               screen.getByRole("menuitemcheckbox", { name: "Norwegian Bokmål", exact: true }),
             )
             .toBeVisible();
           expect(
-            screen.getByRole("menuitemcheckbox", { name: "French", exact: true }).query(),
+            within(screen.container).queryByRole("menuitemcheckbox", {
+              name: accessibleName("French", true),
+            }),
           ).toBeNull();
-          await userEvent.fill(languageSearch, "fr");
+          await asLocator(languageSearch).fill("fr");
           const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
-          await userEvent.click(french);
-          await userEvent.keyboard("{Escape}");
+          await asLocator(french).click();
+          await pressKeys("{Escape}");
           await expect.element(screen.getByText("Bilingual", { exact: true })).toBeVisible();
           await expect.element(screen.getByText("B+", { exact: true })).toBeVisible();
           expect(screen.container.querySelector("#transcription-test")).toHaveAttribute("hidden");
-          languages.element().focus();
-          await userEvent.keyboard("{Enter}");
+          within(screen.container)
+            .getByRole("button", { name: /^Filter by language/ })
+            .focus();
+          await pressKeys("{Enter}");
           await expect.element(languageSearch).toHaveValue("");
           await expect
             .element(screen.getByRole("menuitemcheckbox", { name: "All languages", exact: true }))
             .toBeVisible();
-          await expect.element(languageSearch).toHaveFocus();
-          await userEvent.keyboard("fr");
+          await expect.element(languageSearch).toBeFocused();
+          await pressKeys("fr");
           await expect.element(languageSearch).toHaveValue("fr");
-          await userEvent.click(french);
-          await userEvent.keyboard("{Escape}");
+          await asLocator(french).click();
+          await pressKeys("{Escape}");
           await expect.element(result).toBeVisible();
-          await vi.waitFor(() =>
+          await rs.waitFor(() =>
             expect(
               screen.container.querySelector('[aria-label="Test transcript"]')?.textContent,
             ).toBe(transcript),
@@ -448,14 +476,14 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
     gpuDevices: [],
   } satisfies EnvironmentSpeechStatus;
   const fetch = globalThis.fetch;
-  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+  using _network = rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input, window.location.href);
     if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
     if (url.pathname === "/api/voice/models")
       return Promise.resolve(Response.json({ models: [model] }));
     return fetch(input, init);
   });
-  using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  using _scope = rs.mocked(useEnvironmentScope).mockReturnValue(true);
   const idle = { phase: "idle", error: null, errorAction: null } as const;
   const silent = {
     phase: "error",
@@ -463,10 +491,10 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
     errorAction: "retry",
     errorCode: "no-speech",
   } as const;
-  await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
+  await rs.mocked(useVoiceTranscriptionDestination).withImplementation(
     () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
     async () => {
-      await vi.mocked(useEnvironmentSpeechInput).withImplementation(
+      await rs.mocked(useEnvironmentSpeechInput).withImplementation(
         () => {
           const [state, setState] = useState<VoiceInputState>(idle);
           return {
@@ -513,12 +541,18 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
               <VoiceSettingsPanel />
             </SettingsScopeProvider>,
           );
-          await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
-          await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
+          await screen.getByRole("button", { name: "Advanced", exact: true }).click();
+          await screen.getByRole("button", { name: "Test model", exact: true }).click();
           await expect.element(screen.getByText("No speech heard", { exact: true })).toBeVisible();
-          expect(screen.getByRole("button", { name: "Record again" }).query()).toBeNull();
           expect(
-            screen.getByRole("button", { name: "Dismiss voice input error" }).query(),
+            within(screen.container).queryByRole("button", {
+              name: accessibleName("Record again", false),
+            }),
+          ).toBeNull();
+          expect(
+            within(screen.container).queryByRole("button", {
+              name: accessibleName("Dismiss voice input error", false),
+            }),
           ).toBeNull();
         },
       );
@@ -590,7 +624,7 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
     const models = [model, cpuModel];
     const authorizations: Array<string | null> = [];
     const fetch = globalThis.fetch;
-    using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    using _network = rs.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
       const url = new URL(input instanceof Request ? input.url : input, window.location.href);
       if (url.pathname === "/api/voice/status") {
         authorizations.push(new Headers(init?.headers).get("authorization"));
@@ -614,9 +648,9 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
         );
       return fetch(input, init);
     });
-    using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
+    using notify = rs.spyOn(toastManager, "add").mockReturnValue("test");
     // Restored even when an assertion fails, unlike `withImplementation`.
-    using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    using _destination = rs.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
       environmentId: target.environmentId,
       label: target.label,
       grantId: "test",
@@ -627,21 +661,42 @@ it.each([{ tier: "cpu", legacy: false }] as const)(
         <VoiceSettingsPanel />
       </SettingsScopeProvider>,
     );
-    await vi.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
+    await rs.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
     expect(notify).not.toHaveBeenCalled();
     expect(authorizations).toEqual(["DPoP relay-access-token"]);
-    await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
-    const region = screen.getByRole("region", { name: "Transcription models" });
-    await vi.waitFor(() => expect(region.element().textContent).toContain("CPU pick"));
+    await screen.getByRole("button", { name: "Advanced", exact: true }).click();
+    await rs.waitFor(() =>
+      expect(
+        within(screen.container).getByRole("region", {
+          name: accessibleName("Transcription models", false),
+        }).textContent,
+      ).toContain("CPU pick"),
+    );
     if (legacy) {
-      expect(region.element().textContent).toContain("update server for this benchmark");
-      expect(region.element().textContent).not.toContain("Recommended");
+      expect(
+        within(screen.container).getByRole("region", {
+          name: accessibleName("Transcription models", false),
+        }).textContent,
+      ).toContain("update server for this benchmark");
+      expect(
+        within(screen.container).getByRole("region", {
+          name: accessibleName("Transcription models", false),
+        }).textContent,
+      ).not.toContain("Recommended");
     } else {
       const winner = tier === "cpu" ? "CPU pick" : "GPU pick";
-      await vi.waitFor(() =>
-        expect(region.element().firstElementChild?.textContent).toContain(winner + "Recommended"),
+      await rs.waitFor(() =>
+        expect(
+          within(screen.container).getByRole("region", {
+            name: accessibleName("Transcription models", false),
+          }).firstElementChild?.textContent,
+        ).toContain(winner + "Recommended"),
       );
-      expect(region.element().textContent).toContain("Speed: 1 s / 30 s");
+      expect(
+        within(screen.container).getByRole("region", {
+          name: accessibleName("Transcription models", false),
+        }).textContent,
+      ).toContain("Speed: 1 s / 30 s");
     }
   },
 );
@@ -656,16 +711,13 @@ it("keeps punctuation in a saved dictionary term and its alias", async () => {
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
   );
-  await userEvent.type(
+  await typeKeys(
     screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" }),
     "O'Reilly{Enter}",
   );
   expect(getClientSettings().speechCustomWords[0]?.term).toBe("O'Reilly");
-  await userEvent.click(screen.getByRole("button", { name: "Add an alias for O'Reilly" }));
-  await userEvent.type(
-    screen.getByRole("textbox", { name: "Alias for O'Reilly" }),
-    '"Oh Really"{Enter}',
-  );
+  await screen.getByRole("button", { name: "Add an alias for O'Reilly" }).click();
+  await typeKeys(screen.getByRole("textbox", { name: "Alias for O'Reilly" }), '"Oh Really"{Enter}');
   expect(getClientSettings().speechCustomWords).toEqual([
     { term: "O'Reilly", aliases: ['"Oh Really"'] },
   ]);
@@ -681,7 +733,7 @@ it("records from the first connected microphone in the saved order", async () =>
     ({ deviceId, label, groupId: deviceId, kind: "audioinput" }) as MediaDeviceInfo;
   const yeti = input("yeti", "Blue Yeti");
   const airpods = input("airpods", "AirPods Pro");
-  using devices = vi
+  using devices = rs
     .spyOn(navigator.mediaDevices, "enumerateDevices")
     .mockResolvedValue([yeti, airpods]);
   const saved = () =>
@@ -693,28 +745,28 @@ it("records from the first connected microphone in the saved order", async () =>
       <VoiceSettingsPanel />
     </SettingsScopeProvider>,
   );
-  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  await screen.getByRole("button", { name: "Advanced", exact: true }).click();
   const list = screen.getByRole("list", { name: "Microphones, preferred first" });
   await expect.poll(saved).toEqual(["Blue Yeti", "System default", "AirPods Pro"]);
   const row = (index: number) => list.getByRole("listitem").nth(index);
-  await expect.element(row(0)).toHaveTextContent("1Blue YetiIn use");
+  await expect.element(row(0)).toContainText("1Blue YetiIn use");
   expect(await chooseRecordingMicrophone()).toBe("yeti");
 
   devices.mockResolvedValue([airpods]);
-  await userEvent.click(screen.getByRole("button", { name: "Refresh microphones" }));
-  await expect.element(row(0)).toHaveTextContent("1Blue YetiNot connected");
-  await expect.element(row(1)).toHaveTextContent("2System defaultIn use");
+  await screen.getByRole("button", { name: "Refresh microphones" }).click();
+  await expect.element(row(0)).toContainText("1Blue YetiNot connected");
+  await expect.element(row(1)).toContainText("2System defaultIn use");
   expect(await chooseRecordingMicrophone()).toBe("");
 
-  await userEvent.click(screen.getByRole("button", { name: "Move AirPods Pro up" }));
-  await userEvent.click(screen.getByRole("button", { name: "Move AirPods Pro up" }));
+  await screen.getByRole("button", { name: "Move AirPods Pro up" }).click();
+  await screen.getByRole("button", { name: "Move AirPods Pro up" }).click();
   expect(saved()).toEqual(["AirPods Pro", "Blue Yeti", "System default"]);
   await expect.element(screen.getByRole("button", { name: "Move AirPods Pro up" })).toBeDisabled();
   expect(await chooseRecordingMicrophone()).toBe("airpods");
 
-  await userEvent.click(screen.getByRole("button", { name: "Forget Blue Yeti" }));
+  await screen.getByRole("button", { name: "Forget Blue Yeti" }).click();
   expect(saved()).toEqual(["AirPods Pro", "System default"]);
   await expect
     .element(screen.getByRole("button", { name: "Forget System default" }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
 });

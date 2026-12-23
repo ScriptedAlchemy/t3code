@@ -1,8 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
@@ -13,24 +12,34 @@ import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
+import * as actualPackagesClientRuntimeSrcConnectionDriver from "../../../../packages/client-runtime/src/connection/driver.ts" with {
+  rstest: "importActual",
+};
+import * as testFakeEnvironment from "../../test/fakeEnvironment" with { rstest: "importActual" };
+import * as effectLayer from "effect/Layer" with { rstest: "importActual" };
+import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as t3toolsSharedKeybindings from "@t3tools/shared/keybindings" with {
+  rstest: "importActual",
+};
+import { asLocator, pressKeys } from "../../test/browserActions";
 
 // The socket is the only fake layer.
-vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../test/fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
+rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
+  const [actual, { fakeDriver }, Layer] = [
+    actualPackagesClientRuntimeSrcConnectionDriver,
+    testFakeEnvironment,
+    effectLayer,
+  ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+rs.mock(import("~/state/server"), () => {
+  const actual = actualStateServer;
+  const { Atom } = effectReactivity;
+  const { compileResolvedKeybindingsConfig } = t3toolsSharedKeybindings;
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next", when: "!previewFocus && !previewOpen" },
     { key: "mod+1", command: "thread.jump.1", when: "!previewFocus" },
@@ -46,7 +55,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   const third = threadWithHistory("thread-c", 1);
   const threads = [first, second, third];
   using _environment = installFakeEnvironment(threads);
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  using _platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -60,15 +69,15 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     router: false,
   });
   const composer = page.getByTestId("composer-editor");
-  await userEvent.click(composer);
-  await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
-  await userEvent.click(composer);
-  await userEvent.keyboard("{Control>}e{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
-  await userEvent.click(composer);
-  await userEvent.keyboard("{Control>}q{/Control}");
-  await vi.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await asLocator(composer).click();
+  await pressKeys("{Control>}e{/Control}");
+  await rs.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
+  await asLocator(composer).click();
+  await pressKeys("{Control>}e{/Control}");
+  await rs.waitFor(() => expect(router.history.location.pathname).toBe(path(third.id)));
+  await asLocator(composer).click();
+  await pressKeys("{Control>}q{/Control}");
+  await rs.waitFor(() => expect(router.history.location.pathname).toBe(path(second.id)));
 
   const input = document.createElement("input");
   document.body.append(input);
@@ -76,7 +85,7 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   for (const attribute of ["data-keybinding-capture", "data-terminal-owner"]) {
     input.setAttribute(attribute, attribute === "data-terminal-owner" ? "drawer" : "");
     input.focus();
-    await userEvent.keyboard("{Control>}e{/Control}");
+    await pressKeys("{Control>}e{/Control}");
     expect(router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
@@ -84,6 +93,6 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
   // A focused widget that claims a thread jump (the SSH host suggestions) keeps it.
   input.addEventListener("keydown", (event) => event.stopPropagation());
   input.focus();
-  await userEvent.keyboard("{Meta>}1{/Meta}");
+  await pressKeys("{Meta>}1{/Meta}");
   expect(router.history.location.pathname).toBe(path(second.id));
 });

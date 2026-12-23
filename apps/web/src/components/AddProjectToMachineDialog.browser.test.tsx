@@ -1,25 +1,24 @@
 import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../test/render";
 
-const clone = vi.hoisted(() => vi.fn());
-const snapshots = vi.hoisted(() => vi.fn<() => ReadonlyArray<ProjectCloneSnapshot>>());
+const clone = rs.hoisted(() => rs.fn());
+const snapshots = rs.hoisted(() => rs.fn<() => ReadonlyArray<ProjectCloneSnapshot>>());
 
-vi.mock(import("../lib/addProjectToMachine"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../lib/addProjectToMachine"), () => ({
+  ...actualLibAddProjectToMachine,
   addProjectToMachine: clone,
 }));
-vi.mock(import("../state/projectClones"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/projectClones"), () => ({
+  ...actualStateProjectClones,
   // Clones land on the target machine only.
   useEnvironmentProjectClones: (environmentId) =>
     environmentId === "environment-2" ? snapshots() : [],
 }));
 
-const project = vi.hoisted(() => {
+const project = rs.hoisted(() => {
   let value: unknown = null;
   const listeners = new Set<() => void>();
   return {
@@ -40,18 +39,18 @@ const project = vi.hoisted(() => {
   };
 });
 
-vi.mock(import("../state/entities"), async (original) => {
-  const { useSyncExternalStore } = await import("react");
+rs.mock(import("../state/entities"), () => {
+  const { useSyncExternalStore } = react2;
   return {
-    ...(await original()),
+    ...actualStateEntities,
     readProject: (() => project.get()) as never,
     subscribeProject: ((_ref: unknown, listener: (value: unknown) => void) =>
       project.subscribe(() => listener(project.get()))) as never,
     useProject: (() => useSyncExternalStore(project.subscribe, project.get)) as never,
   };
 });
-vi.mock(import("../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/environments"), () => ({
+  ...actualStateEnvironments,
   useEnvironments: (() => ({
     environments: [
       { environmentId: EnvironmentId.make("environment-2") },
@@ -67,9 +66,9 @@ vi.mock(import("../state/environments"), async (original) => ({
     ],
   })) as never,
 }));
-vi.mock(import("../state/projects"), async (original) => {
-  const { AsyncResult, Atom } = await import("effect/reactivity");
-  const actual = await original();
+rs.mock(import("../state/projects"), () => {
+  const { AsyncResult, Atom } = effectReactivity;
+  const actual = actualStateProjects;
   const listing = Atom.make(
     AsyncResult.success({ files: [{ path: ".env", byteLength: 12 }], truncated: true }),
   );
@@ -78,12 +77,12 @@ vi.mock(import("../state/projects"), async (original) => {
     projectEnvironment: { ...actual.projectEnvironment, listIgnoredFiles: () => listing },
   };
 });
-vi.mock(import("../hooks/useHandleNewThread"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../hooks/useHandleNewThread"), () => ({
+  ...actualHooksUseHandleNewThread,
   useNewThreadHandler: (() => () => undefined) as never,
 }));
-vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../hooks/useAddProjectTargets"), () => ({
+  ...actualHooksUseAddProjectTargets,
   useAddProjectTargets: () => [
     {
       environmentId: EnvironmentId.make("environment-2"),
@@ -92,17 +91,36 @@ vi.mock(import("../hooks/useAddProjectTargets"), async (original) => ({
     },
   ],
 }));
-vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../hooks/useLogicalProjectEnvironments"), () => ({
+  ...actualHooksUseLogicalProjectEnvironments,
   useLogicalProjectEnvironments: (() => []) as never,
 }));
-vi.mock(import("../state/use-atom-command"), () => ({
+rs.mock(import("../state/use-atom-command"), () => ({
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
 import {
   AddProjectToMachineDialogHost,
   openAddProjectToMachine,
 } from "./AddProjectToMachineDialog";
+import * as actualLibAddProjectToMachine from "../lib/addProjectToMachine" with {
+  rstest: "importActual",
+};
+import * as actualStateProjectClones from "../state/projectClones" with { rstest: "importActual" };
+import * as react2 from "react" with { rstest: "importActual" };
+import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
+import * as actualStateEnvironments from "../state/environments" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as actualStateProjects from "../state/projects" with { rstest: "importActual" };
+import * as actualHooksUseHandleNewThread from "../hooks/useHandleNewThread" with {
+  rstest: "importActual",
+};
+import * as actualHooksUseAddProjectTargets from "../hooks/useAddProjectTargets" with {
+  rstest: "importActual",
+};
+import * as actualHooksUseLogicalProjectEnvironments from "../hooks/useLogicalProjectEnvironments" with {
+  rstest: "importActual",
+};
+import { pressKeys } from "../../test/browserActions";
 
 const environmentId = EnvironmentId.make("environment-1");
 const projectRef = scopeProjectRef(environmentId, ProjectId.make("project-1"));
@@ -119,18 +137,18 @@ describe("AddProjectToMachineDialog", () => {
     project.setup(PROJECT);
     const ready = Promise.withResolvers<ProjectId>();
     clone.mockImplementationOnce(() => ready.promise);
-    const onReady = vi.fn();
+    const onReady = rs.fn();
     const targetEnvironmentId = EnvironmentId.make("environment-2");
     await using screen = await render(<AddProjectToMachineDialogHost />);
 
     await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId, onReady }));
     await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
     await expect.element(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(onReady).not.toHaveBeenCalled();
     const projectId = ProjectId.make("cloned-project");
     await act(() => ready.resolve(projectId));
-    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("dialog")).not.toBeAttached();
     expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
   });
 });

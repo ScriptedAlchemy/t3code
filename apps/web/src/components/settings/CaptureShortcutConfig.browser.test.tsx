@@ -3,27 +3,44 @@ import {
   type DesktopCaptureConfigPreview,
   type DesktopSnapShotState,
 } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
-import { expect, it, vi } from "vite-plus/test";
+
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render";
 
-const bridge = vi.hoisted(() => ({
-  previewSnapShotConfig: vi.fn(),
-  applySnapShotConfig: vi.fn(),
-  setSnapShotShortcutSuppressed: vi.fn(),
+const bridge = rs.hoisted(() => ({
+  previewSnapShotConfig: rs.fn(),
+  applySnapShotConfig: rs.fn(),
+  setSnapShotShortcutSuppressed: rs.fn(),
 }));
-const toast = vi.hoisted(() => vi.fn());
-vi.mock(import("../../lib/desktopSnapShot"), async (original) => ({
-  ...(await original()),
+const toast = rs.hoisted(() => rs.fn());
+rs.mock(import("../../lib/desktopSnapShot"), () => ({
+  ...actualLibDesktopSnapShot,
   getDesktopSnapShotBridge: () => bridge as never,
 }));
-vi.mock(import("../ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("../ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return { ...actual, toastManager: { ...actual.toastManager, add: toast } };
 });
 
 import { CaptureShortcutConfig } from "./CaptureShortcutConfig";
+import * as actualLibDesktopSnapShot from "../../lib/desktopSnapShot" with {
+  rstest: "importActual",
+};
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "../ui/toast" with { rstest: "importActual" };
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const preview: DesktopCaptureConfigPreview = {
   id: "approved-snapshot",
@@ -34,10 +51,10 @@ const preview: DesktopCaptureConfigPreview = {
   shortcut: "Ctrl+Shift+2",
   operation: "install",
 };
-const complete = vi.fn<() => Promise<void>>();
+const complete = rs.fn<() => Promise<void>>();
 
 function setup() {
-  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
+  const platform = rs.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
   bridge.setSnapShotShortcutSuppressed.mockReset().mockResolvedValue(undefined);
   bridge.previewSnapShotConfig.mockReset().mockResolvedValue(preview);
   bridge.applySnapShotConfig
@@ -77,8 +94,8 @@ async function renderConfig(desktop: "niri" | "hyprland" = "niri") {
       await act(async () => target!.click());
     },
     async recordKeys(keys: string) {
-      await userEvent.click(recorder());
-      await userEvent.keyboard(keys);
+      await asLocator(recorder()).click();
+      await pressKeys(keys);
     },
   });
 }
@@ -92,9 +109,9 @@ it.each(["niri"] as const)(
       "Record snapshot shortcut, currently Ctrl+Shift+2",
     );
     await expect.element(screen.recorder()).not.toHaveAttribute("data-keybinding-capture");
-    await userEvent.click(screen.recorder());
+    await asLocator(screen.recorder()).click();
     await expect.element(screen.recorder()).toHaveAttribute("data-keybinding-capture", "");
-    await userEvent.keyboard("{Escape}");
+    await pressKeys("{Escape}");
     await expect.element(screen.recorder()).not.toHaveAttribute("data-keybinding-capture");
     expect(screen.advanced().textContent).toContain("manual binding");
     expect(bridge.previewSnapShotConfig).not.toHaveBeenCalled();

@@ -1,8 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
@@ -15,16 +14,21 @@ import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
+import * as actualPackagesClientRuntimeSrcConnectionDriver from "../../../../packages/client-runtime/src/connection/driver.ts" with {
+  rstest: "importActual",
+};
+import * as testFakeEnvironment from "../../test/fakeEnvironment" with { rstest: "importActual" };
+import * as effectLayer from "effect/Layer" with { rstest: "importActual" };
+import { asLocator, pressKeys } from "../../test/browserActions";
 
-vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../test/fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
+rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
+  const [actual, { fakeDriver }, Layer] = [
+    actualPackagesClientRuntimeSrcConnectionDriver,
+    testFakeEnvironment,
+    effectLayer,
+  ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
@@ -66,16 +70,16 @@ it("the empty thread the server made on Codex uses the agent that is set up", as
   await expect.element(page.getByRole("button", { name: /Opus 4\.6/ })).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "GPT-5.4", exact: true }))
-    .not.toBeInTheDocument();
-  await expect.element(page.getByText(/Codex is not set up/)).not.toBeInTheDocument();
+    .not.toBeAttached();
+  await expect.element(page.getByText(/Codex is not set up/)).not.toBeAttached();
 
   // The first message goes to the agent the composer shows.
   const editor = page.getByTestId("composer-editor");
   // The send needs the project, which arrives with the shell snapshot.
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
-  await userEvent.click(editor);
-  await userEvent.keyboard("hello{Enter}");
-  await vi.waitFor(() =>
+  await asLocator(editor).click();
+  await pressKeys("hello{Enter}");
+  await rs.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({
         type: "message.dispatch",

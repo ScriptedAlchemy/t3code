@@ -2,8 +2,8 @@ import { EnvironmentId, type PeerLinkSummary } from "@t3tools/contracts";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import * as DateTime from "effect/DateTime";
 import { Option } from "effect";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -14,11 +14,12 @@ import {
   fleetEnvironmentNodeId,
   fleetStacks,
 } from "./environmentsMap.logic";
+import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
 
-vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+rs.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 // One linked machine on the map, so a search can reach a node that is not this browser.
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/environments"), () => ({
+  ...actualStateEnvironments,
   useEnvironments: () => ({
     isReady: true,
     networkStatus: "online" as const,
@@ -92,7 +93,7 @@ describe("EnvironmentsMap", () => {
       connectMachines: [],
       now: linkedAt,
     });
-    const onAddEnvironment = vi.fn();
+    const onAddEnvironment = rs.fn();
     await using _screen = await render(
       <FleetDetails
         graph={graph}

@@ -1,13 +1,14 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { type AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { PullRequestMarkdown, PullRequestMarkdownContext } from "./PullRequestMarkdown";
+import * as actualAssetsAssetUrls from "~/assets/assetUrls" with { rstest: "importActual" };
 
-const requested = vi.hoisted(() => [] as Array<AssetResource | null>);
-vi.mock(import("~/assets/assetUrls"), async (original) => ({
-  ...(await original()),
+const requested = rs.hoisted(() => [] as Array<AssetResource | null>);
+rs.mock(import("~/assets/assetUrls"), () => ({
+  ...actualAssetsAssetUrls,
   useAssetUrlState: (_environmentId, resource) => {
     requested.push(resource);
     return { _tag: "Loading" };
@@ -43,13 +44,13 @@ async function renderBody(
 
 it.each(["github"])("%s breaks a single newline", async (host) => {
   await using screen = await renderBody(host);
-  await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
+  await expect.element(screen.getByText(/first line/)).toBeAttached();
   expect(screen.container.querySelectorAll("p br")).toHaveLength(1);
 });
 
 it.each(["gitlab"])("%s joins a single newline", async (host) => {
   await using screen = await renderBody(host);
-  await expect.element(screen.getByText(/first line/)).toBeInTheDocument();
+  await expect.element(screen.getByText(/first line/)).toBeAttached();
   expect(screen.container.querySelectorAll("p br")).toHaveLength(0);
 });
 
@@ -61,7 +62,7 @@ it("loads the body's host media in the pull request's repository, not the checko
     repository: "enterprise/private",
     text: `![shot](${image})\n\n${video}`,
   });
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(requested).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -83,5 +84,5 @@ it("decodes a media link label's character references as the host does", async (
   await using screen = await renderBody("github", {
     text: "[Fix &amp; demo](https://example.com/shot.png)",
   });
-  await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
+  await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeAttached();
 });

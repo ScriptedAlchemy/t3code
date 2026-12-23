@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createElement } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, render, stubGlobal } from "../../../test/render";
 import {
@@ -41,17 +41,17 @@ import {
   scheduleSnapShotAnimationDestination,
 } from "../../lib/snapShotAnimation";
 
-vi.mock(import("../../hooks/useSettings"), { spy: true });
-vi.mock(import("../../hooks/useHandleNewThread"), { spy: true });
-vi.mock(import("../../hooks/useThreadRouteTarget"), { spy: true });
-vi.mock(import("../../lib/snapShotSound"), { spy: true });
-vi.mock(import("../../lib/imageCompression"), { spy: true });
+rs.mock(import("../../hooks/useSettings"), { spy: true });
+rs.mock(import("../../hooks/useHandleNewThread"), { spy: true });
+rs.mock(import("../../hooks/useThreadRouteTarget"), { spy: true });
+rs.mock(import("../../lib/snapShotSound"), { spy: true });
+rs.mock(import("../../lib/imageCompression"), { spy: true });
 
-const storage = vi.hoisted(() => {
+const storage = rs.hoisted(() => {
   const values = new Map<string, string>();
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
-    setItem: vi.fn((key: string, value: string) => {
+    setItem: rs.fn((key: string, value: string) => {
       values.set(key, value);
     }),
     removeItem: (key: string) => {
@@ -59,7 +59,7 @@ const storage = vi.hoisted(() => {
     },
     clear: () => values.clear(),
   };
-  vi.stubGlobal("localStorage", storage);
+  rs.stubGlobal("localStorage", storage);
   return storage;
 });
 
@@ -68,7 +68,7 @@ const environmentId = EnvironmentId.make("snap-shot-environment");
 // Tests stub globals and spy on module exports freely; disposing restores all of them.
 function setup(): Disposable {
   storage.clear();
-  vi.stubGlobal("localStorage", storage);
+  rs.stubGlobal("localStorage", storage);
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},
@@ -79,8 +79,8 @@ function setup(): Disposable {
   return {
     [Symbol.dispose]() {
       dismissAllSnapShotAnimations();
-      vi.unstubAllGlobals();
-      vi.restoreAllMocks();
+      rs.unstubAllGlobals();
+      rs.restoreAllMocks();
     },
   };
 }
@@ -105,7 +105,7 @@ describe("open question delivery", () => {
     },
   };
   const makeBridge = (readSnapShot: () => Promise<typeof capture> = async () => capture) => {
-    const acknowledgeSnapShot = vi.fn(async () => undefined);
+    const acknowledgeSnapShot = rs.fn(async () => undefined);
     const bridge = { readSnapShot, acknowledgeSnapShot } as unknown as DesktopBridge;
     return { bridge, acknowledgeSnapShot };
   };
@@ -152,7 +152,7 @@ describe("durable snapshot delivery", () => {
           windowTitle: "main.ts",
         },
       };
-      const acknowledgeSnapShot = vi.fn(async () => undefined);
+      const acknowledgeSnapShot = rs.fn(async () => undefined);
       const bridge = {
         readSnapShot: async () => capture,
         acknowledgeSnapShot,
@@ -212,14 +212,14 @@ describe("durable snapshot delivery", () => {
         windowTitle: "main.ts",
       },
     };
-    const acknowledgeSnapShot = vi.fn(async () => undefined);
+    const acknowledgeSnapShot = rs.fn(async () => undefined);
     const bridge = {
       readSnapShot: async () => capture,
       acknowledgeSnapShot,
     } as unknown as DesktopBridge;
     const read = storage.getItem;
     let failNextDraftRead = true;
-    vi.spyOn(storage, "getItem").mockImplementation((key) => {
+    rs.spyOn(storage, "getItem").mockImplementation((key) => {
       if (key === COMPOSER_DRAFT_STORAGE_KEY && failNextDraftRead) {
         failNextDraftRead = false;
         throw new Error("Storage temporarily unavailable");
@@ -288,7 +288,7 @@ describe("snapshot destination ownership", () => {
       source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
     };
     let routeIsDraft = true;
-    vi.mocked(useHandleNewThread).mockImplementation(() => ({
+    rs.mocked(useHandleNewThread).mockImplementation(() => ({
       activeDraftThread: routeIsDraft ? store.getDraftSession(draftId) : null,
       activeThread: null,
       defaultProjectRef: projectRef,
@@ -297,7 +297,7 @@ describe("snapshot destination ownership", () => {
       routeDraftId: routeIsDraft ? draftId : null,
       routeThreadRef: routeIsDraft ? null : threadRef,
     }));
-    vi.mocked(useThreadRouteTarget).mockImplementation(() =>
+    rs.mocked(useThreadRouteTarget).mockImplementation(() =>
       routeIsDraft ? { kind: "draft", draftId } : { kind: "server", threadRef },
     );
     let pending = false;
@@ -328,7 +328,7 @@ describe("snapshot destination ownership", () => {
       receive?.({ type: "ready", id: capture.id });
     });
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(store.getComposerDraft(threadRef)?.images.map(({ name }) => name) ?? []).toEqual([
         "window.png",
       ]),
@@ -342,7 +342,7 @@ describe("snapshot destination ownership", () => {
     const projectRef = scopeProjectRef(environmentId, ProjectId.make("remembered-project"));
     const draftId = DraftId.make("remembered-draft");
     useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, draftId);
-    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "draft", draftId });
+    rs.mocked(useThreadRouteTarget).mockReturnValue({ kind: "draft", draftId });
 
     await using _screen = await render(createElement(SnapShotCoordinator));
 
@@ -365,8 +365,8 @@ describe("snapshot destination ownership", () => {
     const draftId = DraftId.make("earlier-draft");
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId);
-    const handleNewThread = vi.fn(async () => null);
-    vi.mocked(useHandleNewThread).mockImplementation(() => ({
+    const handleNewThread = rs.fn(async () => null);
+    rs.mocked(useHandleNewThread).mockImplementation(() => ({
       activeDraftThread: null,
       activeThread: null,
       defaultProjectRef: projectRef,
@@ -376,7 +376,7 @@ describe("snapshot destination ownership", () => {
       routeThreadRef: null,
     }));
     let routeIsDraft = true;
-    vi.mocked(useThreadRouteTarget).mockImplementation(() =>
+    rs.mocked(useThreadRouteTarget).mockImplementation(() =>
       routeIsDraft ? { kind: "draft", draftId } : null,
     );
     const capture = {
@@ -413,7 +413,7 @@ describe("snapshot destination ownership", () => {
       receive?.({ type: "ready", id: capture.id });
     });
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(store.getComposerDraft(draftId)?.images.map(({ name }) => name) ?? []).toEqual([
         "earlier.png",
       ]),
@@ -425,8 +425,8 @@ describe("snapshot destination ownership", () => {
     using _env = setup();
     using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled: true });
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-    vi.mocked(useHandleNewThread).mockReturnValue({
+    rs.mocked(useThreadRouteTarget).mockReturnValue(null);
+    rs.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
       defaultProjectRef: null,
@@ -435,13 +435,13 @@ describe("snapshot destination ownership", () => {
       routeDraftId: null,
       routeThreadRef: null,
     });
-    const unsubscribe = vi.fn();
+    const unsubscribe = rs.fn();
     using _bridge = stubGlobal("desktopBridge", {
       onSnapShotEvent: () => unsubscribe,
       listPendingSnapShots: async () => [],
       dismissSnapShotAnimation: async () => undefined,
     });
-    const removeListener = vi.spyOn(window, "removeEventListener");
+    const removeListener = rs.spyOn(window, "removeEventListener");
     await using screen = await render(createElement(SnapShotCoordinator));
     beginSnapShotAnimation("in-flight", scopeThreadRef(environmentId, ThreadId.make("shown")));
 

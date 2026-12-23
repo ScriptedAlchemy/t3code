@@ -1,10 +1,12 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useLayoutEffect, useRef, useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { useFocusComposerOnThreadOpen } from "./useFocusComposerOnThreadOpen";
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 function ThreadProbe(props: { threadId: string }) {
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -34,13 +36,17 @@ it("keeps the sidebar rename input when a double-click opens another thread", as
     // A bare hook probe; nothing here navigates.
     router: false,
   });
-  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }).element());
+  expect(document.activeElement).toBe(
+    within(screen.container).getByRole("textbox", { name: accessibleName("Message", false) }),
+  );
 
   const renameInput = screen.getByRole("textbox", { name: "Thread title" });
-  renameInput.element().focus();
+  within(screen.container)
+    .getByRole("textbox", { name: accessibleName("Thread title", false) })
+    .focus();
   await screen.rerender(<ThreadProbe threadId="beta" />);
-  await act(() => vi.advanceTimersToNextFrame());
-  await expect.element(renameInput).toHaveFocus();
+  await act(() => rs.advanceTimersToNextFrame());
+  await expect.element(renameInput).toBeFocused();
 });
 
 function RequestProbe() {
@@ -70,5 +76,5 @@ function RequestProbe() {
 
 it("leaves focus on a request that was opened in the thread", async () => {
   await using screen = await render(<RequestProbe />, { router: false });
-  await expect.element(screen.getByRole("button", { name: "Approve" })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: "Approve" })).toBeFocused();
 });

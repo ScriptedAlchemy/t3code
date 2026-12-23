@@ -1,10 +1,9 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { commands } from "vite-plus/test/browser";
+import { commands } from "@rstest/browser";
 
 import { randomUUID } from "../src/lib/utils";
 
-const modules = ["/src/composerDraftStore.ts", "/src/composerDraftSync.ts"];
 // Test files that run at once share the list of tabs, so a counter would name them alike.
 const newName = () => `tab-${randomUUID()}`;
 const opened = new Set<string>();
@@ -53,7 +52,7 @@ export type DraftTab = ReturnType<typeof draftTab>;
 
 export async function openDraftTab(ref: ScopedThreadRef): Promise<DraftTab> {
   const name = newName();
-  await commands.realTab(name, { type: "open", modules });
+  await commands.realTab(name, { type: "open" });
   return draftTab(name, ref);
 }
 

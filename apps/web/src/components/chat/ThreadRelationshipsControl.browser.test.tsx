@@ -8,12 +8,12 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   projection: null as unknown,
   commandSucceeds: false,
   relatedShells: [] as unknown[],
@@ -27,8 +27,8 @@ const state = vi.hoisted(() => ({
   archivedThreads: [] as unknown[],
 }));
 
-vi.mock(import("../../state/query"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/query"), () => ({
+  ...actualStateQuery,
   useEnvironmentQuery: ((atom: unknown) =>
     atom === null
       ? { data: null, isSuccess: false, isPending: false }
@@ -47,8 +47,8 @@ vi.mock(import("../../state/query"), async (original) => ({
           }) as never,
 }));
 
-vi.mock(import("../../state/orchestration"), async (original) => {
-  const actual = await original();
+rs.mock(import("../../state/orchestration"), () => {
+  const actual = actualStateOrchestration;
   return {
     ...actual,
     orchestrationEnvironment: {
@@ -58,12 +58,12 @@ vi.mock(import("../../state/orchestration"), async (original) => {
   };
 });
 
-vi.mock(import("@effect/atom-react"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@effect/atom-react"), () => ({
+  ...actualEffectAtomReact,
   useAtomValue: (() => false) as never,
 }));
 
-vi.mock(import("../../state/entities"), () => ({
+rs.mock(import("../../state/entities"), () => ({
   useReopenedRemoteTasks: () => new Set(),
   useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
     ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null) as never,
@@ -84,7 +84,7 @@ vi.mock(import("../../state/entities"), () => ({
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
 }));
-vi.mock(import("../../state/environments"), () => ({
+rs.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
   useEnvironments: (() => []) as never,
   usePrimaryEnvironment: (() => null) as never,
@@ -94,16 +94,16 @@ vi.mock(import("../../state/environments"), () => ({
       : null) as never,
   useEnvironmentProviders: () => state.providers,
 }));
-vi.mock(import("../../state/peerLinks"), () => ({
+rs.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,
   useLinkedEnvironments: (() => new Map()) as never,
 }));
-vi.mock(import("../../lib/archivedThreadsState"), () => ({
+rs.mock(import("../../lib/archivedThreadsState"), () => ({
   useArchivedThreadSnapshots: (() => ({
     snapshots: [{ environmentId: "environment", snapshot: { threads: state.archivedThreads } }],
   })) as never,
 }));
-vi.mock(import("../../state/use-atom-command"), () => ({
+rs.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: (() => async () =>
     state.commandSucceeds
       ? AsyncResult.success(undefined)
@@ -118,6 +118,13 @@ import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPane
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ToastProvider } from "../ui/toast";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
+import * as actualStateOrchestration from "../../state/orchestration" with {
+  rstest: "importActual",
+};
+import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
+import { within } from "@testing-library/dom";
+import { requiredElement } from "../../../test/browserActions";
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");
@@ -181,8 +188,8 @@ it.each([["merge", "Could not merge back"]])(
     state.commandSucceeds = true;
     await runAction();
 
-    await expect.element(page.getByText(title, { exact: true })).not.toBeInTheDocument();
-    await vi.waitFor(() => {
+    await expect.element(page.getByText(title, { exact: true })).not.toBeAttached();
+    await rs.waitFor(() => {
       expect(screen.router?.state.location.pathname).toBe(
         action === "merge" ? "/environment/source" : "/environment/fork",
       );
@@ -282,7 +289,7 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
   expect(screen.router?.state.location.pathname).toBe("/");
   // Idle children can be omitted from the shell; the route loads the child's own detail.
   await child.click({ modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"] });
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/local/omitted-child"),
   );
   expect(panel().surfaces).toHaveLength(1);
@@ -302,7 +309,7 @@ it("lays a right-to-left parent thread title out right to left", async () => {
   );
   const title = screen.getByText(parentTitle, { exact: true });
   await expect.element(title).toBeVisible();
-  expect(title.element().getAttribute("dir")).toBe("rtl");
+  expect(within(screen.container).getByText(parentTitle).getAttribute("dir")).toBe("rtl");
 });
 
 it("lays a right-to-left title out right to left in the Lineage row tooltip", async () => {
@@ -319,10 +326,14 @@ it("lays a right-to-left title out right to left in the Lineage row tooltip", as
   );
   await screen.getByText(parentTitle, { exact: true }).hover();
   const tooltipTitle = page.getByText(parentTitle, { exact: true }).last();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(page.getByText(parentTitle, { exact: true }).all()).toHaveLength(2);
   });
   await expect.element(tooltipTitle).toBeVisible();
-  expect(tooltipTitle.element().closest("button")).toBeNull();
-  expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
+  expect(
+    requiredElement(within(document.body).queryAllByText(parentTitle).at(-1)).closest("button"),
+  ).toBeNull();
+  expect(
+    requiredElement(within(document.body).queryAllByText(parentTitle).at(-1)).getAttribute("dir"),
+  ).toBe("rtl");
 });

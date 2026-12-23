@@ -1,13 +1,19 @@
 import type { DesktopUpdateState } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
+import * as actualStateDesktopUpdate from "../../state/desktopUpdate" with {
+  rstest: "importActual",
+};
+import * as react2 from "react" with { rstest: "importActual" };
+import * as actualEnv from "../../env" with { rstest: "importActual" };
+import { asLocator } from "../../../test/browserActions";
 
-const mocks = vi.hoisted(() => {
+const mocks = rs.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
     version: 0,
@@ -25,22 +31,22 @@ const mocks = vi.hoisted(() => {
     },
   };
 });
-vi.mock("../../state/desktopUpdate", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../state/desktopUpdate")>()),
-  useDesktopUpdateState: (await import("react")).useSyncExternalStore.bind(
+rs.mock("../../state/desktopUpdate", () => ({
+  ...actualStateDesktopUpdate,
+  useDesktopUpdateState: react2.useSyncExternalStore.bind(
     null,
     mocks.subscribe,
     () => mocks.update,
   ),
 }));
-vi.mock("../../env", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../env")>()),
+rs.mock("../../env", () => ({
+  ...actualEnv,
   get isElectron() {
     return mocks.isElectron;
   },
 }));
-vi.mock("./useUpdateEverything", async () => {
-  const { useSyncExternalStore } = await import("react");
+rs.mock("./useUpdateEverything", () => {
+  const { useSyncExternalStore } = react2;
   return {
     useUpdateEverything: () => {
       useSyncExternalStore(mocks.subscribe, () => mocks.version);
@@ -103,11 +109,11 @@ describe("SidebarUpdatePill update everything", () => {
       status: "up-to-date",
       availableVersion: null,
     };
-    const checkForUpdate = vi.fn(async () => ({ checked: true, state: upToDate }));
+    const checkForUpdate = rs.fn(async () => ({ checked: true, state: upToDate }));
     using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
     setup(upToDate, { hasUpdates: true });
     await using screen = await render(<SidebarUpdatePill />);
-    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+    await screen.getByRole("button", { name: "Update everything" }).click();
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).toHaveBeenCalledOnce();
@@ -127,12 +133,12 @@ describe("SidebarUpdatePill update everything", () => {
       ],
     });
     await using screen = await render(<SidebarUpdatePill />);
-    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+    await screen.getByRole("button", { name: "Update everything" }).click();
 
     await expect.element(page.getByText("Nothing to update")).toBeVisible();
     await expect.element(page.getByText("1 skipped")).toBeVisible();
-    await expect.element(page.getByText("Update 0 machines?")).not.toBeInTheDocument();
-    await expect.element(page.getByRole("table")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Update 0 machines?")).not.toBeAttached();
+    await expect.element(page.getByRole("table")).not.toBeAttached();
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
   });
 
@@ -144,14 +150,14 @@ describe("SidebarUpdatePill update everything", () => {
       availableVersion: null,
       message: "Automatic updates on Linux require the AppImage or the .deb package.",
     };
-    const checkForUpdate = vi.fn(async () => ({ checked: false, state: disabled }));
+    const checkForUpdate = rs.fn(async () => ({ checked: false, state: disabled }));
     using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
     setup(disabled, { isElectron: true, hasUpdates: true });
     await using screen = await render(<SidebarUpdatePill />);
 
     const button = screen.getByRole("button", { name: "Update everything" });
     await expect.element(button).toBeVisible();
-    await userEvent.click(button);
+    await asLocator(button).click();
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).not.toHaveBeenCalled();

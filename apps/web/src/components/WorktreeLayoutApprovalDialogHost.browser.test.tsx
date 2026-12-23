@@ -5,8 +5,8 @@ import {
   ProjectId,
   type WorktreeLayoutCommand,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { commands, page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { commands, page } from "@rstest/browser";
 
 // The popup sits above the dialog's backdrop only with the app's styles.
 import "~/index.css";
@@ -14,26 +14,26 @@ import "~/index.css";
 const environmentId = EnvironmentId.make("environment:layout");
 const projectId = ProjectId.make("project:layout");
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   commands: [] as WorktreeLayoutCommand[],
   approved: [] as unknown[],
 }));
 
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
+  ...actualT3toolsClientRuntimeStateRuntime,
   runAtomCommand: (async (_registry: unknown, command: string, value: { input: unknown }) => {
     if (command === "approve") state.approved.push(value.input);
     return { _tag: "Success", value: { commands: state.commands } };
   }) as never,
 }));
-vi.mock(
+rs.mock(
   import("../state/filesystem"),
   () =>
     ({
       filesystemEnvironment: { readLayoutCommands: "read", approveLayoutCommands: "approve" },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../state/session"),
   () =>
     ({
@@ -41,11 +41,11 @@ vi.mock(
         scope === AuthFilesystemReadScope || scope === AuthTerminalOperateScope,
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../state/presentation"),
   () => ({ environmentPresentations: { serverConfigsAtom: "server-configs" } }) as never,
 );
-vi.mock(
+rs.mock(
   import("../rpc/atomRegistry"),
   () => ({ appAtomRegistry: { get: () => new Map() } }) as never,
 );
@@ -53,6 +53,9 @@ vi.mock(
 import { act, render } from "../../test/render";
 import { ensureWorktreeLayoutApproved } from "../worktreeLayoutApproval";
 import { WorktreeLayoutApprovalDialogHost } from "./WorktreeLayoutApprovalDialogHost";
+import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
+  rstest: "importActual",
+};
 
 const ask = (command: string) => {
   state.commands = [{ kind: "create", command, approved: false }];
@@ -69,7 +72,7 @@ describe("worktree layout approval dialog", () => {
     });
     await expect.element(page.getByText("./scripts/new-workspace.sh")).toBeVisible();
 
-    await userEvent.hover(page.getByRole("button", { name: "Approve and continue" }));
+    await page.getByRole("button", { name: "Approve and continue" }).hover();
     await commands.pointerDown();
     let second: ReturnType<typeof ask> | undefined;
     try {
@@ -87,7 +90,7 @@ describe("worktree layout approval dialog", () => {
     await expect.element(page.getByText("./scripts/other.sh")).toBeVisible();
     expect(state.approved).toEqual([]);
 
-    await userEvent.click(page.getByRole("button", { name: "Approve and continue" }));
+    await page.getByRole("button", { name: "Approve and continue" }).click();
     await expect(second).resolves.toEqual({ status: "proceed" });
     expect(state.approved).toEqual([
       { projectId, approvals: [{ kind: "create", command: "./scripts/other.sh" }] },

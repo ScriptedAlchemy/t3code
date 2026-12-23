@@ -7,21 +7,27 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-vi.mock(import("~/state/session"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("~/state/session"), () => ({
+  ...actualStateSession,
   usePreparedConnection: (() => Option.none()) as never,
 }));
 
-vi.mock(import("~/state/use-atom-command"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("~/state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
 
 import { render } from "../../../test/render";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
+  rstest: "importActual",
+};
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 
@@ -84,5 +90,9 @@ it("does not offer to remove the only route a found-automatically route depends 
   await using screen = await render(routesList(learned));
   await expect.element(screen.getByText(/found automatically/)).toBeVisible();
 
-  expect(screen.getByRole("button", { name: "Remove LAN route" }).elements()).toHaveLength(0);
+  expect(
+    within(screen.container).queryAllByRole("button", {
+      name: accessibleName("Remove LAN route", false),
+    }),
+  ).toHaveLength(0);
 });

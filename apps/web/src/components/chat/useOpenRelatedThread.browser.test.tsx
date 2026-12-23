@@ -1,43 +1,46 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useRef } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+
 import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { childInputNowItem } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 import { useOpenRelatedThread } from "./useOpenRelatedThread";
+import * as t3toolsContractsSettings from "@t3tools/contracts/settings" with {
+  rstest: "importActual",
+};
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   shells: new Map<string, EnvironmentThreadShell>(),
   configs: new Map<string, { shellThreadFamilies: boolean }>(),
-  wait: vi.fn(async () => undefined),
+  wait: rs.fn(async () => undefined),
 }));
 
 // The banner under test shows no background work, and the real details pull in theme state.
-vi.mock("./BackgroundWorkDetails", () => ({ BackgroundWorkDetails: () => null }));
-vi.mock("../../hooks/useSettings", async () => {
-  const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
+rs.mock("./BackgroundWorkDetails", () => ({ BackgroundWorkDetails: () => null }));
+rs.mock("../../hooks/useSettings", () => {
+  const { DEFAULT_CLIENT_SETTINGS } = t3toolsContractsSettings;
   return { getClientSettings: () => DEFAULT_CLIENT_SETTINGS };
 });
-vi.mock("../../rpc/atomRegistry", () => ({
+rs.mock("../../rpc/atomRegistry", () => ({
   appAtomRegistry: {
     get: (atom: { kind: string; environmentId: string }) =>
       atom.kind === "config" ? state.configs.get(atom.environmentId) : { status: "live" },
   },
 }));
-vi.mock("../../state/server", () => ({
+rs.mock("../../state/server", () => ({
   serverEnvironment: {
     configValueAtom: (environmentId: string) => ({ kind: "config", environmentId }),
   },
 }));
-vi.mock("../../state/shell", () => ({
+rs.mock("../../state/shell", () => ({
   environmentShell: {
     stateValueAtom: (environmentId: string) => ({ kind: "shell", environmentId }),
   },
 }));
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   readThreadShell: (ref: ScopedThreadRef) =>
     state.shells.get(`${ref.environmentId}:${ref.threadId}`) ?? null,
   waitForThreadShell: state.wait,
@@ -89,8 +92,8 @@ it.each(["Open approval", "Validate on MINI", "Open question"])(
     await using screen = await render(<Banner child={child} />, {
       router: "/parent-machine/parent",
     });
-    await userEvent.click(screen.getByRole("button", { name: label, exact: true }));
-    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/mini/child"));
+    await screen.getByRole("button", { name: label, exact: true }).click();
+    await rs.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/mini/child"));
   },
 );
 
@@ -99,8 +102,8 @@ it("keeps local child approvals on their machine", async () => {
   await using screen = await render(<Banner child={child} />, {
     router: "/parent-machine/parent",
   });
-  await userEvent.click(screen.getByRole("button", { name: "Open approval" }));
-  await vi.waitFor(() =>
+  await screen.getByRole("button", { name: "Open approval" }).click();
+  await rs.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/parent-machine/child"),
   );
 });

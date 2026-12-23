@@ -9,12 +9,12 @@ import {
 } from "@t3tools/contracts";
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   title: "Test PR",
   issuesSupported: false,
   isDraft: false,
@@ -22,23 +22,23 @@ const state = vi.hoisted(() => ({
   status: "success" as PullRequestCheck["status"],
   extraStatus: null as PullRequestCheck["status"] | null,
   mergeMethods: ["merge"] as Array<"merge" | "squash" | "rebase">,
-  perform: vi.fn(),
-  newThread: vi.fn(),
-  prepareThread: vi.fn(),
+  perform: rs.fn(),
+  newThread: rs.fn(),
+  prepareThread: rs.fn(),
   checkoutError: null as Error | null,
-  addToast: vi.fn(),
-  updateToast: vi.fn(),
+  addToast: rs.fn(),
+  updateToast: rs.fn(),
   projects: [] as unknown[],
   pullRequests: [] as unknown[],
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
 }));
 
-vi.mock(import("~/state/use-atom-command"), () => ({
+rs.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => state.perform) as never,
 }));
 
-vi.mock(import("~/state/entities"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("~/state/entities"), () => ({
+  ...actualStateEntities,
   // Rows render a pull request only with a project, so this does not reach tests that pass none.
   useServerConfigs: (() =>
     new Map([
@@ -51,7 +51,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
   useQuietThreadShell: ((ref: unknown) =>
     ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,
 }));
-vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
+rs.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
 
 const queryData = () => ({
   projectId: ProjectId.make("project"),
@@ -82,12 +82,12 @@ const queryData = () => ({
     rebase: state.mergeMethods.includes("rebase"),
   },
 });
-vi.mock(import("~/state/query"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("~/state/query"), () => ({
+  ...actualStateQuery,
   useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
     select(AsyncResult.success(queryData()))) as never,
   useEnvironmentQueryIsNewer: () => true,
-  useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
+  useEnvironmentQueryRefresh: () => ({ refresh: rs.fn(), isPending: () => false }),
   useEnvironmentQuery: (() => ({
     data: {
       code: { additions: 1, deletions: 0 },
@@ -99,26 +99,32 @@ vi.mock(import("~/state/query"), async (importOriginal) => ({
     isPending: false,
   })) as never,
 }));
-vi.mock(import("../pullRequest/usePullRequestActions"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../pullRequest/usePullRequestActions"), () => ({
+  ...actualPullRequestUsePullRequestActions,
   usePullRequestDefaultMergeMethodResolver: ((_environmentId: unknown, projectId: unknown) => () =>
     state.projectMergeMethods[String(projectId)]) as never,
 }));
 
-vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/hooks/useHandleNewThread"), () => ({
+  ...actualHooksUseHandleNewThread,
   useNewThreadHandler: (() => state.newThread) as never,
 }));
-vi.mock(import("~/state/sourceControlActions"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/sourceControlActions"), () => ({
+  ...actualStateSourceControlActions,
   usePreparePullRequestThreadAction: (() => ({
     run: state.prepareThread,
     isAllowed: true,
     error: state.checkoutError,
   })) as never,
 }));
-vi.mock(import("../ui/toast"), async (original) => {
-  const actual = await original();
+rs.mock(import("../ui/toast"), () => {
+  const actual = {
+    ToastProvider: actualToastProvider,
+    toastManager: actualToastManager,
+    AnchoredToastProvider: actualAnchoredToastProvider,
+    anchoredToastManager: actualAnchoredToastManager,
+    stackedThreadToast: actualStackedThreadToast,
+  };
   return {
     ...actual,
     toastManager: {
@@ -135,6 +141,26 @@ import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
+import * as actualStateEntities from "~/state/entities" with { rstest: "importActual" };
+import * as actualStateQuery from "~/state/query" with { rstest: "importActual" };
+import * as actualPullRequestUsePullRequestActions from "../pullRequest/usePullRequestActions" with {
+  rstest: "importActual",
+};
+import * as actualHooksUseHandleNewThread from "~/hooks/useHandleNewThread" with {
+  rstest: "importActual",
+};
+import * as actualStateSourceControlActions from "~/state/sourceControlActions" with {
+  rstest: "importActual",
+};
+import {
+  ToastProvider as actualToastProvider,
+  toastManager as actualToastManager,
+  AnchoredToastProvider as actualAnchoredToastProvider,
+  anchoredToastManager as actualAnchoredToastManager,
+  stackedThreadToast as actualStackedThreadToast,
+} from "../ui/toast" with { rstest: "importActual" };
+import { within } from "@testing-library/dom";
+import { requiredElement } from "../../../test/browserActions";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -192,7 +218,7 @@ it("merges with the last selected merge method", async () => {
           status={null}
           project={repositoryProject}
           label="Test PR"
-          onOpen={vi.fn()}
+          onOpen={rs.fn()}
         />,
       );
     });
@@ -260,7 +286,7 @@ it("adds the failing checks to a given composer instead of opening a new thread"
         status={null}
         project={repositoryProject}
         label="Test PR"
-        onOpen={vi.fn()}
+        onOpen={rs.fn()}
         composerTarget={threadRef}
       />,
     );
@@ -329,14 +355,14 @@ it("lays a right-to-left title out right to left in the row's card, so a long on
         status={null}
         project={repositoryProject}
         label="#1"
-        onOpen={vi.fn()}
+        onOpen={rs.fn()}
       />,
     );
   });
-  await userEvent.hover(screen.getByText(title));
+  await screen.getByText(title).hover();
   const label = page.getByText(title, { exact: true }).nth(1);
   await expect.element(label).toBeVisible();
-  const element = label.element() as HTMLElement;
+  const element = requiredElement(within(document.body).queryAllByText(title).at(1)) as HTMLElement;
   const range = document.createRange();
   range.setStart(element.firstChild!, 0);
   range.setEnd(element.firstChild!, "إصلاح".length);

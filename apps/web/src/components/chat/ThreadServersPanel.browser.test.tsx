@@ -1,12 +1,12 @@
 import { EnvironmentId, ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const shell = vi.hoisted(() => ({ openExternal: vi.fn(async (_url: string) => undefined) }));
+const shell = rs.hoisted(() => ({ openExternal: rs.fn(async (_url: string) => undefined) }));
 
-vi.mock("~/env", () => ({ isElectron: true }));
-vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock("~/env", () => ({ isElectron: true }));
+rs.mock(import("../../state/portForwards"), () => ({
+  ...actualStatePortForwards,
   canForwardPorts: () => true,
   useForwardLocality: () => "remote" as const,
   usePortForwards: () => [],
@@ -16,25 +16,25 @@ vi.mock(import("../../state/portForwards"), async (importOriginal) => ({
     localPort: 45000,
   })) as never,
 }));
-vi.mock(import("../../state/session"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/session"), () => ({
+  ...actualStateSession,
   useEnvironmentScope: () => true,
 }));
-vi.mock(import("../../state/environments"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../state/environments"), () => ({
+  ...actualStateEnvironments,
   useEnvironment: (() => ({
     connection: { phase: "connected" },
     entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
     serverConfig: null,
   })) as never,
 }));
-vi.mock(import("../../localApi"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../localApi"), () => ({
+  ...actualLocalApi,
   readLocalApi: (() => ({ shell })) as never,
 }));
 
-vi.mock(import("../../portDiscoveryState"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../../portDiscoveryState"), () => ({
+  ...actualPortDiscoveryState,
   useThreadDiscoveredPorts: () =>
     Array.from(
       { length: 10 },
@@ -51,6 +51,13 @@ vi.mock(import("../../portDiscoveryState"), async (importOriginal) => ({
 
 import { render } from "../../../test/render";
 import { ThreadServersPanel } from "./ThreadServersPanel";
+import * as actualStatePortForwards from "../../state/portForwards" with { rstest: "importActual" };
+import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
+import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
+import * as actualLocalApi from "../../localApi" with { rstest: "importActual" };
+import * as actualPortDiscoveryState from "../../portDiscoveryState" with {
+  rstest: "importActual",
+};
 
 const panel = (threadId: string) => (
   <ThreadServersPanel
@@ -63,7 +70,7 @@ it("opens a remote server in the system browser through the forward a modified c
   shell.openExternal.mockClear();
   await using _screen = await render(panel("a"));
   await page.getByText("localhost:3000", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(shell.openExternal).toHaveBeenCalledWith("http://localhost:45000/"),
   );
 });

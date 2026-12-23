@@ -1,29 +1,21 @@
+import { commands } from "@rstest/browser";
 import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import "~/index.css";
 
-// Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
-const { refresh, assetUrlState, pdfOpens, pdfWorkerUrl } = await vi.hoisted(async () => {
-  const { default: source } = await import("pdfjs-dist/build/pdf.worker.min.mjs?raw");
-  return {
-    refresh: vi.fn<() => Promise<string | null>>(),
-    assetUrlState: vi.fn<() => import("~/assets/assetUrls").AssetUrlState>(),
-    pdfOpens: [] as Array<(task: import("pdfjs-dist").PDFDocumentLoadingTask) => void>,
-    pdfWorkerUrl: URL.createObjectURL(new Blob([source], { type: "text/javascript" })),
-  };
-});
-
-vi.mock(import("pdfjs-dist/build/pdf.worker.min.mjs?url"), () => ({
-  default: pdfWorkerUrl,
+const { refresh, assetUrlState, pdfOpens } = rs.hoisted(() => ({
+  refresh: rs.fn<() => Promise<string | null>>(),
+  assetUrlState: rs.fn<() => import("~/assets/assetUrls").AssetUrlState>(),
+  pdfOpens: [] as Array<(task: import("pdfjs-dist").PDFDocumentLoadingTask) => void>,
 }));
 
 // Like the real hook, the callback is a new function whenever its resource object is.
 const refreshers = new WeakMap<object, () => Promise<string | null>>();
-vi.mock(import("~/assets/assetUrls"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/assets/assetUrls"), () => ({
+  ...actualAssetsAssetUrls,
   useAssetUrlRefresh: (_environmentId, resource) => {
     if (!resource) return refresh;
     let callback = refreshers.get(resource);
@@ -33,8 +25,8 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   useAssetUrlState: assetUrlState,
 }));
 // Hands each document pdf.js opens to the PDF test, which awaits its load instead of a poll window.
-vi.mock(import("./pdfDocument"), async (original) => {
-  const actual = await original();
+rs.mock(import("./pdfDocument"), () => {
+  const actual = actualPdfDocument;
   return {
     ...actual,
     openPdf: (bytes) => {
@@ -47,7 +39,7 @@ vi.mock(import("./pdfDocument"), async (original) => {
 
 // The real source view highlights through a worker pool; the text it receives is what matters here.
 // Never load the original: its highlighter graph can outlast waitFor on a cold CI browser.
-vi.mock(import("./ReadOnlySourcePreview"), () => ({
+rs.mock(import("./ReadOnlySourcePreview"), () => ({
   default: ({ text, wordWrap }: { text: string; wordWrap?: boolean }) => (
     <pre data-word-wrap={String(wordWrap)}>{text}</pre>
   ),
@@ -56,9 +48,9 @@ vi.mock(import("./ReadOnlySourcePreview"), () => ({
 // The Word engine compiles about 30 MB of WebAssembly in a fresh worker per document, which took
 // 10-17 s per test on loaded CI runners. These tests cover fetching, preparation and remounts, so
 // the stand-in shows the prepared body's text instead of laying it out.
-vi.mock(import("./office/WordDocument"), async () => {
-  const { use } = await import("react");
-  const { default: Zip } = await import("jszip");
+rs.mock(import("./office/WordDocument"), () => {
+  const { use } = react2;
+  const { default: Zip } = jszip2;
   const texts = new WeakMap<ArrayBuffer, Promise<string>>();
   const read = (bytes: ArrayBuffer) =>
     Zip.loadAsync(bytes)
@@ -87,6 +79,12 @@ import type { TextPreviewResult } from "./largeTextProtocol";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import { ToastProvider } from "~/components/ui/toast";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
+import * as actualAssetsAssetUrls from "~/assets/assetUrls" with { rstest: "importActual" };
+import * as actualPdfDocument from "./pdfDocument" with { rstest: "importActual" };
+import * as react2 from "react" with { rstest: "importActual" };
+import * as jszip2 from "jszip" with { rstest: "importActual" };
+import { accessibleName, pressKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
@@ -127,24 +125,24 @@ describe("bounded binary previews", () => {
       const back = () =>
         screen.container.querySelector<HTMLButtonElement>('[aria-label="Back to archive"]')!;
       const preview = () => screen.container.querySelector("pre")?.textContent;
-      await vi.waitFor(() => expect(rows()).toEqual(["a"]), 10_000);
+      await rs.waitFor(() => expect(rows()).toEqual(["a"]), 10_000);
       await act(() => buttons()[0]!.click());
-      await vi.waitFor(() =>
+      await rs.waitFor(() =>
         expect(rows()).toEqual(["dot.ipynb", "hello.txt", "hello.txt", "notes.rtf"]),
       );
       await act(() => buttons()[1]!.click());
-      await vi.waitFor(() => expect(preview()).toContain("nested hello"), 10_000);
+      await rs.waitFor(() => expect(preview()).toContain("nested hello"), 10_000);
       await act(() => back().click());
       await act(() => buttons()[2]!.click());
-      await vi.waitFor(() => expect(preview()).toContain("plain hello"), 10_000);
+      await rs.waitFor(() => expect(preview()).toContain("plain hello"), 10_000);
       await act(() => back().click());
       await act(() => buttons()[0]!.click());
-      await vi.waitFor(() => expect(preview()).toContain("dot hello"), 10_000);
+      await rs.waitFor(() => expect(preview()).toContain("dot hello"), 10_000);
       await act(() => back().click());
       await act(() => buttons()[3]!.click());
-      await vi.waitFor(() => expect(preview()).toContain("rtf hello"), 10_000);
+      await rs.waitFor(() => expect(preview()).toContain("rtf hello"), 10_000);
       await act(() => back().click());
-      await vi.waitFor(() =>
+      await rs.waitFor(() =>
         expect(rows()).toEqual(["dot.ipynb", "hello.txt", "hello.txt", "notes.rtf"]),
       );
       const parent = () =>
@@ -169,11 +167,11 @@ describe("bounded binary previews", () => {
       const names = () => [
         ...screen.container.querySelectorAll<HTMLSpanElement>("tbody button > span"),
       ];
-      await vi.waitFor(() => expect(names()).toHaveLength(2), 10_000);
+      await rs.waitFor(() => expect(names()).toHaveLength(2), 10_000);
       const hebrew = names().find((name) => name.textContent?.startsWith("דוח"))!;
       expect(hebrew.getAttribute("dir")).toBe("rtl");
       await act(() => hebrew.closest("button")!.click());
-      await vi.waitFor(() =>
+      await rs.waitFor(() =>
         expect(screen.container.querySelector("pre")?.textContent).toBe("שלום"),
       );
       const heading = [...screen.container.querySelectorAll("span")].find(
@@ -256,91 +254,46 @@ describe("bounded binary previews", () => {
     }
     const infoRange = `bytes=${offsets[2]!}-${offsets[2]! + fileChunks[1]!.length - 1}`;
 
-    const session = cdp();
+    const failed = rs.fn();
     let heldNetworkId: string | undefined;
-    const failed = vi.fn();
-    const onAttached = (event: { sessionId: string }) => {
-      void session
-        .send("Target.sendMessageToTarget", {
-          sessionId: event.sessionId,
-          message: JSON.stringify({ id: 1, method: "Network.enable" }),
-        })
-        .catch(() => undefined);
-    };
-    const onTargetMessage = (event: { message: string }) => {
-      const parsed = JSON.parse(event.message) as { method?: string; params?: unknown };
-      if (parsed.method === "Network.loadingFailed") failed(parsed.params);
-    };
-    const onPaused = (event: {
-      requestId: string;
-      networkId?: string;
-      request: { headers: Record<string, string> };
-    }) => {
-      const range = event.request.headers.Range ?? event.request.headers.range ?? "";
-      if (range === infoRange) {
-        heldNetworkId = event.networkId;
-        return;
-      }
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (!match) return;
-      const start = match[1] ? Number(match[1]) : image.length - Number(match[2]);
-      const end = match[1] && match[2] ? Number(match[2]) : image.length - 1;
-      const slice = image.subarray(start, end + 1);
-      void session
-        .send("Fetch.fulfillRequest", {
-          requestId: event.requestId,
-          responseCode: 206,
-          responseHeaders: [
-            { name: "Content-Range", value: `bytes ${start}-${end}/${image.length}` },
-            { name: "Content-Length", value: String(slice.length) },
-          ],
-          body: toBase64(slice),
-        })
-        .catch(() => undefined);
-    };
-    session.on("Target.attachedToTarget", onAttached);
-    session.on("Target.receivedMessageFromTarget", onTargetMessage);
-    session.on("Fetch.requestPaused", onPaused);
+    await commands.traceArchive(toBase64(image), infoRange);
     try {
-      await session.send("Target.setAutoAttach", {
-        autoAttach: true,
-        waitForDebuggerOnStart: false,
-        flatten: false,
-      });
-      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/split-demo.dmg" }] });
       await using screen = await render(
         <BinaryViewer src="/split-demo.dmg" name="split-demo.dmg" kind="archive" />,
       );
-      await vi.waitFor(
-        () => expect(screen.getByRole("button", { name: "Demo.app" }).query()).not.toBeNull(),
+      await rs.waitFor(
+        () =>
+          expect(
+            within(screen.container).queryByRole("button", {
+              name: accessibleName("Demo.app", false),
+            }),
+          ).not.toBeNull(),
         10_000,
       );
       await screen.getByRole("button", { name: "Demo.app" }).click();
       await screen.getByRole("button", { name: "Contents" }).click();
       await screen.getByRole("button", { name: "Info.plist" }).click();
-      await vi.waitFor(() => expect(heldNetworkId).toBeDefined());
+      await rs.waitFor(async () => {
+        const trace = await commands.readArchiveTrace();
+        heldNetworkId = trace.heldNetworkId;
+        for (const event of trace.failed) failed(event);
+        expect(heldNetworkId).toBeDefined();
+      });
       await screen.getByRole("button", { name: "Back to archive" }).click();
-      await vi.waitFor(() =>
+      await rs.waitFor(async () => {
+        for (const event of (await commands.readArchiveTrace()).failed) failed(event);
         expect(failed).toHaveBeenCalledWith(
           expect.objectContaining({ requestId: heldNetworkId, canceled: true }),
-        ),
-      );
+        );
+      });
       await screen.getByRole("button", { name: "MacOS" }).click();
       await screen.getByRole("button", { name: "Demo" }).click();
-      await vi.waitFor(
+      await rs.waitFor(
         () => expect(screen.container.querySelector("pre")?.textContent).toContain("#!/bin/sh"),
         10_000,
       );
     } finally {
-      session.off("Target.attachedToTarget", onAttached);
-      session.off("Target.receivedMessageFromTarget", onTargetMessage);
-      session.off("Fetch.requestPaused", onPaused);
-      await session.send("Fetch.disable");
-      await session.send("Target.setAutoAttach", {
-        autoAttach: false,
-        waitForDebuggerOnStart: false,
-        flatten: false,
-      });
+      await commands.stopTracingArchive();
     }
   });
 
@@ -363,7 +316,7 @@ describe("bounded binary previews", () => {
         await using screen = await render(
           <BinaryViewer src={src} name="orders.sqlite" kind="sqlite" />,
         );
-        await vi.waitFor(
+        await rs.waitFor(
           () =>
             expect([...screen.container.querySelectorAll("th")].map((x) => x.textContent)).toEqual([
               "price",
@@ -381,28 +334,28 @@ describe("bounded binary previews", () => {
         ]);
         const trigger = screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!;
         await act(() => trigger.focus());
-        await userEvent.keyboard("{Enter}");
+        await pressKeys("{Enter}");
         await expect
           .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
           .toBeVisible();
         await expect
           .element(page.getByRole("option", { name: "sqliteData (1 row)" }))
-          .toHaveFocus();
-        await userEvent.keyboard("{ArrowDown}");
+          .toBeFocused();
+        await pressKeys("{ArrowDown}");
         await expect
           .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
-          .toHaveFocus();
-        await userEvent.keyboard("{Enter}");
+          .toBeFocused();
+        await pressKeys("{Enter}");
         await expect.element(page.getByRole("cell", { name: "42", exact: true })).toBeVisible();
         expect([...screen.container.querySelectorAll("td")].map((x) => x.textContent)).toEqual([
           "42",
         ]);
-        await expect.element(trigger).toHaveFocus();
-        await userEvent.keyboard("{Enter}");
+        await expect.element(trigger).toBeFocused();
+        await pressKeys("{Enter}");
         await expect
           .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
           .toBeVisible();
-        await userEvent.keyboard("{Escape}");
+        await pressKeys("{Escape}");
       } finally {
         URL.revokeObjectURL(src);
         await page.viewport(1280, 800);
@@ -422,7 +375,7 @@ describe("bounded binary previews", () => {
         file={file}
       />,
     );
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(screen.container.querySelector("img")?.getAttribute("src")).toMatch(
         /^data:image\/svg\+xml;base64,/,
       ),
@@ -434,7 +387,7 @@ describe("bounded binary previews", () => {
       type: "image/svg+xml",
     });
     const read = file.arrayBuffer.bind(file);
-    const arrayBuffer = vi
+    const arrayBuffer = rs
       .fn<() => Promise<ArrayBuffer>>()
       .mockRejectedValueOnce(new Error("read failed"))
       .mockImplementation(read);
@@ -447,13 +400,13 @@ describe("bounded binary previews", () => {
         file={file}
       />,
     );
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
         "The attachment is unavailable.",
       ),
     );
     await screen.getByRole("button", { name: "Try again" }).click();
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(screen.container.querySelector("img")?.getAttribute("src")).toMatch(
         /^data:image\/svg\+xml;base64,/,
       ),
@@ -518,18 +471,18 @@ describe("large text preview recovery", () => {
     try {
       state(`${original}#initial`, "one");
       await using screen = await render(preview("first"));
-      await vi.waitFor(() => expect(workers).toHaveLength(1));
-      await vi.waitFor(() => expect(screen.container.textContent).toContain("original"));
+      await rs.waitFor(() => expect(workers).toHaveLength(1));
+      await rs.waitFor(() => expect(screen.container.textContent).toContain("original"));
       // A cold worker can take longer than waitFor allows to load and index on CI.
       await indexed[0];
-      await vi.waitFor(() => expect(screen.container.textContent).toContain("1,000 lines"));
+      await rs.waitFor(() => expect(screen.container.textContent).toContain("1,000 lines"));
       const viewport = screen.container.querySelector<HTMLElement>('[tabindex="0"]')!;
       await act(() =>
         viewport.dispatchEvent(
           new WheelEvent("wheel", { deltaY: 250, bubbles: true, cancelable: true }),
         ),
       );
-      await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+      await rs.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
       const scrollTop = viewport.scrollTop;
       state(`${original}#renewed`, "one");
       await screen.rerender(preview("unrelated-command"));
@@ -539,15 +492,15 @@ describe("large text preview recovery", () => {
       state(`${changed}#updated`, "two");
       await screen.rerender(preview("file-edit"));
       // The prefetched first screen paints before the worker starts, so wait for the worker itself.
-      await vi.waitFor(() => expect(workers).toHaveLength(2));
-      await vi.waitFor(() => expect(screen.container.textContent).toContain("changed"));
+      await rs.waitFor(() => expect(workers).toHaveLength(2));
+      await rs.waitFor(() => expect(screen.container.textContent).toContain("changed"));
       await screen.rerender(preview("file-edit", 1));
-      await vi.waitFor(() => expect(workers).toHaveLength(3));
-      await vi.waitFor(() => expect(screen.container.textContent).toContain("changed"));
+      await rs.waitFor(() => expect(workers).toHaveLength(3));
+      await rs.waitFor(() => expect(screen.container.textContent).toContain("changed"));
       state(`${original}#legacy`);
       await screen.rerender(preview("legacy-edit", 1));
-      await vi.waitFor(() => expect(workers).toHaveLength(4));
-      await vi.waitFor(() => expect(screen.container.textContent).toContain("original"));
+      await rs.waitFor(() => expect(workers).toHaveLength(4));
+      await rs.waitFor(() => expect(screen.container.textContent).toContain("original"));
       assetUrlState.mockReturnValue({ _tag: "Failure" });
       await screen.rerender(preview("legacy-edit", 1));
       expect(screen.container.textContent).toContain("Unable to load file preview.");
@@ -559,7 +512,7 @@ describe("large text preview recovery", () => {
       await screen.getByRole("button", { name: "Try again" }).click();
       expect(refresh).toHaveBeenCalledOnce();
       await screen.rerender(preview("legacy-edit", 1));
-      await vi.waitFor(() => expect(screen.container.textContent).toContain("changed"));
+      await rs.waitFor(() => expect(screen.container.textContent).toContain("changed"));
       expect(screen.container.querySelector('[role="alert"]')).toBeNull();
     } finally {
       URL.revokeObjectURL(original);
@@ -572,12 +525,12 @@ describe("standalone Mermaid previews", () => {
     'A@{ "img": "//attacker.invalid/pixel.png" }',
     'A["<img src=//attacker.invalid/pixel.png>"]',
   ])("rejects resource syntax before Mermaid lays out %s", async (node) => {
-    using imageSource = vi
+    using imageSource = rs
       .spyOn(HTMLImageElement.prototype, "src", "set")
       .mockImplementation(() => {});
     await using screen = await render(<MermaidFilePreview text={`flowchart LR\n${node}`} />);
     // The first case loads the Mermaid viewer chunk, which can take over a second on a slow runner.
-    await vi.waitFor(
+    await rs.waitFor(
       () =>
         expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
           "Show Mermaid source",
@@ -621,7 +574,7 @@ it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async (
   const frame = screen.container.querySelector("iframe")!;
   const item = (format: string) =>
     frame.contentDocument?.querySelector(`li[data-odf-format="${format}"]`);
-  await vi.waitFor(() => expect(item("1")).toBeTruthy());
+  await rs.waitFor(() => expect(item("1")).toBeTruthy());
   const counter = (format: string) =>
     frame.contentWindow!.getComputedStyle(item(format)!).getPropertyValue("--odf-counter");
   expect(counter("i")).toBe("lower-roman");
@@ -639,8 +592,8 @@ it("grows a wide output by the horizontal scrollbar its frame paints", async () 
   const body = () => frame.contentDocument!.body;
   const height = (scrollbar: number) =>
     `${Math.ceil(body().getBoundingClientRect().height) + scrollbar}px`;
-  await vi.waitFor(() => expect(body().querySelector("table")).not.toBeNull());
-  await vi.waitFor(() => expect(frame.style.height).toBe(height(0)));
+  await rs.waitFor(() => expect(body().querySelector("table")).not.toBeNull());
+  await rs.waitFor(() => expect(frame.style.height).toBe(height(0)));
   // Headless Chromium hides scrollbars; stand in for a classic one taking 10px of the frame.
   const view = frame.contentWindow!;
   Object.defineProperty(frame.contentDocument!.documentElement, "clientHeight", {
@@ -648,19 +601,15 @@ it("grows a wide output by the horizontal scrollbar its frame paints", async () 
   });
   // Wider than the body's 860px cap, so only the root element resizes.
   frame.parentElement!.style.width = "1000px";
-  await vi.waitFor(() => expect(frame.style.height).toBe(height(10)));
+  await rs.waitFor(() => expect(frame.style.height).toBe(height(10)));
 });
 
 it("cancels a sent video's pending download when its preview closes", async () => {
-  const session = cdp();
-  const paused = vi.fn<(event: { networkId?: string }) => void>();
-  const failed = vi.fn();
-  session.on("Fetch.requestPaused", paused);
-  session.on("Network.loadingFailed", failed);
-  await session.send("Network.enable");
+  const paused = rs.fn<(event: { networkId?: string }) => void>();
+  const failed = rs.fn();
   refresh.mockReset().mockResolvedValue("/pending-attachment.mp4");
+  await commands.traceRequests("*/pending-attachment.mp4");
   try {
-    await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-attachment.mp4" }] });
     await using screen = await render(
       <AttachmentFilePreview
         name="clip.mp4"
@@ -669,18 +618,19 @@ it("cancels a sent video's pending download when its preview closes", async () =
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "clip" }}
       />,
     );
-    await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+    await rs.waitFor(async () => {
+      for (const event of await commands.takePausedRequests()) paused(event);
+      expect(paused).toHaveBeenCalledTimes(1);
+    });
     const requestId = paused.mock.calls[0]![0].networkId;
     expect(requestId).toBeDefined();
     await screen.unmount();
-    await vi.waitFor(() =>
-      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true })),
-    );
+    await rs.waitFor(async () => {
+      for (const event of await commands.takeFailedRequests()) failed(event);
+      expect(failed).toHaveBeenCalledWith(expect.objectContaining({ requestId, canceled: true }));
+    });
   } finally {
-    session.off("Fetch.requestPaused", paused);
-    session.off("Network.loadingFailed", failed);
-    await session.send("Fetch.disable");
-    await session.send("Network.disable");
+    await commands.stopTracingRequests();
   }
 });
 
@@ -697,7 +647,7 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
   );
   try {
     await using screen = await render(preview());
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    await rs.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
     // FilePreviewPanel rebuilds `asset` when an agent command completes.
     await screen.rerender(preview());
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -712,7 +662,7 @@ it.each(["draft", "thread"] as const)(
     refresh.mockResolvedValue("https://example.test/binary.txt");
     using _fetch = stubGlobal(
       "fetch",
-      vi.fn(async () => new Response("invalid\0text")),
+      rs.fn(async () => new Response("invalid\0text")),
     );
     await using screen = await render(
       <AttachmentFilePreview
@@ -728,7 +678,7 @@ it.each(["draft", "thread"] as const)(
         }}
       />,
     );
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(screen.container.textContent).toContain(
         "This file contains binary data and cannot be shown as text.",
       ),
@@ -777,14 +727,14 @@ it("refreshes authorization and retries a failed streamed attachment", async () 
 
     await screen.getByRole("button", { name: "Try again" }).click();
     // A cold large-text worker can take longer than waitFor's default to boot on CI.
-    await vi.waitFor(
+    await rs.waitFor(
       () => expect(screen.container.textContent).toContain("This file contains binary data."),
       { timeout: 10_000 },
     );
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
     );
-    await vi.waitFor(() => expect(screen.container.textContent).toContain("recovered text"));
+    await rs.waitFor(() => expect(screen.container.textContent).toContain("recovered text"));
     await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
     expect(refresh).toHaveBeenCalledTimes(3);
   } finally {
@@ -805,13 +755,15 @@ it("reports a denied clipboard write when copying an attached file's contents", 
       />
     </ToastProvider>,
   );
-  using write = vi
+  using write = rs
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
   await screen.getByRole("button", { name: "Copy contents" }).click();
   await expect.element(page.getByText("Could not copy file")).toBeVisible();
   expect(write).toHaveBeenCalledWith("attached notes\n");
-  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
+  expect(
+    within(screen.container).queryByRole("button", { name: accessibleName("Copied", false) }),
+  ).toBeNull();
 });
 
 it("copies every indexed line rather than the mounted preview rows", async () => {
@@ -820,9 +772,9 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   await using screen = await render(
     <LargeTextViewer name="whole.txt" text={text} delimiter={null} copyContents={copyContents} />,
   );
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("line-0"));
+  await rs.waitFor(() => expect(screen.container.textContent).toContain("line-0"));
   // Copy rejects until the worker finishes indexing, which a cold worker can delay past waitFor's default on CI.
-  await vi.waitFor(async () => expect(await copyContents.current!()).toBe(text), {
+  await rs.waitFor(async () => expect(await copyContents.current!()).toBe(text), {
     timeout: 10_000,
   });
   const first = copyContents.current!();
@@ -841,7 +793,7 @@ it.each([["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 co
     );
     const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
     // A cold large-text worker can take longer than waitFor's default to boot on CI.
-    await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
+    await rs.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
     expect(status()).toContain(label);
   },
 );
@@ -877,14 +829,14 @@ it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment",
         asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "retry" }}
       />,
     );
-    await vi.waitFor(
+    await rs.waitFor(
       () => expect(screen.container.querySelector('[role="alert"] button')).not.toBeNull(),
       10_000,
     );
     await act(() =>
       screen.container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
     );
-    await vi.waitFor(
+    await rs.waitFor(
       () =>
         expect(screen.container.textContent).toContain(
           kind === "archive" ? "recovered.txt" : "retry succeeded",
@@ -910,22 +862,22 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
     />,
   );
   // The first laid-out diagram loads Mermaid's layout chunks, which can take over a second on a slow runner.
-  await vi.waitFor(
+  await rs.waitFor(
     () => expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
     { timeout: 10_000 },
   );
   await screen.getByRole("button", { name: "Expand diagram" }).click();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     const image = document.querySelector<HTMLImageElement>('[role="dialog"] img');
     expect(image?.alt).toBe("Mermaid diagram");
     expect(image?.naturalWidth).toBeGreaterThan(0);
   });
   await page.getByRole("button", { name: "Close image preview" }).click();
-  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  await rs.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   await screen.getByRole("button", { name: "Show Mermaid source" }).click();
-  await vi.waitFor(() => expect(screen.container.querySelector("pre")?.textContent).toBe(text));
+  await rs.waitFor(() => expect(screen.container.querySelector("pre")?.textContent).toBe(text));
   await screen.getByRole("button", { name: "Show rendered diagram" }).click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
   );
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
@@ -948,26 +900,30 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   );
   await expect.element(screen.getByText("A second quartermaster waits.")).toBeVisible();
   // Where focus is after "Show rendered markdown": on the header, outside the rendered text.
-  (screen.getByRole("button", { name: "Show markdown source" }).element() as HTMLElement).focus();
-  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  (
+    within(screen.container).getByRole("button", {
+      name: accessibleName("Show markdown source", false),
+    }) as HTMLElement
+  ).focus();
+  await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
   const find = screen.getByRole("searchbox", { name: "Find in file" });
-  await expect.element(find).toHaveFocus();
+  await expect.element(find).toBeFocused();
   // The first match starts in bold text and ends outside it.
-  await userEvent.keyboard("quartermaster");
-  await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByRole("status")).toHaveTextContent("2/2");
+  await pressKeys("quartermaster");
+  await expect.element(screen.getByRole("status")).toContainText("1/2");
+  await pressKeys("{Enter}");
+  await expect.element(screen.getByRole("status")).toContainText("2/2");
   // The match styles in index.css apply only under this marker.
   const marked = () => document.querySelector("[data-file-find-highlights]");
   expect(marked()?.textContent).toContain("A second quartermaster waits.");
   // Finding again from a step button must not make that soon-unmounted button the return target.
-  await userEvent.click(screen.getByRole("button", { name: "Next match" }));
-  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
-  await expect.element(find).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(find).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Next match" }).click();
+  await pressKeys("{ControlOrMeta>}f{/ControlOrMeta}");
+  await expect.element(find).toBeFocused();
+  await pressKeys("{Escape}");
+  await expect.element(find).not.toBeAttached();
   expect(marked()).toBeNull();
-  await expect.element(screen.getByRole("button", { name: "Show markdown source" })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: "Show markdown source" })).toBeFocused();
 });
 
 it("pages a rendered Markdown attachment with Space and Shift+Space instead of typing into the composer", async () => {
@@ -999,26 +955,26 @@ it("pages a rendered Markdown attachment with Space and Shift+Space instead of t
   const scroller = screen.container
     .querySelector<HTMLElement>("[data-markdown-find-row]")!
     .closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-  await userEvent.click(screen.getByText("Section 1", { exact: true }));
+  await screen.getByText("Section 1", { exact: true }).click();
   // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
   const settled = new Promise((resolve) =>
     scroller.addEventListener("scrollend", resolve, { once: true }),
   );
-  await userEvent.keyboard(" ");
+  await pressKeys(" ");
   expect(typed).toEqual([]);
   await settled;
   const paged = scroller.scrollTop;
   expect(paged).toBeGreaterThan(0);
-  await userEvent.keyboard("{Shift>} {/Shift}");
-  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(paged));
+  await pressKeys("{Shift>} {/Shift}");
+  await rs.waitFor(() => expect(scroller.scrollTop).toBeLessThan(paged));
   // Only the paging keys stay with the preview; other text still goes to the composer.
-  await userEvent.keyboard("a");
+  await pressKeys("a");
   expect(typed).toEqual(["a"]);
 });
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
-  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
+  using _native = rs.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
   const original = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
   const edited = URL.createObjectURL(new Blob(["%PDF-1.4 edited"], { type: "application/pdf" }));
   const preview = (mutation: string) => (
@@ -1102,7 +1058,7 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
     screen.container.querySelector("iframe")?.getAttribute("src");
   refresh.mockReset();
   using _timers = fakeTimers();
-  vi.setSystemTime(0);
+  rs.setSystemTime(0);
   const expiresAt = 60 * 60_000;
   minted("data:text/html,original", "one", expiresAt);
   await using screen = await render(preview("first"));
@@ -1118,13 +1074,13 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   expect(refresh).not.toHaveBeenCalled();
 
   // Its grant is about to expire, so the page moves to the URL minted since.
-  await act(() => vi.advanceTimersByTime(59 * 60_000));
+  await act(() => rs.advanceTimersByTime(59 * 60_000));
   expect(shownSrc(screen)).toMatch(/^data:text\/html,renewed/);
   expect(refresh).not.toHaveBeenCalled();
 
   // With no command since, the page asks for a fresh URL itself and moves to it.
   refresh.mockResolvedValue(null);
-  await act(() => vi.advanceTimersByTime(30 * 60_000));
+  await act(() => rs.advanceTimersByTime(30 * 60_000));
   expect(refresh).toHaveBeenCalledTimes(1);
   minted("data:text/html,renewed-again", "one", expiresAt + 90 * 60_000);
   await screen.rerender(preview("third"));
@@ -1172,7 +1128,7 @@ async function workspacePdfPreview() {
   assetUrlState.mockReset();
   pdfOpens.length = 0;
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
-  const native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
+  const native = rs.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
   const urls = (() => {
     const original = URL.createObjectURL(planningPdf());
     const updated = URL.createObjectURL(
@@ -1275,11 +1231,11 @@ it("keeps workspace PDF scroll and zoom after reloads", async () => {
   const { preview, urls } = fixture;
   await using screen = await fixture.render(preview(urls.original, "one"));
   await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
-  using workers = vi.spyOn(window, "Worker");
+  using workers = rs.spyOn(window, "Worker");
   await screen.getByRole("button", { name: "Next page", exact: true }).click();
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("2 / 3 pages"));
+  await rs.waitFor(() => expect(screen.container.textContent).toContain("2 / 3 pages"));
   await screen.getByRole("button", { name: "Next page", exact: true }).click();
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("3 / 3 pages"));
+  await rs.waitFor(() => expect(screen.container.textContent).toContain("3 / 3 pages"));
   for (let index = 0; index < 4; index++) {
     await screen.getByRole("button", { name: "Zoom in", exact: true }).click();
   }
@@ -1287,14 +1243,14 @@ it("keeps workspace PDF scroll and zoom after reloads", async () => {
   const zoom = screen.container.textContent!.match(/\d+%/)![0];
   const top = region().scrollTop;
   await scrollTo({ top: top + 100, left: 80 });
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(region().scrollTop).toBeCloseTo(top + 100, 0);
     expect(region().scrollLeft).toBe(80);
   });
   const savedOffset = offset(3);
   await fixture.reload(screen, preview(urls.updated, "two"));
   await expect.element(screen.getByText("3 / 3 pages", { exact: true })).toBeVisible();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(screen.container.querySelector('[role="region"]')?.textContent).toContain(
       "Updated budget",
     );
@@ -1303,13 +1259,13 @@ it("keeps workspace PDF scroll and zoom after reloads", async () => {
     expect(offset(3)).toBeCloseTo(savedOffset, 0);
   });
   await screen.getByRole("button", { name: "Previous page", exact: true }).click();
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("2 / 3 pages"));
+  await rs.waitFor(() => expect(screen.container.textContent).toContain("2 / 3 pages"));
   await screen.getByRole("button", { name: "Fit width", exact: true }).click();
   await scrollTo({ top: region().scrollTop + 30 });
   const fitOffset = offset(2);
   await fixture.reload(screen, preview(urls.original, "fit-width"));
   await expect.element(screen.getByText("2 / 3 pages", { exact: true })).toBeVisible();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(screen.container.textContent).toContain("Fit width");
     expect(region().scrollLeft).toBe(0);
     expect(offset(2)).toBeCloseTo(fitOffset, 0);
@@ -1322,22 +1278,22 @@ it("keeps first-page PDF zoom after reload and resets a different document", asy
   const { preview, urls } = fixture;
   await using screen = await fixture.render(preview(urls.original, "one"));
   await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
-  using workers = vi.spyOn(window, "Worker");
+  using workers = rs.spyOn(window, "Worker");
   const { region } = pdfScroll(screen);
   await screen.getByRole("button", { name: "Next page", exact: true }).click();
   await expect.element(screen.getByText("2 / 3 pages", { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Previous page", exact: true }).click();
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("1 / 3 pages"));
+  await rs.waitFor(() => expect(screen.container.textContent).toContain("1 / 3 pages"));
   await screen.getByRole("button", { name: "Zoom in", exact: true }).click();
   const firstPageZoom = screen.container.textContent!.match(/\d+%/)![0];
   await fixture.reload(screen, preview(urls.original, "first-page"));
   await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
-  await vi.waitFor(() => expect(screen.container.textContent).toContain(firstPageZoom));
+  await rs.waitFor(() => expect(screen.container.textContent).toContain(firstPageZoom));
   await screen.getByRole("button", { name: "Next page", exact: true }).click();
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("2 / 3 pages"));
+  await rs.waitFor(() => expect(screen.container.textContent).toContain("2 / 3 pages"));
   await fixture.reload(screen, preview(urls.original, "one", "/repo/another.pdf"));
   await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(screen.container.textContent).toContain("Fit width");
     expect(region().scrollTop).toBe(0);
     expect(region().scrollLeft).toBe(0);
@@ -1359,10 +1315,10 @@ it("clamps workspace PDF scroll when pages shrink or disappear", async () => {
   const zoom = screen.container.textContent!.match(/\d+%/)![0];
   const secondPageTop = region().scrollTop;
   await scrollTo({ top: secondPageTop + 600, left: 80 });
-  await vi.waitFor(() => expect(region().scrollTop).toBeCloseTo(secondPageTop + 600, 0));
+  await rs.waitFor(() => expect(region().scrollTop).toBeCloseTo(secondPageTop + 600, 0));
   await fixture.reload(screen, preview(urls.shrunk, "smaller-page"));
   await expect.element(screen.getByText("2 / 3 pages", { exact: true })).toBeVisible();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(screen.container.textContent).toContain(zoom);
     expect(region().scrollLeft).toBe(80);
     expect(offset(2)).toBeGreaterThan(0);
@@ -1370,7 +1326,7 @@ it("clamps workspace PDF scroll when pages shrink or disappear", async () => {
   });
   await fixture.reload(screen, preview(urls.shorter, "three"));
   await expect.element(screen.getByText("2 / 2 pages", { exact: true })).toBeVisible();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(screen.container.querySelector('[role="region"]')?.textContent).toContain(
       "Updated milestones",
     );

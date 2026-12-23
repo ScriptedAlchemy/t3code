@@ -1,5 +1,5 @@
 import type { DesktopSshPasswordPromptRequest } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { render, stubGlobal } from "../../../test/render";
 import { SshPasswordPromptDialog, startSshPasswordPromptQueue } from "./SshPasswordPromptDialog";
@@ -55,5 +55,5 @@ it("drops a prompt the desktop ended, whether it is on screen or still waiting",
   await expect.element(screen.getByText("julius@third-host")).toBeVisible();
 
   bridge.settle("ssh-3");
-  await expect.element(screen.getByText("SSH verification required")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("SSH verification required")).not.toBeAttached();
 });

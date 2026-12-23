@@ -11,9 +11,9 @@ import type { CommandOutputView } from "@t3tools/client-runtime/state/command-ou
 import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
-vi.mock(import("./CommandOutputPanel"), () => ({
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
+rs.mock(import("./CommandOutputPanel"), () => ({
   useCommandOutputStreaming: () => true,
   CommandOutputPanel: () => <div>Command output stream</div>,
 }));
@@ -25,8 +25,8 @@ const commandOutput = (text: string) =>
     }),
   );
 let commandOutputAtom = commandOutput("");
-vi.mock(import("../../state/orchestration"), async (importOriginal) => {
-  const actual = await importOriginal();
+rs.mock(import("../../state/orchestration"), () => {
+  const actual = actualStateOrchestration;
   return {
     ...actual,
     orchestrationEnvironment: {
@@ -39,6 +39,9 @@ vi.mock(import("../../state/orchestration"), async (importOriginal) => {
 import { render } from "../../../test/render";
 import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
+import * as actualStateOrchestration from "../../state/orchestration" with {
+  rstest: "importActual",
+};
 
 it("offers to open a subagent running in a linked environment", async () => {
   const remoteItemId = TurnItemId.make("subagent-item-1");
@@ -159,7 +162,7 @@ it("offers Details for a task the line already shows only when the line is cut o
   await expect.element(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "Details", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
 
   await screen.rerender(view(160));
   await screen.getByRole("button", { name: "Details", exact: true }).click();

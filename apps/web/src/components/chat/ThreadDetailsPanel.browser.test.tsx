@@ -14,13 +14,13 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 const decodeIssueLink = Schema.decodeUnknownSync(ThreadIssueLink);
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
   pullRequests: [] as unknown[],
@@ -33,15 +33,15 @@ const state = vi.hoisted(() => ({
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
-const t3File = vi.hoisted(() => ({
+const t3File = rs.hoisted(() => ({
   disk: "",
   cached: "",
   listeners: new Set<() => void>(),
 }));
 
-vi.mock(import("~/components/files/projectFilesQueryState"), async (importOriginal) => {
-  const actual = await importOriginal();
-  const { useSyncExternalStore } = await import("react");
+rs.mock(import("~/components/files/projectFilesQueryState"), () => {
+  const actual = actualComponentsFilesProjectFilesQueryState;
+  const { useSyncExternalStore } = react2;
   return {
     ...actual,
     useProjectFileQuery: ((_environmentId: unknown, _cwd: string, relativePath: string | null) => {
@@ -73,7 +73,7 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
   };
 });
 
-vi.mock(import("~/state/entities"), async (importOriginal) => {
+rs.mock(import("~/state/entities"), () => {
   const threadShell = (ref: unknown) =>
     ref === null || !state.hasServerThread
       ? null
@@ -88,7 +88,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           issues: state.issues,
         };
   return {
-    ...(await importOriginal()),
+    ...actualStateEntities,
     useProject: ((ref: unknown) =>
       ref === null
         ? null
@@ -119,8 +119,8 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
       )) as never,
   };
 });
-vi.mock(import("~/state/server"), async (importOriginal) => {
-  const actual = await importOriginal();
+rs.mock(import("~/state/server"), () => {
+  const actual = actualStateServer;
   return {
     ...actual,
     serverEnvironment: {
@@ -129,8 +129,8 @@ vi.mock(import("~/state/server"), async (importOriginal) => {
     },
   };
 });
-vi.mock(import("~/state/session"), async (importOriginal) => {
-  const actual = await importOriginal();
+rs.mock(import("~/state/session"), () => {
+  const actual = actualStateSession;
   const session = Atom.make(
     AsyncResult.success({
       authenticated: true,
@@ -152,8 +152,8 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
   };
 });
 // Neither folder is a repository by default, which is what the server reports for both.
-vi.mock(import("~/state/vcs"), async (importOriginal) => {
-  const actual = await importOriginal();
+rs.mock(import("~/state/vcs"), () => {
+  const actual = actualStateVcs;
   const notARepo = Atom.make(
     AsyncResult.success({
       isRepo: false,
@@ -196,6 +196,14 @@ import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
+import * as actualComponentsFilesProjectFilesQueryState from "~/components/files/projectFilesQueryState" with {
+  rstest: "importActual",
+};
+import * as react2 from "react" with { rstest: "importActual" };
+import * as actualStateEntities from "~/state/entities" with { rstest: "importActual" };
+import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+import * as actualStateVcs from "~/state/vcs" with { rstest: "importActual" };
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -468,5 +476,5 @@ it("lists a linked issue when the project root is not a repository", async () =>
 
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
-    .toBeInTheDocument();
+    .toBeAttached();
 });

@@ -1,22 +1,26 @@
+import { within } from "@testing-library/dom";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { useSyncExternalStore } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 import { act, fakeTimers, render } from "../../../test/render";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { TypographySection } from "./TypographySettings";
+import * as actualUseScopedSettings from "./useScopedSettings" with { rstest: "importActual" };
+import * as actualSettingsLayout from "./settingsLayout" with { rstest: "importActual" };
+import { pressKeys } from "../../../test/browserActions";
+import { page } from "@rstest/browser";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   searchTargetId: null as string | null,
   settings: null as UnifiedSettings | null,
   listeners: new Set<() => void>(),
 }));
 
-vi.mock(import("./useScopedSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./useScopedSettings"), () => ({
+  ...actualUseScopedSettings,
   useScopedSettings: (() =>
     useSyncExternalStore(
       (listener) => {
@@ -31,13 +35,13 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
   }) as never,
 }));
 // The previews mount Ghostty and Shiki, which this test does not exercise.
-vi.mock(import("./SettingsFontPreviews"), () => ({
+rs.mock(import("./SettingsFontPreviews"), () => ({
   CodeFontPreview: () => <div />,
   PromptFontPreview: () => <div />,
   TerminalFontPreview: () => <div />,
 }));
-vi.mock(import("./settingsLayout"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./settingsLayout"), () => ({
+  ...actualSettingsLayout,
   useSettingsSearchTargetId: () => state.searchTargetId,
 }));
 
@@ -55,7 +59,7 @@ function setup(searchTargetId: string | null) {
   };
 }
 
-async function dispatchEscape(input: { element(): Element }) {
+async function dispatchEscape(input: HTMLElement) {
   const event = new KeyboardEvent("keydown", {
     key: "Escape",
     bubbles: true,
@@ -67,7 +71,7 @@ async function dispatchEscape(input: { element(): Element }) {
   };
   document.addEventListener("keydown", onDocumentKeyDown);
   try {
-    await act(() => input.element().dispatchEvent(event));
+    await act(() => input.dispatchEvent(event));
   } finally {
     document.removeEventListener("keydown", onDocumentKeyDown);
   }
@@ -84,28 +88,32 @@ describe("TypographySection", () => {
 
     const initialSettings = state.settings;
     await input.fill("   ");
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
     await expect.element(input).toHaveValue("");
-    await expect.element(resetButton).not.toBeInTheDocument();
+    await expect.element(resetButton).not.toBeAttached();
     expect(state.settings).toBe(initialSettings);
 
     await input.fill("  monospace  ");
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
     await expect.element(input).toHaveValue("monospace");
     expect(state.settings?.fontFamilySans).toBe("monospace");
 
     // A debounced save of the trimmed value must not strip the space the user is typing.
     const savedSettings = state.settings;
-    await userEvent.keyboard(" ");
-    await act(() => vi.advanceTimersByTime(400));
+    await pressKeys(" ");
+    await act(() => rs.advanceTimersByTime(400));
     expect(state.settings).toBe(savedSettings);
     await expect.element(input).toHaveValue("monospace ");
-    expect(await dispatchEscape(input)).toEqual({ defaultPrevented: false, propagated: true });
-    await userEvent.tab();
+    expect(
+      await dispatchEscape(
+        within(screen.container).getByRole("textbox", { name: /Interface font family/i }),
+      ),
+    ).toEqual({ defaultPrevented: false, propagated: true });
+    await page.keyboard.tab();
     await expect.element(input).toHaveValue("monospace");
 
     await input.fill("  NoSuchFont  ");
-    await userEvent.tab();
+    await page.keyboard.tab();
     await expect.element(input).toHaveValue("  NoSuchFont  ");
     await expect.element(input).toHaveAttribute("aria-invalid", "true");
     expect(state.settings).toBe(savedSettings);

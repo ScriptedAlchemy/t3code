@@ -9,11 +9,13 @@ import {
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { useLayoutEffect } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { composerLayoutRelease } from "../../../test/uiReleases.ts";
 import { act, render } from "../../../test/render";
 import { ComposerControl } from "./ComposerControl";
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 it("revokes a removed composer contribution without revoking the host or active siblings", async () => {
   const release: UiPluginRelease = {
@@ -34,9 +36,9 @@ it("revokes a removed composer contribution without revoking the host or active 
       { enabled: true, release: decorator },
     ],
   });
-  const submit = vi.fn(() => true);
-  const edit = vi.fn((_text: string) => true);
-  const choose = vi.fn(() => true);
+  const submit = rs.fn(() => true);
+  const edit = rs.fn((_text: string) => true);
+  const choose = rs.fn(() => true);
   const owner = createComposerController(
     {
       environmentId: "lease-environment",
@@ -96,7 +98,7 @@ it("revokes a removed composer contribution without revoking the host or active 
       </button>
     );
   }
-  const fromCleanup = vi.fn(() => captured.get("Primary")?.appendText("during unload"));
+  const fromCleanup = rs.fn(() => captured.get("Primary")?.appendText("during unload"));
   const primary = {
     uiPlugin: {
       pluginId: release.pluginId,
@@ -144,7 +146,9 @@ it("revokes a removed composer contribution without revoking the host or active 
     ["Sibling", sibling],
     ["Decorator", decorator],
   ] as const) {
-    const element = screen.getByRole("button", { name }).element();
+    const element = within(screen.container).getByRole("button", {
+      name: accessibleName(name, false),
+    });
     expect(element.closest("[data-owner]")?.getAttribute("data-owner")).toBe(expected.pluginId);
   }
   await screen.getByRole("button", { name: "Primary" }).click();
@@ -208,7 +212,7 @@ it("gives the host ActionButton the host controller and plugin children their ow
       { enabled: true, release: sibling },
     ],
   });
-  const submit = vi.fn(() => true);
+  const submit = rs.fn(() => true);
   const owner = createComposerController(
     {
       environmentId: "button-environment",

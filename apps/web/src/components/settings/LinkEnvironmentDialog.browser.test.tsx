@@ -3,29 +3,29 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { page, userEvent } from "vite-plus/test/browser";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "@rstest/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
-const mocks = vi.hoisted(() => ({
-  link: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
-  pairThrough: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
+const mocks = rs.hoisted(() => ({
+  link: rs.fn(async (_request: unknown): Promise<unknown> => undefined),
+  pairThrough: rs.fn(async (_request: unknown): Promise<unknown> => undefined),
   through: { allowed: false },
 }));
 
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: ((_command: unknown, options?: { readonly label?: string }) =>
     options?.label === "pair link through a linked environment"
       ? mocks.pairThrough
       : mocks.link) as never,
 }));
-vi.mock(import("~/state/peerLinks"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("~/state/peerLinks"), () => {
+  const actual = actualStatePeerLinks;
+  const { Atom } = effectReactivity;
   const denied = Atom.make(false);
   const allowed = Atom.make(true);
   return {
@@ -42,18 +42,25 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
     useLinkBackOffers: (() => ({ source: null, offerFor: () => ({ kind: "none" }) })) as never,
   };
 });
-vi.mock(import("~/state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/environments"), () => ({
+  ...actualStateEnvironments,
   useEnvironment: ((environmentId: string | null) =>
     environmentId === "nucbox" ? { environmentId, label: "nucbox" } : null) as never,
 }));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...actualStateSession,
   usePreparedConnection: (() => Option.none()) as never,
   useEnvironmentScope: (() => false) as never,
 }));
 
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
+import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as actualStatePeerLinks from "~/state/peerLinks" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as actualStateEnvironments from "~/state/environments" with { rstest: "importActual" };
+import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
 
 const sourceId = EnvironmentId.make("mac");
 const vmId = EnvironmentId.make("vm");
@@ -103,10 +110,10 @@ describe("LinkEnvironmentDialog", () => {
   it("links a map machine at its reported address only if that address answers as it", async () => {
     await using _screen = await renderDialog();
 
-    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
-    await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+    await page.getByPlaceholder("From Sharing & access there, or t3 pair").fill("CODE");
+    await page.getByRole("button", { name: "Link", exact: true }).click();
 
-    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
     expect(linkInput()).toMatchObject({
       url: "https://vm.example.ts.net",
       expectedEnvironmentId: vmId,
@@ -117,14 +124,11 @@ describe("LinkEnvironmentDialog", () => {
   it("still names the map machine when its address only gains surrounding spaces", async () => {
     await using _screen = await renderDialog();
 
-    await userEvent.fill(
-      page.getByPlaceholder("https://box.example.ts.net"),
-      " https://vm.example.ts.net ",
-    );
-    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
-    await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+    await page.getByPlaceholder("https://box.example.ts.net").fill(" https://vm.example.ts.net ");
+    await page.getByPlaceholder("From Sharing & access there, or t3 pair").fill("CODE");
+    await page.getByRole("button", { name: "Link", exact: true }).click();
 
-    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
     expect(linkInput()).toMatchObject({ expectedEnvironmentId: vmId });
   });
 
@@ -136,12 +140,9 @@ describe("LinkEnvironmentDialog", () => {
     };
     {
       await using _screen = await renderDialog(saved);
-      await userEvent.fill(
-        page.getByPlaceholder("From Sharing & access there, or t3 pair"),
-        "CODE",
-      );
-      await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
-      await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+      await page.getByPlaceholder("From Sharing & access there, or t3 pair").fill("CODE");
+      await page.getByRole("button", { name: "Link", exact: true }).click();
+      await rs.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
       expect(linkInput()).toMatchObject({
         url: "https://vm.lan",
         alternateUrls: ["https://vm.example.ts.net"],
@@ -151,8 +152,8 @@ describe("LinkEnvironmentDialog", () => {
     }
     {
       await using _screen = await renderDialog({ ...saved, through });
-      await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
-      await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+      await page.getByRole("button", { name: "Link", exact: true }).click();
+      await rs.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
       expect(linkInput()).toMatchObject({
         url: "https://vm.lan",
         alternateUrls: ["https://vm.example.ts.net"],
@@ -164,8 +165,8 @@ describe("LinkEnvironmentDialog", () => {
 
   it("links a new link through another machine at that machine's addresses for it", async () => {
     await using _screen = await renderDialog({ through });
-    await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
-    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    await page.getByRole("button", { name: "Link", exact: true }).click();
+    await rs.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
     expect(mocks.pairThrough).toHaveBeenCalledWith({
       environmentId: through.viaEnvironmentId,
       input: { environmentId: vmId, access: "approval-required" },
@@ -181,14 +182,11 @@ describe("LinkEnvironmentDialog", () => {
   it("links a typed address alone", async () => {
     await using _screen = await renderDialog();
 
-    await userEvent.fill(
-      page.getByPlaceholder("https://box.example.ts.net"),
-      "https://other.example",
-    );
-    await userEvent.fill(page.getByPlaceholder("From Sharing & access there, or t3 pair"), "CODE");
-    await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
+    await page.getByPlaceholder("https://box.example.ts.net").fill("https://other.example");
+    await page.getByPlaceholder("From Sharing & access there, or t3 pair").fill("CODE");
+    await page.getByRole("button", { name: "Link", exact: true }).click();
 
-    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
     expect(linkInput()).toMatchObject({ url: "https://other.example" });
     expect(linkInput()).not.toHaveProperty("expectedEnvironmentId");
   });

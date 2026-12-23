@@ -1,15 +1,16 @@
 import { EnvironmentId, type ThreadPullRequestLink } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { makeThreadFixture } from "../test-fixtures";
 import { ThreadRowLeadingStatus } from "./ThreadStatusIndicators";
+import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
 
 const environmentId = EnvironmentId.make("environment-test");
 
-vi.mock(import("../state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../state/entities"), () => ({
+  ...actualStateEntities,
   useProject: () => null,
   useServerConfigs: (() =>
     new Map([
@@ -49,18 +50,16 @@ it("updates palette PR status from linked snapshots without a legacy link or bra
     </AppAtomRegistryProvider>
   );
   await using screen = await render(row(link));
-  await expect.element(screen.getByLabelText("PR #7 - Merged: Linked change")).toBeVisible();
-  await expect.element(screen.getByLabelText("PR #7, status pending")).not.toBeInTheDocument();
+  await expect.element(screen.getByLabel("PR #7 - Merged: Linked change")).toBeVisible();
+  await expect.element(screen.getByLabel("PR #7, status pending")).not.toBeAttached();
 
   await screen.rerender(row({ ...link, snapshot: null }));
-  await expect.element(screen.getByLabelText("PR #7, status pending")).toBeVisible();
-  await expect
-    .element(screen.getByLabelText("PR #7 - Merged: Linked change"))
-    .not.toBeInTheDocument();
+  await expect.element(screen.getByLabel("PR #7, status pending")).toBeVisible();
+  await expect.element(screen.getByLabel("PR #7 - Merged: Linked change")).not.toBeAttached();
 
   await screen.rerender(
     row({ ...link, snapshot: { ...link.snapshot!, state: "open", isDraft: true } }),
   );
-  await expect.element(screen.getByLabelText("PR #7 - Draft: Linked change")).toBeVisible();
-  await expect.element(screen.getByLabelText("PR #7, status pending")).not.toBeInTheDocument();
+  await expect.element(screen.getByLabel("PR #7 - Draft: Linked change")).toBeVisible();
+  await expect.element(screen.getByLabel("PR #7, status pending")).not.toBeAttached();
 });

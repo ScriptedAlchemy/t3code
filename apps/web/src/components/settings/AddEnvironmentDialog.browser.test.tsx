@@ -1,33 +1,33 @@
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { useState } from "react";
-import { page, userEvent } from "vite-plus/test/browser";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "@rstest/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { render, stubGlobal } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
-const mocks = vi.hoisted(() => ({
-  connectSshEnvironment: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(
+const mocks = rs.hoisted(() => ({
+  connectSshEnvironment: rs.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(
     async () => AsyncResult.success(undefined),
   ),
-  connectPairing: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(async () =>
+  connectPairing: rs.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(async () =>
     AsyncResult.success(undefined),
   ),
   refresh: () => {},
 }));
 
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...actualStateUseAtomCommand,
   useAtomCommand: ((command: unknown) => command) as never,
 }));
-vi.mock(import("~/connection/onboarding"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/connection/onboarding"), () => ({
+  ...actualConnectionOnboarding,
   connectSshEnvironment: mocks.connectSshEnvironment as never,
   connectPairing: mocks.connectPairing as never,
 }));
-vi.mock(import("~/state/query"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/query"), () => ({
+  ...actualStateQuery,
   useEnvironmentQuery: (() => ({
     data: [],
     isPending: false,
@@ -35,18 +35,28 @@ vi.mock(import("~/state/query"), async (original) => ({
     refresh: mocks.refresh,
   })) as never,
 }));
-vi.mock(import("~/state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/environments"), () => ({
+  ...actualStateEnvironments,
   useRelayEnvironmentDiscovery: (() => ({ environments: new Map() })) as never,
 }));
-vi.mock(import("~/state/server"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/server"), () => ({
+  ...actualStateServer,
   primaryServerKeybindingsAtom: Atom.make([]) as never,
 }));
 
 import { EnvironmentId } from "@t3tools/contracts";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
+  rstest: "importActual",
+};
+import * as actualConnectionOnboarding from "~/connection/onboarding" with {
+  rstest: "importActual",
+};
+import * as actualStateQuery from "~/state/query" with { rstest: "importActual" };
+import * as actualStateEnvironments from "~/state/environments" with { rstest: "importActual" };
+import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
+import { asLocator } from "../../../test/browserActions";
 
 function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | null }) {
   const [open, setOpen] = useState(prefill !== null);
@@ -76,17 +86,17 @@ const remoteCard = () => page.getByRole("button", { name: /Remote link/ });
 const sshCard = () => page.getByRole("button", { name: /^SSH/ });
 
 async function openDialogOnSsh() {
-  await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-  await userEvent.click(sshCard());
+  await page.getByRole("button", { name: "Add environment" }).click();
+  await asLocator(sshCard()).click();
   await expect.element(sshCard()).toHaveAttribute("aria-pressed", "true");
 }
 
 async function expectDefaultModeAfterReopen() {
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
+  await page.getByRole("button", { name: "Add environment" }).click();
   await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "true");
   await expect.element(sshCard()).toHaveAttribute("aria-pressed", "false");
-  await expect.element(page.getByPlaceholder("backend.example.com")).toBeInTheDocument();
+  await expect.element(page.getByPlaceholder("backend.example.com")).toBeAttached();
 }
 
 describe("AddEnvironmentDialog", () => {
@@ -97,12 +107,10 @@ describe("AddEnvironmentDialog", () => {
       <Owner prefill={{ environmentId: vm, label: "vm", host: "vm.example.ts.net" }} />,
     );
 
-    await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "PAIRCODE");
-    await userEvent.click(
-      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
-    );
+    await page.getByPlaceholder("PAIRCODE").fill("PAIRCODE");
+    await page.getByRole("dialog").getByRole("button", { name: "Add environment" }).click();
 
-    await vi.waitFor(() => expect(mocks.connectPairing).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(mocks.connectPairing).toHaveBeenCalledOnce());
     expect(mocks.connectPairing.mock.calls[0]![0]).toMatchObject({ expectedEnvironmentId: vm });
   });
 
@@ -113,13 +121,11 @@ describe("AddEnvironmentDialog", () => {
       <Owner prefill={{ environmentId: vm, label: "vm", host: "vm.example.ts.net" }} />,
     );
 
-    await userEvent.click(sshCard());
-    await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
-    await userEvent.click(
-      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
-    );
+    await asLocator(sshCard()).click();
+    await page.getByPlaceholder("Search hosts or type devbox").fill("devbox");
+    await page.getByRole("dialog").getByRole("button", { name: "Add environment" }).click();
 
-    await vi.waitFor(() => expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce());
     expect(mocks.connectSshEnvironment.mock.calls[0]![0]).toMatchObject({
       expectedEnvironmentId: vm,
     });
@@ -130,10 +136,8 @@ describe("AddEnvironmentDialog", () => {
     await using _screen = await render(<Owner />);
 
     await openDialogOnSsh();
-    await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
-    await userEvent.click(
-      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
-    );
+    await page.getByPlaceholder("Search hosts or type devbox").fill("devbox");
+    await page.getByRole("dialog").getByRole("button", { name: "Add environment" }).click();
     expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce();
 
     await expectDefaultModeAfterReopen();

@@ -1,5 +1,5 @@
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -14,31 +14,41 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
+import * as actualHooksUseSettings from "../hooks/useSettings" with { rstest: "importActual" };
+import * as actualStateEnvironments from "../state/environments" with { rstest: "importActual" };
+import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
+import * as actualStateQueries from "../state/queries" with { rstest: "importActual" };
+import * as actualStateSession from "../state/session" with { rstest: "importActual" };
+import * as actualStateFilesystem from "../state/filesystem" with { rstest: "importActual" };
+import * as actualStateQuery from "../state/query" with { rstest: "importActual" };
+import { pressKeys } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const createdProject = {
   _tag: "Success",
   value: { projectId: "project-created", workspaceRoot: "/workspace/new-project" },
 } as const;
 
-const scopes = vi.hoisted(() => ({
+const scopes = rs.hoisted(() => ({
   denied: undefined as string | undefined,
   sourceControl: undefined as unknown,
   isBrowsePending: false,
-  lookupRepository: vi.fn(),
+  lookupRepository: rs.fn(),
   hasRemote: false,
   projects: [] as EnvironmentProject[],
-  browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
-  moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
-  createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
-  openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
+  browse: rs.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
+  moveWorkspace: rs.fn().mockResolvedValue({ _tag: "Success" }),
+  createNewProject: rs.fn<() => Promise<typeof createdProject>>(),
+  openDraft: rs.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
   addProject:
-    vi.fn<
+    rs.fn<
       (command?: {
         readonly environmentId: EnvironmentId;
         readonly input: { readonly projectId: ProjectId; readonly workspaceRoot: string };
       }) => Promise<{ _tag: "Success"; value: Partial<EnvironmentProject> }>
     >(),
-  waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
+  waitForProject: rs.fn<() => Promise<EnvironmentProject | undefined>>(),
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
   scopes.denied = deniedScope;
@@ -57,29 +67,29 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.waitForProject.mockReset().mockResolvedValue(undefined);
 };
 
-vi.mock("@effect/atom-react", async (original) => ({
-  ...(await original<typeof import("@effect/atom-react")>()),
+rs.mock("@effect/atom-react", () => ({
+  ...actualEffectAtomReact,
   useAtomValue: (atom: unknown) =>
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
-vi.mock("../hooks/useTheme", () => ({
+rs.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
 }));
-vi.mock("../hooks/useCustomThemes", () => ({ useCustomThemes: () => [] }));
-vi.mock("../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
-vi.mock("../hooks/useSettings", async (original) => ({
-  ...(await original<typeof import("../hooks/useSettings")>()),
+rs.mock("../hooks/useCustomThemes", () => ({ useCustomThemes: () => [] }));
+rs.mock("../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
+rs.mock("../hooks/useSettings", () => ({
+  ...actualHooksUseSettings,
   useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
-vi.mock("../hooks/useScratchProject", () => ({
+rs.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({
     scratchEnvironmentId: () => null,
     scratchWorkspaceRootFor: () => null,
   }),
 }));
-vi.mock("../hooks/useHandleNewThread", () => ({
+rs.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
     activeDraftThread: null,
     activeThread: null,
@@ -88,9 +98,9 @@ vi.mock("../hooks/useHandleNewThread", () => ({
   }),
   useNewThreadHandler: () => async () => undefined,
 }));
-vi.mock("../hooks/useOpenPanelPullRequestUrl", () => ({ useOpenPanelPullRequestUrl: () => null }));
-vi.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBootstraps: () => [] }));
-vi.mock("../state/use-atom-command", () => ({
+rs.mock("../hooks/useOpenPanelPullRequestUrl", () => ({ useOpenPanelPullRequestUrl: () => null }));
+rs.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBootstraps: () => [] }));
+rs.mock("../state/use-atom-command", () => ({
   // The add-project destination step starts a clone and follows its project id.
   useAtomCommand: (command: unknown) =>
     command === projectEnvironment.createNew
@@ -101,13 +111,13 @@ vi.mock("../state/use-atom-command", () => ({
           ? scopes.moveWorkspace
           : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
 }));
-vi.mock("../state/use-atom-query-runner", () => ({
+rs.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
   useAtomQueryRunner: (family: unknown) =>
     family === sourceControlEnvironment.repository ? scopes.lookupRepository : scopes.browse,
 }));
-vi.mock("../state/environments", async (original) => ({
-  ...(await original<typeof import("../state/environments")>()),
+rs.mock("../state/environments", () => ({
+  ...actualStateEnvironments,
   useEnvironments: () => ({
     environments: [
       {
@@ -140,8 +150,8 @@ vi.mock("../state/environments", async (original) => ({
   usePrimaryEnvironmentId: () => "local",
   useEnvironmentProviders: () => new Map(),
 }));
-vi.mock("../state/entities", async (original) => ({
-  ...(await original<typeof import("../state/entities")>()),
+rs.mock("../state/entities", () => ({
+  ...actualStateEntities,
   useProjects: () => scopes.projects,
   usePaletteThreadShells: () => [],
   readVisibleThreadShells: () => [],
@@ -151,8 +161,8 @@ vi.mock("../state/entities", async (original) => ({
   useServerConfigs: () => new Map(),
   waitForProject: scopes.waitForProject,
 }));
-vi.mock("../state/queries", async (original) => ({
-  ...(await original<typeof import("../state/queries")>()),
+rs.mock("../state/queries", () => ({
+  ...actualStateQueries,
   useThreadSearch: (_environmentIds: unknown, query: string) => ({
     matches: [],
     query,
@@ -161,17 +171,17 @@ vi.mock("../state/queries", async (original) => ({
     failed: false,
   }),
 }));
-vi.mock("../state/session", async (original) => ({
-  ...(await original<typeof import("../state/session")>()),
+rs.mock("../state/session", () => ({
+  ...actualStateSession,
   useEnvironmentScope: (_environmentId: unknown, scope: string) => scope !== scopes.denied,
   readEnvironmentScope: () => true,
 }));
-vi.mock("../state/filesystem", async (original) => ({
-  ...(await original<typeof import("../state/filesystem")>()),
+rs.mock("../state/filesystem", () => ({
+  ...actualStateFilesystem,
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
-vi.mock("../state/query", async (original) => ({
-  ...(await original<typeof import("../state/query")>()),
+rs.mock("../state/query", () => ({
+  ...actualStateQuery,
   useEnvironmentQuery: (atom: unknown) => {
     const remoteBrowse = (partialPath: string) =>
       filesystemEnvironment.browse({
@@ -187,10 +197,10 @@ vi.mock("../state/query", async (original) => ({
     return { data, isLoading: false, isPending: scopes.isBrowsePending };
   },
 }));
-vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
+rs.mock("./settings/useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => [],
 }));
-vi.mock("./settings/usePluginSearchItems", () => ({
+rs.mock("./settings/usePluginSearchItems", () => ({
   useWithPluginSearchItems: (items: ReadonlyArray<unknown>) => items,
 }));
 
@@ -198,7 +208,7 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
   await act(() => openCommandPalette({ open: "add-project", ...(draftId && { draftId }) }));
   await page.getByText(source, { exact: true }).click();
   await page.getByRole("combobox").fill(input);
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
 }
 
 const environmentId = EnvironmentId.make("local");
@@ -222,14 +232,14 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
     pickFolder: async () => "/workspace/demo ",
   });
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  using toast = vi.spyOn(toastManager, "add");
+  using toast = rs.spyOn(toastManager, "add");
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByText("Local folder", { exact: true }).click();
   await act(() =>
-    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
+    (within(document.body).getByRole("button", { name: /Open in/ }) as HTMLButtonElement).click(),
   );
 
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "error",
@@ -266,7 +276,7 @@ it.each([
   await submitProjectAdd("Local folder", `/workspace/${first}`);
   for (const name of rest) {
     await page.getByRole("combobox").fill(`/workspace/${name}`);
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
   }
   for (const [name, opens] of row.replies) {
     await act(async () => {
