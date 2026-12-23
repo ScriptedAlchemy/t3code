@@ -275,5 +275,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     onPutBackRewindCopyStable,
     onRestoreHeldMessageStable,
     onRevertTimelineTurnStable,
+    showRestoredPrompt,
   };
 }

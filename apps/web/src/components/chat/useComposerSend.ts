@@ -91,6 +91,8 @@ import {
   clearBackgroundDraftSubmissionByRef,
   finalizePromotedDraftThreadByRef,
   markPromotedDraftThreadByRef,
+  draftSync,
+  isComposerDraftCurrent,
   restoreFailedDraftThread,
   checkoutPullRequestUrlToLink,
   composerDraftHasUserContent,
@@ -568,6 +570,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
+    if (!directAnnotation && !isComposerDraftCurrent(composerDraftTarget)) return;
 
     const notifyDirectAnnotationAttached = () => {
       if (!directAnnotation) return;
@@ -1604,6 +1607,7 @@ export function useComposerSend(input: ComposerSendInput) {
       .getState()
       .getComposerDraft(composerDraftTarget);
     const draftChangedDuringPreparation = () => {
+      if (!isComposerDraftCurrent(composerDraftTarget)) return true;
       if (preparedIsCurrent && !preparedIsCurrent()) return true;
       if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
         return true;
@@ -2224,6 +2228,7 @@ export function useComposerSend(input: ComposerSendInput) {
         )
       ) {
         // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
+        if (!draftOwnerChanged) draftSync.offerSent(composerTargetKey(composerDraftTarget));
         const hasText = sendSnapshot.draftText.trim().length > 0;
         // Its attachments copy as context records, so pasting the message brings them back.
         const inlineContextIds = new Set(collectInlineContextIds(sendSnapshot.draftText));
