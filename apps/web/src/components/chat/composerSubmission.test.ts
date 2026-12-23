@@ -16,6 +16,9 @@ const extensionSnapshot: ComposerSnapshot = Object.freeze({
   canSubmit: true,
   disabledReason: null,
   isRunning: false,
+  interactionMode: "default",
+  modelSelection: null,
+  availableModels: [],
 });
 
 describe("submitComposerDraft", () => {
@@ -143,6 +146,9 @@ describe("submitComposerDraft", () => {
           canSubmit: true,
           disabledReason: null,
           isRunning: false,
+          interactionMode: "default",
+          modelSelection: null,
+          availableModels: [],
         },
         dispatchMode: "queue",
         submissionTarget: "provider-turn",

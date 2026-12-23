@@ -440,31 +440,6 @@ it.effect("reserves a derived child ID even after the occupying thread is delete
   }).pipe(Effect.provide(layerRuntime("routing-collision")), Effect.scoped),
 );
 
-it.effect("refuses a routed message whose command ID is one T3 derives for a tool caller", () =>
-  Effect.gen(function* () {
-    const api = yield* Orchestrator.OrchestratorV2;
-    const sink = yield* EventSink.EventSinkV2;
-    yield* activate(() => ({ type: "augment", plan: plan(1, []) }));
-    yield* createProject();
-    const derived = CommandId.make(stableId("mcp-thread", "reserved-id", "tool", "data", "guess"));
-    const { initialMessage, ...thread } = create("reserved-id");
-    const first = { ...thread, commandId: derived, initialMessage };
-    const later = send(thread.threadId, derived, "Take the ID");
-    for (const command of [first, later]) {
-      if (command === later) yield* api.dispatch(thread);
-      const before = yield* sink.latestSequence();
-      const refusal = yield* api.dispatch(command).pipe(Effect.flip);
-      assert.ok(isOperationError(refusal));
-      assert.strictEqual(refusal.code, "command-conflict");
-      yield* checkRollback(command, before);
-    }
-    yield* api.dispatch(send(thread.threadId, "ordinary-id", "Send normally"));
-    const domains = yield* DomainStore.DomainStore;
-    const { pluginId, domainId } = identity(thread.threadId);
-    assert.isNotNull(yield* domains.receipt(pluginId, domainId, "ordinary-id"));
-  }).pipe(Effect.provide(layerRuntime("routing-reserved-id")), Effect.scoped),
-);
-
 it.effect("wakes a parent once with its child's early result, which cannot delegate again", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -749,4 +724,39 @@ it.effect("stops a policy from cancelling its queued prompt once that prompt is 
     assert.isTrue(Option.isNone(yield* receipts.getByCommandId(cancel.commandId)));
     assert.deepEqual((yield* domains.inspect(identity(threadId)))?.state, { count: 2 });
   }).pipe(Effect.provide(layerRuntime("edited-work")), Effect.scoped),
+);
+
+it.effect("refuses a routed message whose command ID is one T3 derives for a tool caller", () =>
+  Effect.gen(function* () {
+    const api = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* activate(() => ({ type: "augment", plan: plan(1, []) }));
+    yield* createProject();
+    const derived = CommandId.make(stableId("mcp-thread", "reserved-id", "tool", "data", "guess"));
+    const { initialMessage, ...thread } = create("reserved-id");
+    const first = { ...thread, commandId: derived, initialMessage };
+    const later = send(thread.threadId, derived, "Take the ID");
+    for (const command of [first, later]) {
+      if (command === later) yield* api.dispatch(thread);
+      const before = yield* sink.latestSequence();
+      const outcome = yield* api.dispatch(command).pipe(
+        Effect.match({
+          onFailure: (error) => (isOperationError(error) ? error.code : error._tag),
+          onSuccess: () => "accepted",
+        }),
+      );
+      assert.strictEqual(outcome, "command-conflict");
+      yield* checkRollback(command, before);
+    }
+    // Without routing a message saves no plugin receipt, so the ID is nobody else's to lose.
+    const { policySelection: _policy, ...unrouted } = create("unrouted");
+    yield* api.dispatch({ ...unrouted, commandId: derived });
+    yield* api.dispatch(
+      send(unrouted.threadId, stableId("mcp-thread", "unrouted"), "Take another ID"),
+    );
+    yield* api.dispatch(send(thread.threadId, "ordinary-id", "Send normally"));
+    const domains = yield* DomainStore.DomainStore;
+    const { pluginId, domainId } = identity(thread.threadId);
+    assert.isNotNull(yield* domains.receipt(pluginId, domainId, "ordinary-id"));
+  }).pipe(Effect.provide(layerRuntime("routing-reserved-id")), Effect.scoped),
 );

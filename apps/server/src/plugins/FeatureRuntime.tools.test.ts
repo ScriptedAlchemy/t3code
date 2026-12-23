@@ -8,6 +8,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  PluginCommandError,
   PluginOperationJson,
   ProjectId,
   ProviderInstanceId,
@@ -927,6 +928,104 @@ describe("feature tool dispatch", () => {
         expect(yield* rows).toHaveLength(1);
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
+
+  const pluginOff = "the plugin turns off";
+  it.effect.each([
+    [pluginOff, "saved", undefined],
+    [pluginOff, "unknown", { code: "cancelled", retryable: true }],
+    ["the session is replaced", "saved", { code: "unavailable", retryable: false }],
+    ["the permission is revoked", "saved", { code: "forbidden", retryable: false }],
+    ["the thread is archived", "saved", { code: "invalid-scope", retryable: false }],
+    ["the thread moves checkout", "saved", { code: "invalid-scope", retryable: false }],
+    ["the project moves", "saved", { code: "invalid-scope", retryable: false }],
+    ["the project is archived", "saved", { code: "invalid-scope", retryable: false }],
+    [`${pluginOff} and the session is replaced`, "saved", { code: "unavailable" }],
+    [`${pluginOff} and the permission is revoked`, "unknown", { code: "forbidden" }],
+    [`${pluginOff} and the project moves`, "unknown", { code: "invalid-scope" }],
+  ] as const)("while a command tool runs, %s (%s)", ([change, outcome, refusal]) =>
+    Effect.gen(function* () {
+      const { runtime, save, state } = yield* setup();
+      const commits = yield* DomainCommit.DomainCommit;
+      const sink = yield* EventSink.EventSinkV2;
+      const principal = { ...operator, scopes: [...operator.scopes] };
+      const updateProject = (patch: { archivedAt: string } | { workspaceRoot: string }) => {
+        const commandId = CommandId.make("change:project");
+        const at = DateTime.formatIso(now);
+        return sink.commitProjectCommand({
+          commandId,
+          projectId,
+          commandType: "project.meta.update",
+          acceptedAt: now,
+          event: {
+            eventId: EventId.make("change:project"),
+            aggregateKind: "project",
+            aggregateId: projectId,
+            commandId,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            occurredAt: at,
+            type: "project.meta-updated",
+            payload: { projectId, updatedAt: at, ...patch },
+          },
+        });
+      };
+      const updateThread = (patch: { archivedAt: DateTime.Utc } | { worktreePath: string }) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make("change:thread"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...makeThread(threadId, now, { projectId }), ...patch },
+            },
+          ],
+        });
+      const apply = Effect.gen(function* () {
+        if (change.includes(pluginOff)) state.current = false;
+        if (change.includes("session is replaced")) principal.sessionId = "replaced";
+        if (change.includes("permission is revoked")) principal.scopes.length = 0;
+        if (change.includes("thread is archived")) yield* updateThread({ archivedAt: now });
+        if (change.includes("moves checkout")) yield* updateThread({ worktreePath: "/moved" });
+        if (change.includes("project moves")) yield* updateProject({ workspaceRoot: "/moved" });
+        if (change.includes("project is archived"))
+          yield* updateProject({ archivedAt: DateTime.formatIso(now) });
+      }).pipe(Effect.orDie);
+      const request = save("queue");
+      const answer = yield* Effect.result(
+        runtime.invokeCommandTool(request, principal).pipe(
+          Effect.provideService(DomainCommit.DomainCommit, {
+            ...commits,
+            execute: (input, caller, options) =>
+              commits.execute(input, caller, options).pipe(
+                Effect.tap(() => apply),
+                Effect.filterOrFail(
+                  () => outcome === "saved",
+                  () =>
+                    new PluginCommandError({
+                      requestId: input.requestId,
+                      commandId: input.commandId,
+                      code: "cancelled",
+                      retryable: true,
+                    }),
+                ),
+              ),
+          }),
+        ),
+      );
+      if (refusal === undefined)
+        expect(answer).toMatchObject({
+          _tag: "Success",
+          success: { commandId: request.commandId, revision: 1, value: 1, replayed: false },
+        });
+      else
+        expect(answer).toMatchObject({
+          _tag: "Failure",
+          failure: { commandId: request.commandId, ...refusal },
+        });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
 });
 
 const mcpClient = McpSchema.McpServerClient.of({
@@ -967,12 +1066,22 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
   const empty = yield* FeatureRuntime.pipe(Effect.provide(layerEmpty));
   const hooks = {
     afterAccessCheck: Effect.void as Effect.Effect<void>,
+    /** Runs once the command has its outcome, before the tool answers. */
+    afterCommand: Effect.void as Effect.Effect<void>,
     providerInstanceId: ProviderInstanceId.make("codex"),
   };
   const context = yield* Layer.build(
     McpHttpServer.layerFeatureToolkit.pipe(
       Layer.provide(Layer.succeed(FeatureRuntime, { ...empty, ...runtime })),
-      Layer.provide(Layer.succeed(DomainCommit.DomainCommit, commits)),
+      Layer.provide(
+        Layer.succeed(DomainCommit.DomainCommit, {
+          ...commits,
+          execute: (input, principal, options) =>
+            commits
+              .execute(input, principal, options)
+              .pipe(Effect.ensuring(Effect.suspend(() => hooks.afterCommand))),
+        }),
+      ),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provide(SecureRandom.layerWebCrypto),
       Layer.updateService(ThreadManagement.ThreadManagementService, (threads) => ({
@@ -1273,6 +1382,95 @@ const threadAgent = (
       );
     return { ...scope, isSessionCurrent } satisfies McpInvocationContext.McpInvocationScope;
   });
+
+describe("feature command answers after the caller's session ends", () => {
+  it.effect.each([
+    ["client", "stays signed in", "on"],
+    ["client", "stays signed in", "off"],
+    ["client", "is signed out", "on"],
+    ["client", "is signed out", "off"],
+    ["thread", "keeps its credential", "on"],
+    ["thread", "keeps its credential", "off"],
+    ["thread", "has its credential revoked", "on"],
+    ["thread", "has its credential revoked", "off"],
+  ] as const)("a %s that %s during a command, with the plugin %s", ([kind, change, plugin]) =>
+    Effect.gen(function* () {
+      const { call, revision, hooks, state } = yield* serveCommandTools();
+      const registry = yield* makeRegistry;
+      let signedIn = true;
+      const caller =
+        kind === "thread"
+          ? yield* threadAgent(registry)
+          : { ...agent, isSessionCurrent: Effect.sync(() => signedIn) };
+      const ends = change === "is signed out" || change === "has its credential revoked";
+      hooks.afterCommand = Effect.gen(function* () {
+        if (plugin === "off") state.current = false;
+        if (change === "is signed out") signedIn = false;
+        if (change === "has its credential revoked") yield* registry.revokeThread(threadId);
+      });
+      const answers = [
+        yield* call("save", {}, caller),
+        // A plugin error, here a changed input, is an answer too.
+        ...(plugin === "on" && !ends
+          ? [yield* call("save", { input: { queue: true } }, caller)]
+          : []),
+      ];
+      expect(decisions).toHaveLength(1);
+      if (ends) {
+        expect(answers[0]).toMatchObject({ code: "capability_denied" });
+        expect(answers[0]).not.toHaveProperty("revision");
+        expect(answers[0]).not.toHaveProperty("value");
+      } else {
+        expect(answers[0]).toMatchObject({ commandId: "remember", revision: 1, replayed: false });
+        if (answers.length > 1) expect(answers[1]).toMatchObject({ code: "command-conflict" });
+      }
+      // The command is saved either way. The same thread gets the answer from its next session.
+      hooks.afterCommand = Effect.void;
+      state.current = true;
+      expect(yield* revision).toBe(1);
+      signedIn = true;
+      const next = kind === "thread" ? yield* threadAgent(registry) : caller;
+      expect(yield* call("save", {}, next)).toMatchObject({ revision: 1, replayed: true });
+      expect(decisions).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect.each([
+    ["client", "on"],
+    ["client", "off"],
+    ["thread", "on"],
+    ["thread", "off"],
+  ] as const)(
+    "a %s whose session ends during a command is not told its error, with the plugin %s",
+    ([kind, plugin]) =>
+      Effect.gen(function* () {
+        const { call, hooks, state } = yield* serveCommandTools();
+        const registry = yield* makeRegistry;
+        let signedIn = true;
+        const caller =
+          kind === "thread"
+            ? yield* threadAgent(registry)
+            : { ...agent, isSessionCurrent: Effect.sync(() => signedIn) };
+        // The same command ID with another input is a conflict.
+        const conflicting = { input: { queue: true } };
+        yield* call("save", {}, caller);
+        hooks.afterCommand = Effect.gen(function* () {
+          if (plugin === "off") state.current = false;
+          if (kind === "thread") yield* registry.revokeThread(threadId);
+          else signedIn = false;
+        });
+        const answer = yield* call("save", conflicting, caller);
+        expect(answer).toMatchObject({ code: "capability_denied" });
+        expect(JSON.stringify(answer)).not.toContain("command-conflict");
+        // A current session is told, so there was an error to hide.
+        hooks.afterCommand = Effect.void;
+        state.current = true;
+        signedIn = true;
+        const next = kind === "thread" ? yield* threadAgent(registry) : caller;
+        expect(yield* call("save", conflicting, next)).toMatchObject({ code: "command-conflict" });
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+});
 
 describe("feature command retries from a T3 thread", () => {
   it.effect("replays a thread agent's retry after its credential is reissued", () =>

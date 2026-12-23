@@ -1298,7 +1298,7 @@ export function ExistingThreadSettingsRouteScreen({
   // A queued edit can end while the sheet is open; the prompt then belongs to the thread's draft.
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
   const draftSettings = useComposerDraftSettings(draftKey);
-  const threadDraftSettings = useComposerDraftSettings(threadKey);
+  const threadDraftSettings = useComposerDraftSettings(threadKey, selectedThread?.runtimeMode);
   const prompt = useComposerDraft(draftKey).text;
 
   if (!selectedThread) {

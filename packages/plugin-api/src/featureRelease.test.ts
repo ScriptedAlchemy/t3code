@@ -760,7 +760,7 @@ describe("paired feature release admission", () => {
     }
   });
 
-  it("refuses native-target services without pointing to an unavailable runtime", () => {
+  it("refuses native-target services and points to the native release", () => {
     const token = { id: "example/native", version: "1", scope: "thread", target: "native" };
     for (const declaration of [
       { providedServices: [{ localId: "native", token }] },
@@ -772,7 +772,7 @@ describe("paired feature release admission", () => {
           format: 1,
           plugins: [{ enabled: true, release: { ...release, format: 29, ...declaration } }],
         }),
-      ).toThrow("Native-target feature services are not supported yet.");
+      ).toThrow("native release at format 2");
     }
   });
 

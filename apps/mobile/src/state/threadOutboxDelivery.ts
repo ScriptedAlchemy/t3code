@@ -433,11 +433,15 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
         kept.attachments.filter((attachment) => !existingAttachmentIds.has(attachment.id)),
         { restore: true },
       );
-      updateComposerDraftSettings(draftKey, {
-        ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
-        ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
-        ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
-      });
+      updateComposerDraftSettings(
+        draftKey,
+        {
+          ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
+          ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
+          ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
+        },
+        "recovery",
+      );
       // Flush before removal: append only schedules persistence, leaving the queue as the sole durable copy.
       yield* storage("flush-drafts", kept.messageId, () => flushComposerDrafts());
       return "handed-back" as const;
@@ -540,30 +544,34 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         ),
       );
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
-      updateComposerDraftSettings(draftKey, {
-        ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
-        ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
-        ...(queuedMessage.interactionMode
-          ? { interactionMode: queuedMessage.interactionMode }
-          : {}),
-        ...(queuedMessage.freshContext ? { freshContext: true } : {}),
-        ...(queuedMessage.creation
-          ? {
-              workspaceSelection: {
-                mode: queuedMessage.creation.workspaceMode,
-                branch: queuedMessage.creation.branch,
-                worktreePath: queuedMessage.creation.worktreePath,
-                pullRequestReference: queuedMessage.creation.pullRequestReference,
-                ...(queuedMessage.creation.startFromOrigin !== undefined
-                  ? { startFromOrigin: queuedMessage.creation.startFromOrigin }
-                  : {}),
-                ...(queuedMessage.creation.repositories !== undefined
-                  ? { repositories: queuedMessage.creation.repositories }
-                  : {}),
-              },
-            }
-          : {}),
-      });
+      updateComposerDraftSettings(
+        draftKey,
+        {
+          ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
+          ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
+          ...(queuedMessage.interactionMode
+            ? { interactionMode: queuedMessage.interactionMode }
+            : {}),
+          ...(queuedMessage.freshContext ? { freshContext: true } : {}),
+          ...(queuedMessage.creation
+            ? {
+                workspaceSelection: {
+                  mode: queuedMessage.creation.workspaceMode,
+                  branch: queuedMessage.creation.branch,
+                  worktreePath: queuedMessage.creation.worktreePath,
+                  pullRequestReference: queuedMessage.creation.pullRequestReference,
+                  ...(queuedMessage.creation.startFromOrigin !== undefined
+                    ? { startFromOrigin: queuedMessage.creation.startFromOrigin }
+                    : {}),
+                  ...(queuedMessage.creation.repositories !== undefined
+                    ? { repositories: queuedMessage.creation.repositories }
+                    : {}),
+                },
+              }
+            : {}),
+        },
+        "recovery",
+      );
       const restoredDraft = getComposerDraftSnapshot(draftKey);
       rollback = { snapshot: originalDraft, merged: restoredDraft };
       yield* storage("flush-drafts", queuedMessage.messageId, () => flushComposerDrafts());

@@ -3,12 +3,16 @@ import {
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
 import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
+import { editPendingThreadMessage } from "./edit-pending-thread-message";
+import { beginQueuedRunEdit, queuedEditDraftKey } from "./queued-run-edit";
 import {
   CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -129,6 +133,8 @@ vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     editingQueuedMessageIdsAtom: Atom.make<Record<string, boolean>>({}).pipe(Atom.keepAlive),
+    holdEditingQueuedMessage: () => {},
+    releaseEditingQueuedMessage: () => {},
     dispatchingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
     retryingQueuedMessageIdsAtom: Atom.make({}).pipe(Atom.keepAlive),
     threadOutboxShellStatusesAtom: Atom.make(new Map()),
@@ -168,6 +174,7 @@ import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 import {
   completeQueuedMessageDelivery,
+  recoverEditedCreationAfterDelivery,
   prepareQueuedMessageAttachments,
   restoreRejectedQueuedMessage,
 } from "./threadOutboxDelivery";
@@ -356,6 +363,77 @@ describe("thread outbox drain delivery cleanup", () => {
 });
 
 describe("thread outbox recovery rollback", () => {
+  it.effect.each(["edit pending", "queued run started", "creation delivered", "rejected"] as const)(
+    "preserves a hidden side question's settings on recovery from %s",
+    (source) =>
+      Effect.gen(function* () {
+        const message = {
+          ...queuedMessage({ messageId: "recovered", text: "ordinary task" }),
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "parent" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        } as const;
+        const key = scopedThreadKey(message.environmentId, message.threadId);
+        const question = {
+          text: "/side q",
+          attachments: [],
+          modelSelection: { ...message.modelSelection, model: "side" },
+          runtimeMode: "approval-required",
+          interactionMode: "plan",
+        } as const;
+        yield* Effect.promise(() => composerDrafts.waitForComposerDraftsLoaded());
+        appAtomRegistry.set(composerDrafts.composerDraftsAtom, {
+          [key]: {
+            text: "",
+            attachments: [],
+            sentSideMessages: [
+              {
+                status: "unconfirmed",
+                draft: question,
+                targetThreadId: ThreadId.make("side"),
+                messageId: MessageId.make("question"),
+                commandId: CommandId.make("send"),
+                forkCommandId: CommandId.make("fork"),
+              },
+            ],
+          },
+        });
+        if (source === "queued run started") {
+          const runId = RunId.make("run");
+          const runs = Atom.make<ReadonlyArray<{ id: RunId; status: string }>>([
+            { id: runId, status: "queued" },
+          ]);
+          beginQueuedRunEdit(
+            key,
+            {
+              runId,
+              messageId: message.messageId,
+              originalText: message.text,
+              existingAttachments: [],
+            },
+            runs,
+          );
+          composerDrafts.updateComposerDraftSettings(queuedEditDraftKey(key, runId), {
+            modelSelection: message.modelSelection,
+          });
+          appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+          yield* Effect.promise(() => composerDrafts.flushComposerDrafts());
+        } else {
+          yield* Effect.promise(() => harness.manager.enqueue(message));
+          if (source === "edit pending")
+            expect(yield* Effect.promise(() => editPendingThreadMessage(message))).toBe(true);
+          else if (source === "creation delivered")
+            yield* recoverEditedCreationAfterDelivery(message);
+          else expect(yield* restoreRejectedQueuedMessage(message, "rejected")).toBe("restored");
+        }
+        expect(composerDrafts.getComposerDraftSnapshot(key)).toMatchObject({
+          text: message.text,
+          modelSelection: message.modelSelection,
+          sentSideMessages: [{ draft: question }],
+        });
+      }),
+  );
+
   it("reopens a rejected task with setup edits and every attachment, even above the send cap", async () => {
     const message = queuedMessage({ messageId: "failed-setup", text: "Original prompt" });
     const sourceKey = `${message.environmentId}:${message.threadId}`;

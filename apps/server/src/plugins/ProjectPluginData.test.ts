@@ -808,6 +808,7 @@ it.effect("a plugin that keeps writing cannot bring a deleted project's data bac
             commandId: "command",
             projectId: gone.projectId,
             isCurrent: Effect.succeed(true),
+            claimCommit: () => () => {},
           }),
           Effect.provideService(FeatureServiceInvocation, {
             scope: { type: "project", environmentId, projectId: gone.projectId },

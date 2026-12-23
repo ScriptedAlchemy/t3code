@@ -45,6 +45,7 @@ import * as EvidenceHost from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import {
   ProjectStorageWorker,
+  trackCommitsByOwner,
   unavailableProjectStorage,
   type ProjectStorageBinding,
 } from "./FeatureProjectStorageStore.ts";
@@ -170,6 +171,9 @@ const make = Effect.gen(function* () {
       : undefined);
   if (cacheRoot === undefined) return yield* new ProjectWorkersError({ reason: "unavailable" });
   const registrations = new Map<string, () => ReadonlyArray<ProjectWorkerStatus>>();
+  // Owned here, not by a registration, so a worker of a plugin that is turned on again never runs
+  // beside its predecessor's write.
+  const commits = trackCommitsByOwner();
   // Later events start after the watermark, so no change falls between the list and the stream.
   const readProjects = sql
     .withTransaction(
@@ -263,6 +267,8 @@ const make = Effect.gen(function* () {
       generation: string;
       status: ProjectWorkerStatus;
       readonly bound: Deferred.Deferred<void>;
+      /** An earlier attempt's COMMIT has not settled, so this worker has not started. */
+      readonly isHeld: () => boolean;
       query?: WorkerQuery;
     };
     const entries = new Map<string, Entry>();
@@ -318,12 +324,16 @@ const make = Effect.gen(function* () {
       if (!isLive()) return;
       const declaration = worker.declaration;
       const workerId = yield* encodeIdentity([input.pluginId, declaration.localId]);
+      const ownCommits = commits.forOwner(
+        yield* encodeIdentity([input.pluginId, project.projectId, declaration.localId]),
+      );
       const scope = yield* Scope.fork(workerScope, "sequential");
       const initial = yield* random.uuidV4();
       const entry: Entry = {
         project,
         scope,
         bound: yield* Deferred.make<void>(),
+        isHeld: ownCommits.pending,
         active: true,
         generation: initial,
         status: {
@@ -332,7 +342,7 @@ const make = Effect.gen(function* () {
           projectId: project.projectId,
           generation: initial,
           attempt: 0,
-          status: "running",
+          status: ownCommits.pending() ? "retrying" : "running",
         },
       };
       yield* Scope.addFinalizer(
@@ -350,6 +360,14 @@ const make = Effect.gen(function* () {
       const execute = Effect.gen(function* () {
         const attempts = declaration.restart?.attempts ?? 2;
         for (let attempt = 0; attempt <= attempts; attempt++) {
+          if (ownCommits.pending())
+            yield* Effect.logWarning("Project worker waits for an earlier save before it starts", {
+              pluginId: input.pluginId,
+              workerId: declaration.localId,
+              projectId: project.projectId,
+              attempt,
+            });
+          yield* ownCommits.settled;
           if (!isLive() || !entry.active || !input.isCurrent()) break;
           entry.generation = yield* random.uuidV4();
           const generation = entry.generation;
@@ -561,6 +579,7 @@ const make = Effect.gen(function* () {
                       () => new FeatureProjectStorageError({ reason: "unavailable" }),
                     ),
                   ),
+                  claimCommit: () => (isCurrent() ? ownCommits.claim() : undefined),
                 })),
               ),
               Effect.provideService(FeatureServiceInvocation, {
@@ -575,7 +594,20 @@ const make = Effect.gen(function* () {
                 Effect.sync(() => {
                   running = false;
                   delete entry.query;
-                }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
+                }).pipe(
+                  Effect.andThen(Deferred.succeed(closed, undefined)),
+                  // No new COMMIT can be claimed now. One already claimed counts as before the end.
+                  Effect.andThen(
+                    ownCommits.settledOrStuck(
+                      owner,
+                      Effect.logWarning("Project worker ended before its commit settled", {
+                        pluginId: input.pluginId,
+                        workerId: declaration.localId,
+                        projectId: project.projectId,
+                      }),
+                    ),
+                  ),
+                ),
               ),
               Effect.scoped,
             );
@@ -716,7 +748,7 @@ const make = Effect.gen(function* () {
         return yield* new ProjectWorkersError({ reason: "unavailable" });
       if (!entries.has(key)) yield* Deferred.await(initialProjects);
       const entry = entries.get(key);
-      if (entry && !entry.query) yield* Deferred.await(entry.bound);
+      if (entry && !entry.query && !entry.isHeld()) yield* Deferred.await(entry.bound);
       if (!isLive() || !input.isCurrent() || !entry?.active || !entry.query)
         return yield* new ProjectWorkersError({ reason: "unavailable" });
       return yield* entry

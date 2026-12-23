@@ -124,6 +124,7 @@ function open(
     target: { pluginId: fixture.nativePlugin.pluginId, pageId: "notes", ...target },
     registry: fixture.registry,
     ...(bind && { bindServerRead: bind }),
+    services: { container: () => undefined, subscribeClose: () => () => {} },
     isCurrent: () => true,
     open: () => false,
     back: () => {},

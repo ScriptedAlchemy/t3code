@@ -159,7 +159,8 @@ import {
 } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
-import { useStartSideChat } from "./useStartSideChat";
+import { useSentSideMessages } from "./sideChatMessages";
+import { discardUnusedSideChat, reusableSideChat, useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -735,6 +736,7 @@ function ThreadRouteContent(
     selectedThreadDetailRef,
     selectedThreadProject,
     selectedEnvironmentConnection,
+    selectedEnvironmentRuntime,
   } = useThreadSelection();
   useRememberThreadProject(selectedThreadProject);
   const canOperateThread = useEnvironmentScope(
@@ -756,8 +758,14 @@ function ThreadRouteContent(
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const composer = useThreadComposerState({
     startSideChat,
+    reusableSideChat,
     workspaceMissing: missingWorkspace !== null,
   });
+  useSentSideMessages(
+    selectedThread,
+    selectedEnvironmentRuntime?.connectionState === "connected",
+    discardUnusedSideChat,
+  );
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();

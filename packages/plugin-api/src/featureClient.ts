@@ -68,7 +68,7 @@ export interface FeatureInvocationOptions<Scope extends FeatureReadScope = Featu
 export interface FeatureCommandOptions extends FeatureInvocationOptions<FeatureScope> {
   /**
    * Reuse this ID and input to recover an uncertain response. A new ID is a new mutation.
-   * T3 reserves `feature-` followed by 64 hex digits for its own IDs and refuses it here.
+   * T3 reserves `feature-` followed by 64 lowercase hex digits for its own IDs and refuses it here.
    */
   readonly commandId: string;
   readonly expectedRevision?: number;

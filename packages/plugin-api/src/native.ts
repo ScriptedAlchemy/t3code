@@ -2,6 +2,7 @@ import { createContext, createElement, use, type ComponentType, type ReactNode }
 
 import type { FeatureOperation } from "./feature.ts";
 import type { FeatureResult } from "./featureClient.ts";
+import type { FeatureServiceDefinition, FeatureServiceImplementation } from "./featureServices.ts";
 import type {
   NativeComposerToken,
   NativePageParameters,
@@ -17,6 +18,13 @@ export interface NativePageController {
   readonly back: () => void;
   readonly readServer: <Input, Output, Error>(
     operation: FeatureOperation<Input, Output, Error>,
+    input: Input,
+    options?: { readonly signal?: AbortSignal },
+  ) => Promise<FeatureResult<Output, Error>>;
+  /** Calls a service this release declares, in the page's own scope. Ends when the page closes. */
+  readonly service: <Input, Output, Error>(
+    localId: string,
+    definition: FeatureServiceDefinition<Input, Output, Error>,
     input: Input,
     options?: { readonly signal?: AbortSignal },
   ) => Promise<FeatureResult<Output, Error>>;
@@ -44,12 +52,14 @@ export interface NativePlugin {
   readonly api: typeof nativeApiIdentity;
   readonly runtime: NativeRuntimeIdentity;
   readonly pages: readonly NativePluginPage[];
+  readonly services?: readonly FeatureServiceImplementation[];
 }
 
 export function defineNativePlugin(
   release: Pick<NativePluginRelease, "pluginId" | "releaseId" | "hostApiVersion">,
   pages: readonly NativePluginPage[],
   runtime: NativeRuntimeIdentity,
+  services: readonly FeatureServiceImplementation[] = [],
 ): NativePlugin {
   return {
     pluginId: release.pluginId,
@@ -58,6 +68,7 @@ export function defineNativePlugin(
     api: nativeApiIdentity,
     pages,
     runtime,
+    services,
   };
 }
 

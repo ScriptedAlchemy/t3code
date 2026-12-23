@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   type AuthEnvironmentScope,
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
@@ -412,7 +413,7 @@ describe("saved-thread code queries through a plugin", () => {
       const held = { reached: yield* Deferred.make<void>(), resume: yield* Deferred.make<void>() };
       const pending = yield* Effect.forkChild(setup({ held }));
       yield* Deferred.await(held.reached);
-      yield* TestClock.adjust(FeatureRuntime.FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
       const code = yield* Fiber.join(pending);
       expect(yield* code.mcp("any")).toContain("still starting");
       expect(String(code.warnings)).not.toContain("saved threads will fail");

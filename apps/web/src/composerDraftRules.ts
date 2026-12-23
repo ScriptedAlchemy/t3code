@@ -15,7 +15,7 @@ export interface DraftVersion<Content = unknown, Session = unknown> {
   readonly content: Content;
   /** The new thread the draft is for, which the shared record can lose. */
   readonly session?: Session;
-  /** Its message is being sent, and waits for its attachments. */
+  /** A message on its way. Pages of an older version of the app hide it for a while. */
   readonly sending?: true;
   /** Written by a page that still runs the version of the app before this format. */
   readonly old?: true;
@@ -40,7 +40,6 @@ export interface ShownDraft<Content> {
   /** As last loaded or saved here. */
   readonly content?: Content | undefined;
   readonly startedAt?: number | undefined;
-  readonly sending?: boolean;
   /** The version this page sent or cleared. What it writes next takes that one's place. */
   readonly after?: string | null;
   /** When the composer was emptied. Texts from before wait on their card, and do not fill it. */
@@ -61,19 +60,17 @@ export function nextStep<Content, V extends DraftVersion<Content>>(input: {
   /** What the page has now. */
   readonly content: Content | undefined;
   readonly visible: ReadonlyArray<V>;
-  readonly isBeingSent: boolean;
   /** What the user wrote or attached, to compare. */
   readonly written: (content: Content | undefined) => string;
 }): DraftStep<V> {
-  const { shown, content, visible, isBeingSent, written } = input;
+  const { shown, content, visible, written } = input;
   const isThere = visible.some((version) => version.id === shown.id);
   const isChanged = written(content) !== written(shown.content);
   if (content === undefined && isChanged) return { type: "remove" };
   // An encoded image or a finished upload is saved too, but never brings back what is gone.
   const isCompleted = isThere && JSON.stringify(content) !== JSON.stringify(shown.content);
-  if (content && (isChanged || isCompleted || (isBeingSent && !shown.sending)))
-    return { type: "save" };
-  if (isBeingSent || (content && isThere)) return { type: "none" };
+  if (content && (isChanged || isCompleted)) return { type: "save" };
+  if (content && isThere) return { type: "none" };
   const next = visible.find(
     (version) => !version.sending && version.replaces.includes(shown.id ?? ""),
   );
