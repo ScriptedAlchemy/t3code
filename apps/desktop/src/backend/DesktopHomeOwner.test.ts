@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
@@ -161,7 +162,10 @@ describe("DesktopHomeOwner.authenticateHomeOwner", () => {
         );
         assert.isTrue(Option.isNone(yield* attach));
         correctHome = true;
-        assert.deepEqual(yield* Effect.scoped(attach), Option.some({ port: address.port, token }));
+        assert.deepEqual(
+          yield* Effect.scoped(attach),
+          Option.some({ port: address.port, token, environmentId }),
+        );
         assert.deepEqual(
           (yield* fs.readFileString(env.path.join(env.baseDir, "commands"))).trim().split("\n"),
           [
@@ -198,6 +202,63 @@ const spawnSshLaunchedOwner = (userdata: string) =>
     }),
     (child) => Effect.sync(() => child.kill("SIGKILL")),
   );
+
+describe("DesktopHomeOwner.signedToken", () => {
+  const environmentId = "bde15824-93d9-4339-a70a-599fcbe36b27";
+  const key = Buffer.alloc(32, 1);
+  const signature = key.toString("base64url");
+  const sign = (nonce: string, port: number) =>
+    NodeCrypto.createHmac("sha256", key)
+      .update(lanDiscoveryProofMessage(nonce, environmentId, "127.0.0.1", port))
+      .digest("base64url");
+  const startServer = (answer: (body: string, port: number) => Promise<string>) =>
+    Effect.gen(function* () {
+      const received: string[] = [];
+      const server = NodeHttp.createServer(async (request, response) => {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const body = Buffer.concat(chunks).toString();
+        received.push(JSON.stringify(request.headers) + body);
+        response.end(await answer(body, (server.address() as NodeNet.AddressInfo).port));
+      });
+      yield* Effect.acquireRelease(
+        Effect.promise(
+          () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+        ),
+        () =>
+          Effect.sync(() => {
+            server.close();
+            server.closeAllConnections();
+          }),
+      );
+      return { received, port: (server.address() as NodeNet.AddressInfo).port };
+    });
+
+  it.live("accepts only a fresh answer for the port it asked", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const real = yield* startServer(async (body, port) =>
+          JSON.stringify({ proof: sign(JSON.parse(body).nonce, port) }),
+        );
+        const relaying = yield* startServer(async (body) =>
+          // oxlint-disable-next-line effecttsgo/global-fetch -- Stands in for another app's server.
+          (await fetch(`http://127.0.0.1:${real.port}/`, { method: "POST", body })).text(),
+        );
+        const replaying = yield* startServer(async (_body, port) =>
+          JSON.stringify({ proof: sign("0".repeat(64), port) }),
+        );
+        const ask = (port: number) =>
+          DesktopHomeOwner.signedToken({ token: `YQ.${signature}`, environmentId, port });
+        assert.isTrue(yield* ask(real.port));
+        assert.isFalse(yield* ask(relaying.port));
+        assert.isFalse(yield* ask(replaying.port));
+        // The relayed challenge did reach the real server.
+        assert.lengthOf(real.received, 2);
+        assert.notInclude([...relaying.received, ...replaying.received].join(), signature);
+      }),
+    ).pipe(Effect.provide(NodeCryptoServices.layer)),
+  );
+});
 
 describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
   it.live("stops only a same-or-older server launched over SSH and holds the launch lock", () =>

@@ -107,6 +107,11 @@
     ["port"],
     "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne T3 Code erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
+  "4202f181cdc0730b": [
+    "T3 Code erreicht seinen eigenen Server auf Port ",
+    ["port"],
+    " nicht. Möglicherweise verwendet eine andere App diesen Port. Starte T3 Code neu, wenn das Problem bestehen bleibt."
+  ],
   "90ccaf218f2b1927": "Bildschirmaufnahme einrichten",
   "bec9cd92b8557fb9": "Bedienungshilfen einrichten",
   "b4083a48aa3b4572": "Festplattenvollzugriff einrichten",

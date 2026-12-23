@@ -103,6 +103,11 @@
     ["port"],
     "). Se um app do T3 Code em outra máquina o iniciou por SSH, esse app o reinicia: remova ou desconecte esse ambiente SSH lá ou feche esse app. Depois, pare o servidor e reabra o T3 Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
   ],
+  "4202f181cdc0730b": [
+    "O T3 Code não consegue acessar o próprio servidor na porta ",
+    ["port"],
+    ". Outro aplicativo pode estar usando essa porta. Reinicie o T3 Code se o problema continuar."
+  ],
   "90ccaf218f2b1927": "Configurar Gravação de Tela",
   "bec9cd92b8557fb9": "Configurar Acessibilidade",
   "b4083a48aa3b4572": "Configurar Acesso Total ao Disco",

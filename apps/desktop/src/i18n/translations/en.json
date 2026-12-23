@@ -102,6 +102,11 @@
     ["port"],
     "). If a T3 Code app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
   ],
+  "4202f181cdc0730b": [
+    "T3 Code cannot reach its own server on port ",
+    ["port"],
+    ". Another app may be using that port. Restart T3 Code if this does not go away."
+  ],
   "90ccaf218f2b1927": "Set up Screen Recording",
   "bec9cd92b8557fb9": "Set up Accessibility",
   "b4083a48aa3b4572": "Set up Full Disk Access",

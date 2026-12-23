@@ -282,8 +282,6 @@ export const getLocalEnvironmentBearerToken = DesktopIpc.makeIpcMethod({
   payload: Schema.Void,
   result: Schema.String,
   handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBearerToken")(function* () {
-    const attached = yield* (yield* DesktopBackendPool.DesktopBackendPool).attachedHomeOwner;
-    if (Option.isSome(attached)) return attached.value.token;
     const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
     return yield* localAuth.getBearerToken;
   }),

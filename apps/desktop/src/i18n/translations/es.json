@@ -107,6 +107,11 @@
     ["port"],
     "). Si lo inició por SSH una app de T3 Code en otra máquina, esa app lo reinicia: quita o desconecta allí ese entorno SSH, o cierra esa app. Después detén el servidor y vuelve a abrir T3 Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
+  "4202f181cdc0730b": [
+    "T3 Code no puede conectar con su propio servidor en el puerto ",
+    ["port"],
+    ". Puede que otra aplicación esté usando ese puerto. Reinicia T3 Code si el problema continúa."
+  ],
   "90ccaf218f2b1927": "Configurar Grabación de pantalla",
   "bec9cd92b8557fb9": "Configurar Accesibilidad",
   "b4083a48aa3b4572": "Configurar Acceso total al disco",
