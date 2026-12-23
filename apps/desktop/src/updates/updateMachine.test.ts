@@ -6,6 +6,7 @@ import {
   reduceDesktopUpdateStateOnCheckStart,
   reduceDesktopUpdateStateOnDownloadComplete,
   reduceDesktopUpdateStateOnDownloadFailure,
+  reduceDesktopUpdateStateOnDownloadProgress,
   reduceDesktopUpdateStateOnInstallFailure,
   reduceDesktopUpdateStateOnNoUpdate,
 } from "./updateMachine.ts";
@@ -65,6 +66,19 @@ describe("updateMachine", () => {
     expect(state.availableVersion).toBe("1.1.0");
     expect(state.errorContext).toBe("download");
     expect(state.canRetry).toBe(true);
+  });
+
+  it("ignores download progress once the download has ended", () => {
+    const failed = reduceDesktopUpdateStateOnDownloadFailure(
+      {
+        ...createInitialDesktopUpdateState("1.0.0", runtimeInfo, "latest"),
+        enabled: true,
+        status: "downloading" as const,
+        availableVersion: "1.1.0",
+      },
+      "network down",
+    );
+    expect(reduceDesktopUpdateStateOnDownloadProgress(failed, 42)).toBe(failed);
   });
 
   it("transitions to downloaded and then preserves install retry state", () => {
