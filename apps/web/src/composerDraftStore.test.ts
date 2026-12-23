@@ -705,9 +705,10 @@ describe("composerDraftStore context persistence", () => {
       expect(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(before);
 
       window.dispatchEvent(new Event("beforeunload"));
-      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
+      vi.resetModules();
+      const laterTab = (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      expect(laterTab.getComposerDraft(betaRef)?.prompt).toBe("beta draft");
+      expect(laterTab.getComposerDraft(alphaRef)?.prompt).toBe("alpha draft");
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();
@@ -742,17 +743,20 @@ describe("composerDraftStore context persistence", () => {
 
     const openStore = async (): Promise<DraftStore> => {
       vi.resetModules();
+      vi.stubGlobal("sessionStorage", createMemoryStorage());
       return (await import("./composerDraftStore")).useComposerDraftStore;
     };
-    const savedDraft = () =>
-      JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
-        .draftsByThreadKey[scopedThreadKey(threadRef)];
+    /** What a tab opened now shows. */
+    const savedDraft = async () => {
+      const draft = (await openStore()).getState().getComposerDraft(threadRef);
+      return { prompt: draft?.prompt, attachments: draft?.persistedAttachments };
+    };
     const saveFirstImage = async (uploader: DraftActions) => {
       uploader.setPrompt(threadRef, "uploader draft");
       uploader.addImages(threadRef, hydrateImagesFromPersisted([image]));
       await uploader.syncPersistedAttachments(threadRef, [image]);
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
+      expect(await savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     };
     /** Both tabs load what `seed` saved. */
     const openTabs = async (seed: (uploader: DraftActions) => void) => {
@@ -775,7 +779,7 @@ describe("composerDraftStore context persistence", () => {
       const editor = await openEditorBeforeUpload(seedText);
       editor.setPrompt(threadRef, "edited draft");
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "edited draft", attachments: [image] });
+      expect(await savedDraft()).toMatchObject({ prompt: "edited draft", attachments: [image] });
     });
 
     it.each([
@@ -790,7 +794,7 @@ describe("composerDraftStore context persistence", () => {
         editor.clearComposerContent(threadRef);
         editor.setPrompt(threadRef, followUp);
         await vi.advanceTimersByTimeAsync(300);
-        expect(savedDraft()).toMatchObject({ prompt: followUp, attachments: [] });
+        expect(await savedDraft()).toMatchObject({ prompt: followUp, attachments: [] });
       },
     );
 
@@ -811,7 +815,7 @@ describe("composerDraftStore context persistence", () => {
         }
         editor.setPrompt(threadRef, "follow-up");
         await vi.advanceTimersByTimeAsync(300);
-        expect(savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
+        expect(await savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
       },
     );
 
@@ -824,7 +828,7 @@ describe("composerDraftStore context persistence", () => {
       await upload.promise;
       editor.setPrompt(threadRef, "follow-up");
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
+      expect(await savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
     });
 
     it("keeps the other tab's image when a discarded draft is restored before it is saved", async () => {
@@ -837,7 +841,7 @@ describe("composerDraftStore context persistence", () => {
         draftsByThreadKey: { ...state.draftsByThreadKey, [key]: discarded },
       }));
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
+      expect(await savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
 
     it("leaves the other tab's draft alone after a send with no follow-up", async () => {
@@ -845,7 +849,7 @@ describe("composerDraftStore context persistence", () => {
       editor.setPrompt(threadRef, "sent message");
       editor.clearComposerContent(threadRef);
       await vi.advanceTimersByTimeAsync(300);
-      expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
+      expect(await savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
   });
 
@@ -881,10 +885,9 @@ describe("composerDraftStore context persistence", () => {
       expect(draft()?.nonPersistedImageIds).toEqual([image.id]);
       window.dispatchEvent(new Event("beforeunload"));
       expect(draft()?.nonPersistedImageIds).toEqual([]);
-      const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
-      expect(saved.state.draftsByThreadKey[scopedThreadKey(threadRef)]?.attachments).toEqual([
-        attachment,
-      ]);
+      vi.resetModules();
+      const laterTab = (await import("./composerDraftStore")).useComposerDraftStore.getState();
+      expect(laterTab.getComposerDraft(threadRef)?.persistedAttachments).toEqual([attachment]);
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

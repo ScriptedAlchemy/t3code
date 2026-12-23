@@ -1,0 +1,65 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { commands } from "vite-plus/test/browser";
+
+import { randomUUID } from "../src/lib/utils";
+
+const modules = ["/src/composerDraftStore.ts", "/src/composerDraftSync.ts"];
+// Test files that run at once share the list of tabs, so a counter would name them alike.
+const newName = () => `tab-${randomUUID()}`;
+const opened = new Set<string>();
+
+/** Closes the tabs of earlier tests, which would go on answering to changes. */
+export async function closeDraftTabs(): Promise<void> {
+  await Promise.all([...opened].map((name) => commands.realTab(name, { type: "close" })));
+  opened.clear();
+}
+
+/** Another real tab of this browser, with the app's draft store and nothing else. */
+function draftTab(name: string, ref: ScopedThreadRef) {
+  opened.add(name);
+  /** Runs there with the store's actions as `store`, and the draft's `ref` and `key`. */
+  const run = <A>(body: string, arg: unknown = null) =>
+    commands.realTab(name, {
+      type: "run",
+      body: `const ref = ${JSON.stringify(ref)}; const key = ${JSON.stringify(scopedThreadKey(ref))};
+        const store = app.useComposerDraftStore.getState(); ${body}`,
+      arg,
+    }) as Promise<A>;
+  return {
+    name,
+    ref,
+    run,
+    act: (type: "reload" | "freeze" | "wake" | "kill" | "close") => {
+      if (type === "kill" || type === "close") opened.delete(name);
+      return commands.realTab(name, { type });
+    },
+    type: (text: string) => run("store.setPrompt(ref, arg);", text),
+    save: () => run("app.saveComposerDrafts();"),
+    send: () => run("store.clearComposerContent(ref);"),
+    /** Nothing may change in the composer until this closes. */
+    openMenu: () =>
+      run("document.body.append(Object.assign(document.createElement('p'), { role: 'menu' }));"),
+    /** What Send asks first. */
+    maySend: () => run<boolean>("return app.isComposerDraftCurrent(ref);"),
+    text: () => run<string>("return store.getComposerDraft(ref)?.prompt ?? '';"),
+    offered: () =>
+      run<string | null>(
+        "return app.useDraftVersionStore.getState().offered[key]?.content.prompt ?? null;",
+      ),
+  };
+}
+export type DraftTab = ReturnType<typeof draftTab>;
+
+export async function openDraftTab(ref: ScopedThreadRef): Promise<DraftTab> {
+  const name = newName();
+  await commands.realTab(name, { type: "open", modules });
+  return draftTab(name, ref);
+}
+
+/** What the browser's "Duplicate tab" does. */
+export async function duplicateDraftTab(from: DraftTab): Promise<DraftTab> {
+  const name = newName();
+  await commands.realTab(name, { type: "duplicate", from: from.name });
+  return draftTab(name, from.ref);
+}
