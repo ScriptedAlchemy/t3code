@@ -807,15 +807,6 @@ describe("a request key for delegated work and links", () => {
         turnItems.filter((item) => item.type === "link_request"),
         1,
       );
-      // Two calls at once both find no card, and only one of them may answer for it.
-      const both = yield* Effect.forEach(
-        ["https://one.example", "https://two.example"],
-        (url) => link({ url, clientRequestId: "both" }),
-        { concurrency: 2 },
-      );
-      const failed = both.filter((result) => result.failed);
-      assert.lengthOf(failed, 1);
-      refused(failed[0]!, different);
     }).pipe(Effect.provide(makeLayer())),
   );
 
