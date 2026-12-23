@@ -2627,6 +2627,32 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "review: confirms a steer Pi expanded from a prompt template before reading it",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.deferNextLifecycle("prompt");
+      const messageId = yield* turn.steer("/review src");
+      const prompt = yield* fake.takeRequest("prompt");
+      yield* fake.emit(pi.promptAck({ id: prompt["id"], data: { disposition: "queued" } }));
+      // Pi 0.73 expands /template args before queueing the steer; the user message holds the expansion.
+      yield* fake.emit({
+        type: "message_start",
+        message: { role: "user", content: [{ type: "text", text: "Review the code in src" }] },
+      });
+      yield* fake.emitTurnEnd();
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.status !== "pending")
+          .map((e) => [e.messageId, e.status]),
+        [[messageId, "completed"]],
+      );
+    }),
+  );
+
+  piTest(
     "reports a missing steer attachment as unsent before writing Pi stdin",
     Effect.gen(function* () {
       const { fake, thread } = yield* openPi();

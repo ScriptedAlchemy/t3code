@@ -1666,6 +1666,64 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // #506: Codex 0.155-0.180 records a leftover accepted steer as a userMessage with its
+  // clientId before turn/completed (core/src/tasks/mod.rs on_task_finished). A completed turn
+  // without that item means Codex never put the steer in the model's history, so it runs next.
+  it.effect.each([
+    { end: "completed" as const, recorded: false, runsNext: true },
+    { end: "completed" as const, recorded: true, runsNext: false },
+    { end: "interrupted" as const, recorded: false, runsNext: false },
+  ])(
+    "an accepted steer Codex never recorded before a $end turn end runs next (recorded: $recorded)",
+    ({ end, recorded }) =>
+      Effect.gen(function* () {
+        const steerMessageId = MessageId.make("message-steer-506");
+        const release = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `steer-506-${end}-${recorded}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Deferred.await(release).pipe(
+                Effect.andThen(
+                  recorded
+                    ? Effect.forEach(["started", "completed"] as const, (phase) =>
+                        controller.emitItem({
+                          phase,
+                          threadId,
+                          turnId,
+                          item: {
+                            type: "userMessage",
+                            id: "steer-506-item",
+                            clientId: steerMessageId,
+                            content: [{ type: "text", text: "Use the smaller change.", text_elements: [] }],
+                          },
+                        }),
+                      )
+                    : Effect.void,
+                ),
+                Effect.andThen(controller.completeTurn({ threadId, turnId, status: end })),
+              ),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "turn/steer"
+                ? fallback().pipe(Effect.tap(() => Deferred.succeed(release, undefined)))
+                : fallback(),
+          },
+        });
+        const turn = yield* thread.startTurn("Work.");
+        yield* turn.awaitStarted();
+        yield* turn.steer("Use the smaller change.", { messageId: steerMessageId });
+        assert.equal((yield* turn.awaitTerminal()).status, end);
+        const outcomes = harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.messageId === steerMessageId && (e.status !== "pending" || e.declined))
+          .map((e) => (e.status === "completed" ? "read" : e.declined ? "next" : e.status));
+        assert.deepEqual(
+          outcomes,
+          recorded ? ["read"] : end === "completed" ? ["next"] : [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
