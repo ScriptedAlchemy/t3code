@@ -2,6 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  EnvironmentId,
   CommandId,
   EventId,
   MessageId,
@@ -872,6 +873,30 @@ it.effect("naming a machine that is already linked returns the link at once, wit
       // Not both: the address could name another machine than the id.
       const both = yield* a.call({ environmentId: box.environmentId, url: b.url });
       expect(errorOf(both)).toMatchObject({ code: "invalid_request" });
+    }),
+  ),
+);
+
+it.effect("naming a linked machine leaves a card for another machine open", () =>
+  withBoth((a, b) =>
+    Effect.gen(function* () {
+      yield* seedThread(a);
+      const other = EnvironmentId.make("environment:other");
+      yield* a.call({ environmentId: other, clientRequestId: "used" });
+      yield* a.call({ environmentId: box.environmentId, clientRequestId: "own" });
+      yield* linkTo(a.links, b, "read-only");
+      for (const clientRequestId of ["used", "own"]) {
+        const asked = yield* a.call({ environmentId: box.environmentId, clientRequestId });
+        expect(asked.structuredContent).toMatchObject({
+          status: "linked",
+          environmentId: box.environmentId,
+        });
+      }
+      const cards = yield* linkCards(a);
+      expect(cards.map((card) => [card.environmentId, card.linkStatus])).toEqual([
+        [other, "pending"],
+        [box.environmentId, "linked"],
+      ]);
     }),
   ),
 );

@@ -3279,6 +3279,25 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a follow-up is stopped there even when its cancel reuses an earlier cancel's key", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, started, remoteThreadId, send } = yield* followUpsBehindEachOther(false, true);
+      const cancel = (taskId: NodeId) =>
+        a.call("task_cancel", { taskId, clientRequestId: "cancel" });
+      const statuses = a.orchestrator
+        .getThreadProjection(remoteThreadId)
+        .pipe(Effect.map(({ runs }) => runs.map((run) => run.status)));
+      yield* cancel(started);
+      expect(yield* statuses).toEqual(["interrupted"]);
+      const next = yield* send("Then the e2e suite.");
+      expect(yield* statuses).toEqual(["interrupted", "starting"]);
+      expect((yield* cancel(next)).structuredContent).toMatchObject({ status: "cancel_requested" });
+      expect(yield* statuses).toEqual(["interrupted", "interrupted"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a follow-up queued there is pending here until its run starts there", () =>
   Effect.scoped(
     Effect.gen(function* () {

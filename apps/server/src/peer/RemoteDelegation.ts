@@ -340,7 +340,8 @@ const make = Effect.gen(function* () {
         });
       }
       // A peer from before it compared requests would replay the first launch for any task.
-      if (recordedTask.prompt !== taskPrompt(input)) return yield* requestKeyReused(commandId);
+      if (recordedTask.prompt !== taskPrompt(input) || recordedTask.title !== (input.title ?? null))
+        return yield* requestKeyReused(commandId);
       // The accepted task owns its project and model even if catalogs/defaults changed or the peer is offline.
       yield* followOne(scope.thread.threadId, recordedTask.id).pipe(Effect.forkIn(followers));
       return { taskId: recordedTask.id };
@@ -1132,11 +1133,14 @@ const make = Effect.gen(function* () {
       }
       const { reason } = input;
       const there = followScope(scope.thread, remote);
-      // A later cancel stops what started there since; a retry of this one, nothing new.
+      // A later cancel stops what started there since; a retry of this one, nothing new. Named by
+      // task too: a follow-up shares its thread there with the task before it.
       const requestId = input.clientRequestId ?? (yield* random.uuidV4());
-      const key = `cancel:${yield* requestIdentity(scope, "remote-cancel", requestId).pipe(
-        Effect.provideService(Digest.Digest, crypto),
-      )}`;
+      const key = `cancel:${yield* requestIdentity(
+        scope,
+        `remote-cancel:${task.id}`,
+        requestId,
+      ).pipe(Effect.provideService(Digest.Digest, crypto))}`;
       if (task.result !== null) {
         // A replayed cancel cannot acknowledge a later parent Stop; its follower owns that receipt.
         yield* stopThere(there, remote, key, reason).pipe(Effect.ignoreCause({ log: true }));

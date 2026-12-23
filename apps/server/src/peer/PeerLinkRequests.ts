@@ -167,6 +167,8 @@ const make = Effect.gen(function* () {
           const card = yield* readCard(threadId, turnItemId);
           if (
             card === undefined ||
+            // The key may have asked for another machine, which this link does not answer.
+            askedFor(card) !== askedFor({ environmentId: linked.environmentId }) ||
             card.linkStatus !== "pending" ||
             card.runId === null ||
             card.nodeId === null
@@ -245,12 +247,16 @@ const make = Effect.gen(function* () {
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       // A retry with the same clientRequestId finds this card and records nothing.
       const turnItemId = cardId(threadId, scope.requestNamespace, key);
+      const ownCard = readCard(threadId, turnItemId).pipe(
+        Effect.mapError(unreadable),
+        Effect.filterOrElse(
+          (card) => card === undefined || askedFor(card) === askedFor(input),
+          () => requestKeyReused(CommandId.make(turnItemId)),
+        ),
+      );
       if (input.clientRequestId !== undefined) {
-        const existing = yield* readCard(threadId, turnItemId).pipe(Effect.mapError(unreadable));
-        if (existing !== undefined) {
-          if (askedFor(existing) === askedFor(input)) return resultOf(existing);
-          return yield* requestKeyReused(CommandId.make(turnItemId));
-        }
+        const existing = yield* ownCard;
+        if (existing !== undefined) return resultOf(existing);
       }
       const parent = yield* threadManagement
         .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
@@ -296,6 +302,8 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      // Two calls can both find no card. Only one of them opens it.
+      if (input.clientRequestId !== undefined) yield* ownCard;
       return pendingResult(turnItemId);
     },
     Effect.withSpan("PeerLinkRequests.request"),
