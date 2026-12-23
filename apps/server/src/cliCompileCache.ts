@@ -10,12 +10,20 @@ import * as NodeZlib from "node:zlib";
 
 import packageJson from "../package.json" with { type: "json" };
 
-/** What a finished warm-up wrote. A cache that no longer holds all of it is written again. */
+/** What a finished warm-up should have written. The cache is used only while all of it exists. */
 interface Marker {
   readonly build: string;
   readonly folder: string;
   readonly entries: ReadonlyArray<string>;
+  /** Warm-ups of this build in a row that finished without all of their entries. */
+  readonly unconfirmed: number;
 }
+
+// A second try covers a disk that was full. If Node names entries differently, none can succeed.
+const MAX_UNCONFIRMED_WARM_UPS = 2;
+
+/** Exit code of a warm-up that will not be tried again for this build. */
+export const WARM_UP_GAVE_UP = 3;
 
 interface WarmUp {
   readonly cache: NodeModule.EnableCompileCacheOptions & { readonly directory: string };
@@ -26,7 +34,8 @@ interface WarmUp {
 /** Set while this build's cache still has to be written by a warm-up process. */
 let pendingWarmUp: WarmUp | undefined;
 
-export const compileCacheNeedsWarmUp = () => pendingWarmUp !== undefined;
+/** The marker a warm-up of this build has to write, if one is needed. */
+export const compileCacheMarker = () => pendingWarmUp?.marker;
 
 function openCompileCacheDirectory(): string | undefined {
   const cacheRoot =
@@ -91,25 +100,34 @@ export function enableServerCompileCache(cliUrl: string): void {
       process.version,
       NodeV8.cachedDataVersionTag(),
     ].join(" ");
-    if (isWarm(cache.directory, marker, build)) NodeModule.enableCompileCache(cache);
-    else pendingWarmUp = { cache, marker, build };
+    const previous = readMarker(marker, build);
+    if (
+      previous !== undefined &&
+      hasEntries(NodePath.join(cache.directory, previous.folder), previous.entries)
+    ) {
+      NodeModule.enableCompileCache(cache);
+    } else if (previous === undefined || previous.unconfirmed < MAX_UNCONFIRMED_WARM_UPS) {
+      pendingWarmUp = { cache, marker, build };
+    }
   } catch {}
 }
 
-function isWarm(directory: string, markerPath: string, build: string): boolean {
+function readMarker(path: string, build: string): Marker | undefined {
   try {
-    const marker: Marker = JSON.parse(NodeFS.readFileSync(markerPath, "utf8"));
-    return (
-      marker.build === build && hasEntries(NodePath.join(directory, marker.folder), marker.entries)
-    );
+    const marker: Marker = JSON.parse(NodeFS.readFileSync(path, "utf8"));
+    return marker.build === build ? marker : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
 function hasEntries(folder: string, entries: ReadonlyArray<string>): boolean {
-  const files = new Set(NodeFS.readdirSync(folder));
-  return entries.every((entry) => files.has(entry));
+  try {
+    const files = new Set(NodeFS.readdirSync(folder));
+    return entries.every((entry) => files.has(entry));
+  } catch {
+    return false;
+  }
 }
 
 /** Node's names for a module's cache entries, from GetCacheKey in its src/compile_cache.cc. */
@@ -132,13 +150,13 @@ function cacheEntryNames(
   );
 }
 
-/** Runs in the warm-up process. */
+/** Runs in the warm-up process, and returns its exit code. */
 export async function writeServerCompileCache(
   cliUrl: string,
   loadServer: () => Promise<unknown>,
-): Promise<void> {
+): Promise<number> {
   enableServerCompileCache(cliUrl);
-  if (pendingWarmUp === undefined) return;
+  if (pendingWarmUp === undefined) return 0;
   try {
     NodeOS.setPriority(NodeOS.constants.priority.PRIORITY_BELOW_NORMAL);
   } catch {
@@ -147,7 +165,7 @@ export async function writeServerCompileCache(
   const { cache, marker, build } = pendingWarmUp;
   NodeModule.enableCompileCache(cache);
   const active = NodeModule.getCompileCacheDir();
-  if (active === undefined) return;
+  if (active === undefined) return 0;
   const entries = new Set<string>();
   NodeModule.registerHooks({
     load(url, context, next) {
@@ -163,8 +181,17 @@ export async function writeServerCompileCache(
   });
   await loadServer();
   NodeModule.flushCompileCache();
+  const expected = [...entries];
   // Node reports no write errors, so look for the files.
-  if (!hasEntries(active, [...entries])) return;
-  const written: Marker = { build, folder: NodePath.basename(active), entries: [...entries] };
+  const unconfirmed = hasEntries(active, expected)
+    ? 0
+    : (readMarker(marker, build)?.unconfirmed ?? 0) + 1;
+  const written: Marker = {
+    build,
+    folder: NodePath.basename(active),
+    entries: expected,
+    unconfirmed,
+  };
   NodeFS.writeFileSync(marker, JSON.stringify(written));
+  return unconfirmed < MAX_UNCONFIRMED_WARM_UPS ? 0 : WARM_UP_GAVE_UP;
 }
