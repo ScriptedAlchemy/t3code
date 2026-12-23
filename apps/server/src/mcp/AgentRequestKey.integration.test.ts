@@ -245,7 +245,7 @@ const refused = (result: Outcome, why: RegExp) => {
 };
 const accepted = (result: Outcome) => assert.isFalse(result.failed, result.text);
 const different = /invalid_request.*already used for a different request.*Use a new key/;
-const unknown = /invalid_request.*can no longer be compared.*use a new key/;
+const unknown = /invalid_request.*cannot confirm.*use a new key/;
 
 describe("an agent's request key", () => {
   it.effect.each(["client", "thread"] as const)(
@@ -362,6 +362,19 @@ describe("an agent's request key", () => {
         refused(yield* call("t3_thread_interrupt", args), unknown);
         assert.equal((yield* state).runs.find((run) => run.id === later.id)!.status, "starting");
       }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a repeated stop never calls a run started since inactive", () =>
+    Effect.gen(function* () {
+      const { call, userSend, state } = yield* setup();
+      const stop = call("t3_thread_interrupt", { stop: true });
+      const idle = yield* stop;
+      assert.equal(idle.value.status, "no_active_run", idle.text);
+      assert.deepEqual((yield* stop).value, idle.value);
+      yield* userSend("Working");
+      refused(yield* stop, unknown);
+      assert.equal((yield* state).runs[0]!.status, "starting");
+    }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect("a second title under a used key is refused, and the first replays after another", () =>

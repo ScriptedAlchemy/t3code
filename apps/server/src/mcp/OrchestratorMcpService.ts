@@ -81,6 +81,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
+  type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
@@ -4482,6 +4483,18 @@ const make = Effect.gen(function* () {
             ),
           );
         };
+        // The run this stop interrupted, from its own events, so a retry
+        // reports the same run even if another has started since. Stop also
+        // holds queued runs and marks runs it could not interrupt, with no
+        // provider turn; neither is the run it interrupted.
+        const stoppedRunId = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
+          events.find(
+            ({ event }) =>
+              (event.type === "run.updated" && event.payload.status === "interrupted") ||
+              (event.type === "turn-item.updated" &&
+                event.payload.type === "run_interrupt_request" &&
+                event.payload.providerTurnId !== null),
+          )?.event.runId;
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
         const stopped = yield* Effect.gen(function* () {
           const stopped = yield* threadManagement.dispatch({
@@ -4493,13 +4506,13 @@ const make = Effect.gen(function* () {
           if (stopped.replayed === true) {
             const sameKind =
               (yield* threadManagement.receiptCommandType(commandId)) === "thread.stop";
-            // Maintenance can drop the first stop's events, and with them whether it reached a run.
-            const forgotten =
-              stopped.storedEvents.length === 0 &&
+            // With no run to name, the first stop's answer would call a run started since inactive.
+            const startedSince =
+              stoppedRunId(stopped.storedEvents) === undefined &&
               ThreadManagementService.latestActiveRun(
                 yield* threadManagement.getThreadRecords(input.threadId, ["runs"]),
               ) !== undefined;
-            if (!sameKind || forgotten)
+            if (!sameKind || startedSince)
               return yield* new ThreadManagementService.ThreadManagementRequestKeyReusedError({
                 commandId,
                 firstRequest: sameKind ? "unknown" : "different",
@@ -4529,17 +4542,7 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-        // The run this stop interrupted, from its own events, so a retry
-        // reports the same run even if another has started since. Stop also
-        // holds queued runs and marks runs it could not interrupt, with no
-        // provider turn; neither is the run it interrupted.
-        const interrupted = stopped.storedEvents.find(
-          ({ event }) =>
-            (event.type === "run.updated" && event.payload.status === "interrupted") ||
-            (event.type === "turn-item.updated" &&
-              event.payload.type === "run_interrupt_request" &&
-              event.payload.providerTurnId !== null),
-        )?.event.runId;
+        const interrupted = stoppedRunId(stopped.storedEvents);
         return {
           threadId: input.threadId,
           runId: interrupted ?? null,

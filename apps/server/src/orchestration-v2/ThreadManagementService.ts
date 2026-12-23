@@ -434,14 +434,14 @@ export class ThreadManagementRequestKeyReusedError extends Schema.TaggedError<Th
   "ThreadManagementRequestKeyReusedError",
   {
     commandId: CommandId,
-    /** "unknown": what the first request asked for is no longer stored, so the two cannot be compared. */
+    /** "unknown": what is stored of the first request cannot show that it did what this one asks. */
     firstRequest: Schema.Literals(["different", "unknown"]),
   },
 ) {
   override get message(): string {
     return this.firstRequest === "different"
       ? "This clientRequestId was already used for a different request, so nothing was done for this one. Use a new key for a new request."
-      : "This clientRequestId was already used, and its first request can no longer be compared with this one. Nothing was done now. Read the thread, then use a new key if this still needs doing.";
+      : "This clientRequestId was already used, and T3 cannot confirm that its first request did what this one asks. Nothing was done now. Read the thread, then use a new key if this still needs doing.";
   }
 }
 
@@ -747,7 +747,7 @@ const sameRunRequest = (
   stableStringify(run.outputSchema ?? null) === stableStringify(requested.outputSchema ?? null);
 
 /** The run a stored interrupt, stop or queue removal reached. */
-export const interruptedRunId = (storedEvents: StoredEvents) =>
+const interruptedRunId = (storedEvents: StoredEvents) =>
   storedEvents.find(
     ({ event }) =>
       (event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request") ||
