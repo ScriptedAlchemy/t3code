@@ -546,6 +546,28 @@ describe("host feature client", () => {
       false,
       ((message: string) => message) as M,
     );
+    const mixed = {
+      ...draftConfig,
+      featurePlugins:
+        draftConfig.featurePlugins?.flatMap((entry) => [
+          entry,
+          { ...entry, pluginId: "example/scoped", projectFolder: true as const },
+        ]) ?? [],
+    };
+    const composer = (pluginId: string) =>
+      createHostFeatureClient(
+        projectScope,
+        session,
+        mixed,
+        true,
+        true,
+        lifetime,
+        false,
+        ((message: string) => message) as M,
+        pluginId,
+      );
+    expect(composer(identity.pluginId).projectSymbolSearch).toBeDefined();
+    expect(composer("example/scoped").projectSymbolSearch).toBeUndefined();
     const scoped = createHostFeatureClient(
       { environmentId: projectScope.environmentId, projectId: projectScope.projectId },
       session,

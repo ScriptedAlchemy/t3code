@@ -106,7 +106,7 @@ function supportsProjectCode(
   pluginId?: string,
 ) {
   // The index can include nested repositories, and neither its matches nor its refresh events
-  // carry a folder proof. Shared composer clients must satisfy every participating release.
+  // carry a folder proof. An unidentified consumer must satisfy every participating release.
   return (
     config?.environment.environmentId === environmentId &&
     !config.featurePlugins?.some(
