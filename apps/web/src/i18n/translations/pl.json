@@ -18715,42 +18715,16 @@
   "fef2638aa5e797f4": "Pokaż pełny błąd",
   "81f4297940e2e3fa": "Nie udało się odczytać rozszerzeń funkcji.",
   "ffc76c9049e315ab": "Nie udało się zmienić rozszerzeń funkcji.",
+  "3597eb24bddf2376": [
+    "Odinstalować ",
+    ["pluginId"],
+    " z ",
+    ["environmentLabel"],
+    "? Pliki zostaną usunięte, a przywrócenie poprzedniego wyboru ich nie odzyska. Zapisane dane funkcji pozostaną."
+  ],
   "73c2ae7a56f0cb77": "Rozszerzenia funkcji",
   "f035cb826ddb9cae": "Wersje na hoście",
-  "ea1f9aef834ede55": "Włącz lub wyłącz zweryfikowane rozszerzenia w tym środowisku albo przywróć poprzedni wybór.",
-  "24fedc173d78b4da": [
-    "Rozszerzenie ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " jest skonfigurowane i zweryfikowane."
-  ],
-  "a75dbb05f4f52168": [
-    "Wymaga rozszerzenia ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Włącz je, jeśli jest na liście powyżej, lub uruchom ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "t3 plugins feature companion"
-    },
-    " na tym hoście."
-  ],
-  "d2b11c6218172633": [
-    "Wymagane rozszerzenie jest uszkodzone lub brakuje jego plików. Aby je naprawić, uruchom ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "t3 plugins feature companion"
-    },
-    " na tym hoście."
-  ],
-  "fcf1ff9d3971a6ba": "Używa rozszerzenia wybranego przy uruchamianiu T3 Code na tym hoście.",
-  "f7fc8db5c329ebab": "Na tym hoście ustawiono tylko niektóre zmienne środowiskowe rozszerzenia. Ustaw wszystkie albo żadną, a następnie uruchom ponownie T3 Code.",
+  "98ce1a5adaeaf401": "Włącz, wyłącz lub odinstaluj zweryfikowane rozszerzenia w tym środowisku albo przywróć poprzedni wybór.",
   "de0d06f057459f58": "Zarządzaj rozszerzeniami",
   "ea92a5fc43bd4333": "Rozszerzenia funkcji",
   "701aa1b1d2d4a0d4": [
@@ -18764,6 +18738,7 @@
   "df0b13d74a5eae90": "Włącz",
   "298ff7a5cf4e2568": "Niedostępne",
   "1c1ddbbd4567f2ab": "Wyłączone",
+  "cc0e82d6578ff61e": "Odinstaluj",
   "ee01c9f48207db74": "Host zastępuje zapisany wybór funkcji.",
   "a4ada5b9652d6b6c": [
     "Zapisano. Uruchom ponownie T3 Code na hoście ",
@@ -26875,5 +26850,38 @@
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "One login, one quota: these instances share this limit.",
   "a2c460d09df7da77": "Układ przeglądu",
-  "558a5467eef0a94e": "Instrukcje dla wtyczek, które o nie proszą (opcjonalnie)"
+  "558a5467eef0a94e": "Instrukcje dla wtyczek, które o nie proszą (opcjonalnie)",
+  "24fedc173d78b4da": [
+    "Rozszerzenie ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " jest skonfigurowane i zweryfikowane."
+  ],
+  "a75dbb05f4f52168": [
+    "Wymaga rozszerzenia ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Włącz je, jeśli jest na liście powyżej, lub uruchom ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 plugins feature companion"
+    },
+    " na tym hoście."
+  ],
+  "d2b11c6218172633": [
+    "Wymagane rozszerzenie jest uszkodzone lub brakuje jego plików. Aby je naprawić, uruchom ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "t3 plugins feature companion"
+    },
+    " na tym hoście."
+  ],
+  "fcf1ff9d3971a6ba": "Używa rozszerzenia wybranego przy uruchamianiu T3 Code na tym hoście.",
+  "f7fc8db5c329ebab": "Na tym hoście ustawiono tylko niektóre zmienne środowiskowe rozszerzenia. Ustaw wszystkie albo żadną, a następnie uruchom ponownie T3 Code."
 }

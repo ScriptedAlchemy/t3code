@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import { packFeaturePlugin } from "../../../../scripts/pack-feature-plugin.ts";
 import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
+import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 
 const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -299,6 +300,14 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         yield* service.useCompanion(pluginId, source, companion.pin);
         expect(yield* companions).toEqual(ready);
         expect((yield* service.forgetCompanion(pluginId))?.companions).toEqual(added.companions);
+
+        yield* service.useCompanion(pluginId, source, companion.pin);
+        yield* service.uninstall(pluginId);
+        expect(yield* fs.exists(engine)).toBe(false);
+        // A later plugin with this ID must not inherit the approval.
+        expect((yield* service.add(update.source, update.pin)).companions).toEqual(
+          added.companions,
+        );
       }).pipe(Effect.scoped),
     );
 
@@ -332,6 +341,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(repaired.companions).toMatchObject(ready);
           expect(repaired.plugins.map((plugin) => plugin.enabled)).toEqual([true, true]);
         }
+        const kept = yield* service.uninstall(companion.pluginId);
+        expect(kept?.companions).toMatchObject(ready);
+        yield* service.enable(source, companion.pin);
+        yield* service.uninstall("example/search");
+        const remaining = yield* service.status();
+        expect(remaining?.plugins.map((plugin) => plugin.enabled)).toEqual([true]);
       }).pipe(Effect.scoped),
     );
 
@@ -1073,6 +1088,116 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
     );
 
     it.effect(
+      "uninstalls every release of one plugin, keeps the others and cannot roll it back",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const source = yield* fs.makeTempDirectoryScoped();
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const root = path.join(stateDir, "feature-artifacts");
+          const files = Effect.gen(function* () {
+            const locks = yield* fs.readDirectory(path.join(root, "locks"));
+            return {
+              locks: locks.sort(),
+              installed: yield* fs.readDirectory(path.join(root, "installed")),
+            };
+          });
+          const first = yield* writeCompanion(source, { hosted: true });
+          const editor = yield* packageEditor(first.artifact);
+          const service = yield* installer(stateDir);
+          yield* service.add(editor.source, editor.pin);
+          const editorOnly = yield* files;
+          const { pluginId } = first;
+          yield* service.enable(source, first.pin);
+          const second = yield* writeCompanion(source, { hosted: true, releaseId: "companion-v2" });
+          yield* service.enable(source, second.pin);
+          yield* service.selectEditor("example/editor/write");
+          yield* service.enable(source, second.pin);
+          expect((yield* files).locks).toHaveLength(3);
+
+          const missing = yield* service.uninstall("example/absent").pipe(Effect.flip);
+          expect(missing.message).toMatch(/not installed/);
+          const wrongKind = yield* service
+            .manageCompanions({ action: "uninstall", pluginId: "example/editor" })
+            .pipe(Effect.flip);
+          expect(wrongKind.message).toMatch(/not installed/);
+
+          const kept = yield* service.uninstall(pluginId);
+          expect(kept?.plugins.map(({ release }) => release.pluginId)).toEqual(["example/editor"]);
+          expect(kept?.selectedEditor).toBe("example/editor/write");
+          const restored = yield* service.rollback();
+          expect(restored.plugins.map(({ release }) => release.pluginId)).toEqual([
+            "example/editor",
+          ]);
+          const after = yield* files;
+          expect(after.locks).not.toContain(second.pin + ".json");
+          expect(after.installed).toEqual(expect.arrayContaining(editorOnly.installed));
+          expect(after.installed).not.toContain(second.inventorySha256);
+          expect((yield* service.uninstall(pluginId).pipe(Effect.flip)).message).toMatch(
+            /not installed/,
+          );
+
+          yield* service.enable(source, second.pin);
+          yield* service.uninstall("example/editor");
+          expect(yield* service.uninstall(pluginId)).toBeUndefined();
+          expect(yield* service.status()).toBeUndefined();
+          expect(yield* onCompanionHost(readFeatureInstallation(stateDir))).toBeUndefined();
+          expect((yield* files).locks).not.toContain(second.pin + ".json");
+          expect((yield* service.rollback().pipe(Effect.flip)).message).toMatch(/No previous/);
+          expect((yield* service.enable(source, second.pin)).plugins[0]?.enabled).toBe(true);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect.each(["uninstall", "rollback"] as const)(
+      "revokes saved Peekaboo access before %s removes the companion",
+      (operation) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const access = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+          let fault: "access" | "activation" | undefined;
+          const broken = (target: string) =>
+            fault && target.includes(fault) ? "/missing/x" : target;
+          const service = yield* installer(stateDir).pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              remove: (target, options) =>
+                broken(target) === target ? fs.remove(target, options) : fs.remove("/missing/x"),
+              rename: (from, to) => fs.rename(from, broken(to)),
+            }),
+          );
+          const other = yield* fs.makeTempDirectoryScoped();
+          const source = yield* fs.makeTempDirectoryScoped();
+          yield* service.enable(other, (yield* writeCompanion(other, { hosted: true })).pin);
+          const { pin } = yield* writeCompanion(source, {
+            hosted: true,
+            pluginId: PEEKABOO_PLUGIN_ID,
+          });
+          yield* fs.writeFileString(access, "saved");
+          yield* service.enable(source, pin);
+          expect(yield* fs.exists(access)).toBe(true);
+          const installed = service
+            .status()
+            .pipe(Effect.map((saved) => saved?.plugins.map(({ release }) => release.pluginId)));
+          const change =
+            operation === "uninstall" ? service.uninstall(PEEKABOO_PLUGIN_ID) : service.rollback();
+
+          fault = "access";
+          yield* change.pipe(Effect.flip);
+          expect(yield* installed).toContain(PEEKABOO_PLUGIN_ID);
+          fault = "activation";
+          yield* change.pipe(Effect.flip);
+          expect(yield* installed).toContain(PEEKABOO_PLUGIN_ID);
+          expect(yield* fs.exists(access)).toBe(false);
+          fault = undefined;
+          yield* change;
+          expect(yield* installed).toEqual(["example/companion"]);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
       "enables only host-approved HTTPS pins and rolls back with verified offline files",
       () =>
         Effect.gen(function* () {
@@ -1123,6 +1248,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             companions: [],
             dependents: [],
             canRollback: false,
+            canUninstall: true,
             overridden: false,
           });
           const unapproved = yield* service
@@ -1145,6 +1271,14 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           ).toBe(true);
           expect((yield* enable).companions[0]?.enabled).toBe(true);
           expect(requested).toHaveLength(7);
+          expect(yield* service.manageCompanions({ action: "uninstall", pluginId })).toMatchObject({
+            releases: [{ manifestSha256: pin }],
+            companions: [],
+            canRollback: false,
+          });
+          // The files are gone, so the unreachable publisher cannot be bypassed.
+          yield* enable.pipe(Effect.flip);
+          expect((yield* service.manageCompanions({ action: "status" })).companions).toEqual([]);
         }).pipe(Effect.scoped),
     );
   },

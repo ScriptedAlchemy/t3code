@@ -62,6 +62,54 @@ For your own build, publish one [`ProviderPluginRelease`](../../packages/plugin-
 3. Enable CORS for the browser manifest and scripts. The [fixture server](../../examples/provider-fixture/scripts/artifacts.ts) sends `Access-Control-Allow-Origin: *` for its public files. Serve JSON as `application/json` and JavaScript as `text/javascript`.
 4. Serve `provider.json` directly, without a redirect. Use public HTTPS URLs for the descriptor and artifacts. HTTP works on loopback for development. Omit credentials, secrets, fragments, and wildcard hosts. Give operators the URL of `provider.json` for `t3 plugins add`.
 
+## Publish a registry
+
+A registry is one JSON file that lists plugins. T3 Code reads it when someone opens the plugin list and installs a verified copy, so you cannot change code that people already installed. Serve the registry and its files over HTTPS without redirects. Plain HTTP works only on loopback.
+
+These commands publish the [fixture](../../examples/provider-fixture) from the repository root and serve it on this machine.
+
+```sh
+vp run --filter @t3tools/provider-fixture build:federation
+mkdir -p /tmp/registry/fixture
+t3 plugins pack examples/provider-fixture/dist/federation /tmp/registry/fixture/v1 | sed -n 's/^SHA-256 //p' > /tmp/registry/sha256
+cat > /tmp/registry/registry.json <<JSON
+{
+  "format": 1,
+  "name": "My plugins",
+  "plugins": [
+    {
+      "pluginId": "t3/reference-provider",
+      "kind": "provider",
+      "title": "Reference Provider",
+      "description": "Example provider.",
+      "publisher": "Me",
+      "releaseId": "fixture-v1",
+      "hostApiVersion": "1",
+      "effectVersion": "4.2.0",
+      "platforms": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"],
+      "url": "fixture/v1/lock.json",
+      "sha256": "$(cat /tmp/registry/sha256)"
+    }
+  ]
+}
+JSON
+python3 -m http.server 3103 --bind 127.0.0.1 --directory /tmp/registry
+```
+
+In another terminal, add the registry and install the plugin. Restart T3 Code to load it.
+
+```sh
+t3 plugins registry add http://127.0.0.1:3103/registry.json
+t3 plugins get t3/reference-provider
+```
+
+- `url` names the release's lock, relative to the registry. `sha256` is the SHA-256 of that file. The lock pins every other file, which must stay beside it.
+- To add a feature, set `kind` to `feature`. If its package has a `federation-artifacts.json`, use that file as the `url`.
+- Give each release a new `releaseId` and a new directory. If the digest of a published `releaseId` changes, T3 Code warns people who installed it instead of offering an update.
+- `hostApiVersion` and `effectVersion` must match the host. T3 Code lists a plugin it cannot run, with the reason.
+
+A fork sets its own official registry with `T3CODE_PLUGIN_REGISTRY_URL` at build time.
+
 ## Update, disable, or roll back
 
 T3 saves the resolved descriptor at registration. At startup, the server and browser use that saved descriptor to fetch the remote manifests, entries, and chunks. T3 does not copy those files into the local store. Remote URLs have no distribution lock, so the CLI rejects `--lock-sha256` for them.
@@ -82,20 +130,39 @@ An explicit `T3CODE_PROVIDER_PLUGINS` overrides installed releases, even when em
 
 ## Package a provider for offline use
 
-Use a T3 source checkout with [dependencies installed](./00_development.md) at the release you plan to support. The packer marks bundles as portable across all supported platforms. Use it for platform-independent JavaScript providers only.
+Use the `t3` command from the release you plan to support. The packer marks bundles as portable across all supported platforms. Use it for platform-independent JavaScript providers only.
 
 Put `provider.json`, `node/`, and `web/` in one directory. In the descriptor, set the entries to `./node/mf-manifest.json` and `./web/mf-manifest.json`. The packer skips `mf-stats.json` and dotfiles in both targets. Remove other private files before packaging. T3 serves the packaged contents of `web/` to clients.
 
-Run these commands from the T3 repository root to try the reference provider. For your own provider, use your build directory in the second command. Choose a new output directory.
+Run these commands from the T3 repository root to try the reference provider. For your own provider, you need only the second command with your build directory. Choose a new output directory.
 
 ```sh
 vp run --filter @t3tools/provider-fixture build:federation
-node scripts/pack-provider-plugin.ts examples/provider-fixture/dist/federation ./store
+t3 plugins pack examples/provider-fixture/dist/federation ./store
 ```
 
-The packer checks the files and manifests for both targets and prints the SHA-256 digest of `lock.json`. It does not run the plugin. Install the package in a test environment and confirm that the server and browser load the declared exports. An `enabled` status alone only confirms selection.
+The packer runs the installer's checks for both targets and prints the SHA-256 digest of `lock.json` with the install command. It does not run the plugin. Install the package in a test environment and confirm that the server and browser load the declared exports. An `enabled` status alone only confirms selection.
 
 Send the whole output directory to the operator. Share the digest through a separate trusted channel.
+
+`t3 plugins pack` also packages features. Put the release in `feature.json` instead of `provider.json`. A format 29 release needs a build for each platform, so list them all in one `feature.json`. Each `files` value names a subdirectory that contains that platform's `node/`, `web/` and `resources/`. Linux variants also need `libc`, either `glibc` or `musl`.
+
+```json
+{
+  "variants": [
+    { "platform": "darwin", "architecture": "arm64", "files": "darwin-arm64", "release": {} },
+    {
+      "platform": "linux",
+      "libc": "glibc",
+      "architecture": "x64",
+      "files": "linux-x64",
+      "release": {}
+    }
+  ]
+}
+```
+
+Replace each empty `release` with the full release for that platform.
 
 ## Install a local distribution
 
@@ -138,7 +205,7 @@ import { defineFeatureOperation } from "t3_api/feature";
 import { read } from "tools/read";
 ```
 
-T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/contracts` for `@t3tools/contracts` or `t3_api/<name>` for the target's shared `@t3tools/plugin-api/<name>` modules. A provider can import `t3_api/release`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
+T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
 
 Build `example_tools` with an expose named `./read`. Put its manifest, entry and chunks in `tools/` beside the importing manifest and include them in the same target's inventory. Each `./` path resolves from the manifest that declares it. Give every container a unique name. Local installs reject cycles, external child URLs, missing exports and files outside the verified tree.
 
@@ -391,11 +458,11 @@ Open a saved thread and choose **Insert thread context**. The project and thread
 
 To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. To add or update the verified companion, run `t3 plugins feature enable <directory> --manifest-sha256 <digest>` with the same digest. Other installed features stay selected. The host refuses unsupported capabilities before loading any code from the release.
 
-Some paired features, such as [symbol search](../../packages/plugin-tracedecay-search/README.md), run files from a companion without enabling it. After you add the feature, run `t3 plugins feature companion <plugin-id> <directory> --manifest-sha256 <digest>`. T3 keeps the verified copy and your digest in the T3 home, apart from the feature selection and its rollback history. Run the command again to repair or replace the companion, or `t3 plugins feature forget-companion <plugin-id>` to stop using it. Enabling the same companion as a feature also satisfies the paired feature.
+Some paired features, such as [symbol search](../../packages/plugin-tracedecay-search/README.md), run files from a companion without enabling it. After you add the feature, run `t3 plugins feature companion <plugin-id> <directory> --manifest-sha256 <digest>`. T3 keeps the verified copy and your digest in the T3 home, apart from the feature selection and its rollback history. Run the command again to repair or replace the companion, or `t3 plugins feature forget-companion <plugin-id>` to stop using it. Enabling the same companion as a feature also satisfies the paired feature. Uninstalling the paired feature forgets its saved digest and deletes a companion copy that nothing else uses. Uninstalling the companion as a feature keeps files that a saved digest still needs.
 
 A paired feature names its companion in `node/t3-companion.json` with the companion's `pluginId` and the `environment` variables that override it. The file cannot carry a digest. Older T3 versions ignore both this file and the saved digest and still load every installed feature, so a downgrade needs no preparation. There, a paired feature runs only with its variables set.
 
-To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host.
+To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host, and disable or uninstall the ones it has installed. The plugin list shows them as a read-only registry.
 
 ```json
 [
@@ -413,6 +480,7 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 - `t3 plugins feature install <directory> --lock-sha256 <digest>` replaces the entire feature selection.
 - `t3 plugins feature status` shows the saved selection and whether a previous one exists.
 - `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
+- `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Removing the last feature also clears the rollback selection.
 - `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.

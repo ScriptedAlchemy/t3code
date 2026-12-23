@@ -32,7 +32,7 @@ Pass the paired **search feature** to `plugins feature add` and the **native com
 
 If the TraceDecay workspace is already enabled as a feature on this host, search uses its verified files and needs no separate setup. A digest saved with `plugins feature companion` takes priority.
 
-`plugins feature status` shows whether the companion is verified, not set up or damaged. Run `plugins feature companion` again to repair or replace it, and `plugins feature forget-companion example/tracedecay-search` to stop using it. Adding, installing, disabling or rolling back features leaves the saved companion alone.
+`plugins feature status` shows whether the companion is verified, not set up or damaged. Run `plugins feature companion` again to repair or replace it, and `plugins feature forget-companion example/tracedecay-search` to stop using it. Adding, updating, disabling or rolling back features leaves the saved companion alone. Uninstalling the search feature also forgets it.
 
 To use a different companion for one launch, set both `T3_TRACEDECAY_PACKAGE_DIR` and `T3_TRACEDECAY_PACKAGE_SHA256` in the server's environment. They override the saved companion. If only one is set, search is unavailable. The CLI can report only the variables of the shell it runs in. Settings reports those of the running server. Installing the full TraceDecay workspace as the search feature can fail with `Invalid feature selection`. Leave `T3CODE_FEATURE_PLUGINS` unset.
 
