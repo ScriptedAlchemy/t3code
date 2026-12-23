@@ -31,6 +31,7 @@ import type { ReactNode } from "react";
 
 import { ensureLocalApi } from "~/localApi";
 
+import { useUiCompositionValue } from "../../federation/uiComposition";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -464,8 +465,13 @@ function InstalledPluginOptions(
           </AlertAction>
         </Alert>
       ) : null}
+      {enabled ? <PluginPlaces pluginId={plugin.pluginId} /> : null}
       {editors.length > 0 ? (
-        <SettingsSection id="plugin-composer-editor" title={gt`Composer`}>
+        <SettingsSection
+          id="plugin-composer-editor"
+          title={gt`Composer`}
+          description={gt`Changes here start after a restart.`}
+        >
           {editors.map(({ id, selected }) => (
             <SettingsRow
               key={id}
@@ -523,6 +529,35 @@ function InstalledPluginOptions(
         </p>
       ) : null}
     </>
+  );
+}
+
+/** Where a running plugin shows up outside Settings, for the places nothing else points to. */
+function PluginPlaces({ pluginId }: { readonly pluginId: string }) {
+  const gt = useGT();
+  const panels = useUiCompositionValue((snapshot) => snapshot.workspacePanels).filter(
+    (panel) => panel.pluginId === pluginId,
+  );
+  const inComposer = useUiCompositionValue((snapshot) =>
+    [...snapshot.toolbar, ...snapshot.decorators].some((entry) => entry.pluginId === pluginId),
+  );
+  if (panels.length === 0 && !inComposer) return null;
+  return (
+    <SettingsSection id="plugin-places" title={gt`Where to find it`}>
+      {panels.map((panel) => (
+        <SettingsRow
+          key={panel.id}
+          title={panel.title}
+          description={gt`A panel in threads you have started. Open it with + in the right panel, or search for it in the command palette.`}
+        />
+      ))}
+      {inComposer ? (
+        <SettingsRow
+          title={gt`Message editor`}
+          description={gt`Adds controls below the text you write in a thread.`}
+        />
+      ) : null}
+    </SettingsSection>
   );
 }
 

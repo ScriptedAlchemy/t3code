@@ -42170,5 +42170,10 @@
   "d8aa7e66e97ef5d5": "Für alle Plugins pausiert.",
   "4470088f510e74ee": "Limits für alle Plugins",
   "ee1f3ff02fb64ddf": "Immer erlaubte Tools",
-  "9dd7bb18a26da4c2": "Agenten verwenden diese Tools, ohne dich zu fragen."
+  "9dd7bb18a26da4c2": "Agenten verwenden diese Tools, ohne dich zu fragen.",
+  "394f80b18404035c": "Änderungen hier gelten nach einem Neustart.",
+  "ac1e976e69a027c2": "Wo du es findest",
+  "aece6dffdce6baf7": "Ein Panel in Threads, die du gestartet hast. Öffne es mit + im rechten Panel oder suche in der Befehlspalette danach.",
+  "9da2aa370f25707f": "Nachrichteneditor",
+  "1d004af8d64d4ef4": "Fügt Bedienelemente unter dem Text hinzu, den du in einem Thread schreibst."
 }

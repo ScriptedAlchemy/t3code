@@ -42208,5 +42208,10 @@
   "d8aa7e66e97ef5d5": "En pausa para todos los plugins.",
   "4470088f510e74ee": "Límites para todos los plugins",
   "ee1f3ff02fb64ddf": "Herramientas siempre permitidas",
-  "9dd7bb18a26da4c2": "Los agentes usan estas herramientas sin preguntarte."
+  "9dd7bb18a26da4c2": "Los agentes usan estas herramientas sin preguntarte.",
+  "394f80b18404035c": "Los cambios aquí se aplican tras reiniciar.",
+  "ac1e976e69a027c2": "Dónde encontrarlo",
+  "aece6dffdce6baf7": "Un panel en los hilos que ya has iniciado. Ábrelo con + en el panel derecho o búscalo en la paleta de comandos.",
+  "9da2aa370f25707f": "Editor de mensajes",
+  "1d004af8d64d4ef4": "Añade controles debajo del texto que escribes en un hilo."
 }

@@ -42151,5 +42151,10 @@
   "d8aa7e66e97ef5d5": "Pausado para todos os plugins.",
   "4470088f510e74ee": "Limites para todos os plugins",
   "ee1f3ff02fb64ddf": "Ferramentas sempre permitidas",
-  "9dd7bb18a26da4c2": "Os agentes usam estas ferramentas sem perguntar a você."
+  "9dd7bb18a26da4c2": "Os agentes usam estas ferramentas sem perguntar a você.",
+  "394f80b18404035c": "As alterações aqui valem após reiniciar.",
+  "ac1e976e69a027c2": "Onde encontrar",
+  "aece6dffdce6baf7": "Um painel nas threads que você já iniciou. Abra-o com + no painel direito ou procure-o na paleta de comandos.",
+  "9da2aa370f25707f": "Editor de mensagens",
+  "1d004af8d64d4ef4": "Adiciona controles abaixo do texto que você escreve em uma thread."
 }

@@ -234,7 +234,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           provider: undefined,
           builtFor: builtFor(release),
           editors:
-            enabled && unavailable === undefined
+            unavailable === undefined
               ? (release.contributions ?? [])
                   .filter(({ kind }) => kind === "composer.editor")
                   .map(({ localId }) => uiContributionId(release.pluginId, localId))
@@ -244,7 +244,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     ];
     return {
       plugins,
-      selectedEditor: feature?.selectedEditor,
+      savedEditor: feature?.savedEditor,
       canRollback: {
         provider: provider?.canRollback ?? false,
         feature: feature?.canRollback ?? false,
@@ -375,7 +375,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           ? {
               composerEditors: plugin.editors.map((id) => ({
                 id,
-                selected: id === installed.selectedEditor,
+                selected: id === installed.savedEditor,
               })),
             }
           : {}),

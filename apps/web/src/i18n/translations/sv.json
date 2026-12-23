@@ -42114,5 +42114,10 @@
   "d8aa7e66e97ef5d5": "Pausat för alla insticksprogram.",
   "4470088f510e74ee": "Gränser för alla insticksprogram",
   "ee1f3ff02fb64ddf": "Alltid tillåtna verktyg",
-  "9dd7bb18a26da4c2": "Agenter använder de här verktygen utan att fråga dig."
+  "9dd7bb18a26da4c2": "Agenter använder de här verktygen utan att fråga dig.",
+  "394f80b18404035c": "Ändringar här börjar gälla efter en omstart.",
+  "ac1e976e69a027c2": "Var du hittar det",
+  "aece6dffdce6baf7": "En panel i trådar du har startat. Öppna den med + i högerpanelen eller sök efter den i kommandopaletten.",
+  "9da2aa370f25707f": "Meddelanderedigerare",
+  "1d004af8d64d4ef4": "Lägger till kontroller under texten du skriver i en tråd."
 }

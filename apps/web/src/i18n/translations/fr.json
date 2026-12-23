@@ -41987,5 +41987,10 @@
   "d8aa7e66e97ef5d5": "Suspendu pour toutes les extensions.",
   "4470088f510e74ee": "Limites pour toutes les extensions",
   "ee1f3ff02fb64ddf": "Outils toujours autorisés",
-  "9dd7bb18a26da4c2": "Les agents utilisent ces outils sans vous demander."
+  "9dd7bb18a26da4c2": "Les agents utilisent ces outils sans vous demander.",
+  "394f80b18404035c": "Les changements effectués ici s’appliquent après un redémarrage.",
+  "ac1e976e69a027c2": "Où le trouver",
+  "aece6dffdce6baf7": "Un panneau dans les fils que vous avez démarrés. Ouvrez-le avec + dans le panneau de droite, ou cherchez-le dans la palette de commandes.",
+  "9da2aa370f25707f": "Éditeur de messages",
+  "1d004af8d64d4ef4": "Ajoute des commandes sous le texte que vous écrivez dans un fil."
 }

@@ -42217,5 +42217,10 @@
   "d8aa7e66e97ef5d5": "Paused for all plugins.",
   "4470088f510e74ee": "Limits for all plugins",
   "ee1f3ff02fb64ddf": "Always allowed tools",
-  "9dd7bb18a26da4c2": "Agents use these tools without asking you."
+  "9dd7bb18a26da4c2": "Agents use these tools without asking you.",
+  "394f80b18404035c": "Changes here start after a restart.",
+  "ac1e976e69a027c2": "Where to find it",
+  "aece6dffdce6baf7": "A panel in threads you have started. Open it with + in the right panel, or search for it in the command palette.",
+  "9da2aa370f25707f": "Message editor",
+  "1d004af8d64d4ef4": "Adds controls below the text you write in a thread."
 }
