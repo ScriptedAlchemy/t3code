@@ -3,7 +3,7 @@ name: Fork release
 # Pushes to main share one running publication and one replaceable pending run.
 # release.yml needs upstream's signing identities and
 # deploy secrets, so this reuses only its per-platform packaging
-# (release-desktop.yml) on GitHub-hosted runners.
+# (release-desktop.yml). Both Mac installers use the same runner.
 
 on:
   push:
@@ -195,14 +195,13 @@ jobs:
       clerk_cli_oauth_client_id: ${{ needs.bundle.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.bundle.outputs.relay_url }}
       label: ${{ matrix.label }}
-      use_intel_mac: ${{ matrix.platform == 'mac' && matrix.arch == 'x64' }}
       platform: ${{ matrix.platform }}
       target: ${{ matrix.target }}
       arch: ${{ matrix.arch }}
       rust_target: ${{ matrix.rust_target }}
       resource_key: ${{ matrix.resource_key }}
       cli_archive: ${{ matrix.platform != 'mac' || matrix.arch != 'x64' }}
-      launch_check: ${{ matrix.platform == 'mac' && matrix.arch == 'arm64' }}
+      launch_check: ${{ matrix.platform == 'mac' }}
 
   desktop_mac_arm64:
     name: Desktop macOS arm64 PR validation

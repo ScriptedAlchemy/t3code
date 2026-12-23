@@ -183,6 +183,13 @@ export function usePluginActions(
       { action: "enable", pluginId: plugin.pluginId },
       { done: gt`${{ plugin: plugin.title }} enabled` },
     );
+  const allowAccounts = ({ pluginId, title, accountRequest }: PluginCatalogEntry) => {
+    if (accountRequest)
+      void run(
+        { action: "allowAccounts", pluginId, source: accountRequest.source },
+        { done: gt`${{ plugin: title }} may use your accounts after a restart` },
+      );
+  };
   const disable = (plugin: PluginCatalogEntry) => {
     const { pluginId } = plugin;
     const disableNow = () =>
@@ -345,6 +352,7 @@ export function usePluginActions(
     install,
     update,
     enable,
+    allowAccounts,
     disable,
     uninstall,
     rollback,

@@ -1453,11 +1453,11 @@ export const layerWithOptions = (
                 driver: providerThread.driver,
                 providerInstanceId: providerThread.providerInstanceId,
                 occurredAt: now,
-                payload: {
+                payload: EventSink.withoutNativeHistory({
                   ...providerThread,
                   pendingBackgroundTasks: remaining,
                   updatedAt: now,
-                },
+                }),
               },
             ],
           });

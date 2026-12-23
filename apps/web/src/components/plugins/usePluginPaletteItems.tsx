@@ -213,17 +213,6 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
     const lifetime = createFeatureClientLifetime(() =>
       ownerIsCurrent(owner, router.latestLocation.href),
     );
-    const projectClient = createHostFeatureClient(
-      projectScope,
-      session,
-      config,
-      true,
-      canReadFiles,
-      lifetime,
-    );
-    const threadClient =
-      threadScope &&
-      createHostFeatureClient(threadScope, session, config, true, canReadFiles, lifetime);
     const hits = new Map<string, readonly PluginSearchResult[]>();
     for (const source of owner.searchSources) {
       const identity = {
@@ -242,6 +231,20 @@ export function usePluginPaletteItems(input: string, scope: Scope | undefined) {
             (active) => active.id === source.id && active.instanceId === source.instanceId,
           );
       if (!isCurrent()) continue;
+      const clientFor = (scope: typeof projectScope | NonNullable<typeof threadScope>) =>
+        createHostFeatureClient(
+          scope,
+          session,
+          config,
+          true,
+          canReadFiles,
+          lifetime,
+          false,
+          undefined,
+          source.pluginId,
+        );
+      const projectClient = clientFor(projectScope);
+      const threadClient = threadScope && clientFor(threadScope);
       void queryPluginSource(
         source.search,
         owner.query,

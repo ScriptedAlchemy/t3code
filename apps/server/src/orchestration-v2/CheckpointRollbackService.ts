@@ -502,14 +502,29 @@ export const layer: Layer.Layer<
       const providerNeverStarted =
         rollbackProviderThread.nativeThreadRef?.nativeId == null &&
         providerThreadTurns.length === 0;
-      const snapshot =
-        runsToRollback.length === 0 || providerNeverStarted
-          ? { providerThread }
-          : yield* session.rollbackThread({
-              providerThread: rollbackProviderThread,
-              target: rollbackTarget,
-              providerThreadTurns,
-            });
+      let rolledBackThread = providerThread;
+      if (runsToRollback.length > 0 && !providerNeverStarted) {
+        const snapshot = yield* session.rollbackThread({
+          providerThread: rollbackProviderThread,
+          target: rollbackTarget,
+          providerThreadTurns,
+        });
+        // Forks copy the selected prefix, including any history still owed to
+        // its slash command. A non-truncating reset starts empty.
+        const sourceId = rollbackProviderThread.nativeThreadRef?.nativeId;
+        const origin =
+          sourceId === providerThread.nativeThreadRef?.nativeId
+            ? (providerThread.nativeHistory?.origin ?? sourceId)
+            : sourceId;
+        rolledBackThread = {
+          ...snapshot.providerThread,
+          nativeHistory:
+            session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
+            origin != null
+              ? { origin }
+              : null,
+        };
+      }
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
@@ -539,15 +554,12 @@ export const layer: Layer.Layer<
                   ),
                 }
               : undefined;
-          if (
-            rollbackUnrestored !== undefined ||
-            snapshot.providerThread.id !== providerThread.id
-          ) {
+          if (rollbackUnrestored !== undefined || rolledBackThread.id !== providerThread.id) {
             const thread = yield* projections.getThread(input.threadId);
             // A deliberate rewind can replace the active binding with one whose run ordinal is lower.
             const activeProviderThreadId =
               thread.activeProviderThreadId === providerThread.id
-                ? snapshot.providerThread.id
+                ? rolledBackThread.id
                 : thread.activeProviderThreadId;
             if (
               rollbackUnrestored !== undefined ||
@@ -577,7 +589,7 @@ export const layer: Layer.Layer<
               providerInstanceId: providerThread.providerInstanceId,
               occurredAt: now,
               payload: {
-                ...snapshot.providerThread,
+                ...rolledBackThread,
                 // Usage measured before the rewind counts discarded turns; the kept turns' reports remain.
                 contextUsage: null,
                 ...(intermediateBaseline
@@ -605,7 +617,7 @@ export const layer: Layer.Layer<
                 occurredAt: now,
                 payload: {
                   ...handoff,
-                  toProviderThreadId: snapshot.providerThread.id,
+                  toProviderThreadId: rolledBackThread.id,
                   updatedAt: now,
                 },
               }),

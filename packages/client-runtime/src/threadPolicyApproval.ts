@@ -150,6 +150,7 @@ export function heldMessageMissingFromDraft<Attachment extends { readonly id: st
   }
   return {
     text,
+    hasText,
     held,
     /** The record of the last restore of this approval into the draft. */
     earlier,

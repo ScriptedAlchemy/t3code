@@ -124,6 +124,36 @@ const guards = [
     steps: ["sendQuestion", "lostReply", "arriveOriginal"],
   },
   {
+    model: "plugin-restart.tla.ts",
+    off: ["REQUEST_RELAUNCHES_APP"],
+    property: "restartAppliesChanges",
+    steps: ["changePlugins", "pressRestart", "superviseStop"],
+  },
+  {
+    model: "plugin-restart.tla.ts",
+    off: ["BACKEND_USES_LAUNCH_SELECTION"],
+    property: "windowAndBackendAgree",
+    steps: ["changePlugins", "stopUnasked", "superviseStop"],
+  },
+  {
+    model: "plugin-restart.tla.ts",
+    off: ["HELD_UNTIL_RELAUNCH"],
+    property: "windowAndBackendAgree",
+    steps: ["allow", "stopUnasked", "superviseStop"],
+  },
+  {
+    model: "plugin-restart.tla.ts",
+    off: ["ONLY_REQUEST_RELAUNCHES"],
+    property: "onlyARequestRelaunches",
+    steps: ["stopUnasked", "superviseStop"],
+  },
+  {
+    model: "plugin-restart.tla.ts",
+    off: ["PAGE_SAVES_LAST"],
+    property: "relaunchKeepsText",
+    steps: ["pressRestart", "superviseStop", "type", "relaunch"],
+  },
+  {
     model: "stop-commit.tla.ts",
     off: ["STOP_MARKS_CHILD"],
     property: "stoppedChildStaysStopped",

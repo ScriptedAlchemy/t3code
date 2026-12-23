@@ -300,6 +300,12 @@ export const OrchestrationV2ContextTransferResolution = Schema.Union([
   Schema.Struct({
     strategy: Schema.Literal("portable_context"),
     contextHandoffId: ContextHandoffId,
+    recovery: Schema.optional(
+      Schema.Struct({
+        historyRevision: Schema.String,
+        nativeThreadId: Schema.optional(Schema.String),
+      }),
+    ),
   }),
   Schema.Struct({
     strategy: Schema.Literal("delta_context"),
@@ -1435,6 +1441,16 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   providerSessionId: Schema.NullOr(ProviderSessionId),
   appThreadId: Schema.NullOr(ThreadId),
   ownerNodeId: Schema.NullOr(NodeId),
+  // The origin survives copies and forks. While replacing, an early snapshot of a
+  // different native ID is empty until turn start commits its history transfer.
+  nativeHistory: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        origin: Schema.NullOr(Schema.String),
+        replacing: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   nativeThreadRef: Schema.NullOr(OrchestrationV2ProviderRef),
   nativeConversationHeadRef: Schema.NullOr(OrchestrationV2ProviderRef),
   status: Schema.Literals(["not_loaded", "idle", "active", "archived", "closed", "error"]),
@@ -1739,6 +1755,7 @@ export const OrchestrationV2MessageMediaSizes = Schema.Record(Schema.String, Ass
 export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMediaSizes.Type;
 
 export const OrchestrationV2ConversationMessage = Schema.Struct({
+  restartCut: Schema.optional(Schema.Literal(true)),
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
   scheduledTaskId: Schema.optional(ScheduledTaskId),
@@ -2250,6 +2267,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       ...OrchestrationV2CreationFields,
       type: Schema.Literal("user_message"),
+      /** Keep the prompt in the transcript but never replay it as history after recovery. */
+      restartCut: Schema.optional(Schema.Literal(true)),
       messageId: MessageId,
       scheduledTaskId: Schema.optional(ScheduledTaskId),
       senderThreadId: Schema.optional(ThreadId),
@@ -2471,6 +2490,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("subagent"),
+      /** Keep the prompt in the transcript but never replay it as history after recovery. */
+      restartCut: Schema.optional(Schema.Literal(true)),
       subagentId: NodeId,
       origin: Schema.Literals(["provider_native", "app_owned"]),
       driver: ProviderDriverKind,

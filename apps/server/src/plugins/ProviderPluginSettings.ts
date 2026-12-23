@@ -17,6 +17,7 @@ import type {
   ProviderPreparationSettingsHooks,
   ProviderPreparationSettings,
 } from "@t3tools/plugin-api/provider-preparation";
+import { pluginSettingsSecret } from "@t3tools/plugin-api/provider-sources";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -201,7 +202,7 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
   const store = yield* secretStore();
   const random = yield* Effect.serviceOption(SecureRandom.SecureRandom);
   if (Option.isNone(random)) return yield* Effect.fail("Random source unavailable.");
-  const name = "provider-plugin-" + encodeURIComponent(pluginId);
+  const name = pluginSettingsSecret(pluginId);
   const lists = fields.filter((field) => field.type === "list");
   const scalar = fields.filter((field) => field.type !== "list");
   const listFor = (key: string) => lists.find((field) => field.key === key);

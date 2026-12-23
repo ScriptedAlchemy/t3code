@@ -14,6 +14,12 @@ export interface ExpectedRelease {
   readonly releaseId: string;
   /** Another registry, publisher or local copy supplied the installed release. */
   readonly changesSource?: boolean;
+  /** The registry that lists it. Its install record is finished only after the install. */
+  readonly registry?: {
+    readonly registryUrl: string;
+    readonly registryName: string;
+    readonly publisher?: string;
+  };
   /** The installed release is turned off, and an update must not turn it on. */
   readonly keepDisabled?: boolean;
 }

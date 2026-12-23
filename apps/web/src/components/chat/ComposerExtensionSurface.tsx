@@ -258,9 +258,28 @@ export function ComposerExtensionSurface({
   );
 
   const registry = useUiComposition();
-  const composition = layoutParts ? (
+  const renderContribution = (
+    entry: { pluginId: string; instanceId: number },
+    children: ReactNode,
+  ) => (
+    <HostFeatureClientProvider
+      key={JSON.stringify([
+        snapshot.environmentId,
+        snapshot.projectId,
+        snapshot.threadId,
+        snapshot.draftKey,
+        entry.instanceId,
+      ])}
+      pluginId={entry.pluginId}
+      scope={snapshot}
+    >
+      {children}
+    </HostFeatureClientProvider>
+  );
+  return layoutParts ? (
     <ComposerLayoutSurface
       registry={registry}
+      renderContribution={renderContribution}
       controller={owner.controller}
       parts={layoutParts}
       ActionButton={ComposerExtensionActionButton}
@@ -272,34 +291,12 @@ export function ComposerExtensionSurface({
     <PublicComposerExtensionSurface
       surface={surface}
       registry={registry}
+      renderContribution={renderContribution}
       controller={owner.controller}
       ActionButton={ComposerExtensionActionButton}
       onError={reportComposerExtensionError}
     >
       {children}
     </PublicComposerExtensionSurface>
-  );
-  const { toolbar, decorators, replacement } = registry.getSnapshot();
-  if (
-    !layoutParts &&
-    surface === "footer" &&
-    toolbar.length === 0 &&
-    decorators.length === 0 &&
-    !replacement
-  ) {
-    return composition;
-  }
-  return (
-    <HostFeatureClientProvider
-      key={JSON.stringify([
-        snapshot.environmentId,
-        snapshot.projectId,
-        snapshot.threadId,
-        snapshot.draftKey,
-      ])}
-      scope={snapshot}
-    >
-      {composition}
-    </HostFeatureClientProvider>
   );
 }

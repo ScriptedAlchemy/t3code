@@ -407,11 +407,11 @@ it("runs healthy extensions beside a slow one, reports that one, and adds it onc
   };
   await using screen = await render(
     <AppAtomRegistryProvider>
-      <HostFeatureClientProvider scope={scope}>
-        {installed.registry.getSnapshot().toolbar.map(({ id, Component }) => (
-          <Component key={id} {...({} as ComponentProps<typeof Component>)} />
-        ))}
-      </HostFeatureClientProvider>
+      {installed.registry.getSnapshot().toolbar.map(({ id, pluginId, Component }) => (
+        <HostFeatureClientProvider key={id} pluginId={pluginId} scope={scope}>
+          <Component {...({} as ComponentProps<typeof Component>)} />
+        </HostFeatureClientProvider>
+      ))}
       <UnavailableExtensionsNotice scope={scope} />
     </AppAtomRegistryProvider>,
     { router: false },
@@ -510,6 +510,7 @@ it("answers an optional service called from a layout effect, on mount and after 
   await using _screen = await render(
     <AppAtomRegistryProvider>
       <HostFeatureClientProvider
+        pluginId={optional.pluginId}
         scope={{
           environmentId: "environment:web-services",
           projectId: "project:services",

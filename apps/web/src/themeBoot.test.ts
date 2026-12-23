@@ -259,6 +259,7 @@ describe("renderer theme startup", () => {
         getPropertyValue: () => properties.get("--app-theme-chrome") ?? "",
       }));
       vi.stubGlobal("window", {
+        addEventListener: () => {},
         localStorage: {
           getItem: (key: string) => storage.get(key) ?? null,
           setItem: (key: string, value: string) => storage.set(key, value),

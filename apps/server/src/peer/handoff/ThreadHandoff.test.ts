@@ -2035,3 +2035,182 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+it.live("a moved thread keeps a prompt cut by a restart from the agent there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const local = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, local);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId: CommandId.make("command:send:cut"),
+        threadId,
+        messageId: MessageId.make("message:cut"),
+        text: "Release the package.\nPUBLISH_EXACTLY_ONCE",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      // What ProviderRuntimeRecoveryService stores for a cut prompt.
+      const view = yield* a.orchestrator.getThreadProjection(threadId);
+      const run = view.runs[0]!;
+      const message = view.messages.find(({ id }) => id === run.userMessageId)!;
+      const item = view.turnItems.find((row) => row.type === "user_message")!;
+      const now = message.updatedAt;
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("cut:run"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "interrupted" },
+          },
+          {
+            id: EventId.make("cut:message"),
+            type: "message.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...message, restartCut: true },
+          },
+          {
+            id: EventId.make("cut:item"),
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...item, restartCut: true } as OrchestrationV2TurnItem,
+          },
+        ],
+      });
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") throw new Error("not departed");
+      yield* idle(b.orchestrator, moved.threadId);
+      const [first] = yield* Ref.get(turns);
+      expect(first?.text).toContain("Continue where it left off.");
+      expect(first?.text).toContain("Release the package.");
+      expect(first?.text).toContain("It was not sent again.");
+      expect(first?.text).not.toContain("PUBLISH_EXACTLY_ONCE");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "a move applies the rollback, wake and cut-prompt rules together, also through a fork",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const a = yield* makeLaptop(laptopRepo, laptopTurns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* createThread(a, laptopRepo);
+        const send = (name: string, text: string, from: "user" | "agent" | "wake" = "user") =>
+          a.orchestrator
+            .dispatch({
+              type: "message.dispatch",
+              createdBy: from === "user" ? "user" : "agent",
+              creationSource: from === "user" ? "web" : from === "agent" ? "mcp" : "provider",
+              ...(from === "wake"
+                ? {
+                    notification: {
+                      source: { kind: "system" as const },
+                      outcome: "updated" as const,
+                      summary: "Checks finished",
+                    },
+                  }
+                : {}),
+              commandId: CommandId.make(`command:send:${name}`),
+              threadId,
+              messageId: MessageId.make(`message:${name}`),
+              text,
+              attachments: [],
+              dispatchMode: { type: from === "wake" ? "queue_after_active" : "start_immediately" },
+            })
+            .pipe(Effect.andThen(idle(a.orchestrator, threadId)));
+        yield* send("1", "ASK_1");
+        yield* send("2", "ASK_ROLLED_BACK");
+        const kept = (yield* until(a.orchestrator, threadId, ({ checkpoints }) =>
+          checkpoints.some(
+            ({ appRunOrdinal, status }) => appRunOrdinal === 1 && status === "ready",
+          ),
+        )).checkpoints.find(({ appRunOrdinal }) => appRunOrdinal === 1)!;
+        yield* a.orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("command:rollback"),
+          threadId,
+          scopeId: kept.scopeId,
+          checkpointId: kept.id,
+          restoreFiles: false,
+        });
+        yield* until(a.orchestrator, threadId, ({ runs }) => runs[1]?.status === "rolled_back");
+        const view = yield* send("cut", "Release the package.\nASK_CUT", "agent");
+        // What ProviderRuntimeRecoveryService stores for a cut prompt.
+        const run = view.runs.at(-1)!;
+        const message = view.messages.find(({ id }) => id === run.userMessageId)!;
+        const item = view.turnItems.find(
+          (row) => row.type === "user_message" && row.messageId === message.id,
+        )!;
+        const base = { threadId, runId: run.id, occurredAt: message.updatedAt };
+        yield* a.sink.write({
+          events: [
+            {
+              ...base,
+              id: EventId.make("cut:message"),
+              type: "message.updated",
+              payload: { ...message, restartCut: true },
+            },
+            {
+              ...base,
+              id: EventId.make("cut:item"),
+              type: "turn-item.updated",
+              payload: { ...item, restartCut: true } as OrchestrationV2TurnItem,
+            },
+          ],
+        });
+        const source = yield* send("wake", "ASK_WAKE", "wake");
+        const forkId = ThreadId.make("thread:laptop-cut-fork");
+        yield* a.orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("command:fork"),
+          sourceThreadId: threadId,
+          targetThreadId: forkId,
+          sourcePoint: { type: "run", runId: source.runs.at(-1)!.id },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        for (const id of [forkId, threadId]) {
+          const moved = yield* a.handoff.start({ threadId: id, environmentId: box.environmentId });
+          if (moved.state !== "departed") return yield* Effect.die("not departed");
+          const there = yield* idle(b.orchestrator, moved.threadId);
+          const imported = there.messages.filter(({ runId }) => runId === null);
+          expect(
+            imported.map(({ role, text }) => [role, text.replace(/^T3 Code restarted.*/su, "CUT")]),
+          ).toEqual([
+            ["user", "ASK_1"],
+            ["assistant", "laptop replied."],
+            ["assistant", "CUT"],
+            ["assistant", "laptop replied."],
+            ["assistant", "laptop replied."],
+          ]);
+          const told = (yield* Ref.get(boxTurns)).at(-1)!.text;
+          expect(requestsIn(told)).toEqual(["ASK_1"]);
+          expect(told.split("It was not sent again.")).toHaveLength(2);
+        }
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);

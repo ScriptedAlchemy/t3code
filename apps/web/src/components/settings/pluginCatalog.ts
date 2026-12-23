@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  PluginCatalogEntry,
   PluginChangeInput,
   PluginSettingsChangeInput,
   PluginSettingsChangeResult,
@@ -55,6 +56,10 @@ export function useCommandResult() {
 
 const PLUGIN_LIST_INPUT = {};
 
+/** Options come from the running plugin, so one that waits for the user or a restart has none. */
+export const isRunning = ({ accountRequest, startsAfterRestart }: PluginCatalogEntry) =>
+  !accountRequest && !startsAfterRestart;
+
 /** The plugins on one environment and the changes this connection may make to them. */
 export function usePluginCatalog(environmentId: EnvironmentId) {
   const query = useEnvironmentQuery(
@@ -101,6 +106,28 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
           instanceId,
           name: nameOf(instanceId, name),
         })),
+        ...(plugin.accountRequest && {
+          accountRequest: {
+            ...plugin.accountRequest,
+            ...(plugin.accountRequest.publisher && {
+              publisher: pluginDisplayText(plugin.accountRequest.publisher),
+            }),
+            ...(plugin.accountRequest.registry && {
+              registry: pluginDisplayText(plugin.accountRequest.registry),
+            }),
+            accounts: plugin.accountRequest.accounts.map((name) =>
+              pluginDisplayText(nameOf(name, name)),
+            ),
+            ...(plugin.accountRequest.previous && {
+              previous: {
+                ...plugin.accountRequest.previous,
+                ...(plugin.accountRequest.previous.publisher && {
+                  publisher: pluginDisplayText(plugin.accountRequest.previous.publisher),
+                }),
+              },
+            }),
+          },
+        }),
       })),
     },
     error: query.error,
@@ -184,7 +211,7 @@ const pluginSearchEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
       const plugin = findCatalogPlugin(catalog, pluginId);
       if (!plugin) return [];
       const settings =
-        plugin.installed && plugin.hasSettings && canReadSettings
+        plugin.installed && plugin.hasSettings && isRunning(plugin) && canReadSettings
           ? AsyncResult.getOrElse(
               get(
                 serverEnvironment.pluginSettings({

@@ -359,9 +359,12 @@ it.effect("says the work itself was stopped when the user stops it while it wait
           yield* resume(child);
           assert.deepEqual(yield* states(child), waiting);
           yield* dispatch("thread.stop", child);
+          assert.strictEqual((yield* onlyRun(child)).status, "cancelled");
+          assert.deepEqual(yield* notices(child), [
+            "This work did not run because it was stopped first.",
+          ]);
           yield* resume(parent);
           yield* drain;
-          yield* awaitCancelled(child);
           assert.deepEqual(yield* notices(child), [
             "This work did not run because it was stopped first.",
           ]);

@@ -218,6 +218,7 @@ export interface GitLabMergeRequestListItem {
   readonly url: string;
   readonly author: PullRequestActor | null;
   readonly headBranch: string;
+  readonly headSha?: string;
   readonly baseBranch: string;
   readonly state: PullRequestState;
   readonly isDraft: boolean;
@@ -251,7 +252,6 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly autoMergeMethod?: PullRequestMergeMethod;
   /** Absent means not counted, not up to date. */
   readonly divergedCommits?: number;
-  readonly headSha?: string;
   readonly diffRefs?: GitLabDiffRefs;
   /** On a fork the pipeline often belongs to the source project, not the target. */
   readonly headPipeline?: { readonly id: number; readonly projectId: number };
@@ -536,12 +536,14 @@ export function decodePipelineStageChecksJson(
 
 function toListItem(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestListItem {
   const detailedMergeStatus = raw.detailed_merge_status?.trim().toLowerCase();
+  const headSha = trimmed(raw.sha);
   return {
     number: raw.iid,
     title: raw.title,
     url: raw.web_url,
     author: toActor(raw.author),
     headBranch: raw.source_branch,
+    ...(headSha === null ? {} : { headSha }),
     baseBranch: raw.target_branch,
     state: toState(raw),
     isDraft: raw.draft ?? raw.work_in_progress ?? false,
@@ -566,7 +568,6 @@ function toListItem(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestL
 
 function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDetail {
   const listItem = toListItem(raw);
-  const headSha = trimmed(raw.sha);
   const refs = raw.diff_refs;
   const diffRefs =
     refs && refs.base_sha !== null && refs.head_sha !== null && refs.start_sha !== null
@@ -600,7 +601,6 @@ function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDet
       ? { autoMergeMethod: "squash" as const }
       : {}),
     ...(raw.diverged_commits_count == null ? {} : { divergedCommits: raw.diverged_commits_count }),
-    ...(headSha === null ? {} : { headSha }),
     ...(diffRefs === null ? {} : { diffRefs }),
     ...(raw.head_pipeline?.id == null || raw.head_pipeline.project_id == null
       ? {}

@@ -62,6 +62,10 @@
       "types": "./src/registry.ts",
       "import": "./src/registry.ts"
     },
+    "./provider-sources": {
+      "types": "./src/providerSources.ts",
+      "import": "./src/providerSources.ts"
+    },
     "./installation": {
       "types": "./src/installation.ts",
       "import": "./src/installation.ts"

@@ -110,6 +110,8 @@ export class ServerConfig extends Context.Service<
     readonly packagedPluginDefaults?: DesktopPackagedPluginDefaults;
     readonly featureActivation?: FeatureInstallPointer | "none" | "unreadable" | undefined;
     readonly providerActivation?: ProviderInstallPointer | "none" | "unreadable" | undefined;
+    /** Left out by an earlier server of the same desktop launch, so this one leaves them out too. */
+    readonly heldProviderPlugins?: ReadonlyArray<string>;
     readonly desktopBootstrapSecret?: string | undefined;
     readonly desktopReadinessSecret?: string | undefined;
     readonly shellEnvironmentPrepared?: boolean | undefined;

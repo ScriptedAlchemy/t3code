@@ -1027,9 +1027,14 @@ export interface ProjectionStoreV2Shape {
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
   readonly getThreadWorktreePaths: (options?: {
+    readonly projectId?: ProjectId;
     readonly includeArchived?: boolean;
   }) => Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly projectId: ProjectId;
+      readonly worktreePath: string;
+    }>,
     ProjectionStoreV2Error
   >;
   /**
@@ -1674,32 +1679,40 @@ export function applyToProjection(
           (session) => session.id !== event.payload.providerSessionId,
         ),
       };
-    case "provider-thread.updated":
+    case "provider-thread.updated": {
+      const previous = base.providerThreads.find((thread) => thread.id === event.payload.id);
+      // Only the server sets `nativeHistory`; an event without it keeps the stored marker.
+      const payload =
+        event.payload.nativeHistory === undefined && previous !== undefined
+          ? {
+              ...event.payload,
+              ...(previous.nativeHistory === undefined
+                ? {}
+                : { nativeHistory: previous.nativeHistory }),
+            }
+          : event.payload;
       return {
         ...base,
         thread:
-          event.payload.appThreadId === base.thread.id &&
+          payload.appThreadId === base.thread.id &&
           canActivateProviderThread(
-            event.payload,
+            payload,
             base.thread.activeProviderThreadId,
             base.providerThreads.find((thread) => thread.id === base.thread.activeProviderThreadId)
               ?.lastRunOrdinal,
-            base.providerThreads.find((thread) => thread.id === event.payload.id),
+            previous,
           )
             ? {
                 ...base.thread,
-                activeProviderThreadId: event.payload.id,
+                activeProviderThreadId: payload.id,
               }
             : base.thread,
         providerThreads: upsertById(
           base.providerThreads,
-          attributePendingBackgroundTasks(
-            event.payload,
-            base.providerThreads.find((thread) => thread.id === event.payload.id),
-            event,
-          ),
+          attributePendingBackgroundTasks(payload, previous, event),
         ),
       };
+    }
     case "provider-turn.updated":
       return {
         ...base,
@@ -4069,7 +4082,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 first_run_ordinal = excluded.first_run_ordinal,
                 last_run_ordinal = excluded.last_run_ordinal,
                 updated_at = excluded.updated_at,
-                payload_json = excluded.payload_json
+                payload_json = CASE
+                  WHEN json_type(excluded.payload_json, '$.nativeHistory') IS NULL
+                    AND json_type(orchestration_v2_projection_provider_threads.payload_json, '$.nativeHistory') IS NOT NULL
+                  THEN json_set(
+                    excluded.payload_json,
+                    '$.nativeHistory',
+                    json(orchestration_v2_projection_provider_threads.payload_json -> '$.nativeHistory')
+                  )
+                  ELSE excluded.payload_json
+                END
             `);
               const threadRow = threadRows[0];
               if (threadRow !== undefined) {
@@ -13440,17 +13462,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
 
     const getThreadWorktreePaths: ProjectionStoreV2Shape["getThreadWorktreePaths"] = (options) =>
-      sql<{ readonly thread_id: string; readonly worktree_path: string }>`
-        SELECT thread_id,
+      sql<{
+        readonly thread_id: string;
+        readonly project_id: string;
+        readonly worktree_path: string;
+      }>`
+        SELECT thread_id, project_id,
           CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS worktree_path
         FROM orchestration_v2_projection_threads
         WHERE deleted_at IS NULL
           ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
+          ${options?.projectId === undefined ? sql`` : sql`AND project_id = ${options.projectId}`}
           AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END IS NOT NULL
       `.pipe(
         Effect.map((rows) =>
           rows.map((row) => ({
             threadId: ThreadId.make(row.thread_id),
+            projectId: ProjectId.make(row.project_id),
             worktreePath: row.worktree_path,
           })),
         ),

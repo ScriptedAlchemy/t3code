@@ -131,6 +131,7 @@ it("revokes a removed composer contribution without revoking the host or active 
       <ComposerExtensionSurface
         registry={registry}
         controller={owner.controller}
+        renderContribution={(entry, children) => <div data-owner={entry.pluginId}>{children}</div>}
         ActionButton={ComposerControl}
       >
         <HostSend />
@@ -138,6 +139,14 @@ it("revokes a removed composer contribution without revoking the host or active 
     ) : null;
   // The public composition boundary needs no router or application connection.
   await using screen = await render(view(true), { router: false });
+  for (const [name, expected] of [
+    ["Primary", release],
+    ["Sibling", sibling],
+    ["Decorator", decorator],
+  ] as const) {
+    const element = screen.getByRole("button", { name }).element();
+    expect(element.closest("[data-owner]")?.getAttribute("data-owner")).toBe(expected.pluginId);
+  }
   await screen.getByRole("button", { name: "Primary" }).click();
   await screen.getByRole("button", { name: "Sibling" }).click();
   const first = captured.get("Primary")!;

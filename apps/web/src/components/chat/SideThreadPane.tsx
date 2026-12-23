@@ -243,7 +243,7 @@ export default function SideThreadPane(props: {
     setDeleting(false);
     if (result._tag === "Success") {
       releaseComposerDraftUploads(threadRef);
-      useComposerDraftStore.getState().clearDraftThread(threadRef);
+      useComposerDraftStore.getState().clearDraftThread(threadRef, { erase: true });
       void eraseThreadRewindCopies(threadRef).catch(() => undefined);
       useRightPanelStore.getState().closeSurface(parentRef, surface.id);
       useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: parentRef, surface });

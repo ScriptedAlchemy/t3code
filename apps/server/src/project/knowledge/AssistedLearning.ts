@@ -15,6 +15,7 @@ import {
   messageEvidenceDigestInput,
   messageProvenance,
 } from "@t3tools/provider-core/server/messageProvenance";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -175,6 +176,7 @@ const make = Effect.gen(function* () {
         evidence.push(
           ...source.messages.filter(
             (message) =>
+              canReplayPrompt(message) &&
               (message.role === "user" || message.role === "assistant") &&
               !message.streaming &&
               message.text.trim() !== "",

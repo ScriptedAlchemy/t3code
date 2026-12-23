@@ -154,7 +154,9 @@ describe("composer UI composition registry", () => {
       const Component = expect.any(Function);
       expect(before).toMatchObject({
         editor: { id: "example/editor/view", Component },
-        pullRequestCodeViews: [{ id: "example/review/view", label: "Diff", Component }],
+        pullRequestCodeViews: [
+          { id: "example/review/view", pluginId: "example/review", label: "Diff", Component },
+        ],
         settingsPages: [{ id: "example/settings/view", title: "Options", Component }],
         browserPanels: [{ id: "example/browser/view", Component }],
         diagnostics: [],

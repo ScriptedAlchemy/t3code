@@ -379,7 +379,13 @@ function reactorHarness(options: {
                 options.threads.flatMap((thread) =>
                   thread.worktreePath === null
                     ? []
-                    : [{ threadId: thread.id, worktreePath: thread.worktreePath }],
+                    : [
+                        {
+                          threadId: thread.id,
+                          projectId: thread.projectId,
+                          worktreePath: thread.worktreePath,
+                        },
+                      ],
                 ),
               ),
             getThreadShell: (threadId) => Effect.succeed(threadsById.get(threadId) ?? null),
