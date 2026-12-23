@@ -1,5 +1,5 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   EventId,
   PluginOperationJson,

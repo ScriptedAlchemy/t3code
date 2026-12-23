@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 
 import { findFailedWebhookFilter } from "./webhookFilter.ts";
 import type { WebhookRequest } from "./webhookTemplate.ts";

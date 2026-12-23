@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -320,7 +320,7 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-// Vitest's module runner loads a file its own way; only Node keeps a CommonJS file by its path.
+// The subprocess exercises Node's path-based CommonJS cache.
 it.live("a file without imports or exports loads again after it changes", () =>
   Effect.gen(function* () {
     const { at, fileSystem } = yield* makeFolder();

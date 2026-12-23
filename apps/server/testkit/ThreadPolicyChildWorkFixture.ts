@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert } from "@effect/vitest";
+import { assert } from "effect-rstest";
 import {
   CommandId,
   EnvironmentId,

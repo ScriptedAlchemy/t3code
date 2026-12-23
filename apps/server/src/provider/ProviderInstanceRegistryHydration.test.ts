@@ -7,12 +7,12 @@ import {
   SecretProviderKind,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { it as effectIt } from "@effect/vitest";
+import { it as effectIt } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
   deriveProviderInstanceConfigMap,

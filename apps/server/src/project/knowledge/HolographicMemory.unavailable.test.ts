@@ -1,11 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { assert, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HolographicMemory from "./HolographicMemory.ts";
 
-vi.mock("node:module", () => ({
+rs.mock("node:module", () => ({
   createRequire: () =>
     Object.assign(
       () => {

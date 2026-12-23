@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import catalog from "./catalog.json" with { type: "json" };
 import { DEFAULT_SPEECH_MODEL_ID, getSpeechModel, SPEECH_MODELS } from "./model.ts";

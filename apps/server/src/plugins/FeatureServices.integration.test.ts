@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as TestClock from "effect/testing/TestClock";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   AuthOrchestrationOperateScope,

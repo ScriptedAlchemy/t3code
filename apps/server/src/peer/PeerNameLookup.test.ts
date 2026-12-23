@@ -2,7 +2,7 @@
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 

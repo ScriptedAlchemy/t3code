@@ -3,7 +3,7 @@ import { deliveredKnowledgeForHistory, resolveKnowledgeComposer } from "./compos
 import { readKnowledgeDeliveryState } from "./delivery.ts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   ComposerContextId,
   CommandId,

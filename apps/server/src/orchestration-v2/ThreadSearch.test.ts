@@ -1,5 +1,5 @@
 import { EXACT_PHRASE_GAP } from "@t3tools/shared/paletteSearch";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   EnvironmentId,
   EventId,

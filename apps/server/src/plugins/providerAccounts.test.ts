@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it, vi } from "@effect/vitest";
+import { expect, it, rs } from "effect-rstest";
 import {
   PROVIDER_PREPARATION_ENV,
   ProviderDriverKind,
@@ -424,7 +424,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
         });
         // That server still runs without the plugin.
         expect(yield* needsRestart).toEqual({ restartRequired: true, startsAfterRestart: true });
-        const changed = vi.fn();
+        const changed = rs.fn();
         held!.onChange.add(changed);
         held!.allow(pluginId);
         expect(changed).toHaveBeenCalledOnce();

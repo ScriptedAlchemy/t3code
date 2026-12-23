@@ -8,8 +8,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AGENT_OOM_SCORE_ADJ } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { assert, it, describe } from "@effect/vitest";
-import { afterAll, vi } from "vite-plus/test";
+import { assert, it, describe } from "effect-rstest";
+import { afterAll, rs } from "@rstest/core";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -733,8 +733,8 @@ it.effect("reads the project's own repository when the server inherited GIT_DIR"
       yield* initRepoWithCommit(other);
       yield* git(other, ["switch", "-c", "other-repository"]);
       const driver = yield* GitVcsDriver.GitVcsDriver;
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
-      vi.stubEnv("GIT_DIR", path.join(other, ".git"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => rs.unstubAllEnvs()));
+      rs.stubEnv("GIT_DIR", path.join(other, ".git"));
       assert.equal((yield* driver.statusDetailsLocal(cwd)).branch, initialBranch);
       const refs = yield* driver.listRefs({ cwd });
       assert.isFalse(refs.refs.some((ref) => ref.name === "other-repository"));
@@ -6819,8 +6819,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
     it.effect("returns refreshed upstream status while repacking fetched objects", (ctx) =>
       Effect.gen(function* () {
-        if (!gitAtLeast(41))
-          return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
+        if (!gitAtLeast(41)) return ctx.skip();
         const cwd = yield* makeTmpDir();
         const remote = yield* makeTmpDir("git-vcs-driver-remote-");
         const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -6891,12 +6890,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       "runs the background repack no more protected from the OOM killer than an agent",
       (ctx) =>
         Effect.gen(function* () {
-          if ((yield* HostProcess.Platform) !== "linux") return ctx.skip("Linux OOM scores only.");
-          if (!gitAtLeast(41))
-            return ctx.skip("Needs Git 2.41 or later for a safe geometric repack.");
+          if ((yield* HostProcess.Platform) !== "linux") return ctx.skip();
+          if (!gitAtLeast(41)) return ctx.skip();
           const ownScore = Number(NodeFS.readFileSync("/proc/self/oom_score_adj", "utf8"));
-          if (ownScore >= AGENT_OOM_SCORE_ADJ)
-            return ctx.skip("Inheriting this process's score would already pass.");
+          if (ownScore >= AGENT_OOM_SCORE_ADJ) return ctx.skip();
           const cwd = yield* makeTmpDir();
           const remote = yield* makeTmpDir("git-vcs-driver-remote-");
           const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -9250,12 +9247,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.each([{ operation: "cherry-pick", head: "CHERRY_PICK_HEAD", refs: "files" }])(
-      "rejects selected-file commits during a $operation ($refs)",
-      ({ operation, head, refs }, ctx) =>
+    const partialCommitCase = { operation: "cherry-pick", head: "CHERRY_PICK_HEAD", refs: "files" };
+    it.effect(
+      `rejects selected-file commits during a ${partialCommitCase.operation} (${partialCommitCase.refs})`,
+      (ctx) =>
         Effect.gen(function* () {
-          if (refs === "reftable" && !gitHasReftable)
-            return ctx.skip("Needs Git 2.45 or later for reftable.");
+          const { operation, head, refs } = partialCommitCase;
+          if (refs === "reftable" && !gitHasReftable) return ctx.skip();
           const cwd = yield* makeTmpDir();
           if (refs === "reftable") yield* commitInitialRepo(cwd, ["--ref-format=reftable"]);
           else yield* initRepoWithCommit(cwd);

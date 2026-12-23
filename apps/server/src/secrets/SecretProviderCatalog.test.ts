@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { SecretProviderId, SecretProviderKind } from "@t3tools/contracts";
 import type { SecretProviderPluginSelection } from "@t3tools/plugin-api/secret-provider-release";
 import { secretProviderHostCompatibility } from "@t3tools/plugin-api/secret-provider-sharing";

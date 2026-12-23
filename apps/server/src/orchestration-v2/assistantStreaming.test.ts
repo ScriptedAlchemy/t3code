@@ -1,7 +1,7 @@
 import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
-import { assert, it } from "vite-plus/test";
+import { assert, it } from "@rstest/core";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 
 type Step =

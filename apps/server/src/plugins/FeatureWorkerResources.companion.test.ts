@@ -1,9 +1,9 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Vitest evaluates the local-fixture guard before acquiring services.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The local-fixture guard runs before acquiring services.
 import * as NodeFS from "node:fs";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import {
   readPinnedCompanionVariant,

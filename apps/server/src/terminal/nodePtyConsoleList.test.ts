@@ -1,7 +1,7 @@
 import * as NodeEvents from "node:events";
 import * as NodeModule from "node:module";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "@rstest/core";
 
 // The agent forks via the shared CJS module at call time; replace it to stub the helper on every platform.
 const requireCjs = NodeModule.createRequire(import.meta.url);

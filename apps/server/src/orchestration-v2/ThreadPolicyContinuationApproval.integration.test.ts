@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it, vi } from "@effect/vitest";
+import { assert, it, rs } from "effect-rstest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -329,7 +329,7 @@ it.effect.each(["continue", "complete"] as const)(
           14,
         );
         const sink = yield* EventSink.EventSinkV2;
-        const commits = vi.spyOn(sink, "commitCommand");
+        const commits = rs.spyOn(sink, "commitCommand");
         yield* Effect.addFinalizer(() => Effect.sync(() => commits.mockRestore()));
         const accepted = yield* respond(response(approval));
         assert.strictEqual(accepted.approval.status, "approved");
@@ -429,7 +429,7 @@ const pausePreparation = Effect.fn("ContinuationApproval.test.pause")(function* 
   const reached = yield* Deferred.make<void>();
   const resume = yield* Deferred.make<void>();
   const prepare = service.prepare;
-  const spy = vi
+  const spy = rs
     .spyOn(service, "prepare")
     .mockImplementationOnce((input) =>
       prepare(input).pipe(
@@ -490,7 +490,7 @@ it.effect.each([
     const domains = yield* DomainStore.DomainStore;
     const sql = yield* SqlClient.SqlClient;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const commits = vi.spyOn(sink, "commitCommand");
+    const commits = rs.spyOn(sink, "commitCommand");
     yield* Effect.addFinalizer(() => Effect.sync(() => commits.mockRestore()));
     const staged = yield* stage(`resolution-${change}`);
     const { threadId } = staged;
@@ -585,7 +585,7 @@ it.effect("keeps a proposal pending through temporary blockers and applies it af
     // Archival can also land between the readiness check and the witness read.
     const services = yield* Effect.context<EventSink.EventSinkV2 | Orchestrator.OrchestratorV2>();
     const check = store.checkApproval;
-    const spy = vi
+    const spy = rs
       .spyOn(store, "checkApproval")
       .mockImplementationOnce((input) =>
         check(input).pipe(

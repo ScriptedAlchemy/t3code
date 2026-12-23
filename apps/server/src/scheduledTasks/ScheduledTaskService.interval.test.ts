@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   EventId,
   ProjectId,
@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { afterEach, vi } from "vite-plus/test";
+import { afterEach, rs } from "@rstest/core";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -24,7 +24,9 @@ import { ServerActivation } from "../serverActivation.ts";
 import { makeScheduledTaskServiceLayer } from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  rs.unstubAllEnvs();
+});
 
 const processRunOutput = (code: number): ProcessRunner.ProcessRunOutput => ({
   stdout: "",
@@ -73,7 +75,7 @@ it.effect.each([
   },
 ] as const)("persists elapsed interval $zone from $from", ({ zone, from, everyMs, expected }) =>
   Effect.gen(function* () {
-    vi.stubEnv("TZ", zone);
+    rs.stubEnv("TZ", zone);
     yield* TestClock.setTime(Date.parse(from));
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
@@ -106,7 +108,7 @@ it.effect.each([
   { from: "2026-10-31T23:30:00.000Z", expected: "2026-11-01T14:00:00.000Z" },
 ] as const)("keeps fixed-time schedules on the local calendar from $from", ({ from, expected }) =>
   Effect.gen(function* () {
-    vi.stubEnv("TZ", "America/New_York");
+    rs.stubEnv("TZ", "America/New_York");
     yield* TestClock.setTime(Date.parse(from));
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;

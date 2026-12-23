@@ -13,7 +13,7 @@ import {
 } from "@t3tools/plugin-api/feature-sharing";
 import * as EffectModules from "effect";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { featureNodeShares } from "./featureShares.ts";
 

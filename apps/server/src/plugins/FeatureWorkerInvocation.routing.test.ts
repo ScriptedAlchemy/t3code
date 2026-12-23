@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, expect, it, vi } from "@effect/vitest";
+import { assert, expect, it, rs } from "effect-rstest";
 import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { FeatureProjectWorkerError } from "@t3tools/plugin-api/feature-project-workers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -71,7 +71,7 @@ const fixture = Effect.gen(function* () {
   const tmp = yield* fs.realPath(
     yield* fs.makeTempDirectoryScoped({ prefix: "t3-invocation-routing-" }),
   );
-  const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(result));
+  const worker = rs.fn<QueryProjectWorker>(() => Effect.succeed(result));
 
   const createThread = Effect.fn("FeatureWorkerInvocationRoutingTest.createThread")(function* (
     projectId: ProjectId,
@@ -189,7 +189,7 @@ it.live.each(["worktree", "workspace"] as const)(
     Effect.gen(function* () {
       const { a, checkouts, createWorktree, query, worker } = yield* fixture;
       const thread = checkout === "worktree" ? yield* createWorktree : a;
-      using capture = vi.spyOn(checkouts, "capture");
+      using capture = rs.spyOn(checkouts, "capture");
       expect(yield* query(thread)("project", "engine", input)).toEqual(result);
       expect(capture).toHaveBeenCalledExactlyOnceWith(thread.worktreePath ?? a.workspaceRoot);
       expect(worker).toHaveBeenCalledExactlyOnceWith(

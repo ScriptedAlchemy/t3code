@@ -12,7 +12,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorktreeBranches from "./WorktreeBranches.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,

@@ -36,8 +36,8 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { assert, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import {
   type ApplicationStoredEvent,
   BUILTIN_CHAT_POLICY_BINDING,
@@ -1572,7 +1572,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       const commitCommand = eventSink.commitCommand;
       const withLock = executor.withLock;
       let threadLockRequests = 0;
-      const commitSpy = vi
+      const commitSpy = rs
         .spyOn(eventSink, "commitCommand")
         .mockImplementation((input) =>
           input.commandId === updateCommandId
@@ -1591,7 +1591,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           Effect.andThen(withLock(key, effect)),
         );
       };
-      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+      const lockSpy = rs.spyOn(executor, "withLock").mockImplementation(observeLock);
       yield* Effect.gen(function* () {
         const updateFiber = yield* orchestrator
           .dispatch({
@@ -1724,7 +1724,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       const releaseFirst = yield* Deferred.make<void>();
       const blocked = yield* Queue.unbounded<void>();
       const readAttachmentIds = projections.getThreadAttachmentIds;
-      const attachmentSpy = vi
+      const attachmentSpy = rs
         .spyOn(projections, "getThreadAttachmentIds")
         .mockImplementation((threadId) =>
           threadId === first
@@ -1758,8 +1758,8 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
               ),
             ),
           );
-      const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
-      const deletionSpy = vi
+      const lockSpy = rs.spyOn(executor, "withLock").mockImplementation(observeLock);
+      const deletionSpy = rs
         .spyOn(executor, "withDeletionLock")
         .mockImplementation(observeDeletion);
       const forkOfDeleted = yield* Effect.gen(function* () {
@@ -1933,7 +1933,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-non-git-rewind-" });
       const threadId = ThreadId.make("runtime-non-git-rewind");
-      const rollbackThread = vi.fn(
+      const rollbackThread = rs.fn(
         ({ providerThread }: ProviderAdapter.ProviderAdapterRollbackThreadInput) =>
           Effect.succeed({
             providerThread: {
@@ -1946,7 +1946,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             },
           }),
       );
-      const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
+      const sessionSpy = rs.spyOn(sessions, "open").mockReturnValue(
         Effect.succeed({
           providerSession: {
             capabilities: { checkpointing: { providerCanRollbackConversation: true } },
@@ -2538,7 +2538,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       // The run-end reaction must see the capture in flight before it fails.
       const captureSeenInFlight = yield* Deferred.make<void>();
       const readEffect = outbox.get;
-      const getSpy = vi
+      const getSpy = rs
         .spyOn(outbox, "get")
         .mockImplementation((effectId) =>
           readEffect(effectId).pipe(
@@ -2666,7 +2666,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const captureEffectId = `effect:checkpoint.capture:${run.id}`;
       const captureSeenInFlight = yield* Deferred.make<void>();
       const readEffect = outbox.get;
-      const getSpy = vi
+      const getSpy = rs
         .spyOn(outbox, "get")
         .mockImplementation((effectId) =>
           readEffect(effectId).pipe(
@@ -5303,9 +5303,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
       assert.isDefined(baseline);
 
       // The provider never started, so it has no conversation to rewind.
-      const rollbackThread = vi.fn(() => Effect.die("no provider conversation to roll back"));
+      const rollbackThread = rs.fn(() => Effect.die("no provider conversation to roll back"));
       const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
+      const sessionSpy = rs.spyOn(sessions, "open").mockReturnValue(
         Effect.succeed({
           rollbackThread,
         } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),

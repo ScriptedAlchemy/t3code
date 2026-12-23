@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it, vi } from "@effect/vitest";
+import { assert, it, rs } from "effect-rstest";
 import {
   CheckpointId,
   CheckpointRef,
@@ -78,9 +78,9 @@ it.effect.each(["waiting"])(
     const checkpointId = CheckpointId.make("checkpoint:rollback-non-ready");
     const scopeId = CheckpointScopeId.make("checkpoint-scope:rollback-non-ready");
     const providerInstanceId = ProviderInstanceId.make("provider_rollback_non_ready");
-    const restore = vi.fn(() => Effect.die("checkpoint restore must not run"));
-    const open = vi.fn(() => Effect.die("provider session open must not run"));
-    const resolveRuntimePolicy = vi.fn(() => Effect.die("runtime policy resolution must not run"));
+    const restore = rs.fn(() => Effect.die("checkpoint restore must not run"));
+    const open = rs.fn(() => Effect.die("provider session open must not run"));
+    const resolveRuntimePolicy = rs.fn(() => Effect.die("runtime policy resolution must not run"));
     const readEntered = Deferred.makeUnsafe<void>();
     const release = Deferred.makeUnsafe<void>();
     let projection = {
@@ -99,10 +99,10 @@ it.effect.each(["waiting"])(
       },
       scope: { id: scopeId, cwd: process.cwd() },
     } as unknown as ProjectionStore.ProjectionCheckpointRollbackContext;
-    const getThread = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThread"]>(() =>
+    const getThread = rs.fn<ProjectionStore.ProjectionStoreV2Shape["getThread"]>(() =>
       Deferred.succeed(readEntered, undefined).pipe(Effect.as(projection.thread)),
     );
-    const getCheckpointRollbackContext = vi.fn(() => Effect.succeed(projection));
+    const getCheckpointRollbackContext = rs.fn(() => Effect.succeed(projection));
     const testLayer = layerCheckpointRollbackService.pipe(
       Layer.provide(
         Layer.mergeAll(

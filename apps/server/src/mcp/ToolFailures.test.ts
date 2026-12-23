@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 
 import * as ToolFailures from "./ToolFailures.ts";

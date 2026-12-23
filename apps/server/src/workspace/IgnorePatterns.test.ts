@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import { parseIgnoreFile } from "./IgnorePatterns.ts";
 
@@ -61,7 +61,7 @@ describe("parseIgnoreFile", () => {
   });
 
   it("matches adversarial patterns in linear time", () => {
-    // A backtracking regex takes seconds to reject this pair; the vitest timeout catches that.
+    // Rejection is the slow case for a backtracking regex.
     const pattern = `${"a*".repeat(20)}b\n`;
     expect(decide(pattern, `${"a".repeat(200)}c`)).toBeUndefined();
     expect(decide(pattern.repeat(50), `${"a".repeat(1_000)}c`)).toBeUndefined();

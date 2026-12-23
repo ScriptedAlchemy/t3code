@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, expect, it, vi } from "@effect/vitest";
+import { assert, expect, it, rs } from "effect-rstest";
 import {
   EnvironmentId,
   EventId,
@@ -286,7 +286,7 @@ it.live(
   () =>
     Effect.gen(function* () {
       const { makeQuery, repositoryId, replaceTrackedCheckout, trackedRoot } = yield* fixture;
-      const worker = vi.fn<QueryProjectWorker>(() => replaceTrackedCheckout.pipe(Effect.as(reply)));
+      const worker = rs.fn<QueryProjectWorker>(() => replaceTrackedCheckout.pipe(Effect.as(reply)));
       const query = makeQuery(worker);
 
       assertUnavailable(yield* Effect.flip(query(workerId, resourceId, request, repositoryId)));
@@ -304,7 +304,7 @@ it.live(
 it.live("returns the worker reply for an unchanged tracked repository", () =>
   Effect.gen(function* () {
     const { makeQuery, repositoryId, trackedRoot } = yield* fixture;
-    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const worker = rs.fn<QueryProjectWorker>(() => Effect.succeed(reply));
     const query = makeQuery(worker);
 
     expect(yield* query(workerId, resourceId, request, repositoryId)).toBe(reply);
@@ -322,7 +322,7 @@ it.live("returns the worker reply for an unchanged tracked repository", () =>
 it.live("rejects malformed repository IDs before calling the worker", () =>
   Effect.gen(function* () {
     const { makeQuery } = yield* fixture;
-    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const worker = rs.fn<QueryProjectWorker>(() => Effect.succeed(reply));
     const query = makeQuery(worker);
 
     for (const id of ["not-an-id", 42 as unknown as string]) {
@@ -337,7 +337,7 @@ it.live(
   () =>
     Effect.gen(function* () {
       const { makeQuery, repositoryId } = yield* fixture;
-      const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+      const worker = rs.fn<QueryProjectWorker>(() => Effect.succeed(reply));
       const query = makeQuery(worker);
       const wrongSuffix = repositoryId.slice(0, -1) + (repositoryId.endsWith("a") ? "b" : "a");
 
@@ -356,7 +356,7 @@ function assertServiceUnavailable(error: FeatureServiceError) {
 it.live("reads a zero-thread project's root and registered repositories without a thread", () =>
   Effect.gen(function* () {
     const { makeProjectQueries, trackedRoot, zeroThreadRoot } = yield* fixture;
-    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const worker = rs.fn<QueryProjectWorker>(() => Effect.succeed(reply));
     const queries = makeProjectQueries(worker);
 
     const listed = yield* queries.readProjectRepositories;
@@ -384,7 +384,7 @@ it.live("reads a zero-thread project's root and registered repositories without 
 it.live("refuses thread-registered or unknown repository IDs in a project read", () =>
   Effect.gen(function* () {
     const { makeProjectQueries, repositoryId } = yield* fixture;
-    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const worker = rs.fn<QueryProjectWorker>(() => Effect.succeed(reply));
     const queries = makeProjectQueries(worker);
 
     // The thread's ID for the same folder belongs to another scope and selects nothing here.
@@ -424,7 +424,7 @@ it.live("discards a project reply when the root or repository is replaced during
 it.live("refuses every project read once the admitted project changes", () =>
   Effect.gen(function* () {
     const { makeProjectQueries } = yield* fixture;
-    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const worker = rs.fn<QueryProjectWorker>(() => Effect.succeed(reply));
     const queries = makeProjectQueries(
       worker,
       Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
@@ -447,7 +447,7 @@ it.live("queries a linked worktree by an opaque id and discloses no path", () =>
   Effect.gen(function* () {
     const { addWorktree, makeWorktreeQueries, worktreeRoot, trackedRoot } = yield* fixture;
     yield* addWorktree;
-    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const worker = rs.fn<QueryProjectWorker>(() => Effect.succeed(reply));
     const queries = makeWorktreeQueries(worker);
 
     const listed = yield* queries.readProjectWorktrees;
@@ -508,7 +508,7 @@ it.live("withholds worktree reads when the checkout or access changes while they
         .queryProjectWorktree(workerId, resourceId, request, id)
         .pipe(Effect.flip);
     assertServiceUnavailable(yield* during(() => (allowed = false)));
-    const never = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const never = rs.fn<QueryProjectWorker>(() => Effect.succeed(reply));
     const revoked = makeWorktreeQueries(never, verifyProject);
     assertServiceUnavailable(yield* Effect.flip(revoked.readProjectWorktrees));
     assertServiceUnavailable(
@@ -561,7 +561,7 @@ it.live("says a project's or thread's own folder is unproven, and nothing more",
       zeroThreadProject,
     } = yield* fixture;
     yield* addWorktree;
-    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const worker = rs.fn<QueryProjectWorker>(() => Effect.succeed(reply));
     const project = makeProjectQueries(worker);
     const worktrees = makeWorktreeQueries(worker);
     const query = makeQuery(worker);

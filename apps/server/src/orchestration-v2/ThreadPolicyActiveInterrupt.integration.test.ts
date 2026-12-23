@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadKindImplementation } from "@t3tools/plugin-api/feature-thread-policy";

@@ -1,5 +1,5 @@
-import { expect, it } from "@effect/vitest";
-import { describe } from "vite-plus/test";
+import { expect, it } from "effect-rstest";
+import { describe } from "@rstest/core";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

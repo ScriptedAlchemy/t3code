@@ -1,5 +1,5 @@
 import { ChatAttachment, OrchestrationV2DomainEvent } from "@t3tools/contracts";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 

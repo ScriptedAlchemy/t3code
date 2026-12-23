@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { ExternalHistoryError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { BUILT_IN_DRIVERS } from "../../provider/builtInDrivers.ts";
