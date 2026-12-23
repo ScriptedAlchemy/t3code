@@ -1,139 +1,92 @@
 import { type SettledAsyncResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { CommandId, MessageId, ThreadId } from "@t3tools/contracts";
+import type { UnconfirmedSideChatFork } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import {
+  CommandId,
+  MessageId,
+  ThreadId,
+  isRuntimeModeAbove,
+  type RuntimeMode,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
 import { uuidv4 } from "../lib/uuid";
 import {
-  appendComposerDraftAttachments,
-  clearComposerDraftContent,
   type ComposerDraft,
-  composerDraftHasContent,
-  flushComposerDrafts,
   getComposerDraftSnapshot,
-  mergeComposerDraftContent,
-  scheduleUnusedComposerAttachmentCleanup,
-  showSentSideMessage,
+  saveSideMessage,
+  settleSentSideMessage,
+  type SentSideMessage,
   type SideMessageIds,
-  updateSentSideMessage,
 } from "./use-composer-drafts";
 
 export interface SideMessageAttempt {
   readonly ids: SideMessageIds;
-  /** An earlier run or attempt used these ids, so the server may have the message. */
   readonly sentBefore: boolean;
-  /** The side chat it goes to changed: an earlier one is reused, or was no use. */
-  readonly onTarget: (target: Pick<SideMessageIds, "targetThreadId" | "forkCommandId">) => void;
-  /** The server refused the message itself, so its ids are used up. */
-  readonly onRefused: () => void;
 }
 
-const findMessage = (draftKey: string, messageId: MessageId) =>
-  getComposerDraftSnapshot(draftKey).sentSideMessages?.find(
-    (message) => message.messageId === messageId,
-  );
+const shownMessage = (draft: ComposerDraft) =>
+  draft.sentSideMessages?.find(({ status }) => status === "shown");
 
-/** The ids for the `/side` message in the draft: its own again if it came back unchanged. */
-function beginSideMessage(draftKey: string) {
-  const shown = getComposerDraftSnapshot(draftKey).sentSideMessages?.find(
-    ({ status }) => status === "shown",
-  );
-  const ids = shown
-    ? {
-        targetThreadId: shown.targetThreadId,
-        forkCommandId: shown.forkCommandId,
-        commandId: shown.commandId,
-        messageId: shown.messageId,
-      }
-    : {
-        targetThreadId: ThreadId.make(uuidv4()),
-        forkCommandId: CommandId.make(uuidv4()),
-        commandId: CommandId.make(uuidv4()),
-        messageId: MessageId.make(uuidv4()),
-      };
-  return { ids, sentBefore: shown !== undefined };
+/** Only the retry uses these settings. A narrower live choice caps the saved permissions. */
+export function sideSendDraft(draft: ComposerDraft, threadMode?: RuntimeMode): ComposerDraft {
+  const saved = shownMessage(draft)?.draft;
+  if (!saved) return draft;
+  const current = draft.runtimeMode ?? threadMode;
+  return {
+    ...saved,
+    modelSelection: draft.modelSelection ?? saved.modelSelection,
+    interactionMode: draft.interactionMode ?? saved.interactionMode,
+    runtimeMode:
+      saved.runtimeMode && isRuntimeModeAbove(saved.runtimeMode, current)
+        ? current
+        : saved.runtimeMode,
+  };
 }
 
-/** Puts a message's content back in the draft, after anything typed since. */
-async function putBack(draftKey: string, { text, context, attachments }: ComposerDraft) {
-  // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
-  // A failed disk write still leaves the merged draft in memory, and the append saves again.
-  await mergeComposerDraftContent(draftKey, {
-    text,
-    ...(context ? { context } : {}),
-    attachments: [],
-  }).catch(() => undefined);
-  appendComposerDraftAttachments(draftKey, attachments, { restore: true });
+const SAVE_TIMEOUT_MS = 5_000;
+
+async function saveBeforeSending(draftKey: string, message: SentSideMessage) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const expired = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), SAVE_TIMEOUT_MS);
+    });
+    return await Promise.race([saveSideMessage(draftKey, message), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/**
- * Sends the draft as a `/side` message through `send`, which resolves false when its side chat did
- * not start. The message stays saved until the side chat has it, so an app killed meanwhile brings
- * it back.
- */
 export async function sendSideMessage(input: {
   readonly draftKey: string;
   readonly settings: Required<
     Pick<ComposerDraft, "modelSelection" | "runtimeMode" | "interactionMode">
   >;
+  readonly reusable?: UnconfirmedSideChatFork | null;
   readonly send: (attempt: SideMessageAttempt) => Promise<boolean>;
 }): Promise<SettledAsyncResult<boolean, unknown>> {
-  const { draftKey, settings } = input;
-  const draft = getComposerDraftSnapshot(draftKey);
-  const { ids, sentBefore } = beginSideMessage(draftKey);
-  clearComposerDraftContent(draftKey, {
-    deferAttachmentCleanup: true,
-    sideMessage: { ...ids, settings },
-  });
-  // A killed app saves nothing. Its ids must be on disk before a side chat can have the message, or
-  // the older saved draft would come back as a new one.
-  await flushComposerDrafts().catch(() => undefined);
-  let keepsIds = true;
-  const started = await settlePromise(() =>
-    input.send({
-      ids,
-      sentBefore,
-      onTarget: (target) => updateSentSideMessage(draftKey, ids.messageId, target),
-      onRefused: () => {
-        keepsIds = false;
-      },
-    }),
-  );
-  if (AsyncResult.isSuccess(started) && started.value) {
-    updateSentSideMessage(draftKey, ids.messageId, null);
-    scheduleUnusedComposerAttachmentCleanup(draft.attachments);
-    return started;
+  const { draftKey, settings, reusable } = input;
+  const live = getComposerDraftSnapshot(draftKey);
+  const shown = shownMessage(live);
+  const ids = {
+    targetThreadId: shown?.targetThreadId ?? reusable?.targetThreadId ?? ThreadId.make(uuidv4()),
+    forkCommandId: shown?.forkCommandId ?? reusable?.commandId ?? CommandId.make(uuidv4()),
+    commandId: shown?.commandId ?? CommandId.make(uuidv4()),
+    messageId: shown?.messageId ?? MessageId.make(uuidv4()),
+  };
+  const { sentSideMessages: _messages, ...draft } = sideSendDraft(live);
+  const message: SentSideMessage = { ...ids, status: "sending", draft: { ...draft, ...settings } };
+  if (!(await saveBeforeSending(draftKey, message).catch(() => false))) {
+    settleSentSideMessage(draftKey, ids.messageId, false, message);
+    return AsyncResult.failure(Cause.fail({ _tag: "SideMessageNotSaved" }));
   }
-  // Joined to what the user typed since, it is a new message.
-  keepsIds &&= !composerDraftHasContent(getComposerDraftSnapshot(draftKey));
-  await putBack(draftKey, draft);
-  updateSentSideMessage(
+  const started = await settlePromise(() => input.send({ ids, sentBefore: shown !== undefined }));
+  settleSentSideMessage(
     draftKey,
     ids.messageId,
-    keepsIds ? { draft: getComposerDraftSnapshot(draftKey), status: "shown" } : null,
+    AsyncResult.isSuccess(started) && started.value,
+    message,
   );
   return started;
-}
-
-/**
- * Settles a message an earlier run left behind. `arrived` is whether its side chat has it, or null
- * when the server gave no answer.
- */
-export async function settleSentSideMessage(
-  draftKey: string,
-  messageId: MessageId,
-  arrived: boolean | null,
-): Promise<void> {
-  const message = findMessage(draftKey, messageId);
-  if (!message || message.status === "sending") return;
-  if (arrived) {
-    if (message.status === "shown") clearComposerDraftContent(draftKey);
-    else {
-      updateSentSideMessage(draftKey, messageId, null);
-      scheduleUnusedComposerAttachmentCleanup(message.draft.attachments);
-    }
-    return;
-  }
-  if (message.status === "shown" || showSentSideMessage(draftKey, message)) return;
-  await putBack(draftKey, message.draft);
-  updateSentSideMessage(draftKey, messageId, null);
 }

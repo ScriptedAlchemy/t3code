@@ -235,8 +235,11 @@ vi.mock("./use-composer-drafts", async () => {
     appendComposerDraftText: vi.fn(),
     mergeComposerDraftContent: state.mergeDraft,
     composerDraftHasContent: () => true,
-    flushComposerDrafts: async () => {},
-    updateSentSideMessage: () => {},
+    saveSideMessage: async () => {
+      state.clearDraft();
+      return true;
+    },
+    settleSentSideMessage: () => {},
     removeComposerDraftAttachment: vi.fn(),
     useComposerDraft: () => state.draft,
     useComposerDraftSettings: () => state.draft,
@@ -497,9 +500,7 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).toHaveBeenCalled();
     state.draft = { ...state.draft, context: undefined };
 
-    // A failed start restores the draft: text first, since the merge caps attachments, then
-    // the uncapped attachments. The local file stays on disk meanwhile, and no send runs from
-    // the half-restored draft.
+    // The local file stays on disk until a failed send has restored the draft.
     vi.clearAllMocks();
     let heldDuringStart: string[] = [];
     startSideChat.mockImplementationOnce(async () => {
@@ -510,17 +511,7 @@ describe("mobile task permissions", () => {
     const sent = { ...state.draft, attachments: [shot] };
     state.draft = sent;
     const restoring = useThreadComposerState({ startSideChat });
-    const restoreOrder: string[] = [];
-    state.mergeDraft.mockImplementationOnce(async (_key, content) => {
-      state.draft = { ...sent, text: "new text" };
-      await restoring.onSendMessage();
-      restoreOrder.push(`merge ${content.text}`);
-    });
-    state.appendAttachments.mockImplementationOnce((_key, attachments, options) =>
-      restoreOrder.push(`append ${attachments.length} restore=${options.restore}`),
-    );
     expect(await restoring.onSendMessage()).toBeNull();
-    expect(restoreOrder).toEqual(["merge /side what is this?", "append 1 restore=true"]);
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(heldDuringStart).toEqual(["file:///shot.png"]);
     expect(state.fileHolds).toEqual([]);

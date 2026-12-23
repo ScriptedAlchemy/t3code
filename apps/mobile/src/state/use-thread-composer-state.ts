@@ -84,7 +84,8 @@ import { selectPendingAcknowledgedMessages } from "../features/threads/pending-t
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import type { SideChatMessage, SideChatSettings } from "../features/threads/startSideChatTurn";
-import { sendSideMessage, type SideMessageAttempt } from "./sent-side-messages";
+import type { UnconfirmedSideChatFork } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import { sideSendDraft, sendSideMessage, type SideMessageAttempt } from "./sent-side-messages";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
@@ -234,7 +235,7 @@ export function useThreadDraftForThread(input: {
 
 export function useThreadComposerState(input: {
   readonly workspaceMissing?: boolean;
-  /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
+  readonly reusableSideChat?: (source: ScopedThreadRef) => UnconfirmedSideChatFork | null;
   readonly startSideChat: (
     source: ScopedThreadRef,
     message: SideChatMessage,
@@ -673,10 +674,11 @@ export function useThreadComposerState(input: {
     }
     if (input.workspaceMissing) return null;
 
-    // Until a side chat start settles, its draft may be only partly back in the composer.
     if (startingSideChatRef.current) return null;
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    const draft = getComposerDraftSnapshot(threadKey);
+    const live = getComposerDraftSnapshot(threadKey);
+    const draft =
+      beforeDispatch === undefined ? sideSendDraft(live, selectedThreadShell.runtimeMode) : live;
     if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
     const thread = selectedThreadShell;
     const text = trimMessageText(draft.text);
@@ -763,9 +765,17 @@ export function useThreadComposerState(input: {
           runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
           interactionMode: sendInteractionMode,
           modelSelection,
+          ...(draft.freshContext ? { freshContext: true } : {}),
         };
         const started = await sendSideMessage({
           draftKey: threadKey,
+          reusable:
+            live === draft
+              ? input.reusableSideChat?.({
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                })
+              : null,
           settings,
           send: async (attempt) => {
             const prepared = await Effect.runPromise(
@@ -798,6 +808,9 @@ export function useThreadComposerState(input: {
               attempt,
             );
           },
+        }).finally(() => {
+          startingSideChatRef.current = false;
+          for (const release of fileHolds) release();
         });
         if (AsyncResult.isFailure(started)) {
           const error = squashAtomCommandFailure(started);
@@ -807,8 +820,6 @@ export function useThreadComposerState(input: {
             errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
           );
         }
-        startingSideChatRef.current = false;
-        for (const release of fileHolds) release();
       }
       return null;
     }

@@ -190,11 +190,8 @@ import type { RestorableHeldMessage } from "@t3tools/client-runtime/thread-polic
 import { heldMessageDraftContent } from "../lib/heldMessageDraft";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
-import {
-  sendSideMessage,
-  settleSentSideMessage,
-  type SideMessageAttempt,
-} from "./sent-side-messages";
+import { startSavedSideChat } from "../features/threads/startSideChatTurn";
+import { sideSendDraft, sendSideMessage, type SideMessageAttempt } from "./sent-side-messages";
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
@@ -228,6 +225,7 @@ import {
   restoreCloudComposerDrafts,
   retargetNewTaskDraft,
   setComposerDraftText,
+  settleSentSideMessage,
   cutComposerDraftImageIds,
   insertComposerDraftContext,
   rememberComposerDraftSelection,
@@ -2127,11 +2125,13 @@ describe("a /side message while its side chat starts", () => {
       await releaseUnusedComposerAttachmentFiles([attachment]);
       expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
 
-      await settleSentSideMessage(draftKey, attempt.ids.messageId, arrived);
-      expect(draft()).toMatchObject({ text, attachments: [attachment], ...settings });
+      settleSentSideMessage(draftKey, attempt.ids.messageId, arrived);
+      expect(draft()).toMatchObject({ text, attachments: [attachment] });
+      expect(sideSendDraft(draft())).toMatchObject(settings);
       // It is still the same message after another restart.
       await flushComposerDrafts();
       await kill();
+      settleSentSideMessage(draftKey, attempt.ids.messageId, arrived);
       const again = await send();
       expect(again.attempt).toMatchObject({ ids: attempt.ids, sentBefore: true });
       again.finish(true);
@@ -2141,16 +2141,90 @@ describe("a /side message while its side chat starts", () => {
     },
   );
 
+  it.each([false, true])(
+    "persists the IDs the real fork and turn commands receive (reuse %s)",
+    async (reuse) => {
+      write();
+      const reused = {
+        targetThreadId: ThreadId.make("existing"),
+        commandId: CommandId.make("earlier"),
+      };
+      const success = async () => AsyncResult.success(undefined);
+      const sent = await sendSideMessage({
+        draftKey,
+        settings,
+        reusable: reuse ? reused : null,
+        send: async (attempt) => {
+          const saved = decodePersistedComposerState(
+            JSON.parse(composerDraftFileMocks.getDocument()),
+          ).drafts[draftKey]!.sentSideMessages![0]!;
+          if (reuse)
+            expect(saved).toMatchObject({
+              targetThreadId: reused.targetThreadId,
+              forkCommandId: reused.commandId,
+            });
+          const result = await startSavedSideChat({
+            source: {
+              environmentId: EnvironmentId.make("environment-1"),
+              threadId: ThreadId.make("thread-1"),
+            },
+            attempt,
+            settings,
+            title: "Side chat",
+            message: { text: "why?", attachments: [], titleSeed: "why?" },
+            forkSideChat: async ({ input }) => {
+              expect(input).toMatchObject({
+                targetThreadId: saved.targetThreadId,
+                commandId: saved.forkCommandId,
+              });
+              return success();
+            },
+            loadSideChat: async () => ({
+              id: saved.targetThreadId,
+              runtimeMode: "approval-required",
+              latestRun: null,
+              latestUserMessageAt: null,
+              lineage: { sideChat: true, parentThreadId: ThreadId.make("thread-1") },
+            }),
+            hasMessage: async () => false,
+            setRuntimeMode: success,
+            setInteractionMode: success,
+            startTurn: async ({ input }) => {
+              expect(input).toMatchObject({
+                threadId: saved.targetThreadId,
+                commandId: saved.commandId,
+                message: { messageId: saved.messageId },
+              });
+              await kill();
+              expect(messages()[0]).toMatchObject(attempt.ids);
+              return success();
+            },
+          });
+          expect(result).toBeNull();
+          return true;
+        },
+      });
+      expect(sent._tag).toBe("Success");
+      expect(messages()).toHaveLength(1);
+      settleSentSideMessage(draftKey, messages()[0]!.messageId, true);
+      expect(draft().text).toBe("");
+    },
+  );
+
   it("does not come back once its side chat has it", async () => {
     write();
     const { attempt } = await send();
     await kill();
-    await settleSentSideMessage(draftKey, attempt.ids.messageId, true);
+    const released = Promise.withResolvers<void>();
+    composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
+      released.resolve();
+      return undefined;
+    });
+    settleSentSideMessage(draftKey, attempt.ids.messageId, true);
     expect(draft().text).toBe("");
     expect(messages()).toEqual([]);
-    await vi.waitFor(() =>
-      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(attachment.fileUri),
-    );
+    await released.promise;
+    expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(attachment.fileUri);
   });
 
   it("joins what was typed since, before or after the app was killed", async () => {
@@ -2164,25 +2238,172 @@ describe("a /side message while its side chat starts", () => {
     setComposerDraftText(draftKey, "typed early");
     ensureComposerDraftsLoaded();
     await waitForComposerDraftsLoaded();
-    await settleSentSideMessage(draftKey, attempt.ids.messageId, false);
-    expect(draft()).toMatchObject({ text: `typed early\n\n${text}`, attachments: [attachment] });
-    expect(messages()).toEqual([]);
+    settleSentSideMessage(draftKey, attempt.ids.messageId, false);
+    expect(draft()).toMatchObject({
+      text: `typed early\n\ntyped before\n\n${text}`,
+      attachments: [attachment],
+    });
+    expect(messages()).toMatchObject([{ ...attempt.ids, status: "shown" }]);
   });
 
-  it.each([
-    { outcome: "fails", refused: false },
-    { outcome: "is refused", refused: true },
-  ])("keeps its ids when it $outcome unless the server refused it", async ({ refused }) => {
+  it("keeps an uncertain send separate from later typing through failure, restart and confirmation", async () => {
     write();
     const first = await send();
-    if (refused) first.attempt.onRefused();
+    setComposerDraftText(draftKey, "later");
     first.finish(false);
     await first.done;
+    expect(draft().text).toBe(`later\n\n${text}`);
+    expect(sideSendDraft(draft()).text).toBe(text);
+    expect(messages()).toMatchObject([{ ...first.attempt.ids, status: "shown" }]);
+    await flushComposerDrafts();
+    await kill();
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, null);
+    const retry = await send();
+    expect(retry.attempt.ids).toEqual(first.attempt.ids);
+    expect(draft().text).toBe("later");
+    retry.finish(false);
+    await retry.done;
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
+    expect(draft()).toMatchObject({ text: "later", attachments: [] });
+  });
+
+  it("never lends a recovered message's full access, model, plan or consumed /clear to another send", async () => {
+    write();
+    updateComposerDraftSettings(draftKey, { freshContext: true });
+    const previous = { ...settings, runtimeMode: "full-access" as const };
+    await sendSideMessage({ draftKey, settings: previous, send: async () => false });
+    await flushComposerDrafts();
+    await kill();
+    const id = messages()[0]!.messageId;
+    settleSentSideMessage(draftKey, id, null);
+    expect(draft().runtimeMode).toBeUndefined();
+    expect(sideSendDraft(draft())).toMatchObject({ ...previous, freshContext: true });
+    expect(sideSendDraft(draft(), "approval-required").runtimeMode).toBe("approval-required");
+    updateComposerDraftSettings(draftKey, {
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    });
+    expect(sideSendDraft(draft())).toMatchObject({
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    });
+    settleSentSideMessage(draftKey, id, true);
+    expect(draft()).toMatchObject({
+      text: "",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    });
+    expect(draft().freshContext).toBeUndefined();
+    expect(draft().modelSelection).toBeUndefined();
+    await flushComposerDrafts();
+  });
+
+  it("shows only one pending message even on two screens and preserves its attachment once", async () => {
+    write();
+    const a = await send();
+    setComposerDraftText(draftKey, "/side second");
+    const b = await send();
+    setComposerDraftText(draftKey, "later");
+    await flushComposerDrafts();
+    await kill();
+    for (const { attempt } of [a, a, b, b])
+      settleSentSideMessage(draftKey, attempt.ids.messageId, null);
+    expect(draft()).toMatchObject({ text: `later\n\n${text}`, attachments: [attachment] });
+    expect(messages()).toHaveLength(2);
+    settleSentSideMessage(draftKey, a.attempt.ids.messageId, true);
+    settleSentSideMessage(draftKey, b.attempt.ids.messageId, false);
+    expect(draft()).toMatchObject({ text: "later\n\n/side second", attachments: [] });
+    await flushComposerDrafts();
+  });
+
+  it("does not send when persistence fails", async () => {
+    write();
+    composerDraftFileMocks.setWriteError(new Error("full"));
+    const outbound = vi.fn(async () => true);
+    const result = await sendSideMessage({ draftKey, settings, send: outbound });
+    expect(outbound).not.toHaveBeenCalled();
+    expect(result._tag).toBe("Failure");
     expect(draft()).toMatchObject({ text, attachments: [attachment] });
-    const second = await send();
-    expect(second.attempt.sentBefore).toBe(!refused);
-    if (refused) expect(second.attempt.ids.messageId).not.toBe(first.attempt.ids.messageId);
-    else expect(second.attempt.ids).toEqual(first.attempt.ids);
+  });
+
+  it("times out a stalled save and never sends its late completion, even during retry", async () => {
+    vi.useFakeTimers();
+    write();
+    const gate = Promise.withResolvers<void>();
+    let timedOut = false;
+    composerDraftFileMocks.setNextWriteBarrier(gate.promise);
+    const outbound = vi.fn(async () => true);
+    const first = sendSideMessage({ draftKey, settings, send: outbound });
+    void first.then(() => {
+      timedOut = true;
+    });
+    await vi.advanceTimersByTimeAsync(6000);
+    const beforeRelease = timedOut;
+    const restored = draft();
+    const retry = sendSideMessage({ draftKey, settings, send: outbound });
+    gate.resolve();
+    const [a, b] = await Promise.all([first, retry]);
+    expect(beforeRelease).toBe(true);
+    expect(restored).toMatchObject({ text, attachments: [attachment] });
+    expect(a._tag).toBe("Failure");
+    expect(b._tag).toBe("Success");
+    expect(outbound).toHaveBeenCalledTimes(1);
+    await flushComposerDrafts();
+    await kill();
+    expect(draft()).toMatchObject({ text: "", attachments: [] });
+    expect(messages()).toHaveLength(0);
+  });
+
+  it("waits for its own snapshot only while typing continues", async () => {
+    write();
+    let writes = 0;
+    composerDraftFileMocks.setOnWrite(() => {
+      if (++writes < 6) setComposerDraftText(draftKey, "more" + writes);
+    });
+    const first = await send();
+    expect(writes).toBe(1);
+    first.finish(true);
+    await first.done;
+    expect(draft().text).toBe("more1");
+  });
+
+  it("keeps the original IDs when the user removes only the text before the returned message", async () => {
+    write();
+    const first = await send();
+    setComposerDraftText(draftKey, "notes");
+    first.finish(false);
+    await first.done;
+    setComposerDraftText(draftKey, text);
+    expect(messages()).toMatchObject([{ ...first.attempt.ids, status: "shown" }]);
+    const retry = await send();
+    expect(retry.attempt.ids).toEqual(first.attempt.ids);
+    retry.finish(false);
+    await retry.done;
+    expect(draft().text).toBe(text);
+  });
+
+  it("skips a damaged message without losing its siblings or another environment's draft", async () => {
+    write();
+    const first = await send();
+    const saved = JSON.parse(composerDraftFileMocks.getDocument()).drafts[draftKey]
+      .sentSideMessages[0];
+    const other = "environment-2:thread-1";
+    const { drafts } = decodePersistedComposerState({
+      schemaVersion: 1,
+      drafts: {
+        [draftKey]: {
+          ...DRAFT,
+          sentSideMessages: [{ ...saved, draft: { ...saved.draft, runtimeMode: "broken" } }, saved],
+        },
+        [other]: { ...DRAFT, sentSideMessages: "broken" },
+      },
+    });
+    expect(drafts[other]).toEqual(DRAFT);
+    expect(drafts[draftKey]?.sentSideMessages).toMatchObject([{ ...first.attempt.ids }]);
+    expect(drafts[draftKey]?.text).toBe(DRAFT.text);
+    first.finish(false);
+    await first.done;
+    await flushComposerDrafts();
   });
 
   it("is a new message once edited, even back to the same words", async () => {
