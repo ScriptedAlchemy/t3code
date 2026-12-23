@@ -161,11 +161,11 @@ export function companionProblem(companion: CompanionStatus): string | undefined
   const command = `"t3 plugins feature companion ${pluginId} <path-or-url> --manifest-sha256 <digest>"`;
   switch (companion.state) {
     case "missing":
-      return `Its companion is not set up. Run ${command} or enable '${companionPluginId}'.`;
+      return `This plugin needs a companion, a separate set of files, that is not set up. Run ${command} or enable '${companionPluginId}'.`;
     case "invalid":
-      return `Its companion cannot be used. ${companion.reason} To repair it, run ${command}.`;
+      return `This plugin's companion files cannot be used. ${companion.reason} To repair it, run ${command}.`;
     case "partial-override":
-      return `Only some of ${companion.environment.join(", ")} are set in this environment. Set all or none.`;
+      return `Only some of the variables this plugin needs are set on this machine: ${companion.environment.join(", ")}. Set all of them or none.`;
     default:
       return undefined;
   }
@@ -318,7 +318,7 @@ const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable"
       const problem = existing ? newDependencyFailure(services, existing.services) : reason;
       if (!problem) continue;
       return yield* new ProviderInstallationError({
-        problem: `Feature plugin '${pluginId}' has an unavailable service dependency (${problem}).`,
+        problem: `Feature plugin '${pluginId}' can't use another plugin it depends on (${problem}).`,
       });
     }
   }
@@ -388,7 +388,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     Effect.mapError(
       (cause) =>
         new ProviderInstallationError({
-          problem: "Could not remove saved Peekaboo access. The feature selection is unchanged.",
+          problem: "Could not remove saved Peekaboo access. Your plugins are unchanged.",
           cause,
         }),
     ),
@@ -466,7 +466,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         Effect.mapError(
           (cause) =>
             new ProviderInstallationError({
-              problem: "Could not remove plugin permissions. The feature selection is unchanged.",
+              problem: "Could not remove plugin permissions. Your plugins are unchanged.",
               cause,
             }),
         ),
@@ -993,7 +993,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         const updated = yield* inspect(selectionPointer(current.entries, id));
         if (updated.installation.selection.selectedEditor !== id) {
           return yield* new ProviderInstallationError({
-            problem: "Choose an editor from an enabled, available feature.",
+            problem: "Enable this plugin before you use its editor.",
           });
         }
         yield* activate(updated.pointer, current.pointer);

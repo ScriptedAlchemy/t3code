@@ -27,7 +27,7 @@ import {
 } from "@t3tools/contracts";
 import { FEATURE_COMPANION_MANIFEST } from "@t3tools/plugin-api/feature-installation";
 import { projectServerFeatures } from "@t3tools/plugin-api/feature-release";
-import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
+import { featureInstallationRoot, readFeatureInstallation } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
@@ -52,6 +52,7 @@ import {
   messageUpdatedEvent,
   runEvent,
 } from "../testkit/PersistenceFixtures.ts";
+import { peekabooRelease } from "../testkit/FeatureTools.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../src/mcp/McpInvocationContext.ts";
@@ -257,14 +258,9 @@ const stores = Layer.mergeAll(
 const check = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dist = yield* path.fromFileUrl(
-    new URL("../../../packages/plugin-peekaboo/dist", import.meta.url),
-  );
+  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
+  const pin = "c6aa32b79eb702e4b68012040986896a9297c5d7926b413b0dd8f8802c1e61b8";
   const digest = yield* Digest.Digest;
-  const pin = yield* digest.digestHex(
-    Digest.sha256,
-    yield* fs.readFile(path.join(dist, FEATURE_COMPANION_MANIFEST)),
-  );
   yield* Effect.gen(function* () {
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
     const unsupported = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
@@ -288,9 +284,18 @@ const check = Effect.gen(function* () {
   );
   yield* Effect.flip(installer.enable(dist, "0".repeat(64)));
   const previous = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-  yield* fs.copy(dist, previous);
+  const staging = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+  const download = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
+    Effect.provide(FeaturePluginInstaller.layer(staging)),
+  );
+  yield* download.stage(dist, pin);
+  const store = yield* featureInstallationRoot(staging);
+  yield* fs.copy(path.join(store, "installed"), path.join(previous, "plugin-artifacts/installed"));
   const manifest = path.join(previous, FEATURE_COMPANION_MANIFEST);
-  const older = (yield* fs.readFileString(manifest)).replaceAll('"minNapi":8', '"minNapi":7');
+  const older = (yield* fs.readFileString(path.join(store, "locks", pin + ".json"))).replaceAll(
+    '"minNapi":8',
+    '"minNapi":7',
+  );
   yield* fs.writeFileString(manifest, older);
   const priorPin = yield* digest.digestHex(Digest.sha256, yield* fs.readFile(manifest));
   NodeAssert.notEqual(priorPin, pin);
@@ -301,6 +306,9 @@ const check = Effect.gen(function* () {
   const installed = yield* readFeatureInstallation(root);
   NodeAssert.ok(installed);
   NodeAssert.equal(peekabooSelection(installed), "installed");
+  const release = installed.selection.plugins[0]!.release;
+  NodeAssert.ok("operations" in release);
+  NodeAssert.deepStrictEqual(release.tools, peekabooRelease.tools);
   const selection = yield* serveInstalledNode({
     selection: projectServerFeatures(installed.selection),
     nodeFiles: installed.nodeFiles,

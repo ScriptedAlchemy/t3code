@@ -680,7 +680,7 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
       }
       const installed = path.join(root, "installed");
       const result = yield* decodeMetadata(
-        "Feature release requires a different host API, Effect, or React version.",
+        "This plugin was built for a different version of T3 Code.",
         () => checkCompatibility?.(release),
       ).pipe(
         Effect.andThen(requireDirectory(installed)),

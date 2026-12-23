@@ -23,7 +23,6 @@ import {
 } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
-import { followRelease } from "@t3tools/plugin-follow/release";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { StrictMode, useEffect, useState, useSyncExternalStore } from "react";
@@ -35,6 +34,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { Button } from "~/components/ui/button";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { loadHostRemote } from "~/federation/host";
 import { installUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { fileContextReference } from "~/lib/composerContextRecords";
@@ -46,6 +46,7 @@ import {
   installFakeEnvironment,
   threadWithHistory,
 } from "./fakeEnvironment";
+import { followRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
 import { createTestFederationHost } from "./federationHost";
 
@@ -82,17 +83,13 @@ interface FollowModule {
   };
 }
 
-async function loadFollow(index: number) {
-  const release = followRelease();
-  const name = `follow_fixture_${index}`;
-  const runtime = createTestFederationHost();
-  runtime.registerRemotes([
-    { name, entry: new URL(release.artifacts.web.entry, window.location.href).href },
-  ]);
-  const module = await runtime.loadRemote<FollowModule>(`${name}/ui`);
-  expect(module?.runtimeIdentity.useState).toBe(useState);
-  expect(module?.runtimeIdentity.useSyncExternalStore).toBe(useSyncExternalStore);
-  expect(module?.runtimeIdentity.workspaceResourceKey).toBe(workspaceResourceKey);
+async function loadFollow() {
+  const release = followRelease;
+  createTestFederationHost();
+  const module = await loadHostRemote<FollowModule>(release.artifacts.web);
+  expect(module.runtimeIdentity.useState).toBe(useState);
+  expect(module.runtimeIdentity.useSyncExternalStore).toBe(useSyncExternalStore);
+  expect(module.runtimeIdentity.workspaceResourceKey).toBe(workspaceResourceKey);
   const registry = createComposerUiRegistry({
     format: 1,
     plugins: [{ enabled: true, release }],
@@ -203,7 +200,7 @@ function panel(
 }
 
 it("loads an independent Follow remote and lets user exploration win over ongoing agent activity", async () => {
-  const installed = await loadFollow(1);
+  const installed = await loadFollow();
   const first = work("first");
   const child = work("review", "child");
   const pending = {
@@ -314,7 +311,7 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
 });
 
 it("does not carry a pinned view or observation into another environment or a deleted scope", async () => {
-  const installed = await loadFollow(2);
+  const installed = await loadFollow();
   const owner = createActivityController(activity([work("first")]));
   const otherScope = { ...scope, environmentId: "other-environment" };
   const otherWork = work("other", "parent", otherScope);
@@ -374,13 +371,12 @@ it("does not carry a pinned view or observation into another environment or a de
 });
 
 it("isolates two workspace contributions that share one remote component and registration", async () => {
-  const loaded = await loadFollow(3);
+  const loaded = await loadFollow();
   loaded.registry.dispose();
-  const contribution = loaded.module?.uiPlugin.contributions.find(
+  const contribution = loaded.module.uiPlugin.contributions.find(
     (candidate) => candidate.kind === "workspace.panel",
   );
-  if (!loaded.module || !contribution)
-    throw new Error("The Follow artifact has no workspace panel.");
+  if (!contribution) throw new Error("The Follow artifact has no workspace panel.");
   const release: UiPluginRelease = {
     ...loaded.release,
     contributions: [
@@ -453,7 +449,7 @@ it.each([
 ])(
   "preserves the mounted $kind view across opaque tools and repeated resource activity",
   async (target) => {
-    const installed = await loadFollow(target.kind === "preview" ? 4 : 5);
+    const installed = await loadFollow();
     const first: ActivityEntry = {
       ...work("open"),
       kind: "dynamic_tool",
@@ -583,7 +579,7 @@ function ShortResourceView({ resource }: WorkspaceResourceViewProps) {
 }
 
 it("pauses over blank resource space, keyboard inspection and explicit Open", async () => {
-  const installed = await loadFollow(6);
+  const installed = await loadFollow();
   const first = work("short-file");
   const second = work("later-file");
   const third = work("last-file");
@@ -655,7 +651,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
   };
-  const { registry, unregister } = await loadFollow(10);
+  const { registry, unregister } = await loadFollow();
   using _unregister = { [Symbol.dispose]: unregister };
   using _composition = { [Symbol.dispose]: installUiComposition(registry) };
   const owner = threadWithHistory("follow-route", 1);
