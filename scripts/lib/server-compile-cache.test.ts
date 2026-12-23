@@ -34,6 +34,13 @@ it.each([
   },
 );
 
+const writeUndiciFixture = (archive: string) => {
+  const undici = NodePath.join(archive, "node_modules/undici");
+  NodeFS.mkdirSync(NodePath.join(undici, "lib"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(undici, "index.js"), "module.exports = require('./lib/api');");
+  NodeFS.writeFileSync(NodePath.join(undici, "lib/api.js"), "module.exports = { answer: 44 };");
+};
+
 // macOS runs on an ARM64 host to exercise the Rosetta build-host check.
 it.each([
   {
@@ -58,6 +65,7 @@ it.each([
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 42;");
     NodeFS.writeFileSync(NodePath.join(dist, "server-fixture.mjs"), "export const answer = 43;");
+    writeUndiciFixture(archive);
     NodeFS.writeFileSync(
       helper,
       `module.exports = require(${JSON.stringify(NodeURL.fileURLToPath(new URL("./server-compile-cache.ts", import.meta.url)))});`,
@@ -102,6 +110,14 @@ it.each([
       },
       {
         module: "app.asar/apps/server/dist/server-fixture.mjs",
+        file: expect.stringMatching(/^[a-f0-9]{8}$/),
+      },
+      {
+        module: "app.asar/node_modules/undici/index.js",
+        file: expect.stringMatching(/^[a-f0-9]{8}$/),
+      },
+      {
+        module: "app.asar/node_modules/undici/lib/api.js",
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       },
     ]);
@@ -248,13 +264,14 @@ it.each(["app"])(
         NodePath.join(producer, `${archive}.asar/apps/server/dist/server-fixture.mjs`),
         "export const answer = 43;",
       );
+      writeUndiciFixture(NodePath.join(producer, `${archive}.asar`));
       run(
         `import {generatePreparedServerCache} from ${JSON.stringify(helper)}; await generatePreparedServerCache(${JSON.stringify(producer)});`,
       );
       NodeFS.cpSync(producer, consumer, { recursive: true });
       const consume = (home: string, appImage = false, enabled = true) =>
         run(
-          `if (${appImage}) process.env.APPIMAGE = "fixture"; import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))}) !== ${enabled}) throw Error('unexpected cache state'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); if(m.answer!==42 || (await m.loadServer()).answer!==43) throw Error('source fallback failed');`,
+          `if (${appImage}) process.env.APPIMAGE = "fixture"; import {enablePreparedServerCache} from ${JSON.stringify(helper)}; import {pathToFileURL} from 'node:url'; if(enablePreparedServerCache(${JSON.stringify(NodePath.join(consumer, relative))},${JSON.stringify(NodePath.join(root, home))}) !== ${enabled}) throw Error('unexpected cache state'); const m = await import(pathToFileURL(${JSON.stringify(NodePath.join(consumer, relative))}).href); const { createRequire } = await import('node:module'); if(createRequire(${JSON.stringify(NodePath.join(consumer, relative))})('undici').answer!==44) throw Error('undici failed'); if(m.answer!==42 || (await m.loadServer()).answer!==43) throw Error('source fallback failed');`,
         );
       const prepared = NodePath.join(consumer, "server-compile-cache");
       NodeFS.chmodSync(prepared, 0o555);
@@ -262,6 +279,7 @@ it.each(["app"])(
         const first = consume("first-user");
         expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
         expect(first).toMatch(/server-fixture\.mjs was accepted/);
+        expect(first).toMatch(/undici\/lib\/api\.js was accepted/);
         expect(consume("appimage-user", true)).toContain("was accepted");
         expect(NodeFS.readdirSync(NodePath.join(root, "appimage-user", "server"))).toEqual([]);
       } finally {
