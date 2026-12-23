@@ -78,6 +78,11 @@ interface ScopedClientServices {
   withheld: ReadonlySet<string>;
 }
 
+type BoundClientServices = FeatureServices["Service"] & {
+  /** Whether the provider behind a declared service still serves this owner. */
+  readonly isCurrent: (localId: string) => boolean;
+};
+
 interface RetainedOwner {
   readonly scoped: ScopedClientServices;
   readonly controller: AbortController;
@@ -97,7 +102,7 @@ export interface ClientServiceContainer<Owner extends ClientServiceOwner = Clien
   readonly blocked: (owner: Owner) => ReadonlySet<string> | null;
   readonly subscribe: (listener: () => void) => () => void;
   /** Resolves a consumer's declared services. A resolution waits only for the provider it names. */
-  readonly bind: (owner: Owner, pluginId: string) => FeatureServices["Service"];
+  readonly bind: (owner: Owner, pluginId: string) => BoundClientServices;
   /** Ends the unfinished starts of plugins whose host has withdrawn them. */
   readonly stopWithdrawn: () => void;
   /** Closes every owner, and settles once they are closed. Unloading the composition calls this. */
@@ -129,6 +134,9 @@ const sanitize =
       Effect.mapError(() => new FeatureServiceError({ reason })),
     );
 
+/** Built-in errors a crash may be logged as. A plugin can put anything in an error's own name. */
+const crashTypes = [TypeError, RangeError, ReferenceError, SyntaxError, Error];
+
 /** A crash while a plugin stops must not keep others from closing, or fail whoever closed them. */
 const reportCrash =
   (pluginId: string) =>
@@ -139,7 +147,7 @@ const reportCrash =
         const error = Cause.squash(cause);
         return Effect.logWarning("Client service provider did not close cleanly", {
           pluginId,
-          errorType: error instanceof Error ? error.name : typeof error,
+          errorType: crashTypes.find((type) => error instanceof type)?.name ?? typeof error,
         });
       }),
     );
@@ -238,10 +246,7 @@ export function createClientServiceContainer(
   const bindingOf = (pluginId: string, localId: string) =>
     planned.get(pluginId)?.services.find((entry) => entry.localId === localId);
 
-  const bindScoped = (
-    current: ScopedClientServices,
-    pluginId: string,
-  ): FeatureServices["Service"] => {
+  const bindScoped = (current: ScopedClientServices, pluginId: string): BoundClientServices => {
     const serves = (localId: string) => {
       const provider = bindingOf(pluginId, localId)?.provider;
       return (
@@ -249,6 +254,7 @@ export function createClientServiceContainer(
       );
     };
     return {
+      isCurrent: serves,
       resolve: Effect.fn("ClientServices.resolve")(function* (localId, token) {
         if (current.withheld.has(pluginId)) return yield* unavailable();
         const binding = bindingOf(pluginId, localId);
@@ -278,6 +284,8 @@ export function createClientServiceContainer(
             releaseId: provider?.releaseId ?? "",
           }),
           invoke: Effect.fn("ClientServices.invoke")(function* (value: unknown) {
+            // Decoding the input runs the provider's code, so a withdrawn one is refused before that.
+            if (!isCurrent()) return yield* unavailable();
             const invocation = yield* FeatureServiceInvocation;
             const caller = invocation.scope;
             if (
@@ -360,13 +368,13 @@ export function createClientServiceContainer(
     if (scoped.blocked.has(pluginId)) {
       yield* awaitProviders(true, ({ settled }) => Deferred.await(settled));
       if (!isRetained(scoped)) return;
-      if (isMissingProvider()) {
+      if (!isWanted() || isMissingProvider()) {
         scoped.withheld = new Set([...scoped.withheld, pluginId]);
         publish();
         yield* Deferred.succeed(own.settled, undefined);
         // A provider can still start in the background. This plugin then follows it.
         yield* awaitProviders(true, ({ over }) => Deferred.await(over));
-        if (isMissingProvider()) return;
+        if (!isWanted() || isMissingProvider()) return;
         scoped.withheld = without(scoped.withheld, pluginId);
       }
       scoped.blocked = without(scoped.blocked, pluginId);
@@ -374,7 +382,8 @@ export function createClientServiceContainer(
     }
     if (plugin.implementations.length === 0) return;
     yield* awaitProviders(false, ({ settled }) => Deferred.await(settled));
-    if (!isWanted()) return;
+    // Checked again after the last wait, during which a required provider can be withdrawn.
+    if (!isWanted() || isMissingProvider()) return;
     const resources = Scope.makeUnsafe();
     const services = new Map<string, ActivatedService>();
     const activate = Effect.forEach(
@@ -541,21 +550,31 @@ export function createClientServiceContainer(
     );
   };
 
-  const closing = new Set<Promise<void>>();
+  const closing = new Set<Deferred.Deferred<void>>();
   /** A finalizer can end another view, so this skips an owner that is already closing. */
   const close = (key: string, retained: RetainedOwner) => {
     if (live.get(key) !== retained) return;
     live.delete(key);
     const { scoped, controller } = retained;
-    controller.abort();
-    // Views that never saw a consumer settle have nothing to update.
-    if (scoped.blocked !== consumers || scoped.withheld.size > 0) publish();
-    const closed = Effect.runPromise(stopAll(scoped))
-      .then(() => retained.running)
-      .then(() => {
-        closing.delete(closed);
-      });
+    // On record before anything else runs, because a listener or finalizer can call `dispose`.
+    const closed = Deferred.makeUnsafe<void>();
     closing.add(closed);
+    controller.abort();
+    void Effect.runPromise(
+      Effect.suspend(() => {
+        // Views that never saw a consumer settle have nothing to update.
+        if (scoped.blocked !== consumers || scoped.withheld.size > 0) publish();
+        return stopAll(scoped);
+      }).pipe(
+        Effect.andThen(Effect.promise(() => retained.running)),
+        Effect.ensuring(
+          Effect.suspend(() => {
+            closing.delete(closed);
+            return Deferred.succeed(closed, undefined);
+          }),
+        ),
+      ),
+    );
   };
 
   return Object.freeze({
@@ -593,7 +612,7 @@ export function createClientServiceContainer(
     bind: (owner: ClientServiceOwner, pluginId: string) => {
       const scoped = live.get(ownerKey(owner))?.scoped;
       return scoped === undefined
-        ? { resolve: () => Effect.fail(unavailable()) }
+        ? { resolve: () => Effect.fail(unavailable()), isCurrent: () => false }
         : bindScoped(scoped, pluginId);
     },
     stopWithdrawn: () => {
@@ -602,7 +621,9 @@ export function createClientServiceContainer(
     dispose: async () => {
       disposed = true;
       for (const [key, retained] of live) close(key, retained);
-      await Promise.all(closing);
+      await Effect.runPromise(
+        Effect.forEach([...closing], (closed) => Deferred.await(closed), { discard: true }),
+      );
       listeners.clear();
     },
   });
@@ -633,8 +654,9 @@ export async function invokeClientService<Owner extends ClientServiceOwner, Inpu
       : threadId === null
         ? { type: "project", environmentId, projectId }
         : { type: "thread", environmentId, projectId, threadId };
+  const services = container.bind(owner, pluginId);
   const request = resolveFeatureService(localId, definition).pipe(
-    Effect.provideService(FeatureServices, container.bind(owner, pluginId)),
+    Effect.provideService(FeatureServices, services),
     Effect.flatMap((binding) =>
       binding.status === "bound"
         ? binding.invoke(input).pipe(
@@ -654,6 +676,10 @@ export async function invokeClientService<Owner extends ClientServiceOwner, Inpu
   if (signal.aborted) return { ok: false, code: "cancelled", retryable: false };
   if (Exit.isFailure(exit)) return { ok: false, code: "internal", retryable: false };
   const result = exit.value;
+  // The plugin API checks after decoding, but the provider can still be withdrawn before this runs.
+  const answered = Result.isSuccess(result) || !isFeatureServiceError(result.failure);
+  if (answered && !services.isCurrent(localId))
+    return { ok: false, code: "unavailable", retryable: false };
   if (Result.isSuccess(result)) return { ok: true, value: result.success };
   const error = result.failure;
   if (!isFeatureServiceError(error))

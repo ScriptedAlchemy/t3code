@@ -34,6 +34,14 @@ const service = (pluginId: string) =>
     output: Schema.String,
     error: Schema.String,
   });
+/** A string whose decoding runs `during` first. */
+const decodedWith = (during: Effect.Effect<void>) =>
+  Schema.String.pipe(
+    Schema.decodeTo(Schema.String, {
+      decode: SchemaGetter.checkEffect(() => Effect.as(during, undefined)),
+      encode: SchemaGetter.passthrough(),
+    }),
+  );
 const tokenOf = (pluginId: string) => {
   const { id, version, scope, target } = service(pluginId);
   return { id, version, scope, target };
@@ -80,6 +88,8 @@ interface Provider {
   /** Runs in the finalizer, before it records `stop`. */
   readonly cleanup?: Effect.Effect<void>;
   readonly reply?: Effect.Effect<void, string>;
+  /** Runs while the provider decodes a caller's input. */
+  readonly decoding?: Effect.Effect<void>;
   readonly requires?: string | readonly [string, ...string[]];
   readonly optional?: string;
   /** The host cannot withdraw it, as on web. */
@@ -125,7 +135,10 @@ function compose(providers: Readonly<Record<string, Provider>>) {
           : [
               implementFeatureService({
                 localId: "serve",
-                definition: service(pluginId),
+                definition: {
+                  ...service(pluginId),
+                  input: decodedWith(providers[pluginId]!.decoding ?? Effect.void),
+                },
                 acquire: Effect.gen(function* () {
                   events.push(`start:${pluginId}`);
                   yield* Effect.addFinalizer((exit) =>
@@ -156,7 +169,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
     withdrawn.add(pluginId);
     container.stopWithdrawn();
   };
-  const call = (pluginId: string, caller = `${pluginId}-user`) => {
+  const call = (pluginId: string, caller = `${pluginId}-user`, definition = service(pluginId)) => {
     const state: { result: unknown } = { result: "pending" };
     void invokeClientService(
       container,
@@ -167,7 +180,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
         signal: new AbortController().signal,
       },
       pluginId,
-      service(pluginId),
+      definition,
       "hi",
     ).then((result) => {
       state.result = result;
@@ -488,7 +501,8 @@ describe("client service startup", () => {
         crashing: {
           requires: "dependency",
           start: start[state],
-          cleanup: Effect.die("finalizer crashed"),
+          // A plugin can put anything in the name of its own error.
+          cleanup: Effect.die(Object.assign(new TypeError("crashed"), { name: "private data" })),
         },
         unrelated: {},
       });
@@ -496,6 +510,8 @@ describe("client service startup", () => {
       await expect(container.dispose()).resolves.toBeUndefined();
       expect(new Set(stops(events))).toEqual(new Set(["stop:dependency", "stop:unrelated"]));
       expect(reports(log, "crashing")).toHaveLength(1);
+      expect(reports(log, "TypeError")).toHaveLength(1);
+      expect(reports(log, "private data")).toEqual([]);
     },
   );
 
@@ -644,15 +660,7 @@ describe("client service startup", () => {
   it("refuses an answer from another plugin that was withdrawn while it was decoded", async () => {
     const decoding = gate();
     const results: unknown[] = [];
-    const definition = defineFeatureService({
-      ...service("slow"),
-      output: Schema.String.pipe(
-        Schema.decodeTo(Schema.String, {
-          decode: SchemaGetter.checkEffect(() => Effect.as(decoding.start, undefined)),
-          encode: SchemaGetter.passthrough(),
-        }),
-      ),
-    });
+    const definition = { ...service("slow"), output: decodedWith(decoding.start) };
     const { withdraw } = compose({
       slow: {},
       asking: {
@@ -785,4 +793,135 @@ describe("client service startup", () => {
       expect(disposed).toBe(true);
     },
   );
+
+  it.each([
+    ["required", "starts"],
+    ["required", "is withdrawn too"],
+    ["dependent", "starts"],
+  ] as const)(
+    "never starts a dependent if the %s plugin is withdrawn before an optional one %s",
+    async (gone, end) => {
+      const slow = gate();
+      const { events, withdraw } = compose({
+        stuck: { start: Effect.never },
+        required: {},
+        slow: end === "starts" ? { start: slow.start } : { requires: "stuck" },
+        dependent: { requires: "required", optional: "slow" },
+      });
+      await advance();
+      withdraw(gone);
+      if (end === "starts") slow.open();
+      else withdraw("slow");
+      await advance(LIMIT);
+      expect(events).toContain("ready:required");
+      expect(events).not.toContain("start:dependent");
+    },
+  );
+
+  it.each([0, WAIT])(
+    "keeps a plugin blocked that is withdrawn after %i ms of waiting",
+    async (ms) => {
+      const slow = gate();
+      const { container, withdraw, call } = compose({
+        slow: { start: slow.start },
+        dependent: { requires: "slow" },
+      });
+      await advance(ms);
+      withdraw("dependent");
+      slow.open();
+      await advance();
+      expect(container.withheld(owner)).toContain("dependent");
+      expect(container.blocked(owner)).toContain("dependent");
+      const refused = call("slow", "dependent");
+      await advance();
+      expect(refused.result).toEqual(unavailable);
+    },
+  );
+
+  it("never runs a withdrawn provider's code for a call", async () => {
+    const decoding = gate();
+    const ran: string[] = [];
+    const { withdraw, call } = compose({
+      provider: {
+        decoding: Effect.andThen(
+          Effect.sync(() => ran.push("decode")),
+          decoding.start,
+        ),
+        reply: Effect.sync(() => ran.push("handle")),
+      },
+    });
+    await advance();
+    const during = call("provider");
+    await advance();
+    withdraw("provider");
+    const after = call("provider");
+    await advance();
+    expect(after.result).toEqual(unavailable);
+    decoding.open();
+    await advance();
+    expect(during.result).toEqual(unavailable);
+    expect(ran).toEqual(["decode"]);
+  });
+
+  it.each(["answer", "error"] as const)(
+    "refuses an %s whose provider is withdrawn just before the caller gets it",
+    async (kind) => {
+      const { withdraw, call } = compose({
+        provider: kind === "answer" ? {} : { reply: Effect.fail("broken") },
+      });
+      await advance();
+      // The rest of the call runs before this microtask, and the caller continues after it.
+      const lastMoment = decodedWith(Effect.sync(() => queueMicrotask(() => withdraw("provider"))));
+      const pending = call("provider", undefined, {
+        ...service("provider"),
+        [kind === "answer" ? "output" : "error"]: lastMoment,
+      });
+      await advance();
+      expect(pending.result).toEqual(unavailable);
+    },
+  );
+
+  it.each(["listener", "finalizer"] as const)(
+    "waits in dispose for the closing view whose %s calls it",
+    async (from) => {
+      const cleaning = gate();
+      let disposed: boolean | undefined;
+      const dispose = () => {
+        if (disposed !== undefined) return;
+        disposed = false;
+        void container.dispose().then(() => (disposed = true));
+      };
+      const { container, events, release } = compose({
+        dependency: {},
+        dependent: {
+          requires: "dependency",
+          cleanup: Effect.suspend(() => {
+            if (from === "finalizer") dispose();
+            return cleaning.start;
+          }),
+        },
+      });
+      await advance();
+      if (from === "listener") container.subscribe(dispose);
+      release();
+      await advance();
+      expect(disposed).toBe(false);
+      cleaning.open();
+      await advance();
+      expect(disposed).toBe(true);
+      expect(stops(events)).toEqual(["stop:dependent", "stop:dependency"]);
+    },
+  );
+
+  it("starts nothing for a view that opens after dispose", async () => {
+    const { container, events } = compose({ provider: {} });
+    await advance();
+    await container.dispose();
+    events.length = 0;
+    container.retain(owner)();
+    container.retain({ ...owner, session: {} });
+    await advance();
+    expect(events).toEqual([]);
+    expect(container.blocked(owner)).toBeNull();
+  });
 });
