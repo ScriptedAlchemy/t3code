@@ -80,6 +80,14 @@ const recorder = () => {
 };
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeRegistries = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.StructWithRest(
+      Schema.Struct({ installs: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
 
 const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -118,8 +126,9 @@ const setup = Effect.gen(function* () {
   const pack = Effect.fnUntraced(function* (
     releaseId: string,
     owner = { pluginId, localId: "fixture", driverKind: driverKind as string },
+    folder = releaseId,
   ) {
-    const build = path.join(site, "build-" + releaseId);
+    const build = path.join(site, "build-" + folder);
     for (const target of ["node", "web"]) {
       yield* fs.makeDirectory(path.join(build, target), { recursive: true });
       yield* fs.writeFileString(
@@ -131,7 +140,7 @@ const setup = Effect.gen(function* () {
           remotes: [],
         }),
       );
-      yield* fs.writeFileString(path.join(build, target, "remoteEntry.js"), `/* ${releaseId} */`);
+      yield* fs.writeFileString(path.join(build, target, "remoteEntry.js"), `/* ${folder} */`);
     }
     yield* fs.writeFileString(
       path.join(build, "provider.json"),
@@ -148,13 +157,13 @@ const setup = Effect.gen(function* () {
         },
       }),
     );
-    const store = path.join(site, releaseId);
+    const store = path.join(site, folder);
     const { lockSha256 } = yield* packProviderPlugin(build, store);
     for (const name of yield* fs.readDirectory(store, { recursive: true })) {
       const file = path.join(store, name);
       if ((yield* fs.stat(file)).type !== "File") continue;
       files.set(
-        `/${releaseId}/` + name.replaceAll(path.sep, "/"),
+        `/${folder}/` + name.replaceAll(path.sep, "/"),
         new Uint8Array(yield* fs.readFile(file)),
       );
     }
@@ -394,6 +403,63 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       });
       yield* t.providers.install(takeover.store, takeover.lockSha256);
       expect((yield* t.start).loaded).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not count a source restored after a crash as one the user allowed", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      const saved = t.state("plugin-registries.json");
+      const editRecords = (edit: (installs: ReadonlyArray<object>) => ReadonlyArray<object>) =>
+        t.fs.readFileString(saved).pipe(
+          Effect.flatMap(decodeRegistries),
+          Effect.flatMap((file) =>
+            t.fs.writeFileString(saved, encodeJson({ ...file, installs: edit(file.installs) })),
+          ),
+        );
+      const forgetFiles = editRecords((installs) =>
+        installs.map((record) => ({ ...record, artifact: undefined })),
+      );
+      const v1 = yield* t.pack("v1");
+      const copy = yield* t.pack("v1", undefined, "copy");
+      t.publish(official, v1);
+      yield* t.install("official");
+      yield* t.start;
+      yield* t.saveAccount;
+      yield* t.uses("v1");
+
+      // A crash after the new files went live. The next change ties the record back to them.
+      yield* forgetFiles;
+      yield* t.held;
+      yield* t.change({ action: "disable", pluginId });
+      yield* t.change({ action: "enable", pluginId });
+      yield* t.held;
+      expect(yield* t.answer).toMatchObject({
+        publisher: "Fixture",
+        registry: "official.example.test",
+      });
+      yield* t.uses("v1");
+      t.publish(official, yield* t.pack("v2"));
+      yield* t.install("official");
+      yield* t.uses("v2");
+
+      // A crash before that leaves the old files, whose source is still known.
+      yield* editRecords((installs) => {
+        const last = installs.at(-1) as { readonly artifact: string };
+        const { artifact, ...unfinished } = last;
+        return [...installs, { ...unfinished, registryUrl: community, replaces: artifact }];
+      });
+      yield* t.uses("v2");
+
+      // The leftover record names the release id of a local copy that it knows nothing about.
+      t.publish(official, v1);
+      yield* t.install("official");
+      yield* forgetFiles;
+      yield* t.providers.addPinned(copy.store, copy.lockSha256);
+      yield* t.held;
+      yield* t.change({ action: "disable", pluginId });
+      yield* t.change({ action: "enable", pluginId });
+      yield* t.held;
     }).pipe(Effect.scoped),
   );
 

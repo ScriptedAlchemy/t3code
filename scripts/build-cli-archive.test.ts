@@ -474,7 +474,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
       }).pipe(Effect.scoped),
     );
 
-    it.effect("leaves stale federation output out of the archived web client", () =>
+    it.effect("archives only the T3 API from federation output", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -486,10 +486,19 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         yield* fs.writeFileString(path.join(source, "assets", "app.js"), "app");
         yield* fs.writeFileString(path.join(source, "assets", "app.js.map"), "map");
         yield* fs.writeFileString(path.join(source, "federation", "fixture", "entry.js"), "x");
+        const manifest = path.join("federation", "t3_api", "web", "mf-manifest.json");
+        yield* fs.makeDirectory(path.dirname(path.join(source, manifest)), { recursive: true });
+        yield* fs.writeFileString(path.join(source, manifest), "{}");
 
         const target = path.join(root, "staged");
         yield* stageWebClient(source, target);
-        assert.deepEqual((yield* fs.readDirectory(target)).toSorted(), ["assets", "index.html"]);
+        assert.deepEqual((yield* fs.readDirectory(target)).toSorted(), [
+          "assets",
+          "federation",
+          "index.html",
+        ]);
+        assert.deepEqual(yield* fs.readDirectory(path.join(target, "federation")), ["t3_api"]);
+        assert.isTrue(yield* fs.exists(path.join(target, manifest)));
         assert.deepEqual(yield* fs.readDirectory(path.join(target, "assets")), ["app.js"]);
       }).pipe(Effect.scoped),
     );

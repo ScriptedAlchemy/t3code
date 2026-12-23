@@ -14,7 +14,12 @@ import { readSettingsObject } from "../cli/theme.ts";
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import type { ExpectedRelease } from "./pluginDistribution.ts";
-import { type InstallRecord, readInstallRecords, releaseSource } from "./PluginRegistries.ts";
+import {
+  findInstallRecord,
+  type InstallRecord,
+  readInstallRecords,
+  releaseSource,
+} from "./PluginRegistries.ts";
 
 /**
  * Provider accounts are saved by provider type, and a plugin id does not say who wrote the code.
@@ -36,6 +41,8 @@ const encodeSaved = Schema.encodeEffect(Saved);
 interface Source {
   readonly key: string;
   readonly origin: "registry" | "url" | "local" | "unknown";
+  /** T3 cannot be sure of the source, so the user answers for exactly these files. */
+  readonly uncertain?: true;
   readonly publisher?: string | undefined;
   /** A registry's name and address, or the address a provider was added from. */
   readonly registry?: string | undefined;
@@ -146,21 +153,39 @@ const readSources = Effect.fn("ProviderAccounts.readSources")(function* (
       const artifact = entry.startsWith(WEB_INSTALLED_PREFIX)
         ? entry.slice(WEB_INSTALLED_PREFIX.length).split("/", 1)[0]
         : entry;
-      const own = records?.filter((item) => item.kind === "provider" && item.pluginId === pluginId);
-      const record = own?.find((item) => item.artifact === artifact);
-      if (record) return [pluginId, registrySource(record)];
-      // An unfinished record or an unreadable list cannot say who made these exact files.
-      return !pointer || !own || own.some((item) => item.artifact === undefined)
-        ? [pluginId, { key: canonicalizeJson(["unknown", artifact]), origin: "unknown" }]
-        : [pluginId, { key: "local", origin: "local" }];
+      if (!pointer || !records || artifact === undefined)
+        return [
+          pluginId,
+          { key: canonicalizeJson(["unknown", artifact]), origin: "unknown", uncertain: true },
+        ];
+      const { releaseId } = release;
+      const record = findInstallRecord(records, {
+        kind: "provider",
+        pluginId,
+        releaseId,
+        artifact,
+      });
+      if (!record) return [pluginId, { key: "local", origin: "local" }];
+      const source = registrySource(record);
+      // The same answer before and after the next change ties an interrupted record to its files.
+      return record.artifact === undefined || record.restored
+        ? [
+            pluginId,
+            {
+              ...source,
+              key: canonicalizeJson(["restored", artifact, source.key]),
+              uncertain: true,
+            },
+          ]
+        : [pluginId, source];
     }),
   );
 });
 
 const seed = (selection: ProviderSelectionSource, sources: ReadonlyMap<string, Source>) =>
   selection.plugins.flatMap(({ release }): ReadonlyArray<Allowed> => {
-    const { key, origin } = sources.get(release.pluginId)!;
-    return origin === "unknown"
+    const { key, uncertain } = sources.get(release.pluginId)!;
+    return uncertain
       ? []
       : [{ pluginId: release.pluginId, source: key, driverKinds: kindsOf(release) }];
   });
@@ -260,7 +285,7 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
       !(yield* savesOwnKeys(stateDir, pluginId)) &&
       // Another source may have used a sign-in that is kept outside T3 Code.
       (current !== undefined || own.every((item) => item.source === formerSource(source.key))) &&
-      source.origin !== "unknown" &&
+      !source.uncertain &&
       !missing.some((kind) => BUILT_IN_KINDS.has(kind));
     if (nothingToProtect) {
       grants.push({ pluginId, source: source.key, driverKinds: missing });

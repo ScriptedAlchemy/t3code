@@ -53,13 +53,17 @@ const RETRY_AFTER_MS = 30_000;
 const Digest256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 /**
  * Where an installed release came from. `artifact` ties it to exactly one release on disk. It is
- * absent while an install runs, so that a crash after activation still leaves the source.
+ * absent while an install runs, so that a crash after activation still leaves the source. Then
+ * `replaces` names the files that were active before, which this record does not describe.
  */
 const InstallRecord = Schema.Struct({
   kind: PluginKind,
   pluginId: Schema.String,
   releaseId: Schema.String,
   artifact: Schema.optionalKey(Digest256),
+  replaces: Schema.optionalKey(Digest256),
+  /** Tied to its files after a crash, by release id. A good guess, but no proof of who made them. */
+  restored: Schema.optionalKey(Schema.Literal(true)),
   sha256: Digest256,
   registryUrl: Schema.String,
   registryName: Schema.String,
@@ -117,7 +121,12 @@ export const findInstallRecord = (
   );
   return (
     own.find((record) => record.artifact === plugin.artifact) ??
-    own.find((record) => record.artifact === undefined && record.releaseId === plugin.releaseId)
+    own.find(
+      (record) =>
+        record.artifact === undefined &&
+        record.releaseId === plugin.releaseId &&
+        record.replaces !== plugin.artifact,
+    )
   );
 };
 
