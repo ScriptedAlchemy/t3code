@@ -112,7 +112,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     draftId,
     draftThread,
     envLocked,
-    automaticEnvironment,
     logicalProjectEnvironments,
     environmentById,
     providersByEnvironment,
@@ -126,6 +125,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     projectGroupingSettings,
     sendInFlightRef,
   } = input;
+  // Only the machine it was sent to can tell a message that may have arrived from a new one.
+  const holdsSavedSend = useComposerDraftStore(
+    (store) => draftId !== null && store.savedSendsByThreadKey[draftId] !== undefined,
+  );
+  const automaticEnvironment = input.automaticEnvironment && !holdsSavedSend;
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const getDraftSession = useComposerDraftStore((store) => store.getDraftSession);
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);

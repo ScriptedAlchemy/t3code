@@ -18,6 +18,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
+  CommandId,
+  MessageId,
   AuthSessionId,
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -75,6 +77,8 @@ import {
   clearBackgroundDraftSubmissionByRef,
   markPromotedDraftThreadByRef,
   resolveDraftPromotionNavigationTarget,
+  selectSavedSends,
+  settleSavedSend,
   restoreFailedDraftThread,
   subscribeDraftThreadPromotion,
   type ComposerFileAttachment,
@@ -203,6 +207,22 @@ function draftFor(threadId: ThreadId, environmentId: EnvironmentId = LEGACY_TEST
 function draftByKey(key: string) {
   return useComposerDraftStore.getState().draftsByThreadKey[key] ?? undefined;
 }
+
+/** What the app's Send saves with a message. */
+const sentAs = (threadId: ThreadId, id = "sent") => ({
+  savedSend: {
+    kind: "thread" as const,
+    deliveries: [
+      { threadId, commandId: CommandId.make(`${id}-command`), messageId: MessageId.make(id) },
+    ] as const,
+    settings: {
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      modelSelectionByProvider: {},
+      activeProvider: null,
+    },
+  },
+});
 
 describe("composerDraftStore addImages", () => {
   const threadId = ThreadId.make("thread-dedupe");
@@ -805,14 +825,11 @@ describe("composerDraftStore context persistence", () => {
       "does not give an image saved while a message uploads to a follow-up typed %s the upload",
       async (_name, finishUpload) => {
         const { uploader, editor } = await openTabs(seedText);
-        const upload = Promise.withResolvers<void>();
-        editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
+        const { settleSavedSend } = await import("./composerDraftStore");
+        editor.clearComposerContent(threadRef, sentAs(threadRef.threadId));
         await vi.advanceTimersByTimeAsync(300);
         await saveFirstImage(uploader);
-        if (finishUpload) {
-          upload.resolve();
-          await upload.promise;
-        }
+        if (finishUpload) settleSavedSend(MessageId.make("sent"));
         editor.setPrompt(threadRef, "follow-up");
         await vi.advanceTimersByTimeAsync(300);
         expect(await savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
@@ -821,11 +838,10 @@ describe("composerDraftStore context persistence", () => {
 
     it("does not give the other tab's image to a follow-up typed after an upload finishes", async () => {
       const editor = await openEditorBeforeUpload(seedText);
-      const upload = Promise.withResolvers<void>();
-      editor.clearComposerContent(threadRef, { keepSavedUntil: upload.promise });
+      const { settleSavedSend } = await import("./composerDraftStore");
+      editor.clearComposerContent(threadRef, sentAs(threadRef.threadId));
       await vi.advanceTimersByTimeAsync(300);
-      upload.resolve();
-      await upload.promise;
+      settleSavedSend(MessageId.make("sent"));
       editor.setPrompt(threadRef, "follow-up");
       await vi.advanceTimersByTimeAsync(300);
       expect(await savedDraft()).toMatchObject({ prompt: "follow-up", attachments: [] });
@@ -1107,21 +1123,17 @@ describe("composerDraftStore project draft thread mapping", () => {
     const store = useComposerDraftStore.getState();
     const localThreadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
     const localThreadKey = threadKeyFor(threadId, TEST_ENVIRONMENT_ID);
-    const upload = Promise.withResolvers<void>();
     store.setPrompt(localThreadRef, "message being sent");
-    store.clearComposerContent(localThreadRef, { keepSavedUntil: upload.promise });
-    expect(useComposerDraftStore.getState().sendingDraftsByThreadKey).toHaveProperty(
-      localThreadKey,
-    );
+    store.clearComposerContent(localThreadRef, sentAs(threadId));
+    expect(useComposerDraftStore.getState().savedSendsByThreadKey).toHaveProperty(localThreadKey);
 
     clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
 
     const next = useComposerDraftStore.getState();
-    expect(next.sendingDraftsByThreadKey).not.toHaveProperty(localThreadKey);
+    expect(next.savedSendsByThreadKey).not.toHaveProperty(localThreadKey);
     expect(partializeComposerDraftStoreState(next).draftsByThreadKey).not.toHaveProperty(
       localThreadKey,
     );
-    upload.resolve();
   });
 
   it("keeps a group draft apart from the project's ordinary draft, through a reload", () => {
@@ -1246,8 +1258,7 @@ describe("composerDraftStore project draft thread mapping", () => {
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });
     store.setPrompt(draftId, "unsent message");
     markPromotedDraftThreadByRef(scopeThreadRef(TEST_ENVIRONMENT_ID, threadId));
-    const upload = Promise.withResolvers<void>();
-    store.clearComposerContent(draftId, { keepSavedUntil: upload.promise });
+    store.clearComposerContent(draftId, sentAs(threadId, "unsent"));
     const reload = () =>
       useComposerDraftStore.persist.getOptions().merge!(
         JSON.parse(
@@ -1258,10 +1269,11 @@ describe("composerDraftStore project draft thread mapping", () => {
 
     const duringUpload = reload();
     expect(duringUpload.draftThreadsByThreadKey[draftId]?.promotedTo).toBeNull();
-    expect(duringUpload.draftsByThreadKey[draftId]?.prompt).toBe("unsent message");
+    expect(selectSavedSends(draftId)(useComposerDraftStore.getState())[0]?.draft.prompt).toBe(
+      "unsent message",
+    );
 
-    upload.resolve();
-    await upload.promise;
+    settleSavedSend(MessageId.make("unsent"));
     expect(reload().draftThreadsByThreadKey[draftId]?.promotedTo).toEqual(
       scopeThreadRef(TEST_ENVIRONMENT_ID, threadId),
     );

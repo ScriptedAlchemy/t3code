@@ -910,6 +910,120 @@ const planMode = {
 };
 const pluginModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
 
+it.each(["mode", "model"] as const)(
+  "a plugin does not submit a returned message with another window's %s after choosing its own",
+  async (choice) => {
+    using plugin = installChoicePlugin();
+    const thread = threadWithHistory(`plugin-returned-${choice}`, 1);
+    using _environment = installFakeEnvironment([thread], {
+      acceptCommands: true,
+      holdCommand: ({ type }) => type === "message.dispatch" && dispatches().length === 1,
+    });
+    __setClientSettingsForTests(planMode);
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const store = useComposerDraftStore.getState();
+    const own = { ...pluginModel, model: "gpt-5.4" };
+    store.setModelSelection(threadRef, own, { explicit: true });
+    store.setInteractionMode(threadRef, "default");
+    store.setPrompt(threadRef, "Do the work");
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const controller = await plugin.controller();
+    await vi.waitFor(() => expect(controller.getSnapshot().canSubmit).toBe(true));
+    expect(controller.actions.requestSubmit()).toBe(true);
+    await vi.waitFor(() => expect(dispatches()).toHaveLength(1));
+    await rejectPendingCommand("Not now.");
+    await vi.waitFor(() => expect(controller.getSnapshot().text).toBe("Do the work"));
+
+    window.dispatchEvent(new Event("beforeunload"));
+    const other: typeof import("~/composerDraftStore") =
+      // @ts-expect-error A separate module is a second window over the same storage.
+      await import("~/composerDraftStore?window=plugin-returned");
+    const [saved] = other.selectSavedSends(threadRef)(other.useComposerDraftStore.getState());
+    // At once, also when the test before this one has just typed.
+    other.returnSavedSend(other.savedSendId(saved!), true);
+    const there = other.useComposerDraftStore.getState();
+    if (choice === "mode") there.setInteractionMode(threadRef, "plan");
+    else there.setModelSelection(threadRef, pluginModel, { explicit: true });
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    await vi.waitFor(() =>
+      expect(controller.getSnapshot()).toMatchObject(
+        choice === "mode" ? { interactionMode: "plan" } : { modelSelection: pluginModel },
+      ),
+    );
+
+    // This thread's own draft already has these, so only the message changes.
+    const choose = () =>
+      choice === "mode"
+        ? controller.actions.requestInteractionMode("default")
+        : controller.actions.requestModelSelection(own);
+    await act(() => {
+      expect(choose()).toBe(true);
+      expect(controller.actions.requestSubmit()).toBe(false);
+    });
+    await vi.waitFor(() => expect(controller.actions.requestSubmit()).toBe(true));
+    await vi.waitFor(() => expect(dispatches()).toHaveLength(2));
+    expect(dispatches()[1]).toMatchObject({ modelSelection: own });
+    expect(
+      dispatchedCommands().filter((command) => command.type === "thread.interaction-mode.set"),
+    ).toEqual([]);
+  },
+);
+
+it("a plugin's choices and submit leave a message on the card as it was", async () => {
+  using plugin = installChoicePlugin();
+  const thread = threadWithHistory("plugin-beside-card", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: ({ type }) => type === "message.dispatch" && dispatches().length === 1,
+  });
+  __setClientSettingsForTests(planMode);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const store = useComposerDraftStore.getState();
+  store.setModelSelection(threadRef, { ...pluginModel, model: "gpt-5.4" }, { explicit: true });
+  store.setInteractionMode(threadRef, "default");
+  store.setPrompt(threadRef, "First");
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const controller = await plugin.controller();
+  await vi.waitFor(() => expect(controller.getSnapshot().canSubmit).toBe(true));
+  expect(controller.actions.requestSubmit()).toBe(true);
+  await vi.waitFor(() => expect(dispatches()).toHaveLength(1));
+  store.setPrompt(threadRef, "Second");
+  await rejectPendingCommand("Not now.");
+  const card = page.getByRole("region", { name: "Another version of this draft" });
+  await expect.element(card.getByText("First"), { timeout: 8_000 }).toBeVisible();
+  await vi.waitFor(() => expect(controller.actions.requestInteractionMode("plan")).toBe(true));
+  expect(controller.actions.requestModelSelection(pluginModel)).toBe(true);
+  await vi.waitFor(() => expect(controller.actions.requestSubmit()).toBe(true));
+  await vi.waitFor(() => expect(dispatches()).toHaveLength(2));
+  const [first, second] = dispatches();
+  expect(second).toMatchObject({ text: "Second", modelSelection: pluginModel });
+  expect(second!.messageId).not.toBe(first!.messageId);
+
+  await card.getByRole("button", { name: "Use this version" }).click();
+  await vi.waitFor(() =>
+    expect(controller.getSnapshot()).toMatchObject({
+      text: "First",
+      interactionMode: "default",
+      modelSelection: { model: "gpt-5.4" },
+    }),
+  );
+  await vi.waitFor(() => expect(controller.actions.requestSubmit()).toBe(true));
+  await vi.waitFor(() => expect(dispatches()).toHaveLength(3));
+  expect(dispatches()[2]).toMatchObject({
+    commandId: first!.commandId,
+    messageId: first!.messageId,
+    modelSelection: { model: "gpt-5.4" },
+  });
+});
+
 it.each(["thread", "draft", "multiple models"] as const)(
   "sends with the mode and model a plugin chose (%s)",
   async (destination) => {

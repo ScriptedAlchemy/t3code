@@ -309,7 +309,7 @@ export interface PluginPageProps {
   readonly resultKey?: string;
   /** Opens another active page of this release in this scope. False after revocation or for unknown IDs. */
   readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
-  /** Present for project pages whose active release can read project execution evidence. */
+  /** Present for project pages with `orchestration:read` on a server running this release. */
   readonly actions?: {
     readonly openSource?: OpenWorkspaceSource;
     /** Opens the canonical pending request after current host scope and permission checks. */

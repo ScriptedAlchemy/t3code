@@ -113,6 +113,7 @@ const FILE_ROLLUP_CONTEXT_LIMIT = 2;
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
   readonly format: TranscriptUsageFormat<unknown>;
+  readonly readerId: string | undefined;
   readonly dir: string;
   readonly volumeId: string;
   readonly transcriptDirs: readonly string[];
@@ -293,10 +294,22 @@ export class UsageService extends Context.Service<
 
 export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
-  const { usageDrivers, preparedInputs } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
-  const transcriptReaders = usageDrivers.flatMap((driver) =>
-    driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
-  );
+  const {
+    usageDrivers,
+    preparedInputs,
+    providerPlugins = [],
+  } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const transcriptReaders = usageDrivers.flatMap((driver) => {
+    if (driver.usage?.kind !== "transcripts") return [];
+    const { driverKind } = driver;
+    const plugin = providerPlugins.find(({ driverKinds }) => driverKinds.includes(driverKind));
+    // Several plugins, or drivers of one plugin, can read the same provider's transcripts.
+    // Host readers have no ID: a change to their parsing bumps the scan cache version instead.
+    const readerId =
+      plugin &&
+      JSON.stringify([plugin.pluginId, plugin.releaseId, plugin.hostApiVersion, driverKind]);
+    return [{ driver, reader: driver.usage, readerId }];
+  });
   const scanReaders = usageDrivers.flatMap((driver) =>
     driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
   );
@@ -309,16 +322,15 @@ export const make = Effect.gen(function* () {
     "grok",
     ...transcriptReaders.map(({ reader }) => reader.provider),
   ]);
-  // Unavailable remotes stop scans, but retained usage must survive other providers' cache writes.
-  const transcriptFormats = new Map<UsageProviderKind, TranscriptUsageFormat<unknown>>([
+  const hostFormats = new Map<UsageProviderKind, TranscriptUsageFormat<unknown>>([
     ...BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
       usage?.kind === "transcripts" ? [[usage.provider, usage.format] as const] : [],
     ),
     ["grok", grokUsageFormat],
-    ...transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
   ]);
+  const transcriptProviders = new Set([...hostFormats.keys(), ...activeTranscriptProviders]);
   function decodeSnapshot(document: unknown) {
-    const files = decodeScanCache(document, transcriptFormats);
+    const files = decodeScanCache(document, hostFormats);
     const saved = document as { readonly baseId?: unknown; readonly files?: unknown } | null;
     return {
       files,
@@ -833,7 +845,7 @@ export const make = Effect.gen(function* () {
           );
         }),
       );
-    const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
+    const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader, readerId }) =>
       Effect.gen(function* () {
         const directories = yield* Effect.forEach(
           yield* usageInstances(driver, settings),
@@ -842,6 +854,7 @@ export const make = Effect.gen(function* () {
         return {
           provider: reader.provider,
           format: reader.format,
+          readerId,
           directories: directories.flat(),
         };
       }),
@@ -871,8 +884,13 @@ export const make = Effect.gen(function* () {
           };
         }),
     );
-    sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
-    for (const { provider, format, directories } of sources) {
+    sources.push({
+      provider: "grok",
+      format: grokUsageFormat,
+      readerId: undefined,
+      directories: grokDirectories,
+    });
+    for (const { provider, format, readerId, directories } of sources) {
       for (const { dir: directory, transcriptDirs, fileName, refreshing } of directories) {
         if (refreshing) {
           const key = `${provider}\0${directory}`;
@@ -965,6 +983,7 @@ export const make = Effect.gen(function* () {
         dirs.push({
           provider,
           format,
+          readerId,
           dir,
           volumeId,
           transcriptDirs: uniqueRoots,
@@ -1401,8 +1420,7 @@ export const make = Effect.gen(function* () {
     filePath: string,
     size: number,
     mtimeMs: number,
-    provider: UsageProviderKind,
-    format: TranscriptUsageFormat<unknown>,
+    { provider, format, readerId }: TranscriptSource,
   ): Effect.fn.Return<{
     readonly records: readonly UsageRecord[];
     readonly malformedRecords: readonly number[];
@@ -1411,14 +1429,10 @@ export const make = Effect.gen(function* () {
     readonly update?: { readonly entry: CachedFile; readonly replaces: CachedFile | undefined };
   }> {
     const cached = fileCache.get(filePath);
-    // Provider is part of the identity: if both providers were ever pointed
-    // at one directory, a hit parsed by the other parser must not be reused.
-    if (
-      cached &&
-      cached.size === size &&
-      cached.mtimeMs === mtimeMs &&
-      cached.provider === provider
-    ) {
+    // Provider and reader are part of the identity: if both providers were ever pointed at one
+    // directory, or a plugin released a new reader, the other parser's result must not be reused.
+    const sameReader = cached?.provider === provider && cached.readerId === readerId;
+    if (cached && cached.size === size && cached.mtimeMs === mtimeMs && sameReader) {
       return {
         records:
           cached.tailRecords.length === 0
@@ -1432,9 +1446,7 @@ export const make = Effect.gen(function* () {
     // Only a strictly grown file may resume. Same size with a new mtime, or
     // a shrunken file, means rewritten content; re-parse it whole.
     const resumeFrom =
-      cached !== undefined && cached.provider === provider && size > cached.size
-        ? cached.position
-        : undefined;
+      cached !== undefined && sameReader && size > cached.size ? cached.position : undefined;
 
     const parsed = yield* Effect.promise(() => readTranscriptRecords(filePath, format, resumeFrom));
     // A read failure is not an empty transcript: caching it under this
@@ -1508,6 +1520,7 @@ export const make = Effect.gen(function* () {
           size,
           mtimeMs,
           provider,
+          ...(readerId === undefined ? {} : { readerId }),
           records,
           tailRecords,
           malformedRecords: parsed.malformedRecords,
@@ -1545,7 +1558,7 @@ export const make = Effect.gen(function* () {
     windowStartMs: number,
     fromMemory: boolean,
   ) {
-    const { provider, format, dir, volumeId, transcriptDirs, physicalSourceId, fileName } = source;
+    const { provider, dir, volumeId, transcriptDirs, physicalSourceId, fileName } = source;
     const identity = {
       provider,
       dir,
@@ -1582,7 +1595,7 @@ export const make = Effect.gen(function* () {
     const read = yield* Effect.forEach(
       files,
       (file) =>
-        readFileRecords(file.path, file.size, file.mtimeMs, provider, format).pipe(
+        readFileRecords(file.path, file.size, file.mtimeMs, source).pipe(
           Effect.map((result) => ({ path: file.path, ...result })),
         ),
       { concurrency: TRANSCRIPT_READ_CONCURRENCY },
@@ -2001,7 +2014,7 @@ export const make = Effect.gen(function* () {
     const filesByDir: DirFileEntry[][] = scannedDirs.map(
       ({ provider, dir, transcriptDirs, files }) => {
         const retainedFiles: ScannedFile[] = [...(files ?? [])];
-        if (transcriptFormats.has(provider)) {
+        if (transcriptProviders.has(provider)) {
           const livePaths = new Set(retainedFiles.map((file) => file.path));
           const isRetained = withinDirs(transcriptDirs ?? [dir]);
           for (const [filePath, entry] of fileCache) {
@@ -2202,7 +2215,7 @@ export const make = Effect.gen(function* () {
     let staleFileSnapshot = false;
     for (const [dirIndex, files] of filesByDir.entries()) {
       const dirProvider = scannedDirs[dirIndex]!.provider;
-      const isTranscriptProvider = transcriptFormats.has(dirProvider);
+      const isTranscriptProvider = transcriptProviders.has(dirProvider);
       for (const file of files) {
         allFiles.push(file);
         const resolvedCached =

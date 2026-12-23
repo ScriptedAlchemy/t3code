@@ -32,6 +32,13 @@ const openTwo = async (text = "") => {
 };
 const soon = (check: () => Promise<void>) => vi.waitFor(check, { timeout: 5_000 });
 
+/** What the app's Send does with a message, and what it learns when the server never got it. */
+const send = (id: string) => `store.clearComposerContent(ref, { savedSend: { kind: "thread",
+  deliveries: [{ threadId: ref.threadId, commandId: "${id}-command", messageId: "${id}" }],
+  settings: { runtimeMode: "full-access", interactionMode: "default", modelSelectionByProvider: {},
+    activeProvider: null } } });`;
+const isNotThere = (id: string) => `app.returnSavedSend("${id}");`;
+
 describe("two real tabs", () => {
   it("hand one draft back and forth while only one is typed in", async () => {
     const { a, b } = await openTwo();
@@ -164,18 +171,44 @@ describe("a message sent in one real tab", () => {
 
   it("comes back beside what was typed since, once", async () => {
     const { a, b } = await openTwo("Fix the build");
-    await a.send();
+    await a.run(send("failed"));
     await a.type("Next message");
-    await a.run("app.draftSync.offerSent(key); app.draftSync.offerSent(key);");
+    await a.run(isNotThere("failed") + isNotThere("failed"));
     expect(await a.text()).toBe("Next message");
     expect(saved()).toEqual(["Fix the build", "Next message"]);
+    // The other tab asks the server itself.
+    await soon(async () => expect(await b.text()).toBe("Next message"));
+    await b.run(isNotThere("failed"));
     await soon(async () => expect(await b.offered()).not.toBeNull());
   });
+
+  it.each(["the composer", "the card"])(
+    "is not lost when another tab changes it in %s during a second send that fails",
+    async (place) => {
+      const { a, b } = await openTwo("Fix the build");
+      await a.run(send("again") + isNotThere("again"));
+      if (place === "the card") await b.type("Next message");
+      await b.run(isNotThere("again"));
+      await a.run(send("again"));
+      await soon(async () =>
+        expect([await b.text(), await b.offered()]).toEqual([
+          place === "the card" ? "Next message" : "",
+          null,
+        ]),
+      );
+      await b.type("Fix the build, edited");
+      await b.save();
+      await a.run(`app.returnFailedSend("again");`);
+      await a.run(isNotThere("again"));
+      const both = ["Fix the build", "Fix the build, edited"];
+      expect([await a.text(), await a.offered()].toSorted()).toEqual(both);
+      expect(saved()).toEqual(both);
+    },
+  );
 });
 
 describe("a message whose attachments are still uploading", () => {
-  const sendWithUpload = `const sent = new Promise((resolve) => { app.finish = resolve; });
-    store.clearComposerContent(ref, { keepSavedUntil: sent });`;
+  const sendWithUpload = `${send("upload")} app.finish = () => app.settleSavedSend("upload");`;
 
   it("cannot be sent by another tab, and is not lost when its tab dies", async () => {
     const { a, b } = await openTwo("Fix the build");
@@ -185,6 +218,7 @@ describe("a message whose attachments are still uploading", () => {
     expect(await b.maySend()).toBe(false);
     expect([await b.text(), await b.offered()]).toEqual(["", null]);
     await a.act("reload");
+    await a.run(isNotThere("upload"));
     expect(await a.text()).toBe("Fix the build");
   });
 
@@ -207,31 +241,26 @@ describe("a message whose attachments are still uploading", () => {
   });
 });
 
-/** What the app's send does, here for a message without attachments. */
-const sendAtOnce = `store.clearComposerContent(ref, { keepSavedUntil: Promise.resolve() });
-  await new Promise((resolve) => setTimeout(resolve, 50));`;
-
 describe("a message that could not be sent", () => {
   it("is offered itself, not what was typed while its file uploaded", async () => {
     const { a } = await openTwo("First message");
-    await a.run(`const sent = new Promise((resolve) => { app.finish = resolve; });
-      store.clearComposerContent(ref, { keepSavedUntil: sent });`);
+    await a.run(send("first"));
     await a.type("Second message");
     await a.save();
-    await a.run(`app.finish(); await new Promise((resolve) => setTimeout(resolve, 50));
-      app.draftSync.offerSent(key);`);
+    await a.run(isNotThere("first"));
     expect(await a.text()).toBe("Second message");
     expect(saved()).toEqual(["First message", "Second message"]);
   });
 
   it("does not bring back an earlier one when it was too big to save", async () => {
     const { a } = await openTwo("Yes, delete it");
-    await a.run(sendAtOnce);
+    await a.run(send("answer"));
+    await a.run("app.settleSavedSend('answer');");
     await a.type(`Too big ${"x".repeat(6_000_000)}`);
     await a.save();
-    await a.run(sendAtOnce);
+    await a.run(send("big"));
     await a.type("Next message");
-    await a.run("app.draftSync.offerSent(key);");
+    await a.run(isNotThere("big"));
     expect(saved()).toEqual(["Next message"]);
   });
 });
@@ -243,12 +272,13 @@ it("another version waits until the message being sent has uploaded", async () =
   await soon(async () => expect(await a.offered()).toBe("From B"));
   const useOther =
     "return app.draftSync.showOther(key, app.useDraftVersionStore.getState().offered[key].id);";
-  await a.run(`const sent = new Promise((resolve) => { app.finish = resolve; });
-    store.clearComposerContent(ref, { keepSavedUntil: sent });`);
-  expect(await a.run(useOther)).toBe("attachments");
-  await a.run("app.finish();");
-  await soon(async () => expect(saved()).toEqual(["From B"]));
+  await a.run(send("with-file"));
+  // The message has a version of its own, so the composer is free while it goes out.
   expect(await a.run(useOther)).toBeNull();
+  expect(await a.text()).toBe("From B");
+  expect(saved()).toEqual(["From B", "With a file"]);
+  await a.run("app.settleSavedSend('with-file');");
+  await soon(async () => expect(saved()).toEqual(["From B"]));
   expect(await a.text()).toBe("From B");
 });
 

@@ -72,6 +72,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   clampManagedRuntimeMode,
+  isRuntimeModeAbove,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -164,6 +165,7 @@ import {
   readComposerDraftPrompt,
   resolveLiveComposerDraftTarget,
   useComposerDraftStore,
+  shownSendSettings,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
@@ -501,7 +503,9 @@ export interface ChatComposerHandle {
     detectTrigger?: boolean;
   }) => void;
   addTerminalContext: (selection: TerminalContextSelection) => void;
-  getSendContext: () => {
+  /** Thread actions use the normal draft. Only sends of the displayed content opt in. */
+  getSendContext: (source?: "composer") => {
+    returnedRuntimeMode?: RuntimeMode | undefined;
     answeringPendingUserInput: boolean;
     composerSnapshot?: ComposerSnapshot | null;
     prompt: string;
@@ -589,6 +593,7 @@ export interface ChatComposerProps {
   threadSyncPhase: ThreadSyncPhase | null;
 
   runtimeMode: RuntimeMode;
+  returnedSettings?: ReturnType<typeof shownSendSettings>;
   defaultRuntimeMode?: RuntimeMode;
   interactionMode: ProviderInteractionMode;
 
@@ -705,7 +710,12 @@ export interface ChatComposerProps {
 
 const NO_EXTENSION_MODELS: ComposerSnapshot["availableModels"] = Object.freeze([]);
 // The draft settings a send reads from the last render.
-const composerChoiceKey = (draft: ComposerThreadDraftState | null) =>
+const composerChoiceKey = (
+  draft: Pick<
+    ComposerThreadDraftState,
+    "interactionMode" | "activeProvider" | "modelSelectionByProvider"
+  > | null,
+) =>
   JSON.stringify([
     draft?.interactionMode ?? null,
     draft?.activeProvider ?? null,
@@ -825,6 +835,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showPlanFollowUpPrompt,
     activeProposedPlan,
     runtimeMode,
+    returnedSettings,
     interactionMode: requestedInteractionMode,
     lockedProvider,
     providerStatuses,
@@ -1299,7 +1310,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerModelOptions,
     selectedModel,
     composerProviderState,
+    threadModel,
   } = useComposerProviderModel({
+    returnedSettings,
     providerStatuses,
     settings,
     activeProjectId,
@@ -1347,15 +1360,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     gitCwd,
   );
   const runtimeModeLimits = useProviderRuntimeModeLimits(runtimeModeLimitsFor);
-  const { modes: compatibleRuntimeModes, mode: compatibleRuntimeMode } =
-    resolveCompatibleRuntimeMode(
-      runtimeMode,
-      draftSupportedRuntimeModes(
-        selectedProviderEntry?.snapshot.supportedRuntimeModes,
-        multipleModelSelections,
-        providerStatuses,
-      ),
-    );
+  const { modes: compatibleRuntimeModes, mode: providerMode } = resolveCompatibleRuntimeMode(
+    runtimeMode,
+    draftSupportedRuntimeModes(
+      selectedProviderEntry?.snapshot.supportedRuntimeModes,
+      multipleModelSelections,
+      providerStatuses,
+    ),
+  );
+  // A provider fallback must not turn a supervised retry into an unsupervised one.
+  const compatibleRuntimeMode =
+    returnedSettings && isRuntimeModeAbove(providerMode, runtimeMode)
+      ? "approval-required"
+      : providerMode;
   // Modes above an administrator's ceiling, or that the provider cannot run in this folder,
   // stay listed, disabled with the reason.
   const compatibleRuntimeModeOptions = resolveRuntimeModeOptions(
@@ -1407,7 +1424,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const { enabled: planModeUiEnabled, interactionMode } = resolveComposerInteractionMode({
     planModeEnabled: settings.planModeEnabled,
     provider: selectedProviderStatus,
-    interactionMode: requestedInteractionMode,
+    interactionMode: returnedSettings?.interactionMode ?? requestedInteractionMode,
   });
   const selectedModelSelection: ModelSelection = createModelSelection(
     selectedInstanceId,
@@ -4173,8 +4190,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !extensionSnapshot?.canSubmit ||
       getComposerDraft(attachmentDraftTarget)?.extensionContext ||
       // This send would still use the settings from before a choice made in the same tick.
-      composerChoiceKey(getComposerDraft(composerDraftTarget)) !==
-        composerChoiceKey(composerDraft) ||
+      composerChoiceKey(
+        shownSendSettings(useComposerDraftStore.getState(), composerDraftTarget) ??
+          getComposerDraft(composerDraftTarget),
+      ) !== composerChoiceKey(returnedSettings ?? composerDraft) ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       return false;
@@ -4908,7 +4927,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           composerEditorRef.current?.focusAt(nextCollapsedCursor);
         });
       },
-      getSendContext: () => ({
+      getSendContext: (source) => ({
         composerSnapshot: extensionSnapshot,
         answeringPendingUserInput: activePendingProgress !== null,
         shownPendingApprovalIds: pendingApprovals
@@ -4942,6 +4961,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedProviderModels,
         interactionMode,
         interactionModeEnabled: planModeUiEnabled,
+        ...(threadModel &&
+          (source === "composer"
+            ? { returnedRuntimeMode: compatibleRuntimeMode }
+            : {
+                selectedProvider: threadModel.selectedProvider,
+                selectedModel: threadModel.selectedModel,
+                selectedProviderModels: threadModel.selectedProviderModels,
+                selectedPromptEffort: threadModel.composerProviderState.promptEffort,
+                selectedModelSelection: createModelSelection(
+                  threadModel.selectedInstanceId,
+                  threadModel.selectedModel,
+                  threadModel.composerProviderState.modelOptionsForDispatch,
+                ),
+                providerAvailable:
+                  threadModel.selectedProviderEntry !== undefined &&
+                  getAntigravitySendBlockReason(
+                    threadModel.selectedProviderEntry.snapshot,
+                    threadModel.selectedModel,
+                    m,
+                  ) === null,
+                interactionMode: requestedInteractionMode,
+                interactionModeEnabled: resolveComposerInteractionMode({
+                  planModeEnabled: settings.planModeEnabled,
+                  provider: threadModel.selectedProviderEntry?.snapshot,
+                  interactionMode: requestedInteractionMode,
+                }).enabled,
+              })),
       }),
       setMultipleModelSelections,
       validateProviderInput: (providerInput: string) => {
@@ -5031,6 +5077,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedPromptEffort,
       selectedProvider,
       selectedProviderModels,
+      threadModel,
+      compatibleRuntimeMode,
+      requestedInteractionMode,
       interactionMode,
       planModeUiEnabled,
       compactThreadContextStable,
