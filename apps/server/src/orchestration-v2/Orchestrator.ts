@@ -19976,13 +19976,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
               ),
             );
-          // A message awaiting approval has neither until the user answers.
-          const awaitingApproval =
+          // A message held for approval has neither, also once the approval ran out.
+          const holdsMessage =
             approvalStore !== undefined &&
-            (yield* approvalStore
-              .hasPending(command.threadId, DateTime.formatIso(now))
-              .pipe(mapDispatchError(command)));
-          if (usage.runs.length > 0 || usage.messages.length > 0 || awaitingApproval) {
+            (yield* approvalStore.holdsMessage(command.threadId).pipe(mapDispatchError(command)));
+          if (usage.runs.length > 0 || usage.messages.length > 0 || holdsMessage) {
             return { events: [], effects: [] };
           }
         }
