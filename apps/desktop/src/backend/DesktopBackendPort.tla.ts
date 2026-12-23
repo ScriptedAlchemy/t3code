@@ -18,6 +18,7 @@ type State =
 const MOVES: boolean = true; // false = main: start again on the same port
 const HOLDS_BOTH: boolean = true;
 const KEEPS_CONFIGURED: boolean = true;
+const NETWORK_KEEPS_LOCAL: boolean = true;
 const DIFFERENT_STEPS: boolean = true;
 const TELLS: boolean = true;
 const POLICY_REPORTS_PORT: boolean = true; // false = a policy refusal, retried on the same port
@@ -33,6 +34,7 @@ let policy = false;
 let listenedWide = false;
 let set = false;
 let answeredByOther = false;
+let strangerAnswers = false; // a program that is not T3 Code took 127.0.0.1 on a ready server's port
 let changedConfigured = false;
 let stuck = false;
 let toldWithFreePorts = false;
@@ -50,7 +52,8 @@ const held = (id: App, wantLocal: boolean, p: Port) => {
     (HOLDS_BOTH &&
       !policy &&
       (state[o] === "held" || state[o] === "failing" || state[o] === "bound") &&
-      local(o) !== wantLocal)
+      local(o) !== wantLocal) ||
+    (NETWORK_KEEPS_LOCAL && serves(o) && !local(o) && wantLocal)
   );
 };
 const busy = (id: App, p: Port) => held(id, true, p) || held(id, false, p);
@@ -105,6 +108,10 @@ export function becomeReady(id: App) {
   state[id] = "ready";
   if (localAnswersForB()) answeredByOther = true;
 }
+// answerOn keeps 127.0.0.1 for a server on 0.0.0.0. Other programs need not hold both addresses.
+export function strangerTakesLocalAddress() {
+  if (state.b === "ready" && bIsNetwork && !NETWORK_KEEPS_LOCAL) strangerAnswers = true;
+}
 // handlePrimaryPortInUse in DesktopBackendPool.ts.
 export function react(id: App) {
   if (state[id] !== "refused") return;
@@ -149,6 +156,7 @@ export const policyNeverListensOnTheNetwork = () => !listenedWide;
 export const neverBothReadyOnOnePort = () =>
   !(state.a === "ready" && state.b === "ready" && port.a === port.b);
 export const anotherAppNeverAnswers = () => !answeredByOther;
+export const strangerNeverAnswersForALiveServer = () => !strangerAnswers;
 export const configuredPortNeverChanges = () =>
   !changedConfigured && (!configured.a || port.a === 1) && (!configured.b || port.b === 1);
 export const neverStuckSilently = () => !stuck;

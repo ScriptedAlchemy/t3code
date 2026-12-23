@@ -1,6 +1,9 @@
-import * as NodeNet from "node:net";
+// oxlint-disable effecttsgo/node-builtin-import -- Checks which real listener answers.
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
@@ -8,8 +11,8 @@ import { holdOtherAddress, refuseAnsweredPort } from "./desktopPort.ts";
 
 const listen = (host: string, port: number) =>
   Effect.acquireRelease(
-    Effect.callback<NodeNet.Server, Error>((resume) => {
-      const server = NodeNet.createServer();
+    Effect.callback<NodeHttp.Server, Error>((resume) => {
+      const server = NodeHttp.createServer();
       server.once("error", (error) => resume(Effect.fail(error)));
       server.listen({ host, port }, () => resume(Effect.succeed(server)));
     }),
@@ -34,9 +37,43 @@ it.live.each([
         Effect.scoped,
       );
       yield* refuseAnsweredPort(free);
-      const release = yield* holdOtherAddress(second, free);
-      yield* listen(second, free);
-      yield* release;
+      const settle = yield* holdOtherAddress(second, free);
+      const server = yield* listen(second, free);
+      yield* settle(server);
+    }),
+  ).pipe(Effect.provide(NetService.layer)),
+);
+
+it.live("a server on the network keeps 127.0.0.1, so nobody else can answer there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const free = yield* listen("0.0.0.0", 0).pipe(
+        Effect.map((server) => (server.address() as NodeNet.AddressInfo).port),
+        Effect.scoped,
+      );
+      const settle = yield* holdOtherAddress("0.0.0.0", free);
+      const server = yield* listen("0.0.0.0", free);
+      yield* settle(server);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(listen("127.0.0.1", free))));
+
+      const response = yield* Effect.callback<NodeHttp.ServerResponse>((resume) => {
+        server.once("request", (_request, response) => resume(Effect.succeed(response)));
+        NodeHttp.get({ host: "127.0.0.1", port: free, agent: false }, (reply) => reply.resume());
+      });
+      // Closing waits for a request that arrived there, as for any other.
+      let closed = false;
+      const closing = yield* Deferred.make<void>();
+      yield* Effect.callback<void>((resume) => {
+        server.close(() => {
+          closed = true;
+          Deferred.doneUnsafe(closing, Effect.void);
+        });
+        server.once("close", () => resume(Effect.void));
+      });
+      assert.isFalse(closed);
+      response.end();
+      yield* Deferred.await(closing);
+      yield* listen("127.0.0.1", free);
     }),
   ).pipe(Effect.provide(NetService.layer)),
 );

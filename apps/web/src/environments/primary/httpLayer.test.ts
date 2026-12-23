@@ -1,3 +1,4 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopBridge } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -5,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { HttpClient } from "effect/http";
 
+import { fetchSessionState } from "./auth";
 import * as PrimaryEnvironmentHttpClient from "./httpClient";
 import * as PrimaryEnvironmentHttpLayer from "./httpLayer";
 
@@ -18,6 +20,7 @@ function createSignal<A>() {
 
 describe("primary environment HTTP layer", { concurrent: false }, () => {
   afterEach(() => {
+    vi.useRealTimers();
     Reflect.deleteProperty(globalThis, "window");
     vi.unstubAllGlobals();
   });
@@ -152,5 +155,27 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
         ),
       ),
     );
+  });
+
+  it("shows the desktop app's own explanation when it withholds the token", async () => {
+    const text = "T3 Code cannot reach its own server on port 3773.";
+    vi.stubGlobal("fetch", vi.fn());
+    stubDesktopWindow({
+      port: () => 3773,
+      token: () =>
+        Promise.reject(
+          new Error(
+            `Error invoking remote method 'desktop:get-local-environment-bearer-token': DesktopLocalEnvironmentAuthServerUnprovenError: ${text}`,
+          ),
+        ),
+    });
+    vi.useFakeTimers();
+
+    const failure = fetchSessionState().catch((cause: unknown) => cause);
+    // The page retries for 15 seconds before it reports.
+    await vi.advanceTimersByTimeAsync(16_000);
+    const error = await failure;
+
+    expect(errorDisplayMessage(error)).toBe(text);
   });
 });

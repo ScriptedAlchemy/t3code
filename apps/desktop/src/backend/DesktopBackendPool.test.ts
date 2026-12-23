@@ -607,27 +607,31 @@ describe("DesktopBackendPool", () => {
       Effect.gen(function* () {
         const environmentId = "bde15824-93d9-4339-a70a-599fcbe36b27";
         const key = Buffer.alloc(32, 1);
-        const server = NodeHttp.createServer(async (request, response) => {
-          const chunks = [];
-          for await (const chunk of request) chunks.push(chunk);
-          const { nonce } = JSON.parse(Buffer.concat(chunks).toString());
-          const { port } = server.address() as NodeNet.AddressInfo;
-          const proof = NodeCrypto.createHmac("sha256", key)
-            .update(lanDiscoveryProofMessage(nonce, environmentId, "127.0.0.1", port))
-            .digest("base64url");
-          response.end(JSON.stringify({ proof }));
+        const startOwner = Effect.gen(function* () {
+          const server = NodeHttp.createServer(async (request, response) => {
+            const chunks = [];
+            for await (const chunk of request) chunks.push(chunk);
+            const { nonce } = JSON.parse(Buffer.concat(chunks).toString());
+            const { port } = server.address() as NodeNet.AddressInfo;
+            const proof = NodeCrypto.createHmac("sha256", key)
+              .update(lanDiscoveryProofMessage(nonce, environmentId, "127.0.0.1", port))
+              .digest("base64url");
+            response.end(JSON.stringify({ proof }));
+          });
+          yield* Effect.acquireRelease(
+            Effect.promise(
+              () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+            ),
+            () =>
+              Effect.sync(() => {
+                server.close();
+                server.closeAllConnections();
+              }),
+          );
+          return (server.address() as NodeNet.AddressInfo).port;
         });
-        yield* Effect.acquireRelease(
-          Effect.promise(
-            () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
-          ),
-          () =>
-            Effect.sync(() => {
-              server.close();
-              server.closeAllConnections();
-            }),
-        );
-        const { port } = server.address() as NodeNet.AddressInfo;
+        let port = yield* startOwner;
+        const movedPort = yield* startOwner;
         const sessionIds = [
           "9f907b0c-c099-47b3-8568-eb4594cf5ef1",
           "9f907b0c-c099-47b3-8568-eb4594cf5ef2",
@@ -690,8 +694,11 @@ describe("DesktopBackendPool", () => {
           assert.isFalse(yield* pool.followHomeOwner);
           assert.equal(yield* readToken, "0");
           ownerPid = process.ppid;
+          port = movedPort;
           assert.isTrue(yield* pool.followHomeOwner);
           assert.equal(yield* readToken, "1");
+          // Pages read the owner's address from the session.
+          assert.equal(Option.getOrThrow(yield* pool.attachedHomeOwner).port, movedPort);
           assert.isFalse(yield* pool.followHomeOwner);
           assert.deepStrictEqual(commands, [
             "issue desktop-shared-home",

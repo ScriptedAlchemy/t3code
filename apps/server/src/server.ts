@@ -464,9 +464,10 @@ const layerHttpServer = Layer.unwrap(
       privateNetworkOnly: config.privateNetworkOnly,
     });
     const desktop = config.mode === "desktop";
-    let releaseOtherAddress: Effect.Effect<void> = Effect.void;
+    let settleOtherAddress = (_server: NodeHttp.Server): Effect.Effect<void> => Effect.void;
+    let httpServer: NodeHttp.Server | undefined;
     if (desktop && ManagedLimits.allowsRemoteClients(policy)) {
-      releaseOtherAddress = yield* holdOtherAddress(bindHost, config.port);
+      settleOtherAddress = yield* holdOtherAddress(bindHost, config.port);
     } else if (desktop) {
       yield* refuseAnsweredPort(config.port);
     }
@@ -487,6 +488,7 @@ const layerHttpServer = Layer.unwrap(
         if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
         }
+        httpServer = server;
         return server;
       },
       {
@@ -500,7 +502,10 @@ const layerHttpServer = Layer.unwrap(
         websocket: { perMessageDeflate: true },
       },
     ).pipe(
-      (layer) => Layer.effectDiscard(releaseOtherAddress).pipe(Layer.provideMerge(layer)),
+      (layer) =>
+        Layer.effectDiscard(
+          Effect.suspend(() => (httpServer ? settleOtherAddress(httpServer) : Effect.void)),
+        ).pipe(Layer.provideMerge(layer)),
       Layer.merge(layerSpawner),
       Layer.merge(layerFileSystem),
     );

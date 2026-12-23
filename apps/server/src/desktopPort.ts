@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Shares one Node HTTP server between two listeners.
+import type * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import { SERVER_EXIT_CODE_PORT_IN_USE } from "@t3tools/contracts";
 import { isWildcardHost } from "@t3tools/shared/hostClassification";
@@ -35,7 +37,9 @@ export const refuseAnsweredPort = Effect.fn("desktopPort.refuseAnsweredPort")(fu
 const listen = (host: string, port: number) =>
   Effect.acquireRelease(
     Effect.callback<NodeNet.Server | undefined, PortInUseError>((resume) => {
-      const server = NodeNet.createServer((socket) => socket.destroy());
+      const server = NodeNet.createServer({ allowHalfOpen: true, noDelay: true }, (socket) =>
+        socket.destroy(),
+      );
       server.once("error", (cause: NodeJS.ErrnoException) =>
         resume(
           cause.code === "EADDRINUSE"
@@ -60,11 +64,23 @@ const canSharePort = Effect.fn("desktopPort.canSharePort")(
   Effect.orElseSucceed(() => false),
 );
 
+/** Makes `server` answer on `held` too, and wait for both when it closes. */
+const answerOn = (held: NodeNet.Server, server: NodeHttp.Server) => {
+  held.removeAllListeners("connection");
+  held.on("connection", (socket) => server.emit("connection", socket));
+  const close = server.close.bind(server);
+  server.close = (done) => {
+    const heldClosed = new Promise<void>((resolve) => {
+      held.close(() => resolve());
+    });
+    return close((error) => void heldClosed.then(() => done?.(error)));
+  };
+};
+
 /**
- * macOS and Windows let one server listen on 127.0.0.1 and another on 0.0.0.0 with the same port;
- * the first then answers local requests meant for the second. Holding the other address while the
- * server binds its own makes any two apps compete for both, so they cannot end up sharing a port.
- * Release the result once the server listens.
+ * macOS and Windows let 127.0.0.1 and 0.0.0.0 share a port, and the first gets the local requests.
+ * Holding both while binding makes two apps compete for the port. Run the result once the server
+ * listens: one on 0.0.0.0 keeps 127.0.0.1, where pages send tokens and any program could listen.
  */
 export const holdOtherAddress = Effect.fn("desktopPort.holdOtherAddress")(function* (
   host: string | undefined,
@@ -73,8 +89,11 @@ export const holdOtherAddress = Effect.fn("desktopPort.holdOtherAddress")(functi
   const bound = host ?? "0.0.0.0";
   const other = isWildcardHost(bound) ? "127.0.0.1" : "0.0.0.0";
   // Where the system refuses such pairs, the held address would block the server itself.
-  if (!(yield* canSharePort(bound, other))) return Effect.void;
+  if (!(yield* canSharePort(bound, other))) return () => Effect.void;
   const scope = yield* Scope.fork(yield* Scope.Scope);
-  yield* listen(other, port).pipe(Scope.provide(scope));
-  return Scope.close(scope, Exit.void);
+  const held = yield* listen(other, port).pipe(Scope.provide(scope));
+  return (server: NodeHttp.Server) =>
+    held !== undefined && other === "127.0.0.1"
+      ? Effect.sync(() => answerOn(held, server))
+      : Scope.close(scope, Exit.void);
 });
