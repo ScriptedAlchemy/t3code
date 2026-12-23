@@ -10,6 +10,7 @@ import {
   CommandId,
   type Project,
   ProjectId,
+  ProjectUpdatePayload,
   type ProjectTrackedFolder,
   ProviderInstanceId,
   ServerSettingsError,
@@ -24,6 +25,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -43,6 +45,8 @@ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+
+const decodeUpdate = Schema.decodeEffect(ProjectUpdatePayload);
 
 const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
   normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
@@ -609,6 +613,10 @@ it.layer(layerTest)("ProjectService", (it) => {
       ]);
       const removed = yield* update("untrack", { untrackFolders: [chosen.path] });
       assert.deepEqual(removed.trackedFolders, [api, web]);
+      const wire = yield* decodeUpdate({
+        trackedFolders: removed.trackedFolders,
+      });
+      assert.deepEqual((yield* update("round-trip", wire)).trackedFolders, [api, web]);
       assert.deepEqual((yield* update("track", { trackFolders: [chosen] })).trackedFolders, [
         web,
         chosen,

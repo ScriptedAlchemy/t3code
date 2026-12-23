@@ -757,9 +757,17 @@ export const make = Effect.gen(function* () {
             return command;
           const listed: ReadonlyArray<ProjectTrackedFolder> =
             input.trackedFolders ?? current.trackedFolders;
-          const kept = listed.filter(
-            (folder) => folder.discovered !== true && !untracked.has(path.resolve(folder.path)),
+          // Whole-list updates omit discovery metadata on the wire. Only trackFolders can
+          // turn one of the stored discoveries into a deliberate grant.
+          const found = new Set(
+            current.trackedFolders
+              .filter((folder) => folder.discovered)
+              .map((folder) => path.resolve(folder.path)),
           );
+          const kept = listed.filter((folder) => {
+            const target = path.resolve(folder.path);
+            return !folder.discovered && !found.has(target) && !untracked.has(target);
+          });
           const trackedFolders = yield* normalizeTrackedFolders(
             input.projectId,
             root,
