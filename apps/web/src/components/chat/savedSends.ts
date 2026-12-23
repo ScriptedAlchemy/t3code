@@ -182,11 +182,7 @@ export function endSavedSend(
   outcome: "arrived" | { readonly failedOver: ComposerThreadDraftState | null },
 ): void {
   if (outcome === "arrived") settleSavedSend(target, id);
-  else {
-    markSavedSendShown(target, id, outcome.failedOver);
-    // Another window may have settled it meanwhile.
-    followSavedSends();
-  }
+  else markSavedSendShown(target, id, outcome.failedOver);
   ends.get(baseId(id))?.();
   ends.delete(baseId(id));
 }
@@ -259,7 +255,7 @@ export function useSavedSends({ environmentId, threadId }: ScopedThreadRef): voi
     };
     const check = async (id: string) => {
       await sendingEnds(MessageId.make(id), signal);
-      // That window may have settled it before the news of it got here.
+      // Another window may have settled it before the news of it got here, or during a send here.
       followSavedSends();
       const send = find(id);
       if (!send) return;

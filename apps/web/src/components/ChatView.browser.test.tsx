@@ -1444,9 +1444,9 @@ async function renderBesideSender(
     return delivery;
   };
   const delivery = save("first", "/side why?");
-  const page = Promise.withResolvers<void>();
+  const senderPage = Promise.withResolvers<void>();
   const lock = `t3code:saved-send:${delivery.messageId}`;
-  void navigator.locks.request(lock, { mode: "shared" }, () => page.promise);
+  void navigator.locks.request(lock, { mode: "shared" }, () => senderPage.promise);
   const otherDelivery = other === undefined ? null : save("other", other);
   await useComposerDraftStore.persist.rehydrate();
   // Loading the module, a page also notes what it loaded; here, a write does.
@@ -1459,20 +1459,21 @@ async function renderBesideSender(
   await router.load();
   // AppRoot brings its own router.
   const app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   return {
     threadRef,
     delivery,
     otherDelivery,
     lock,
     /** The sender's page ends before it learns what became of the message. */
-    senderCloses: page.resolve,
+    senderCloses: senderPage.resolve,
     senderSettles(options?: { readonly heard: boolean }) {
       sender.settleSavedSend(threadRef, delivery.messageId);
       if (options?.heard === false) return;
       window.dispatchEvent(new StorageEvent("storage", { key: COMPOSER_DRAFT_STORAGE_KEY }));
     },
     async [Symbol.asyncDispose]() {
-      page.resolve();
+      senderPage.resolve();
       await app[Symbol.asyncDispose]();
       environment[Symbol.dispose]();
     },
@@ -1565,6 +1566,30 @@ it("a second window never shows a /side message that settled before it could hea
     5_000,
   );
   expect(asked).toEqual([]);
+  expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
+});
+
+it("a failed /side message stays away when another window settled it meanwhile", async () => {
+  using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
+    Effect.succeed({ runs: [], turnItems: [] }),
+  );
+  await using beside = await renderBesideSender("side-settled-meanwhile", {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  beside.senderCloses();
+  await expect.element(page.getByText("/side why?")).toBeVisible();
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  beside.senderSettles();
+  await rejectPendingCommand("Not now.");
+  const { sendInFlight } = draftSendState(scopedThreadKey(beside.threadRef));
+  await vi.waitFor(() => expect(sendInFlight.current).toBe(false));
+  await vi.waitFor(() =>
+    expect(selectSavedSends(beside.threadRef)(useComposerDraftStore.getState())).toEqual([]),
+  );
   expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
 });
 
