@@ -293,8 +293,10 @@ function PluginSummary({
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-3 sm:px-4">
         <div className="min-w-0 flex-1 basis-64 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <PluginIcon kind={plugin.kind} />
-            <h2 className="text-lg font-semibold">{plugin.title}</h2>
+            <div className="flex items-center gap-2">
+              <PluginIcon kind={plugin.kind} />
+              <h2 className="text-lg font-semibold">{plugin.title}</h2>
+            </div>
             {isOfficialPlugin(catalog, plugin) ? <OfficialBadge /> : null}
             <PluginStateBadge plugin={plugin} />
           </div>

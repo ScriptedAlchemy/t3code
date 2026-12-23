@@ -104,19 +104,21 @@ function PluginRow({
       className="relative pe-9 wrap-anywhere hover:bg-accent/30 sm:pe-10"
       title={
         <span className="flex flex-wrap items-center gap-2">
-          <PluginIcon kind={kind} />
-          <Link
-            to="/settings/plugins/$"
-            params={{ _splat: pluginId }}
-            search={{ source }}
-            className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
-          >
-            {title}
-            <ChevronRightIcon
-              aria-hidden
-              className="absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:end-4"
-            />
-          </Link>
+          <span className="flex items-center gap-2">
+            <PluginIcon kind={kind} />
+            <Link
+              to="/settings/plugins/$"
+              params={{ _splat: pluginId }}
+              search={{ source }}
+              className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+            >
+              {title}
+              <ChevronRightIcon
+                aria-hidden
+                className="absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:end-4"
+              />
+            </Link>
+          </span>
           {badge}
         </span>
       }
