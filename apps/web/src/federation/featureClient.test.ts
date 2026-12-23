@@ -546,6 +546,21 @@ describe("host feature client", () => {
       false,
       ((message: string) => message) as M,
     );
+    const scoped = createHostFeatureClient(
+      { environmentId: projectScope.environmentId, projectId: projectScope.projectId },
+      session,
+      {
+        ...draftConfig,
+        featurePlugins:
+          draftConfig.featurePlugins?.map((entry) => ({ ...entry, projectFolder: true })) ?? [],
+      },
+      true,
+      true,
+      lifetime,
+      false,
+      ((message: string) => message) as M,
+    );
+    expect(scoped.projectSymbolSearch).toBeUndefined();
     const refreshed = Promise.withResolvers<unknown>();
     const onRefresh = vi.fn(refreshed.resolve);
 
