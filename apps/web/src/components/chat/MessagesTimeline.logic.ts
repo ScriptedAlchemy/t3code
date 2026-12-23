@@ -1754,7 +1754,12 @@ function workShownAsFinalAnswerOnly(
   return (
     (item?.type === "approval_request" &&
       pendingApprovalRequestIds?.has(item.requestId) === true) ||
-    (item?.type === "system_notice" && item.policyApproval?.status === "pending") ||
+    // A warning from an older feed may lack the projected item that identifies the notice.
+    (!item && work.itemType === "system_notice" && work.sourceActivityKind === "runtime.warning") ||
+    (item?.type === "system_notice" &&
+      (item.policyApproval?.status === "pending" ||
+        item.title === "Steer delivery not confirmed" ||
+        item.title === "Message delivery not confirmed")) ||
     work.questionAnswer !== undefined ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
