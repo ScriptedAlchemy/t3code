@@ -66,6 +66,7 @@ import {
   type OrchestratorMcpThreadWaitResult,
   type ProviderInteractionMode,
   type ProviderOptionDescriptor,
+  type BrowserCredentialBinding,
   type ProviderOptionSelection,
   ProviderRequestKind,
   type RuntimeMode,
@@ -86,6 +87,7 @@ import {
   type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
@@ -2190,6 +2192,10 @@ const make = Effect.gen(function* () {
     };
   });
 
+  /** Calls open, join and leave one secret card one at a time. */
+  const secretCardLocks = yield* KeyedLock.make<TurnItemId>();
+  const secretCardWaiters = new Map<TurnItemId, number>();
+
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
 
@@ -3100,14 +3106,7 @@ const make = Effect.gen(function* () {
                     : requestKeyReused();
                 }),
               );
-      // Checked before a browser field is bound to the card, which would leave the field unusable.
-      yield* assertOwnCard;
-      const browserUse =
-        input.browserUseId === undefined || Option.isNone(browserTargets)
-          ? undefined
-          : yield* browserTargets.value
-              .bindRequest(threadScope, input.browserUseId, turnItemId)
-              .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+      let browserUse: BrowserCredentialBinding | undefined;
       const record = (
         secretStatus: "pending" | "cancelled",
         secretEnd?: OrchestrationV2SecretRequestEnd,
@@ -3146,9 +3145,9 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-      // Only this call can hand the agent its ref, so the card must not
-      // outlive it: a timeout, a failed wait or an aborted call closes it as
-      // cancelled.
+      // Only a waiting call can hand the agent its ref, so the card must not
+      // outlive the last one: a timeout, a failed wait or an aborted call
+      // closes it as cancelled.
       const closeCard = record("cancelled").pipe(
         Effect.catch((error) =>
           Effect.logWarning("Could not close a secret request card", { error: error.message }),
@@ -3156,17 +3155,37 @@ const make = Effect.gen(function* () {
       );
 
       // A card must not ask for a value once its field can no longer be filled.
-      const fieldEnded =
+      const fieldEnded = Effect.suspend(() =>
         browserUse === undefined || Option.isNone(browserTargets)
           ? Effect.never
           : browserTargets.value.awaitEnd(browserUse).pipe(
               Effect.flatMap((end) => record("cancelled", end)),
               Effect.as({ kind: "browser_field_ended" as const }),
-            );
+            ),
+      );
+      // Under one lock, so of two calls that find no card only one opens it, and a refused call
+      // never binds its browser field, which would leave the field unusable.
+      const openCard = Effect.gen(function* () {
+        yield* assertOwnCard;
+        if (input.browserUseId !== undefined && Option.isSome(browserTargets))
+          browserUse = yield* browserTargets.value
+            .bindRequest(threadScope, input.browserUseId, turnItemId)
+            .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+        yield* record("pending");
+        secretCardWaiters.set(turnItemId, (secretCardWaiters.get(turnItemId) ?? 0) + 1);
+      }).pipe((open) => secretCardLocks.withLock(turnItemId, open));
+      let othersWait = false;
+      const leaveCard = (settled: boolean) =>
+        Effect.suspend(() => {
+          const others = (secretCardWaiters.get(turnItemId) ?? 1) - 1;
+          if (others === 0) secretCardWaiters.delete(turnItemId);
+          else secretCardWaiters.set(turnItemId, others);
+          othersWait = others > 0;
+          return settled || othersWait ? Effect.void : closeCard;
+        }).pipe((leave) => secretCardLocks.withLock(turnItemId, leave));
 
       const answered = yield* Effect.acquireUseRelease(
-        // Checked again: two calls can both find no card, and only one of them opens it.
-        record("pending").pipe(Effect.andThen(assertOwnCard)),
+        openCard,
         () =>
           Effect.gen(function* () {
             while (true) {
@@ -3222,7 +3241,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           ),
-        (_, exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Effect.void : closeCard),
+        (_, exit) => leaveCard(Exit.isSuccess(exit) && Option.isSome(exit.value)),
       );
       if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
         // Let fast steers reach the provider before returning cancelled; bounded so adapters
@@ -3253,7 +3272,7 @@ const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
       if (status !== "saved") {
-        if (browserUse !== undefined && Option.isSome(browserTargets))
+        if (browserUse !== undefined && !othersWait && Option.isSome(browserTargets))
           yield* browserTargets.value.cancel(threadScope, browserUse.useId);
         const ending =
           Option.isSome(answered) && answered.value.kind === "browser_field_ended"
