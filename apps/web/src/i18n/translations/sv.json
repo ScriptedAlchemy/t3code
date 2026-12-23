@@ -15798,6 +15798,20 @@
   "e62cedcbcdbafc75": "Hanteringsnyckel",
   "f1b3d0634ec035cb": "Etikett (valfritt)",
   "b35256ca61016104": "Lägg till källa",
+  "49ceb4a91258d657": [
+    "Klistra in adressen till en källa för att lista dess plugins på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", eller en ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    "-adress för att installera ett enda plugin."
+  ],
   "52814dd6f7d0a15c": "Lägg till hubb",
   "27b770d3402abfa2": "Avancerat",
   "2f0c483a5aea8b35": "Grafik",
@@ -17238,7 +17252,7 @@
     ]
   ],
   "fef2638aa5e797f4": "Visa hela felet",
-  "c69383bdc09b36ab": "Det gick inte att starta insticksprogrammet.",
+  "c69383bdc09b36ab": "Det gick inte att starta pluginet.",
   "73c2ae7a56f0cb77": "Funktionstillägg",
   "a4969565290fdef2": "Startar fortfarande. Det blir tillgängligt här när det är klart.",
   "78945b092c503d2d": "Väntar på ett annat insticksprogram som det är beroende av.",
@@ -21386,7 +21400,7 @@
   "6cd876a197a18762": "Fångstblink",
   "5984818f07f6decd": "Fångstanimeringar",
   "7d8c4fc69eb08bd8": "agenter cli codex claude cursor grok fx kiro opencode antigravity google logga in logga ut installera prenumeration instanser autentisering api-nyckel modeller konfiguration binär sökväg konfigurationskatalog codex_home skugghem slutpunkt argument miljövariabler visningsnamn accentfärg anpassad favorit dold automatisk komprimering inbyggda sessioner importera återuppta",
-  "000e6726bcc5cd18": "Insticksprogram för leverantörer",
+  "000e6726bcc5cd18": "Leverantörsplugins",
   "063c0a75b33c3277": "leverantörskonto rutt profil slutpunkt modellkatalog",
   "c7d523a8080278d1": "Användningsleverantörer",
   "5adabd515ad931c3": "användningskällor CLIProxyAPI CLI-proxy hubb kvot prenumeration gränser hanteringsnyckel lägg till ta bort",
@@ -25019,20 +25033,6 @@
   "5e1c46705e90a3fb": "Installera det här pluginet?",
   "025d5fcc1a524acf": "Lägg till källa",
   "e31fe3b76c386aef": "Installera plugin",
-  "82359967577f11ae": [
-    "Klistra in adressen till ett register för att lista dess plugins på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", eller en ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "provider.json"
-    },
-    "-adress för att installera ett enda plugin."
-  ],
   "468548206ba16551": "T3 Code granskar inte plugins från den här källan. Inget installeras när du lägger till den.",
   "379bf097bb0966f0": [
     "T3 Code granskar inte det här pluginet. Det körs med full åtkomst till ",
@@ -25064,7 +25064,7 @@
     },
     " kör pluginet, men den här appen har inte läst in det. Läs in appen igen. Om det inte hjälper installerar du pluginet på datorn som tillhandahåller appen."
   ],
-  "4e79605e6da81c32": [
+  "5ab0a44809aa35b5": [
     {
       "i": 1,
       "v": "v"
@@ -25098,7 +25098,7 @@
   "6bd702c37c508c45": "Läser in plugins",
   "4d6cbd429ae088e7": ["Installera ", ["plugin"]],
   "00046d6747744c6e": ["Ta bort ", ["source"], "?"],
-  "015fca913f1c4d0f": "Anges när T3 Code startas",
+  "bcb5ac4b898ec2c4": "Anges utanför T3 Code",
   "016da9b44d07dce0": ["Använd ", ["source"]],
   "bd35feb8c5dd0c8a": [
     "Uppdatera T3 Code på ",
@@ -25109,8 +25109,8 @@
     " för att hantera dess plugins här."
   ],
   "cb7e37cc5c7f83de": "Sök efter uppdateringar",
-  "bd2be494b5da8bae": "Återställ leverantörsplugins",
-  "75e83ec1bf2d15a1": "Återställ appplugins",
+  "bd2be494b5da8bae": "Ångra ändring av leverantörsplugins",
+  "75e83ec1bf2d15a1": "Ångra ändring av app-plugins",
   "547f8d12b12244c7": "Inga plugins än. Installera ett från listan nedan.",
   "13ac2fbb458c0977": [
     "Vissa plugins kan saknas eftersom ",
@@ -25141,7 +25141,7 @@
   "13ed190b65e4c339": "Installera",
   "483a1a026a1b2a6f": "Det här pluginet kunde inte starta",
   "5cb3013a87c6a4be": ["Det här pluginet kan inte köras på ", ["environment"]],
-  "a9c3d5c1fe99dbdf": "Filerna i den här versionen har ändrats",
+  "cd72331942b134e1": "Filerna i den här versionen har ändrats",
   "02e1dc929e434bfc": ["Version ", ["version"], " finns tillgänglig"],
   "80eea8bf570080ab": "Granska",
   "f73336636d3a20d8": ["Inställningar för pluginet ", ["plugin"]],
@@ -25157,7 +25157,7 @@
   ],
   "2d23211033f92df6": "Pluginändringar börjar gälla efter omstarten. En omstart stoppar agenter som körs.",
   "2324ba2b5457fce4": "Leverantörsplugins anges utanför T3 Code",
-  "2517dab3e0e80993": "Appplugins anges utanför T3 Code",
+  "2517dab3e0e80993": "App-plugins anges utanför T3 Code",
   "6bf133e5b806bd4f": [
     {
       "t": "code",
@@ -25244,7 +25244,7 @@
   ],
   "170aa460e42f54f1": "Letar du efter funktionstillägg eller Peekaboo? De finns under Plugins.",
   "60b330d6c0b5f65c": "Plugins",
-  "705245fa7ef8e6e2": "tillägg companions lägg till installera uppdatera aktivera inaktivera avinstallera återställ",
+  "705245fa7ef8e6e2": "tillägg companions lägg till installera uppdatera aktivera inaktivera avinstallera ångra återställ",
   "3ad82ee73b178040": "Plugins kunde inte ändras",
   "011ec6561fdca1e6": ["Installera ", ["plugin"], "?"],
   "463f6c6ab57bfbd2": ["Ersätt ", ["plugin"], "?"],
@@ -25252,9 +25252,9 @@
   "4cc53425d8859700": ["Inaktivera ", ["plugin"], "?"],
   "285dcdebf50c6b9c": ["Avinstallera ", ["plugin"], "?"],
   "07b773573e17e28a": "Avinstallera",
-  "5a1324598e13a988": "Återställ leverantörsplugins?",
-  "1df64832e93084ca": "Återställ appplugins?",
-  "6bb464666d35beac": "Återställ",
+  "5a1324598e13a988": "Ångra ändring av leverantörsplugins?",
+  "1df64832e93084ca": "Ångra ändring av app-plugins?",
+  "6bb464666d35beac": "Ångra",
   "f577c5888cf9e8aa": "De här kontona slutar fungera. Deras inställningar finns kvar.",
   "afce69cc836f7912": [
     "Utgivet av ",
@@ -25274,7 +25274,7 @@
     },
     "."
   ],
-  "3076edaf9f24fedf": [
+  "63828a98df249f92": [
     {
       "i": 1,
       "v": "v"
@@ -25287,7 +25287,7 @@
       "i": 1,
       "v": "v"
     },
-    ". Det går inte att få tillbaka med en återställning."
+    ". Det går inte att få tillbaka genom att ångra."
   ],
   "0152673b88ac0a7a": "T3 Code glömmer också vad du har tillåtit det att göra. Data som det har sparat finns kvar.",
   "83dc4859006a554c": [

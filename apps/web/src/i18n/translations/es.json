@@ -15873,6 +15873,20 @@
   "e62cedcbcdbafc75": "Clave de gestión",
   "f1b3d0634ec035cb": "Etiqueta (opcional)",
   "b35256ca61016104": "Añadir origen",
+  "49ceb4a91258d657": [
+    "Pega la dirección de una fuente para ver sus plugins en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", o una dirección ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    " para instalar un solo plugin."
+  ],
   "52814dd6f7d0a15c": "Añadir hub",
   "27b770d3402abfa2": "Avanzado",
   "2f0c483a5aea8b35": "Ilustración",
@@ -21489,7 +21503,7 @@
   "6cd876a197a18762": "Destello de captura",
   "5984818f07f6decd": "Animaciones de captura",
   "7d8c4fc69eb08bd8": "agentes cli codex claude cursor grok fx kiro opencode antigravity google iniciar sesión cerrar sesión instalar suscripción instancias autenticación clave de api modelos configuración binario ruta directorio de configuración codex_home shadow home endpoint argumentos variables de entorno nombre visible color de acento personalizado favorito oculto compactación automática sesiones nativas importar reanudar",
-  "000e6726bcc5cd18": "Plugins de proveedores",
+  "000e6726bcc5cd18": "Plugins de proveedor",
   "063c0a75b33c3277": "cuenta de proveedor ruta perfil punto de conexión catálogo de modelos",
   "c7d523a8080278d1": "Proveedores de uso",
   "5adabd515ad931c3": "fuentes de uso CLIProxyAPI proxy de CLI hub cuota suscripción límites gestión clave añadir quitar",
@@ -25194,20 +25208,6 @@
   "5e1c46705e90a3fb": "¿Instalar este plugin?",
   "025d5fcc1a524acf": "Añadir fuente",
   "e31fe3b76c386aef": "Instalar plugin",
-  "82359967577f11ae": [
-    "Pega la dirección de un registro para ver sus plugins en ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", o una dirección ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "provider.json"
-    },
-    " para instalar un solo plugin."
-  ],
   "468548206ba16551": "T3 Code no revisa los plugins de esta fuente. Añadirla no instala nada.",
   "379bf097bb0966f0": [
     "T3 Code no revisa este plugin. Se ejecuta con acceso completo a ",
@@ -25239,7 +25239,7 @@
     },
     " ejecuta este plugin, pero esta app no lo ha cargado. Recarga la app. Si no funciona, instala el plugin en el equipo que sirve la app."
   ],
-  "4e79605e6da81c32": [
+  "5ab0a44809aa35b5": [
     {
       "i": 1,
       "v": "v"
@@ -25273,7 +25273,7 @@
   "6bd702c37c508c45": "Cargando plugins",
   "4d6cbd429ae088e7": ["Instalar ", ["plugin"]],
   "00046d6747744c6e": ["¿Quitar ", ["source"], "?"],
-  "015fca913f1c4d0f": "Se define al iniciar T3 Code",
+  "bcb5ac4b898ec2c4": "Definido fuera de T3 Code",
   "016da9b44d07dce0": ["Usar ", ["source"]],
   "bd35feb8c5dd0c8a": [
     "Actualiza T3 Code en ",
@@ -25316,7 +25316,7 @@
   "13ed190b65e4c339": "Instalar",
   "483a1a026a1b2a6f": "Este plugin no pudo iniciarse",
   "5cb3013a87c6a4be": ["Este plugin no puede ejecutarse en ", ["environment"]],
-  "a9c3d5c1fe99dbdf": "Los archivos de esta versión han cambiado",
+  "cd72331942b134e1": "Los archivos de esta versión han cambiado",
   "02e1dc929e434bfc": ["La versión ", ["version"], " está disponible"],
   "80eea8bf570080ab": "Revisar",
   "f73336636d3a20d8": ["Ajustes del plugin ", ["plugin"]],
@@ -25449,7 +25449,7 @@
     },
     "."
   ],
-  "3076edaf9f24fedf": [
+  "63828a98df249f92": [
     {
       "i": 1,
       "v": "v"

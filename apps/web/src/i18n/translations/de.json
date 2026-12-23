@@ -15940,6 +15940,20 @@
   "e62cedcbcdbafc75": "Verwaltungsschlüssel",
   "f1b3d0634ec035cb": "Bezeichnung (optional)",
   "b35256ca61016104": "Quelle hinzufügen",
+  "49ceb4a91258d657": [
+    "Füge die Adresse einer Quelle ein, um ihre Plugins auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aufzulisten, oder eine ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    "-Adresse, um ein einzelnes Plugin zu installieren."
+  ],
   "52814dd6f7d0a15c": "Hub hinzufügen",
   "27b770d3402abfa2": "Erweitert",
   "2f0c483a5aea8b35": "Artwork",
@@ -21572,7 +21586,7 @@
   "6cd876a197a18762": "Aufblitzen bei Aufnahme",
   "5984818f07f6decd": "Aufnahmeanimationen",
   "7d8c4fc69eb08bd8": "agenten cli codex claude cursor grok fx kiro opencode antigravity google anmelden abmelden installieren abonnement instanzen authentifizierung api-schlüssel modelle konfiguration binärdatei pfad konfigurationsverzeichnis codex_home shadow home endpunkt argumente umgebungsvariablen anzeigename akzentfarbe benutzerdefiniert favorit ausgeblendet automatisch komprimieren native sitzungen import fortsetzen",
-  "000e6726bcc5cd18": "Provider-Plugins",
+  "000e6726bcc5cd18": "Anbieter-Plugins",
   "063c0a75b33c3277": "Anbieterkonto Route Profil Endpunkt Modellkatalog",
   "c7d523a8080278d1": "Nutzungsanbieter",
   "5adabd515ad931c3": "nutzungsquellen CLIProxyAPI cli proxy hub kontingent abonnement limits verwaltung schlüssel hinzufügen entfernen",
@@ -25251,20 +25265,6 @@
   "5e1c46705e90a3fb": "Dieses Plugin installieren?",
   "025d5fcc1a524acf": "Quelle hinzufügen",
   "e31fe3b76c386aef": "Plugin installieren",
-  "82359967577f11ae": [
-    "Füge die Adresse einer Registry ein, um ihre Plugins auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " aufzulisten, oder eine ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "provider.json"
-    },
-    "-Adresse, um ein einzelnes Plugin zu installieren."
-  ],
   "468548206ba16551": "T3 Code prüft Plugins aus dieser Quelle nicht. Beim Hinzufügen wird nichts installiert.",
   "379bf097bb0966f0": [
     "T3 Code prüft dieses Plugin nicht. Es läuft mit vollem Zugriff auf ",
@@ -25296,7 +25296,7 @@
     },
     " führt dieses Plugin aus, aber diese App hat es nicht geladen. Lade die App neu. Wenn das nicht hilft, installiere das Plugin auf dem Rechner, der die App bereitstellt."
   ],
-  "4e79605e6da81c32": [
+  "5ab0a44809aa35b5": [
     {
       "i": 1,
       "v": "v"
@@ -25330,7 +25330,7 @@
   "6bd702c37c508c45": "Plugins werden geladen",
   "4d6cbd429ae088e7": [["plugin"], " installieren"],
   "00046d6747744c6e": [["source"], " entfernen?"],
-  "015fca913f1c4d0f": "Wird beim Start von T3 Code festgelegt",
+  "bcb5ac4b898ec2c4": "Außerhalb von T3 Code festgelegt",
   "016da9b44d07dce0": [["source"], " verwenden"],
   "bd35feb8c5dd0c8a": [
     "Aktualisiere T3 Code auf ",
@@ -25341,8 +25341,8 @@
     ", um die Plugins hier zu verwalten."
   ],
   "cb7e37cc5c7f83de": "Nach Updates suchen",
-  "bd2be494b5da8bae": "Provider-Plugins zurücksetzen",
-  "75e83ec1bf2d15a1": "App-Plugins zurücksetzen",
+  "bd2be494b5da8bae": "Änderung an Anbieter-Plugins rückgängig machen",
+  "75e83ec1bf2d15a1": "Änderung an App-Plugins rückgängig machen",
   "547f8d12b12244c7": "Noch keine Plugins. Installiere eines aus der Liste unten.",
   "13ac2fbb458c0977": [
     "Einige Plugins fehlen möglicherweise, weil ",
@@ -25365,7 +25365,7 @@
     " nach Plugins und Updates sucht."
   ],
   "c411d2fa39641c38": "Daraus installierte Plugins funktionieren weiter, erhalten aber keine Updates mehr.",
-  "d4e62c555651441d": "Ihre Plugins erscheinen hier nicht mehr. Du kannst sie später wieder hinzufügen.",
+  "d4e62c555651441d": "Die Plugins dieser Quelle erscheinen hier nicht mehr. Du kannst sie später wieder hinzufügen.",
   "b4a0724e9a030e84": "Aktiviere das Peekaboo-Plugin und starte diese Umgebung neu, um es wieder zu verwenden.",
   "13e01c8d54e75d7b": "Installiere und aktiviere das Peekaboo-Plugin und starte diese Umgebung dann neu.",
   "a7e5f31e404dd988": "Das Peekaboo-Plugin konnte nicht geladen werden. Prüfe die Installation und starte diese Umgebung neu.",
@@ -25373,7 +25373,7 @@
   "13ed190b65e4c339": "Installieren",
   "483a1a026a1b2a6f": "Dieses Plugin konnte nicht starten",
   "5cb3013a87c6a4be": ["Dieses Plugin läuft nicht auf ", ["environment"]],
-  "a9c3d5c1fe99dbdf": "Die Dateien dieser Version haben sich geändert",
+  "cd72331942b134e1": "Die Dateien dieser Version haben sich geändert",
   "02e1dc929e434bfc": ["Version ", ["version"], " ist verfügbar"],
   "80eea8bf570080ab": "Überprüfen",
   "f73336636d3a20d8": ["Plugin-Einstellungen für ", ["plugin"]],
@@ -25388,7 +25388,7 @@
     " neu, um abzuschließen"
   ],
   "2d23211033f92df6": "Plugin-Änderungen gelten nach dem Neustart. Ein Neustart stoppt laufende Agenten.",
-  "2324ba2b5457fce4": "Provider-Plugins werden außerhalb von T3 Code festgelegt",
+  "2324ba2b5457fce4": "Anbieter-Plugins werden außerhalb von T3 Code festgelegt",
   "2517dab3e0e80993": "App-Plugins werden außerhalb von T3 Code festgelegt",
   "6bf133e5b806bd4f": [
     {
@@ -25476,7 +25476,7 @@
   ],
   "170aa460e42f54f1": "Suchst du Funktionserweiterungen oder Peekaboo? Sie sind jetzt unter „Plugins“.",
   "60b330d6c0b5f65c": "Plugins",
-  "705245fa7ef8e6e2": "erweiterungen companions hinzufügen installieren aktualisieren aktivieren deaktivieren deinstallieren zurücksetzen",
+  "705245fa7ef8e6e2": "erweiterungen companions hinzufügen installieren aktualisieren aktivieren deaktivieren deinstallieren rückgängig zurücksetzen",
   "3ad82ee73b178040": "Plugins konnten nicht geändert werden",
   "011ec6561fdca1e6": [["plugin"], " installieren?"],
   "463f6c6ab57bfbd2": [["plugin"], " ersetzen?"],
@@ -25484,9 +25484,9 @@
   "4cc53425d8859700": [["plugin"], " deaktivieren?"],
   "285dcdebf50c6b9c": [["plugin"], " deinstallieren?"],
   "07b773573e17e28a": "Deinstallieren",
-  "5a1324598e13a988": "Provider-Plugins zurücksetzen?",
-  "1df64832e93084ca": "App-Plugins zurücksetzen?",
-  "6bb464666d35beac": "Zurücksetzen",
+  "5a1324598e13a988": "Änderung an Anbieter-Plugins rückgängig machen?",
+  "1df64832e93084ca": "Änderung an App-Plugins rückgängig machen?",
+  "6bb464666d35beac": "Rückgängig machen",
   "f577c5888cf9e8aa": "Diese Konten funktionieren dann nicht mehr. Ihre Einstellungen bleiben erhalten.",
   "afce69cc836f7912": [
     "Herausgegeben von ",
@@ -25506,7 +25506,7 @@
     },
     "."
   ],
-  "3076edaf9f24fedf": [
+  "63828a98df249f92": [
     {
       "i": 1,
       "v": "v"
@@ -25519,7 +25519,7 @@
       "i": 1,
       "v": "v"
     },
-    " gelöscht. Zurücksetzen kann es nicht wiederherstellen."
+    " gelöscht. Auch durch Rückgängigmachen lässt es sich nicht wiederherstellen."
   ],
   "0152673b88ac0a7a": "T3 Code vergisst auch, was du ihm erlaubt hast. Seine gespeicherten Daten bleiben erhalten.",
   "83dc4859006a554c": [

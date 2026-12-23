@@ -15685,6 +15685,21 @@
   "e62cedcbcdbafc75": "Management key",
   "f1b3d0634ec035cb": "Label (optional)",
   "b35256ca61016104": "Add source",
+  "49ceb4a91258d657": [
+    "Paste the address of a source to list its plugins on",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", or a ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    " address to install one plugin."
+  ],
   "52814dd6f7d0a15c": "Add hub",
   "27b770d3402abfa2": "Advanced",
   "2f0c483a5aea8b35": "Artwork",
@@ -24876,21 +24891,6 @@
   "5e1c46705e90a3fb": "Install this plugin?",
   "025d5fcc1a524acf": "Add source",
   "e31fe3b76c386aef": "Install plugin",
-  "82359967577f11ae": [
-    "Paste the address of a registry to list its plugins on",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", or a ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "provider.json"
-    },
-    " address to install one plugin."
-  ],
   "468548206ba16551": "T3 Code does not review plugins from this source. Adding it doesn't install anything.",
   "379bf097bb0966f0": [
     "T3 Code does not review this plugin. It runs with full access to",
@@ -24923,12 +24923,12 @@
     },
     " runs this plugin, but this app hasn't loaded it. Reload the app. If that doesn't help, install the plugin on the machine that serves the app."
   ],
-  "4e79605e6da81c32": [
+  "5ab0a44809aa35b5": [
     {
       "i": 1,
       "v": "v"
     },
-    " runs release ",
+    " runs version ",
     {
       "i": 2,
       "v": "v"
@@ -24938,7 +24938,7 @@
       "i": 3,
       "v": "v"
     },
-    ". Its accounts stay unavailable until both use the same release."
+    ". Its accounts stay unavailable until both use the same version."
   ],
   "d85842dbbf668fa3": "If this plugin has more options, they appear here after the restart.",
   "469c326076f5d2f8": "Enable this plugin to change its options. Your saved options are kept.",
@@ -24957,7 +24957,7 @@
   "6bd702c37c508c45": "Loading plugins",
   "4d6cbd429ae088e7": ["Install ", ["plugin"]],
   "00046d6747744c6e": ["Remove ", ["source"], "?"],
-  "015fca913f1c4d0f": "Set where T3 Code starts",
+  "bcb5ac4b898ec2c4": "Set outside T3 Code",
   "016da9b44d07dce0": ["Use ", ["source"]],
   "bd35feb8c5dd0c8a": [
     "Update T3 Code on ",
@@ -25001,7 +25001,7 @@
   "13ed190b65e4c339": "Install",
   "483a1a026a1b2a6f": "This plugin couldn't start",
   "5cb3013a87c6a4be": ["This plugin can't run on ", ["environment"]],
-  "a9c3d5c1fe99dbdf": "The files of this release changed",
+  "cd72331942b134e1": "The files of this version changed",
   "02e1dc929e434bfc": ["Version ", ["version"], " is available"],
   "80eea8bf570080ab": "Review",
   "f73336636d3a20d8": [["plugin"], " plugin settings"],
@@ -25135,12 +25135,12 @@
     },
     "."
   ],
-  "3076edaf9f24fedf": [
+  "63828a98df249f92": [
     {
       "i": 1,
       "v": "v"
     },
-    " changed the files of a release you already installed. Publishers normally release a new version instead. Continue only if you know why they changed."
+    " changed the files of a version you already installed. Publishers normally release a new version instead. Continue only if you know why they changed."
   ],
   "53b0e7ca997927a4": [
     "This deletes the plugin from ",

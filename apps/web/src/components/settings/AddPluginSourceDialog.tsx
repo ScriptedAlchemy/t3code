@@ -98,7 +98,7 @@ export function AddPluginSourceDialog({
               <DialogDescription>
                 {step.kind === "url" ? (
                   <T>
-                    Paste the address of a registry to list its plugins on{" "}
+                    Paste the address of a source to list its plugins on{" "}
                     <Var>{environmentLabel}</Var>, or a <code>provider.json</code> address to
                     install one plugin.
                   </T>

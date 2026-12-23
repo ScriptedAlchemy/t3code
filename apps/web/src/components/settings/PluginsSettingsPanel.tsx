@@ -430,7 +430,7 @@ function SourceRow({
           {registry.official ? <OfficialBadge /> : null}
         </span>
       }
-      description={url ? <span className="break-all">{url}</span> : gt`Set where T3 Code starts`}
+      description={url ? <span className="break-all">{url}</span> : gt`Set outside T3 Code`}
       status={
         registry.enabled && registry.problem ? (
           <span role="alert" className="flex flex-wrap items-center gap-2 text-destructive">

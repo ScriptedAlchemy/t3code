@@ -252,7 +252,7 @@ function PluginSummary({
           {plugin.update === "digest-changed" ? <TriangleAlertIcon /> : null}
           <AlertTitle>
             {plugin.update === "digest-changed"
-              ? gt`The files of this release changed`
+              ? gt`The files of this version changed`
               : gt`Version ${{ version: available.releaseId }} is available`}
           </AlertTitle>
           {plugin.update === "digest-changed" ? (
@@ -347,9 +347,9 @@ function InstalledPluginOptions(
             </T>
           ) : (
             <T>
-              <Var>{environment.label}</Var> runs release <Var>{mismatch.serverRelease}</Var> and
+              <Var>{environment.label}</Var> runs version <Var>{mismatch.serverRelease}</Var> and
               this app has <Var>{mismatch.appRelease}</Var>. Its accounts stay unavailable until
-              both use the same release.
+              both use the same version.
             </T>
           )}
         </Notice>

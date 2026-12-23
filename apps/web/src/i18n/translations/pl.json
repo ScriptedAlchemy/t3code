@@ -17259,6 +17259,20 @@
   "e62cedcbcdbafc75": "Klucz zarządzania",
   "f1b3d0634ec035cb": "Etykieta (opcjonalnie)",
   "b35256ca61016104": "Dodaj źródło",
+  "49ceb4a91258d657": [
+    "Wklej adres źródła, aby wyświetlić jego wtyczki na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", albo adres ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    ", aby zainstalować jedną wtyczkę."
+  ],
   "52814dd6f7d0a15c": "Dodaj hub",
   "27b770d3402abfa2": "Zaawansowane",
   "2f0c483a5aea8b35": "Grafika",
@@ -26895,20 +26909,6 @@
   "5e1c46705e90a3fb": "Zainstalować tę wtyczkę?",
   "025d5fcc1a524acf": "Dodaj źródło",
   "e31fe3b76c386aef": "Zainstaluj wtyczkę",
-  "82359967577f11ae": [
-    "Wklej adres rejestru, aby wyświetlić jego wtyczki na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", albo adres ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "provider.json"
-    },
-    ", aby zainstalować jedną wtyczkę."
-  ],
   "468548206ba16551": "T3 Code nie sprawdza wtyczek z tego źródła. Dodanie go niczego nie instaluje.",
   "379bf097bb0966f0": [
     "T3 Code nie sprawdza tej wtyczki. Działa ona z pełnym dostępem do ",
@@ -26941,12 +26941,12 @@
     },
     " używa tej wtyczki, ale ta aplikacja jej nie wczytała. Wczytaj aplikację ponownie. Jeśli to nie pomoże, zainstaluj wtyczkę na komputerze, który udostępnia aplikację."
   ],
-  "4e79605e6da81c32": [
+  "5ab0a44809aa35b5": [
     {
       "i": 1,
       "v": "v"
     },
-    " używa wydania ",
+    " używa wersji ",
     {
       "i": 2,
       "v": "v"
@@ -26956,7 +26956,7 @@
       "i": 3,
       "v": "v"
     },
-    ". Konta będą niedostępne, dopóki oba nie użyją tego samego wydania."
+    ". Konta będą niedostępne, dopóki wersje nie będą takie same."
   ],
   "d85842dbbf668fa3": "Jeśli ta wtyczka ma więcej opcji, pojawią się tu po ponownym uruchomieniu.",
   "469c326076f5d2f8": "Włącz tę wtyczkę, aby zmienić jej opcje. Zapisane opcje są zachowane.",
@@ -26975,7 +26975,7 @@
   "6bd702c37c508c45": "Wczytywanie wtyczek",
   "4d6cbd429ae088e7": ["Zainstaluj ", ["plugin"]],
   "00046d6747744c6e": ["Usunąć ", ["source"], "?"],
-  "015fca913f1c4d0f": "Ustawione przy uruchamianiu T3 Code",
+  "bcb5ac4b898ec2c4": "Ustawione poza T3 Code",
   "016da9b44d07dce0": ["Używaj ", ["source"]],
   "bd35feb8c5dd0c8a": [
     "Zaktualizuj T3 Code na ",
@@ -27014,11 +27014,11 @@
   "b4a0724e9a030e84": "Włącz wtyczkę Peekaboo i uruchom ponownie to środowisko, aby znów jej używać.",
   "13e01c8d54e75d7b": "Zainstaluj i włącz wtyczkę Peekaboo, a potem uruchom ponownie to środowisko.",
   "a7e5f31e404dd988": "Nie udało się wczytać wtyczki Peekaboo. Sprawdź jej instalację i uruchom ponownie to środowisko.",
-  "93dd9519ec94137d": ["Autor: ", ["publisher"]],
+  "93dd9519ec94137d": ["Wydawca: ", ["publisher"]],
   "13ed190b65e4c339": "Zainstaluj",
   "483a1a026a1b2a6f": "Nie udało się uruchomić tej wtyczki",
   "5cb3013a87c6a4be": ["Ta wtyczka nie może działać na ", ["environment"]],
-  "a9c3d5c1fe99dbdf": "Pliki tego wydania się zmieniły",
+  "cd72331942b134e1": "Pliki tej wersji się zmieniły",
   "02e1dc929e434bfc": ["Dostępna jest wersja ", ["version"]],
   "80eea8bf570080ab": "Sprawdź",
   "f73336636d3a20d8": ["Ustawienia wtyczki ", ["plugin"]],
@@ -27151,12 +27151,12 @@
     },
     "."
   ],
-  "3076edaf9f24fedf": [
+  "63828a98df249f92": [
     {
       "i": 1,
       "v": "v"
     },
-    " zmienia pliki wydania, które masz już zainstalowane. Zwykle wydawcy publikują wtedy nową wersję. Kontynuuj tylko, jeśli wiesz, skąd ta zmiana."
+    " zmienia pliki wersji, którą masz już zainstalowaną. Zwykle wydawcy publikują wtedy nową wersję. Kontynuuj tylko, jeśli wiesz, skąd ta zmiana."
   ],
   "53b0e7ca997927a4": [
     "Spowoduje to usunięcie wtyczki z ",

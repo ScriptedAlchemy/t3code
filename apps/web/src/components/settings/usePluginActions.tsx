@@ -117,7 +117,7 @@ export function usePluginActions(
       title: gt`Replace ${{ plugin: plugin.title }}?`,
       description: (
         <T>
-          <Var>{sourceName(plugin)}</Var> changed the files of a release you already installed.
+          <Var>{sourceName(plugin)}</Var> changed the files of a version you already installed.
           Publishers normally release a new version instead. Continue only if you know why they
           changed.
         </T>
