@@ -641,6 +641,7 @@ it.effect("a saved plugin option reaches connected clients without a reload", ()
               change: unused,
               resolve: unused,
               hold: unused,
+              testableChoice: () => undefined,
             },
           ],
         ]),
