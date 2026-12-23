@@ -17,7 +17,6 @@ import {
   ProjectId as ProjectIdSchema,
   FeatureCompanionManagementError,
   PluginCatalogError,
-  PluginSettingsError,
   ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
   ThreadPolicyOperationError,
@@ -266,11 +265,13 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
+import * as ProviderPluginSettings from "./plugins/ProviderPluginSettings.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./plugins/PluginCatalog.ts";
 import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import type * as ProviderInstanceRegistryMutator from "./provider/ProviderInstanceRegistryMutator.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -3822,6 +3823,11 @@ const layerWsRpc = (
         const skillsLibrary = yield* SkillsLibrary.SkillsLibrary;
         const secretCheck = yield* SecretCheck.SecretCheck;
         const providerPlugins = yield* ProviderPluginInstaller.ProviderPluginInstaller;
+        const pluginSettingsContext = yield* Effect.context<
+          | ServerSettings.ServerSettingsService
+          | SecretResolver.SecretResolver
+          | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator
+        >();
         const featureInstaller = yield* FeaturePluginInstaller.FeaturePluginInstaller;
         const pluginCatalog = yield* PluginCatalog.PluginCatalog;
         const peekabooAccess = yield* PeekabooAccess.PeekabooAccess;
@@ -4869,13 +4875,13 @@ const layerWsRpc = (
               ),
               Effect.mapError(({ message }) => new PluginCatalogError({ message })),
             ),
-          [WS_METHODS.serverReadPluginSettings]: (_input) =>
-            Effect.fail(
-              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+          [WS_METHODS.serverReadPluginSettings]: (input) =>
+            ProviderPluginSettings.readPluginSettings(input).pipe(
+              Effect.provide(pluginSettingsContext),
             ),
-          [WS_METHODS.serverChangePluginSettings]: (_input) =>
-            Effect.fail(
-              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+          [WS_METHODS.serverChangePluginSettings]: (input) =>
+            ProviderPluginSettings.changePluginSettings(input).pipe(
+              Effect.provide(pluginSettingsContext),
             ),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({
