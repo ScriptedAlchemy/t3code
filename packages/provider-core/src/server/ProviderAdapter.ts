@@ -39,6 +39,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -179,6 +180,8 @@ export const ProviderAdapterEvent = Schema.Union([
     runId: RunId,
     messageId: MessageId,
     status: Schema.Literals(["pending", "completed", "cancelled"]),
+    /** Positive evidence that the buffered message was removed without being read. */
+    declined: Schema.optional(Schema.Literal(true)),
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
     /** `completed` only because the steer stopped waiting here; nothing shows that the agent read it. */
@@ -472,11 +475,7 @@ export class ProviderAdapterSteerRunError extends Schema.TaggedError<ProviderAda
     driver: ProviderDriverKind,
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
-    /**
-     * The provider may have taken the steer, and sending it again would repeat it. The host then
-     * tells the user instead of retrying. Leave unset only when nothing was sent or the provider
-     * deduplicates a retry: the host retries such a steer, then runs it as the next turn.
-     */
+    /** Only explicit false permits retry. Missing or true means the provider may have taken it. */
     deliveryUnknown: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -485,6 +484,17 @@ export class ProviderAdapterSteerRunError extends Schema.TaggedError<ProviderAda
     return `Failed to steer active run ${this.providerTurnId} on ${this.driver} provider thread ${this.providerThreadId}.`;
   }
 }
+
+/** Only positive evidence permits reusing an input. A transport error or missing reply is ambiguous. */
+export const providerInputWasNotSent = (error: unknown): boolean =>
+  Predicate.isTagged(error, "ProviderAdapterSteerDeclinedError") ||
+  Predicate.isTagged(error, "ProviderAdapterSteerRunUnsupportedError") ||
+  (Predicate.isTagged(error, "ProviderAdapterSteerRunError") &&
+    Predicate.hasProperty(error, "deliveryUnknown") &&
+    error.deliveryUnknown === false) ||
+  (Predicate.isTagged(error, "ProviderAdapterTurnStartError") &&
+    Predicate.hasProperty(error, "refusedBeforePrompt") &&
+    error.refusedBeforePrompt === true);
 
 export class ProviderAdapterInterruptError extends Schema.TaggedError<ProviderAdapterInterruptError>()(
   "ProviderAdapterInterruptError",
