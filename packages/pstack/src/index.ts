@@ -49,15 +49,32 @@ export function pstackPackEntries(sourceRoot: string): ReadonlyArray<{
   ];
 }
 
+/** The pack identity: paths, executable flags and bytes, in pack order. */
+export function pstackHash(
+  entries: Iterable<{
+    readonly packPath: string;
+    readonly executable: boolean;
+    readonly bytes: Uint8Array;
+  }>,
+  layoutVersion = PSTACK_LAYOUT_VERSION,
+): string {
+  const hash = NodeCrypto.createHash("sha256").update(`${layoutVersion}:`);
+  for (const entry of entries) {
+    hash.update(JSON.stringify([entry.packPath, entry.executable, entry.bytes.length]));
+    hash.update(entry.bytes);
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
 export function pstackContentHash(
   sourceRoot: string,
   layoutVersion = PSTACK_LAYOUT_VERSION,
 ): string {
-  const hash = NodeCrypto.createHash("sha256").update(`${layoutVersion}:`);
-  for (const entry of pstackPackEntries(sourceRoot)) {
-    const bytes = NodeFS.readFileSync(entry.sourcePath);
-    hash.update(JSON.stringify([entry.packPath, entry.executable, bytes.length]));
-    hash.update(bytes);
-  }
-  return hash.digest("hex").slice(0, 16);
+  const entries = pstackPackEntries(sourceRoot);
+  return pstackHash(
+    (function* () {
+      for (const entry of entries) yield { ...entry, bytes: NodeFS.readFileSync(entry.sourcePath) };
+    })(),
+    layoutVersion,
+  );
 }

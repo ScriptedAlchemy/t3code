@@ -32,6 +32,23 @@ export const disabledLayer = Layer.mock(PstackPack.PstackPack)({
   expandComposer: (input) => Effect.succeed(input),
 });
 
+/** What a pack reads besides its files: config, settings and the advertised providers. */
+export const dependencies = (
+  root: string,
+  providers: ReadonlyArray<ServerProvider>,
+  settingsLayer: ReturnType<typeof ServerSettings.layerTest>,
+) =>
+  Layer.mergeAll(
+    ServerConfig.layerTest(root, root),
+    settingsLayer,
+    Layer.mock(ProviderRegistry.ProviderRegistry)({
+      getProviders: Effect.succeed(providers),
+    }),
+    Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+      list: () => Effect.succeed(providers.map((provider) => provider.instanceId)),
+    }),
+  );
+
 export const makeFixture = Effect.fn("PstackPackTest.makeFixture")(function* (
   providers: ReadonlyArray<ServerProvider> = [],
   settingsLayer: ReturnType<typeof ServerSettings.layerTest> = ServerSettings.layerTest({
@@ -76,18 +93,7 @@ export const makeFixture = Effect.fn("PstackPackTest.makeFixture")(function* (
   }
   yield* fs.chmod(path.join(sourceRoot, "content/scripts/helper.sh"), 0o755);
   const layer = PstackPack.layerFromSource(sourceRoot).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ServerConfig.layerTest(root, root),
-        settingsLayer,
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed(providers),
-        }),
-        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-          list: () => Effect.succeed(providers.map((provider) => provider.instanceId)),
-        }),
-      ),
-    ),
+    Layer.provide(dependencies(root, providers, settingsLayer)),
   );
   return { layer, settingsLayer, sourceRoot, stateDir };
 });

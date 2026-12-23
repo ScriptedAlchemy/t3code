@@ -42,6 +42,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Context from "effect/Context";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
@@ -861,6 +862,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(layerIssueService),
     Layer.provide(layerPullRequestService),
     Layer.provide(ProjectionStoreV2.layer),
+    Layer.tap((context) =>
+      PstackPack.bindFeatureRuntime(Context.get(context, FeatureRuntime.FeatureRuntime)),
+    ),
   ),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),

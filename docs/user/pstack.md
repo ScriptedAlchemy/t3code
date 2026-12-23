@@ -42,6 +42,12 @@ explains each unavailable choice with `Fallback: …`; run `$pstack:setup-pstack
 If your thread's provider cannot start a child either, pstack reports the unavailable seat and checks
 the current capabilities before choosing another target.
 
+## Install pstack separately
+
+On releases whose **Settings → Plugins** list offers it, you can install pstack as the `t3/pstack` plugin and update it apart from T3 Code. Install it on the machine that runs your threads, then start that server with `T3CODE_PSTACK_PLUGIN=t3/pstack` set. Your model choices and `$pstack:setup-pstack` work the same way.
+
+While that setting is on, T3 Code uses only the plugin's pstack. If the plugin is disabled, missing or still starting, the composer shows no `pstack:` skills and running one tells you why. To go back to the built-in pstack, unset `T3CODE_PSTACK_PLUGIN` and restart the server.
+
 ## Good to know
 
 - pstack runs on the machine the thread runs on. A linked machine needs pstack on and its own
