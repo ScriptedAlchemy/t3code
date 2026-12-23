@@ -111,6 +111,19 @@ function checkDependencies(verified: Effect.Success<ReturnType<typeof verifyFeat
 const pluginIds = (selection: Verified | undefined) =>
   new Set(selection?.requestedSelection.plugins.map(({ release }) => release.pluginId));
 
+function peekabooState(selection: Verified | undefined) {
+  const plugin = selection?.requestedSelection.plugins.find(
+    ({ release }) => release.pluginId === PEEKABOO_PLUGIN_ID,
+  );
+  if (!selection || !plugin) return "absent";
+  if (!plugin.enabled) return "disabled";
+  return describe(selection, false).unavailable.some(
+    ({ pluginId }) => pluginId === PEEKABOO_PLUGIN_ID,
+  )
+    ? "unavailable"
+    : "ready";
+}
+
 const describe = (verified: Verified, canRollback: boolean) => ({
   canRollback,
   lockSha256: verified.entries.length === 1 ? verified.entries[0]!.lockSha256 : undefined,
@@ -308,8 +321,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     ),
   );
   // Permissions go first. A crash or failed write may leave a plugin without them, never the
-  // reverse. A plugin new to the selection loses them too: after an uninstall it runs until the
-  // restart, and what the user allows it then must not reach a reinstall.
+  // reverse. An arriving plugin loses them too: after an uninstall it runs until the restart, and
+  // what the user allows it then must not reach a reinstall.
   const select = Effect.fn("FeaturePluginInstaller.select")(function* (
     next: Verified | undefined,
     pointer: FeatureInstallPointer | undefined,
@@ -317,12 +330,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     current: Verified | undefined,
     { peekaboo = forgetPeekabooAccess, withSettingsLock = (edit) => edit }: Revocation = {},
   ) {
-    const before = pluginIds(current);
-    const after = pluginIds(next);
-    const kept = before.intersection(after);
-    if (kept.size !== before.size || kept.size !== after.size) {
+    // Others keep theirs, also outside this selection, such as a packaged default. When the old
+    // selection cannot be read, all of the new one counts as arriving, and what left unseen keeps
+    // its permissions until it arrives again.
+    const changed = pluginIds(current).symmetricDifference(pluginIds(next));
+    if (changed.size > 0) {
       yield* withSettingsLock(
-        forgetPluginPermissions(path.join(stateDir, "settings.json"), kept),
+        forgetPluginPermissions(path.join(stateDir, "settings.json"), changed),
       ).pipe(
         Effect.mapError(
           (cause) =>
@@ -333,14 +347,14 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         ),
       );
     }
-    const status = next && describe(next, false);
-    const keepsPeekaboo =
-      kept.has(PEEKABOO_PLUGIN_ID) &&
-      status?.plugins.some(
-        ({ enabled, release }) => enabled && release.pluginId === PEEKABOO_PLUGIN_ID,
-      ) &&
-      !status.unavailable.some(({ pluginId }) => pluginId === PEEKABOO_PLUGIN_ID);
-    if (!keepsPeekaboo) yield* peekaboo;
+    const before = peekabooState(current);
+    const after = peekabooState(next);
+    if (
+      changed.has(PEEKABOO_PLUGIN_ID) ||
+      after === "disabled" ||
+      (before === "ready" && after === "unavailable")
+    )
+      yield* peekaboo;
     yield* pointer ? activate(pointer, previous) : deactivate;
   });
 

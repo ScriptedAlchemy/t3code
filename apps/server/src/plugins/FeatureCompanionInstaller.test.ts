@@ -1122,6 +1122,54 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }).pipe(Effect.scoped),
     );
 
+    it.effect("changing one plugin keeps the permissions of a plugin outside the selection", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const settingsPath = path.join(stateDir, "settings.json");
+        const access = path.join(stateDir, PEEKABOO_ACCESS_FILE);
+        const activation = path.join(stateDir, "feature-artifacts", "activation.json");
+        const service = yield* installer(stateDir);
+        // Packaged with the desktop app, or named by T3CODE_FEATURE_PLUGINS on another start.
+        const granted = (...plugins: ReadonlyArray<string>) => ({
+          pluginGeneration: Object.fromEntries(plugins.map((id) => [id, { enabled: true }])),
+          codexMcpToolApprovals: plugins.map((id) => ({
+            projectId: "project",
+            instanceId: "codex",
+            server: "t3-code",
+            tool: featureToolName(id, "search"),
+          })),
+        });
+        const outside = granted("example/packaged");
+        const saved = fs.readFileString(settingsPath).pipe(Effect.flatMap(decodeJson));
+        yield* fs.writeFileString(settingsPath, encodeJson(outside));
+        yield* fs.writeFileString(access, "saved");
+
+        const source = yield* fs.makeTempDirectoryScoped();
+        const { pin, pluginId, artifact } = yield* writeCompanion(source, { hosted: true });
+        const editor = yield* packageEditor(artifact);
+        yield* service.enable(source, pin);
+        expect(yield* saved).toEqual(outside);
+        yield* service.add(editor.source, editor.pin);
+        yield* service.rollback();
+        yield* service.uninstall(pluginId);
+        expect(yield* saved).toEqual(outside);
+        expect(yield* fs.exists(access)).toBe(true);
+
+        // Nothing says what an unreadable selection held, so only the arriving plugin starts clean.
+        yield* service.enable(source, pin);
+        yield* fs.writeFileString(activation, "{");
+        yield* fs.writeFileString(
+          settingsPath,
+          encodeJson(granted("example/packaged", "example/editor")),
+        );
+        yield* service.install(editor.source, editor.pin);
+        expect(yield* saved).toEqual(outside);
+        expect(yield* fs.exists(access)).toBe(true);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect(
       "enables only host-approved HTTPS pins and rolls back with verified offline files",
       () =>
