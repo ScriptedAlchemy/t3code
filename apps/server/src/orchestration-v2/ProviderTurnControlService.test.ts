@@ -20,6 +20,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -149,7 +150,17 @@ function makeProjection(input: {
   };
 }
 
+function steerSnapshot(providerTurnId: ProviderTurnId, stopped = false) {
+  return Effect.succeed({
+    type: "user_message",
+    status: stopped ? "cancelled" : "pending",
+    inputIntent: "steer",
+    providerTurnId,
+  } as OrchestrationV2TurnItem);
+}
+
 function layerProjectionStore(
+  providerTurnId: ProviderTurnId,
   getProviderControlContext: ProjectionStore.ProjectionStoreV2["Service"]["getProviderControlContext"],
   thread?: OrchestrationV2ThreadProjection["thread"],
   resolveBinding?: ProjectionStore.ProjectionStoreV2["Service"]["getThreadPolicyBinding"],
@@ -157,6 +168,7 @@ function layerProjectionStore(
 ) {
   return Layer.mock(ProjectionStore.ProjectionStoreV2)({
     getProviderControlContext,
+    getTurnItem: () => steerSnapshot(providerTurnId),
     ...(resolveBinding && { getThreadPolicyBinding: resolveBinding }),
     ...(runs && { getThreadRecords: () => Effect.succeed({ runs } as never) }),
     getThread: () =>
@@ -278,7 +290,7 @@ it.effect(
         rollbackThread: () => Effect.die("unused rollbackThread"),
         forkThread: () => Effect.die("unused forkThread"),
       };
-      const layerProjection = layerProjectionStore((_threadId, target) =>
+      const layerProjection = layerProjectionStore(providerTurnId, (_threadId, target) =>
         Ref.get(projection).pipe(
           Effect.map((current) => ({
             providerThread: current.providerThreads.find(
@@ -492,6 +504,7 @@ it.effect.each([
           fixture.settingsLayer,
           Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getTurnItem: () => steerSnapshot(providerTurnId),
             getThread: () =>
               Effect.sync(() => {
                 threadReads += 1;
@@ -638,6 +651,7 @@ it.effect.each([
 it.effect.each([
   "sent",
   "claim-refused",
+  "stopped-after-claim",
   "stale",
   "budget",
   "budget-null-turn-window",
@@ -657,6 +671,7 @@ it.effect.each([
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       let refuseClaim = mode === "claim-refused";
+      let stopped = false;
       const threadId = ThreadId.make("knowledge-steer-thread");
       const projectId = ProjectId.make("knowledge-steer-project");
       const providerSessionId = ProviderSessionId.make("knowledge-steer-session");
@@ -760,6 +775,7 @@ it.effect.each([
             Layer.mock(EventSink.EventSinkV2)({
               updateSteer: () =>
                 Effect.sync(() => {
+                  if (mode === "stopped-after-claim") stopped = true;
                   const refused = refuseClaim;
                   refuseClaim = false;
                   return !refused;
@@ -831,6 +847,7 @@ it.effect.each([
                 }),
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getTurnItem: () => steerSnapshot(providerTurnId, stopped),
               getThread: () =>
                 Effect.succeed({
                   ...projection.thread,
@@ -993,6 +1010,12 @@ it.effect.each([
               return yield* Fiber.join(sending);
             })
           : control.steer(input).pipe(Effect.result);
+        if (mode === "stopped-after-claim") {
+          assert.isTrue(stopped);
+          assert.isEmpty(received);
+          assert.equal(receipts[0]?.status, "failed");
+          return;
+        }
         if (mode === "claim-refused") {
           assert.isEmpty(received);
           assert.equal(receipts[0]?.status, "failed");
@@ -1075,6 +1098,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
       Layer.provide(
         Layer.mergeAll(
           layerProjectionStore(
+            providerTurnId,
             () =>
               Effect.succeed({
                 providerThread,
@@ -1209,6 +1233,7 @@ it.effect.each([
       Layer.provide(
         Layer.mergeAll(
           layerProjectionStore(
+            providerTurnId,
             () =>
               Effect.succeed({
                 providerThread,
@@ -1407,6 +1432,7 @@ it.effect.each(pluginSteerCases)(
         Layer.provide(
           Layer.mergeAll(
             layerProjectionStore(
+              providerTurnId,
               () =>
                 Effect.succeed({
                   providerThread,

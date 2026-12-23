@@ -55,7 +55,9 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { isNativeMaintenanceCommand, parseNativeGoalCommand } from "./CommandPolicy.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as EventSink from "./EventSink.ts";
+import { isPendingSteer } from "./unconfirmedSteer.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
@@ -791,20 +793,19 @@ export const layer: Layer.Layer<
       ),
       steer: Effect.fn("ProviderTurnControlService.steer")(
         function* (input) {
+          const steerError = (cause: unknown) =>
+            new ProviderTurnControlError({
+              threadId: input.threadId,
+              providerTurnId: input.providerTurnId,
+              operation: "steer",
+              cause,
+            });
           const updateSteer = (transition: EventSink.SteerTransition) =>
             eventSink.updateSteer({ ...input, ...transition }).pipe(
               // Retry the database write only. A worker retry sees the committed offer and
               // cannot send a second copy if the write failed persistently.
               Effect.retry({ times: 2 }),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderTurnControlError({
-                    threadId: input.threadId,
-                    providerTurnId: input.providerTurnId,
-                    operation: "steer",
-                    cause,
-                  }),
-              ),
+              Effect.mapError(steerError),
             );
           const context = yield* projections.getProviderControlContext(input.threadId, input);
           const hasKnowledge =
@@ -909,17 +910,7 @@ export const layer: Layer.Layer<
                   return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({
                     reason: "stale",
                   });
-              }).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderTurnControlError({
-                      threadId: input.threadId,
-                      operation: "steer",
-                      providerTurnId: input.providerTurnId,
-                      cause,
-                    }),
-                ),
-              );
+              }).pipe(Effect.mapError(steerError));
             }
           }
           const purpose = liveMessagePurpose(
@@ -1085,19 +1076,37 @@ export const layer: Layer.Layer<
             pluginContext: string,
           ) {
             yield* authorizeSteer;
-            if (
-              userSteer &&
-              !(yield* updateSteer({
+            if (userSteer) {
+              const claimed = yield* updateSteer({
                 signal: "offer",
                 attemptId: loaded.providerTurn.runAttemptId,
-              }))
-            )
-              return yield* new ProviderTurnControlError({
-                threadId: input.threadId,
-                operation: "steer",
-                providerTurnId: input.providerTurnId,
-                steerDeclined: true,
               });
+              // Stop or archive can commit while the writer publishes the claim. Minimize the
+              // remaining gap between this read and the first provider call.
+              const item = claimed
+                ? yield* projections
+                    .getTurnItem({
+                      threadId: input.threadId,
+                      itemId: derive.userTurnItem({ messageId: input.messageId }),
+                    })
+                    .pipe(
+                      Effect.mapError(steerError),
+                      Effect.tapError(() => updateSteer({ signal: "refused" })),
+                    )
+                : undefined;
+              if (
+                !item ||
+                !isPendingSteer(item) ||
+                item.steerUnsent ||
+                item.providerTurnId !== input.providerTurnId
+              )
+                return yield* new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "steer",
+                  providerTurnId: input.providerTurnId,
+                  steerDeclined: true,
+                });
+            }
             return yield* session.steerTurn({
               threadId: input.threadId,
               runId: run.id,

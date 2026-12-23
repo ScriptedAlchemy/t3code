@@ -652,27 +652,64 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
-  it.effect("reports a missing receipt when a replacement drops its prompt", () => {
-    const t = Thread.ref("dropped-restart");
-    return story(
-      Story.runningTurn(t, "first"),
-      Story.when(Thread.steer(t, "update")),
-      Story.call(Provider.steerTurn, { threadId: t }),
-      Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(t, { status: "pending", declined: true })),
-      Story.when(Thread.restart(t, "replacement")),
-      Story.turnInterrupts(t),
-      Story.turnStarts(t, "update\n\nreplacement"),
-      Story.emit(Provider.turnInterrupted(t, { promptDropped: true })),
-      Story.runs(t, ["interrupted"]),
-      Story.projection(t, (p) => {
-        assert.lengthOf(
-          p.turnItems.filter((item) => item.title === "Steer delivery not confirmed"),
-          1,
-        );
-      }),
-    );
-  });
+  it.effect.each(["dropped", "recorded"] as const)(
+    "settles carried steers only when the replacement prompt is %s",
+    (outcome) => {
+      const t = Thread.ref(`restart-${outcome}`);
+      return story(
+        Story.runningTurn(t, "first"),
+        Story.when(Thread.steer(t, "update")),
+        Story.call(Provider.steerTurn, { threadId: t }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t, { status: "pending", declined: true })),
+        Story.when(Thread.restart(t, "replacement")),
+        Story.turnInterrupts(t),
+        Story.turnStarts(t, "update\n\nreplacement"),
+        ...(outcome === "recorded"
+          ? [
+              Story.when({
+                _tag: "CommandBuilder",
+                label: "late follow-up from the previous steer worker",
+                threadId: t,
+                build: Effect.fn("lateFollowUp")(function* (ctx, threadId) {
+                  const { messages } = yield* ctx.orchestrator
+                    .getThreadProjection(threadId)
+                    .pipe(Effect.orDie);
+                  const update = messages.find((message) => message.text === "update")!;
+                  return {
+                    type: "message.dispatch" as const,
+                    commandId: ctx.nextCommandId("late"),
+                    threadId,
+                    messageId: update.id,
+                    steerFollowUpOfRunId: update.runId!,
+                    text: update.text,
+                    attachments: [],
+                    dispatchMode: { type: "queue_after_active" as const },
+                    createdBy: "user" as const,
+                    creationSource: "web" as const,
+                  };
+                }),
+              }),
+              Story.projection(t, (p) => {
+                assert.isFalse(
+                  p.turnItems.some((item) => item.title === "Steer delivery not confirmed"),
+                );
+              }),
+              Story.emit(Provider.restartPromptRecorded(t)),
+              Story.emit(Provider.turnCompleted(t)),
+              Story.runs(t, ["completed"]),
+            ]
+          : [
+              Story.emit(Provider.turnInterrupted(t, { promptDropped: true })),
+              Story.turnStarts(t, /update$/),
+              Story.runs(t, ["interrupted", "running"]),
+            ]),
+        Story.projection(t, (p) => {
+          assert.isFalse(p.turnItems.some((item) => item.title === "Steer delivery not confirmed"));
+        }),
+      );
+    },
+  );
 
   it.effect("a linked agent's queued message only holds back its own auto sends", () => {
     const target = Thread.ref("target");

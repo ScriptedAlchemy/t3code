@@ -273,6 +273,8 @@ export interface EventSinkV2Shape {
       readonly isCurrent: Effect.Effect<boolean>;
       readonly isGenerationCurrent: () => boolean;
     };
+    /** A dropped replacement prompt proves these carried inputs were never read. */
+    readonly droppedSteerMessageIds?: ReadonlyArray<MessageId>;
     /** Cancel only this run's start after proving that its attempt never reached provider I/O. */
     readonly cancelUnstartedRun?: true;
     /** Also refuse while this run interrupt request is stored without its result. */
@@ -1264,8 +1266,9 @@ const layerBase: Layer.Layer<
 
     const closeSteers = Effect.fnUntraced(function* (
       threadId: ThreadId,
-      signal: "end" | "stop" | "archive",
+      signal: "end" | "stop" | "archive" | undefined,
       runId?: RunId,
+      dropped?: ReadonlyArray<MessageId>,
     ) {
       const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["user_message"],
@@ -1274,7 +1277,9 @@ const layerBase: Layer.Layer<
       });
       const events: Array<OrchestrationV2DomainEvent> = [];
       for (const item of turnItems) {
-        if (item.type === "user_message") events.push(...(yield* steerEvents(item, { signal })));
+        if (item.type !== "user_message") continue;
+        const ending = dropped?.includes(item.messageId) ? "refused" : signal;
+        if (ending !== undefined) events.push(...(yield* steerEvents(item, { signal: ending })));
       }
       return events;
     });
@@ -1286,7 +1291,35 @@ const layerBase: Layer.Layer<
         [input.threadId],
         Effect.gen(function* () {
           const { threadId } = input;
-          const events = yield* normalizeEvents(yield* closeSteers(threadId, "end"));
+          const updates = yield* closeSteers(threadId, "end");
+          // Older servers optimistically completed a steer when they enqueued it.
+          // Only an unclaimed outbox row proves that such a steer was never sent.
+          for (const { request, attemptCount } of yield* effectOutbox.listUnsettledSteers(
+            threadId,
+          )) {
+            if (request.type !== "provider-turn.steer") continue;
+            const item = yield* projectionStore.getTurnItem({
+              threadId,
+              itemId: idAllocator.derive.userTurnItem({ messageId: request.messageId }),
+            });
+            if (
+              item?.type !== "user_message" ||
+              item.status !== "completed" ||
+              item.steerUnsent !== undefined ||
+              item.providerTurnId !== request.providerTurnId ||
+              (item.completedAt !== null &&
+                item.startedAt !== null &&
+                DateTime.isGreaterThan(item.completedAt, item.startedAt))
+            )
+              continue;
+            updates.push(
+              ...(yield* steerEvents(
+                { ...item, status: "pending", completedAt: null },
+                { signal: attemptCount === 0 ? "refused" : "unknown" },
+              )),
+            );
+          }
+          const events = yield* normalizeEvents(updates);
           const storedEvents = events.length === 0 ? [] : yield* eventStore.append({ events });
           const outcomes = yield* applyStoredEvents(storedEvents);
           const cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
@@ -1387,11 +1420,17 @@ const layerBase: Layer.Layer<
               });
             }
 
-            const lostSteers = input.cancelUnsettledEffects?.effectTypes.includes(
-              "provider-turn.steer",
-            )
-              ? yield* closeSteers(input.threadId, "end", input.runId)
-              : [];
+            const failed =
+              input.cancelUnsettledEffects?.effectTypes.includes("provider-turn.steer");
+            const lostSteers =
+              failed || input.droppedSteerMessageIds?.length
+                ? yield* closeSteers(
+                    input.threadId,
+                    failed ? "end" : undefined,
+                    input.runId,
+                    input.droppedSteerMessageIds,
+                  )
+                : [];
             const normalized = yield* normalizeEvents(
               [
                 ...(input.guardPendingRequestCancellations === true

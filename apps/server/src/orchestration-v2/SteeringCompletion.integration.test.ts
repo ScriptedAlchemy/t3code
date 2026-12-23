@@ -1803,6 +1803,60 @@ it.effect.each(declinedSteerTimings)(
     }),
 );
 
+it.effect("refuses a steer claim on an ended run that still names the same attempt", () =>
+  Effect.gen(function* () {
+    const { started, startFirstTurn, layer } = yield* nextTurnSelectionHarness(
+      "claim-ended-run",
+      false,
+      true,
+    );
+    yield* Effect.gen(function* () {
+      const api = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threadId = yield* startFirstTurn;
+      const first = started[0]!;
+      const messageId = MessageId.make("steer:ended-run");
+      yield* api.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("steer"),
+        threadId,
+        messageId,
+        text: "also check this",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: first.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { runs, turnItems } = yield* api.getThreadProjection(threadId);
+      const run = runs.find((r) => r.id === first.runId)!;
+      assert.equal(run.activeAttemptId, first.attemptId);
+      const item = turnItems.find((i) => i.type === "user_message" && i.messageId === messageId)!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("run-ended"),
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            type: "run.updated",
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      assert.isFalse(
+        yield* sink.updateSteer({
+          threadId,
+          messageId,
+          providerTurnId: item.providerTurnId,
+          signal: "offer",
+          attemptId: first.attemptId,
+        }),
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 // Endings must settle the message even when the provider never answers its interrupt.
 const steerPhases = [
   "waiting",

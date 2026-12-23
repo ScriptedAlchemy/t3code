@@ -8906,7 +8906,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.notification === undefined &&
           (item?.type !== "user_message" || decideSteer(item, signal) !== "next"))
       ) {
-        if (item?.type === "user_message" && source !== undefined) {
+        // A stale worker can finish while a replacement prompt owns this steer. Only a
+        // real interruption or an ended run can settle that prompt without a receipt.
+        if (
+          item?.type === "user_message" &&
+          source !== undefined &&
+          (signal !== "end" || !isActiveRun(source))
+        ) {
           const now = yield* DateTime.now;
           for (const payload of steerUpdates(item, signal, now))
             yield* emit(
