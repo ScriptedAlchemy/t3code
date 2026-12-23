@@ -202,6 +202,7 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   getComposerDraftAfterSelection,
   archiveCloudComposerDrafts,
+  clearComposerDraft,
   clearComposerDraftContent,
   clearComposerDraftContentState,
   subscribeComposerDraftModelReconciliation,
@@ -2378,6 +2379,33 @@ describe("a /side message while its side chat starts", () => {
     },
   );
 
+  it("retires the shown question when clearing the draft content", async () => {
+    write();
+    const first = await send();
+    first.finish(false);
+    await first.done;
+    const discard = vi.fn();
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, false, undefined, discard);
+    expect(messages()).toMatchObject([{ status: "shown" }]);
+    clearComposerDraftContent(draftKey);
+    expect(discard).toHaveBeenCalledOnce();
+    expect(messages()).toEqual([]);
+    expect(draft().text).toBe("");
+  });
+
+  it("retires the shown question when clearing the whole draft", async () => {
+    write();
+    const first = await send();
+    first.finish(false);
+    await first.done;
+    const discard = vi.fn();
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, false, undefined, discard);
+    expect(messages()).toMatchObject([{ status: "shown" }]);
+    clearComposerDraft(draftKey);
+    expect(discard).toHaveBeenCalledOnce();
+    expect(messages()).toEqual([]);
+  });
+
   it("ignores a late replacement when a different message owns the draft", async () => {
     write();
     const first = await send();
@@ -2401,7 +2429,7 @@ describe("a /side message while its side chat starts", () => {
     first.finish(false);
     await first.done;
     await restoreCloudComposerDrafts("owner");
-    expect(messages()).toMatchObject([{ ...first.attempt.ids, status: "unconfirmed" }]);
+    expect(messages()).toMatchObject([{ ...first.attempt.ids, status: "shown" }]);
     settleSentSideMessage(draftKey, first.attempt.ids.messageId, false);
     expect(draft().text).toBe("archived\n\n" + text);
     await mergeComposerDraftContent(draftKey, { text: "share", attachments: [] });

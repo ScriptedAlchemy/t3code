@@ -50,14 +50,17 @@ function draft(
   };
 }
 
-function saved(attachments: ReadonlyArray<DraftComposerAttachment>): SentSideMessage {
+function saved(
+  attachments: ReadonlyArray<DraftComposerAttachment>,
+  records: ReadonlyArray<ComposerContextRecord> = [],
+): SentSideMessage {
   return {
     targetThreadId: "side",
     forkCommandId: "fork",
     commandId: "command",
     messageId: "message",
     status: "shown",
-    draft: draft("/side q", attachments),
+    draft: draft("/side q", attachments, records),
   } as unknown as SentSideMessage;
 }
 
@@ -105,6 +108,25 @@ describe("splitSideQuestionDraft", () => {
     expect(parts.question.attachments).toEqual([]);
     expect(parts.note.context?.records.map(({ contextId }) => contextId)).toEqual(["moved"]);
     expect(parts.question.context).toBeUndefined();
+  });
+
+  it("keeps an unreferenced context record on the saved side, the question without a note, or the note", () => {
+    const savedRecord = fileRecord("saved-ctx");
+    const newRecord = fileRecord("new-ctx");
+    const withNote = splitSideQuestionDraft(
+      draft("note\n\n/side q", [], [savedRecord, newRecord]),
+      saved([], [savedRecord]),
+    )!;
+    expect(withNote.question.context?.records.map(({ contextId }) => contextId)).toEqual([
+      "saved-ctx",
+    ]);
+    expect(withNote.note.context?.records.map(({ contextId }) => contextId)).toEqual(["new-ctx"]);
+
+    const withoutNote = splitSideQuestionDraft(draft("/side q", [], [newRecord]))!;
+    expect(withoutNote.question.context?.records.map(({ contextId }) => contextId)).toEqual([
+      "new-ctx",
+    ]);
+    expect(withoutNote.note.context).toBeUndefined();
   });
 
   it("returns null when there is no question line", () => {

@@ -690,12 +690,10 @@ export function useThreadComposerState(input: {
     const thread = selectedThreadShell;
     const split = splitSideQuestion(live.text);
     const shownSide = live.sentSideMessages?.find(({ status }) => status === "shown");
-    if (
-      split === null &&
-      shownSide !== undefined &&
-      hasInlineSideMarker(live.text) &&
-      savedQuestionStillInText(live.text, shownSide)
-    ) {
+    const savedQuestionStops =
+      (shownSide !== undefined && savedQuestionStillInText(live.text, shownSide)) ||
+      live.sideQuestionSettings !== undefined;
+    if (split === null && hasInlineSideMarker(live.text) && savedQuestionStops) {
       Dialog.alert(
         resolve(msg("Side chat not started")),
         resolve(
@@ -706,8 +704,14 @@ export function useThreadComposerState(input: {
       );
       return null;
     }
+    const ordinaryWithoutSideChat =
+      split !== null &&
+      sideChatUnavailableReason !== null &&
+      shownSide === undefined &&
+      live.sideQuestionSettings === undefined;
     const chosen = resolveComposerDraftSettings(live, thread.runtimeMode);
-    const draft = split ? sideSendDraft(live, thread.runtimeMode) : live;
+    const draft =
+      split !== null && !ordinaryWithoutSideChat ? sideSendDraft(live, thread.runtimeMode) : live;
     const text = trimMessageText(draft.text);
     const attachments = draft.attachments;
     if (

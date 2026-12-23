@@ -219,6 +219,7 @@ import {
 import { trimMessageText } from "@t3tools/shared/model";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { appAtomRegistry } from "./atom-registry";
+import { hasInlineSideMarker, savedQuestionStillInText } from "./side-question";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import * as Drafts from "./use-composer-drafts";
 
@@ -231,6 +232,12 @@ function resetWorld() {
   appAtomRegistry.set(Drafts.stickyComposerModelSelectionAtom, null);
   state.thread.runtimeMode = "full-access";
   state.thread.interactionMode = "default";
+  state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.4" };
+  state.thread.lineage = {
+    rootThreadId: "thread",
+    parentThreadId: null,
+    relationshipToParent: null,
+  };
   state.serverConfig = {
     providers: [{ instanceId: "codex", driver: "codex", enabled: true, models: [] }],
     environment: { capabilities: { sideChats: true } },
@@ -375,8 +382,9 @@ async function returned(
   note: string,
   outcome: Outcome,
   qFile?: DraftComposerAttachment,
+  q = Q,
 ) {
-  Drafts.setComposerDraftText(KEY, Q);
+  Drafts.setComposerDraftText(KEY, q);
   if (qFile) attachAtCaret([qFile], live().text.length);
   server.setNext("hold");
   const n = server.calls.length;
@@ -894,6 +902,21 @@ describe("a side question line in the phone composer", () => {
     expect(r.side[0]!.settings).toMatchObject({ runtimeMode: "full-access" });
   });
 
+  it("B: a Full-access pick made while the question line is hidden shows and sends Full access", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "full-access";
+    await returned(s, NOTE, "fail");
+    state.thread.runtimeMode = "approval-required";
+    expect(displayed(s)).toMatchObject({ runtimeMode: "approval-required" });
+    Drafts.setComposerDraftText(KEY, NOTE);
+    Drafts.updateComposerDraftSettings(KEY, { runtimeMode: "full-access" });
+    expect(displayed(s)).toMatchObject({ runtimeMode: "full-access" });
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n${Q}`);
+    expect(displayed(s)).toMatchObject({ runtimeMode: "full-access" });
+    const r = await realSend(s);
+    expect(r.side[0]!.settings).toMatchObject({ runtimeMode: "full-access" });
+  });
+
   it("forgets an arrived edited question's settings once its marker is gone", async () => {
     const s = makeServer();
     state.thread.runtimeMode = "full-access";
@@ -918,6 +941,205 @@ describe("a side question line in the phone composer", () => {
     });
     const r = await realSend(s);
     expect(r.side[0]!.settings).toEqual(shown);
+  });
+
+  it("A restores both sides' returned questions one at a time without doubling text", async () => {
+    const s = makeServer();
+    const cloud = await returned(s, "cloud note", "fail", undefined, "/side cloud q");
+    const env = EnvironmentId.make("secondary");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    const mine = await returned(s, "live note", "fail", undefined, "/side live q");
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().text.match(/\/side live q/g)).toHaveLength(1);
+    expect(live().text).not.toContain("/side cloud q");
+    expect(live().text).toContain("live note");
+    expect(live().text).toContain("cloud note");
+    expect(messages().find((entry) => entry.messageId === mine.ids.messageId)?.status).toBe(
+      "shown",
+    );
+    expect(messages().find((entry) => entry.messageId === cloud.ids.messageId)?.status).toBe(
+      "unconfirmed",
+    );
+    Drafts.settleSentSideMessage(KEY, mine.ids.messageId as never, false);
+    Drafts.settleSentSideMessage(KEY, cloud.ids.messageId as never, false);
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side).toHaveLength(1);
+    expect(r.side[0]!.ids.messageId).toBe(mine.ids.messageId);
+    expect(r.side[0]!.text).toBe("live q");
+    Drafts.settleSentSideMessage(KEY, mine.ids.messageId as never, true);
+    Drafts.settleSentSideMessage(KEY, cloud.ids.messageId as never, false);
+    expect(live().text.match(/\/side cloud q/g)).toHaveLength(1);
+    expect(live().text).not.toContain("/side live q");
+    const r2 = await realSend(s);
+    expect(r2.side).toHaveLength(1);
+    expect(r2.side[0]!.ids.messageId).toBe(cloud.ids.messageId);
+    expect(r2.side[0]!.text).toBe("cloud q");
+  });
+
+  it("A restore brings back only the archived question once with its own IDs", async () => {
+    const s = makeServer();
+    const cloud = await returned(s, "cloud note", "fail", undefined, "/side cloud q");
+    const env = EnvironmentId.make("secondary");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().text).toBe("cloud note");
+    expect(messages()).toMatchObject([
+      { ...cloud.ids, status: "unconfirmed", draft: { text: "/side cloud q" } },
+    ]);
+    Drafts.settleSentSideMessage(KEY, cloud.ids.messageId as never, false);
+    expect(live().text).toBe("cloud note\n\n/side cloud q");
+    const r = await realSend(s);
+    expect(r.side).toHaveLength(1);
+    expect(r.side[0]!.ids.messageId).toBe(cloud.ids.messageId);
+    expect(r.side[0]!.text).toBe("cloud q");
+  });
+
+  it("A keeps unrelated inline /side text ordinary across sign-out", async () => {
+    const s = makeServer();
+    await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, "please review the /side command docs");
+    const env = EnvironmentId.make("secondary");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().sideQuestionSettings).toBeUndefined();
+    const r = await realSend(s);
+    expect(r.main.map((m) => m.text)).toEqual(["please review the /side command docs"]);
+    expect(r.side).toEqual([]);
+  });
+
+  it("A keeps a glued returned question refused across sign-out", async () => {
+    const s = makeServer();
+    await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, `${NOTE} ${Q}`);
+    const env = EnvironmentId.make("secondary");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    await Drafts.restoreCloudComposerDrafts("acct");
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side).toEqual([]);
+    expect(Alert.alert).toHaveBeenCalled();
+  });
+
+  it("A keeps an archived edited question on screen with new IDs and no duplicate", async () => {
+    const s = makeServer();
+    const cloud = await returned(s, "cloud note", "fail", undefined, "/side cloud q");
+    Drafts.setComposerDraftText(KEY, "cloud note\n\n/side cloud q edited");
+    const env = EnvironmentId.make("secondary");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().text).toBe("cloud note\n\n/side cloud q edited");
+    expect(messages()).toHaveLength(1);
+    expect(messages()[0]!.status).toBe("shown");
+    expect(messages()[0]!.messageId).not.toBe(cloud.ids.messageId);
+    expect(messages()[0]!.draft.text).toBe("/side cloud q edited");
+    const restoredId = messages()[0]!.messageId;
+    Drafts.settleSentSideMessage(KEY, restoredId, false);
+    expect(live().text.match(/\/side cloud q edited/g)).toHaveLength(1);
+    const r = await realSend(s);
+    expect(r.side).toHaveLength(1);
+    expect(r.side[0]!.ids.messageId).toBe(restoredId);
+    expect(r.side[0]!.text).toBe("cloud q edited");
+  });
+
+  it("D refuses a glued question after its original arrived late", async () => {
+    const s = makeServer();
+    const original = await returned(s, NOTE, "lostAck");
+    Drafts.setComposerDraftText(KEY, `${NOTE} ${Q}`);
+    Drafts.settleSentSideMessage(KEY, original.ids.messageId as never, true);
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side).toEqual([]);
+    expect(live().text).toBe(`${NOTE} ${Q}`);
+    expect(Alert.alert).toHaveBeenCalled();
+  });
+
+  it("D refuses an edited glued question after its original arrived late", async () => {
+    const s = makeServer();
+    const original = await returned(s, NOTE, "lostAck");
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n${Q} edited`);
+    Drafts.settleSentSideMessage(KEY, original.ids.messageId as never, true);
+    Drafts.setComposerDraftText(KEY, `${NOTE} ${Q} edited`);
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side).toEqual([]);
+    expect(Alert.alert).toHaveBeenCalled();
+  });
+
+  it.each(["side chat", "server without side chats"] as const)(
+    "C sends lower-line /side text to main when side chats cannot start (%s)",
+    async (reason) => {
+      if (reason === "side chat") {
+        state.thread.lineage = {
+          rootThreadId: "root",
+          parentThreadId: "root",
+          relationshipToParent: null,
+          sideChat: true,
+        } as never;
+      } else {
+        state.serverConfig = {
+          ...(state.serverConfig as object),
+          environment: { capabilities: { sideChats: false } },
+        } as ServerConfig;
+      }
+      const s = makeServer();
+      Drafts.setComposerDraftText(KEY, "explain this:\n/side is a command");
+      const r = await realSend(s);
+      expect(r.main.map((m) => m.text)).toEqual(["explain this:\n/side is a command"]);
+      expect(r.side).toEqual([]);
+    },
+  );
+
+  it("C still refuses a /side command when side chats cannot start", async () => {
+    state.thread.lineage = {
+      rootThreadId: "root",
+      parentThreadId: "root",
+      relationshipToParent: null,
+      sideChat: true,
+    } as never;
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, "/side is a command");
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side).toEqual([]);
+    expect(Alert.alert).toHaveBeenCalled();
+  });
+
+  it("C still refuses lower-line /side text when a returned question exists", async () => {
+    const s = makeServer();
+    await returned(s, "note", "fail");
+    state.thread.lineage = {
+      rootThreadId: "root",
+      parentThreadId: "root",
+      relationshipToParent: null,
+      sideChat: true,
+    } as never;
+    Drafts.setComposerDraftText(KEY, "explain this:\n/side is a command");
+    vi.mocked(Alert.alert).mockClear();
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side).toEqual([]);
+    expect(Alert.alert).toHaveBeenCalled();
+  });
+
+  it("C still refuses lower-line /side text when side question settings exist", async () => {
+    const s = makeServer();
+    const original = await returned(s, NOTE, "lostAck");
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n${Q} edited`);
+    Drafts.settleSentSideMessage(KEY, original.ids.messageId as never, true);
+    expect(live().sideQuestionSettings).toBeDefined();
+    state.thread.lineage = {
+      rootThreadId: "root",
+      parentThreadId: "root",
+      relationshipToParent: null,
+      sideChat: true,
+    } as never;
+    Drafts.setComposerDraftText(KEY, "explain this:\n/side is a command");
+    vi.mocked(Alert.alert).mockClear();
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side).toEqual([]);
+    expect(Alert.alert).toHaveBeenCalled();
   });
 
   it("keeps the safety stop and the edited text across a reload", async () => {
@@ -957,12 +1179,6 @@ async function reloadDrafts() {
 
 const HISTORY_SEED = Number(process.env.SIDE_HISTORY_SEED ?? 1);
 const HISTORY_COUNT = Number(process.env.SIDE_HISTORY_COUNT ?? 250);
-
-function plainText(text: string) {
-  return replaceComposerContextReferences(text, () => " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 function referenceAttachmentIds(text: string, draft: Drafts.ComposerDraft): ReadonlySet<string> {
   const records = new Map(
@@ -1028,6 +1244,8 @@ describe("random side-question histories", () => {
       let tokenN = 0;
       let fileN = 0;
       const tokens = new Set<string>();
+      const cloudQuestionPrompts = new Set<string>();
+      const undoRestoredPrompts = new Set<string>();
       const textHistory: string[] = [];
       const fail = (kind: string, detail: unknown): never => {
         throw new Error(
@@ -1072,15 +1290,10 @@ describe("random side-question histories", () => {
       const safetyStopExpected = (draft: Drafts.ComposerDraft) => {
         const split = splitSideQuestion(draft.text);
         const shown = draft.sentSideMessages?.find((entry) => entry.status === "shown");
-        if (split || !shown) return false;
-        const prompt = parseSideChatCommand(shown.draft.text)?.prompt ?? "";
-        const plainPrompt = plainText(prompt);
+        if (split || !hasInlineSideMarker(draft.text)) return false;
         return (
-          /\/(?:side|btw)(?=\s|$)/i.test(draft.text) &&
-          prompt.length > 0 &&
-          (draft.text.includes(prompt) ||
-            (plainPrompt.length > 0 &&
-              (plainText(draft.text).includes(plainPrompt) || draft.text.includes(plainPrompt))))
+          (shown !== undefined && savedQuestionStillInText(draft.text, shown)) ||
+          draft.sideQuestionSettings !== undefined
         );
       };
 
@@ -1442,6 +1655,14 @@ describe("random side-question histories", () => {
             kind = "undo";
             const previous = textHistory[Math.max(0, textHistory.length - 1 - int(3))]!;
             Drafts.setComposerDraftText(KEY, previous);
+            const restoredQuestion = splitSideQuestion(previous)?.question;
+            const restoredPrompt = restoredQuestion
+              ? (parseSideChatCommand(restoredQuestion)?.prompt ?? "")
+              : "";
+            if (restoredPrompt) {
+              cloudQuestionPrompts.delete(restoredPrompt);
+              undoRestoredPrompts.add(restoredPrompt);
+            }
             trace.push(`undo -> ${JSON.stringify(previous)}`);
           } else if (roll < 0.74) {
             kind = "pick";
@@ -1515,14 +1736,14 @@ describe("random side-question histories", () => {
             const caret = pick(safePositions);
             uiAttach([file(id)], caret);
             trace.push(`attach ${id} at ${caret} -> ${JSON.stringify(live().text)}`);
-          } else if (roll < 0.92) {
+          } else if (roll < 0.9) {
             kind = "reload";
             const textBefore = live().text;
             await reloadDrafts();
             if (live().text !== textBefore)
               fail("reload-changed-text", { textBefore, after: live().text });
             trace.push(`reload -> ${JSON.stringify(live().text)}`);
-          } else if (roll < 0.96 && messages().length > 0) {
+          } else if (roll < 0.93 && messages().length > 0) {
             kind = "lateArrival";
             const entry =
               messages().find((message) => message.status === "shown") ?? messages()[0]!;
@@ -1533,6 +1754,74 @@ describe("random side-question histories", () => {
             );
             if (!messages().some((message) => message.messageId === entry.messageId))
               trace.push("lateArrival removed entry");
+          } else if (roll < 0.98) {
+            kind = "cloud";
+            const env = EnvironmentId.make("secondary");
+            const archivedBefore = live();
+            const archivedSplit = splitSideQuestion(archivedBefore.text);
+            const archivedQuestionText = archivedSplit?.question ?? "";
+            const archivedTokens = [...archivedQuestionText.matchAll(/Q\d+/g)].map((m) => m[0]!);
+            const archivedPrompt = archivedSplit
+              ? (parseSideChatCommand(archivedSplit.question)?.prompt ?? "")
+              : "";
+            if (archivedPrompt && !undoRestoredPrompts.has(archivedPrompt))
+              cloudQuestionPrompts.add(archivedPrompt);
+            if (
+              archivedBefore.text.length > 0 ||
+              (archivedBefore.sentSideMessages?.length ?? 0) > 0
+            )
+              await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+            let livePrompt = "";
+            let createdLive = false;
+            if (rnd() < 0.55) {
+              createdLive = true;
+              const token = nextToken("Q");
+              const noteToken = rnd() < 0.7 ? nextToken("N") : null;
+              const note = noteToken
+                ? pick([`live note ${noteToken}`, `remember /side ${noteToken}`])
+                : "";
+              const question = `${pick(MARKERS)} ${token} live`;
+              const nextText = note ? `${note}\n\n${question}` : question;
+              textHistory.push(live().text);
+              Drafts.setComposerDraftText(KEY, nextText);
+              const beforeSend = live();
+              const shownBeforeCloud = displayed(server);
+              const sideN = server.calls.length;
+              const mainN = state.enqueue.mock.calls.length;
+              server.setNext("fail");
+              await realSend(server);
+              livePrompt =
+                parseSideChatCommand(splitSideQuestion(nextText)?.question ?? "")?.prompt ?? "";
+              if (livePrompt && !undoRestoredPrompts.has(livePrompt))
+                cloudQuestionPrompts.add(livePrompt);
+              verifySend(beforeSend, shownBeforeCloud, sideN, mainN, "fail");
+            }
+            await Drafts.restoreCloudComposerDrafts("acct");
+            const shownEntries = messages().filter((entry) => entry.status === "shown");
+            if (shownEntries.length > 1)
+              fail(
+                "cloud-multiple-shown-entries",
+                shownEntries.map((e) => e.messageId),
+              );
+            const screenQuestion = replaceComposerContextReferences(
+              splitSideQuestion(live().text)?.question ?? "",
+              () => " ",
+            ).replace(/\[[^\]]*\]\([^)]*\)/g, " ");
+            const screenQuestionTokens = [...screenQuestion.matchAll(/Q\d+/g)].map((m) => m[0]!);
+            if (new Set(screenQuestionTokens).size !== screenQuestionTokens.length)
+              fail("cloud-doubled-question-text", { text: live().text });
+            if (createdLive && archivedTokens.length > 0)
+              for (const token of archivedTokens)
+                if (live().text.includes(token))
+                  fail("cloud-archived-question-still-on-screen", {
+                    token,
+                    text: live().text,
+                  });
+            trace.push(
+              `cloud archived=${JSON.stringify(archivedBefore.text)} live=${createdLive} after=${JSON.stringify(
+                live().text,
+              )}`,
+            );
           } else {
             kind = "approval";
             const outcome = pick(["fail", "ok", "lostAck"] as const);
@@ -1563,6 +1852,14 @@ describe("random side-question histories", () => {
                 text: call.text,
               });
             callTexts.set(call.ids.messageId, call.text);
+          }
+          for (const prompt of cloudQuestionPrompts) {
+            const runs = [...server.ran.values()].filter((text) => text === prompt).length;
+            if (runs > 1)
+              fail("cloud-question-ran-twice", {
+                prompt,
+                runs: [...server.ran.values()].filter((text) => text === prompt),
+              });
           }
         }
       } finally {
