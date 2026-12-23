@@ -348,7 +348,8 @@ interface ActivePiTurn {
       readonly requestId: string;
       readonly prompt: string;
       accepted: boolean;
-      queuedText?: string;
+      /** A queue change before the reply can make ownership permanently ambiguous. */
+      queuedText?: string | null;
     }
   >;
   stopTreeRefs?: PiTurnTreeRefs | null;
@@ -2563,23 +2564,24 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             return;
           }
           case "queue_update": {
-            // Pi appends one expanded input before replying. Later requests may already
-            // be in flight. Only bind the new slot if the preceding queue still matches.
-            const steering = event["steering"];
-            if (turn && Array.isArray(steering)) {
-              turn.sawSteeringQueue = true;
-              const pending = [...turn.unreadSteers.values()];
-              const index = steering.length - 1;
-              const added = pending[index];
-              if (
-                added &&
-                !added.accepted &&
-                added.queuedText === undefined &&
-                typeof steering[index] === "string" &&
-                pending.slice(0, index).every((steer, i) => steer.queuedText === steering[i])
-              )
-                added.queuedText = steering[index];
-            }
+            // Extensions can also enqueue steers. Only one new slot following the
+            // already attributed prefix can belong to the next prompt. Once ambiguous,
+            // a shorter queue cannot prove ownership again.
+            const queue = event["steering"];
+            if (!turn || !Array.isArray(queue)) return;
+            turn.sawSteeringQueue = true;
+            const pending = [...turn.unreadSteers.values()];
+            const index = pending.findIndex((steer) => !steer.accepted);
+            const candidate = pending[index];
+            if (!candidate) return;
+            const text = queue[index];
+            candidate.queuedText =
+              queue.length === index + 1 &&
+              typeof text === "string" &&
+              (candidate.queuedText === undefined || candidate.queuedText === text) &&
+              pending.slice(0, index).every((prior, i) => prior.queuedText === queue[i])
+                ? text
+                : null;
             return;
           }
           case "message_start": {
@@ -2597,7 +2599,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               const match = pending.find(([, steer]) =>
                 requestId !== undefined
                   ? requestId === steer.requestId
-                  : text === (steer.queuedText ?? steer.prompt),
+                  : turn.sawSteeringQueue
+                    ? steer.accepted && text === steer.queuedText
+                    : text === steer.prompt,
               );
               // Older Pi lacks IDs and queue snapshots. Only consume an accepted slot,
               // in order, for a textless start or a slash expansion. Never consume the turn opener.

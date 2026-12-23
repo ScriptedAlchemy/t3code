@@ -2660,6 +2660,12 @@ describe("PiAdapter", () => {
       }),
   );
 
+  const readSteerIds = (harness: AdapterHarness.AdapterHarness) =>
+    harness
+      .eventsOf("steer.updated")
+      .filter((e) => e.status === "completed")
+      .map((e) => e.messageId);
+
   piTest(
     "matches rewritten Pi steers in order without crediting other or unaccepted prompts",
     Effect.gen(function* () {
@@ -2690,10 +2696,7 @@ describe("PiAdapter", () => {
       yield* read("Expanded first");
       yield* fake.emitTurnEnd();
       yield* turn.awaitTerminal();
-      const reads = harness
-        .eventsOf("steer.updated")
-        .filter((e) => e.status === "completed")
-        .map((e) => e.messageId);
+      const reads = readSteerIds(harness);
       assert.deepEqual(reads, [first]);
       assert.notInclude(reads, second);
     }),
@@ -2731,13 +2734,121 @@ describe("PiAdapter", () => {
       });
       yield* fake.emitTurnEnd();
       yield* turn.awaitTerminal();
-      const reads = harness
-        .eventsOf("steer.updated")
-        .filter((e) => e.status === "completed")
-        .map((e) => e.messageId);
+      const reads = readSteerIds(harness);
       assert.notInclude(reads, first);
       assert.deepEqual(reads, [second]);
     }),
+  );
+
+  piTest(
+    "an older Pi re-reporting the turn opener does not confirm a slash steer",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.deferNextLifecycle("prompt");
+      const steer = yield* turn.steer("/review src");
+      const a = yield* fake.takeRequest("prompt");
+      yield* fake.emit(pi.promptAck({ id: a["id"], data: { disposition: "queued" } }));
+      yield* fake.emit({
+        type: "message_start",
+        message: { role: "user", content: [{ type: "text", text: "Hello pi" }] },
+      });
+      yield* fake.emitTurnEnd();
+      yield* turn.awaitTerminal();
+      assert.notInclude(readSteerIds(harness), steer);
+    }),
+  );
+
+  piTest(
+    "an older Pi does not confirm a slash steer it has not accepted",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.deferNextLifecycle("prompt");
+      const steer = yield* turn.steer("/review src");
+      const a = yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "message_start",
+        message: { role: "user", content: [{ type: "text", text: "Some other input" }] },
+      });
+      yield* fake.emit(pi.promptAck({ id: a["id"], data: { disposition: "queued" } }));
+      yield* fake.emitTurnEnd();
+      yield* turn.awaitTerminal();
+      assert.notInclude(readSteerIds(harness), steer);
+    }),
+  );
+
+  piTest(
+    "a queue slot after an unmatched entry is not bound to the next steer",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.deferNextLifecycle("prompt");
+      const first = yield* turn.steer("/first");
+      const a = yield* fake.takeRequest("prompt");
+      fake.deferNextLifecycle("prompt");
+      const second = yield* turn.steer("/second");
+      const b = yield* fake.takeRequest("prompt");
+      // Two entries arrive at once: T3 cannot tell which slot is whose.
+      yield* fake.emit({ type: "queue_update", steering: ["Foreign", "Other"], followUp: [] });
+      yield* fake.emit(pi.promptAck({ id: a["id"], data: { disposition: "queued" } }));
+      yield* fake.emit(pi.promptAck({ id: b["id"], data: { disposition: "queued" } }));
+      yield* fake.emit({
+        type: "message_start",
+        message: { role: "user", content: [{ type: "text", text: "Other" }] },
+      });
+      yield* fake.emitTurnEnd();
+      yield* turn.awaitTerminal();
+      assert.notInclude(readSteerIds(harness), second);
+      assert.notInclude(readSteerIds(harness), first);
+    }),
+  );
+
+  piEach(
+    ["end", "Stop", "queue changed before reply"] as const,
+    "an extension's own steering entry is not credited to a T3 steer (%s)",
+    (ending) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const turn = yield* beginTurn(thread, fake);
+        fake.deferNextLifecycle("prompt");
+        const steer = yield* turn.steer("/review src");
+        const a = yield* fake.takeRequest("prompt");
+        // An extension queues its own steering message before Pi queues T3's expansion.
+        yield* fake.emit({ type: "queue_update", steering: ["Extension note"], followUp: [] });
+        yield* fake.emit({
+          type: "queue_update",
+          steering: ["Extension note", "Review the code in src"],
+          followUp: [],
+        });
+        if (ending === "queue changed before reply")
+          yield* fake.emit({ type: "queue_update", steering: ["Extension note"], followUp: [] });
+        yield* fake.emit(pi.promptAck({ id: a["id"], data: { disposition: "queued" } }));
+        yield* fake.emit({
+          type: "queue_update",
+          steering: ["Review the code in src"],
+          followUp: [],
+        });
+        yield* fake.emit({
+          type: "message_start",
+          message: { role: "user", content: [{ type: "text", text: "Extension note" }] },
+        });
+        if (ending === "Stop") {
+          fake.setStreaming(true);
+          yield* turn.interrupt();
+          yield* fake.takeRequest("abort");
+          fake.setStreaming(false);
+          yield* fake.emit(pi.settled(true));
+        } else yield* fake.emitTurnEnd();
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          harness
+            .eventsOf("steer.updated")
+            .filter((event) => event.messageId === steer)
+            .map((event) => event.status),
+          ending === "Stop" ? ["pending", "cancelled"] : ["pending"],
+        );
+      }),
   );
 
   piTest(
