@@ -122,6 +122,20 @@ const read = (
   );
 
 describe("readOpenPullRequests", () => {
+  it.effect("does not look up a remote without the folder proof service", () =>
+    Effect.gen(function* () {
+      const unexpected = () => Effect.die("looked up an unproven folder");
+      const read = readOpenPullRequests(
+        project,
+        { get: () => Effect.succeedSome(project) },
+        { list: unexpected, repositoryFolders: unexpected },
+        undefined,
+        Effect.succeed(true),
+      );
+      expect(yield* Effect.flip(read)).toMatchObject({ reason: "unavailable" });
+    }),
+  );
+
   it.effect("describes each open pull request and nothing private about the viewer", () =>
     Effect.gen(function* () {
       const result = yield* readOpenPullRequests(

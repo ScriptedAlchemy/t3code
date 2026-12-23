@@ -630,11 +630,11 @@ describe("project-scoped feature operations", () => {
     Effect.gen(function* () {
       const calls: string[] = [];
       const context = yield* Layer.build(
-        Layer.mergeAll(
-          layerRecords,
-          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-            getEnvironmentId: Effect.succeed(environmentId),
-          }),
+        FeatureProjectRepositories.layer.pipe(
+          Layer.provide(TaskFolderStore.layer),
+          Layer.provideMerge(Layer.mergeAll(layerRecords, layerIdentity)),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(NodeServices.layer),
         ),
       );
       let retainedIssues: FeatureServiceInvocation["Service"]["readOpenIssues"];

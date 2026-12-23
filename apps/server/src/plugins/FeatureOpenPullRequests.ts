@@ -82,20 +82,17 @@ export function readOpenPullRequests(
   const verifyProject = verifyAdmittedProject(admitted, projects, isCurrent);
 
   const look = (project: ProjectRow) =>
-    repositories?.readableFolders(project).pipe(Effect.mapError(unavailable)) ?? Effect.undefined;
+    repositories?.readableFolders(project).pipe(Effect.mapError(unavailable)) ?? unavailable();
 
   return Effect.gen(function* () {
     const before = yield* verifyProject;
     const proven = yield* look(before);
     const sources = yield* service
-      .repositoryFolders(admitted.projectId, proven?.folders)
+      .repositoryFolders(admitted.projectId, proven.folders)
       .pipe(Effect.mapError(unavailable));
     const page = yield* (
       sources.listOpen ??
-      service.list(
-        { projectId: admitted.projectId, state: "open" },
-        proven && [...proven.folders.keys()],
-      )
+      service.list({ projectId: admitted.projectId, state: "open" }, [...proven.folders.keys()])
     ).pipe(
       // A plugin may not spend the quota reserved for what the user does.
       Effect.provideService(SourceControlRateLimit.Interactive, false),
@@ -106,7 +103,7 @@ export function readOpenPullRequests(
       Effect.timeout("30 seconds"),
       Effect.mapError(unavailable),
     );
-    if (page.providers.length === 0 && proven?.complete !== false && !proven?.restrictedRoot)
+    if (page.providers.length === 0 && proven.complete !== false && !proven.restrictedRoot)
       return yield* unavailable();
 
     const failures = new Set<FeatureOpenPullRequests["failures"][number]>(
@@ -115,21 +112,18 @@ export function readOpenPullRequests(
     if (failures.size === 0 && page.providers.some((provider) => !provider.configured)) {
       failures.add("unsupported");
     }
-    if (proven?.restrictedRoot) failures.add("project-folder-restricted");
+    if (proven.restrictedRoot) failures.add("project-folder-restricted");
     const still = yield* look(before);
     if (
-      proven?.restrictedRoot !== still?.restrictedRoot ||
-      proven?.complete !== still?.complete ||
-      proven?.folders.size !== still?.folders.size ||
-      (proven &&
-        [...proven.folders].some(
-          ([folder, proof]) => proof.key !== still?.folders.get(folder)?.key,
-        ))
+      proven.restrictedRoot !== still.restrictedRoot ||
+      proven.complete !== still.complete ||
+      proven.folders.size !== still.folders.size ||
+      [...proven.folders].some(([folder, proof]) => proof.key !== still.folders.get(folder)?.key)
     )
       return yield* unavailable();
     const vouches = (folder: string) => {
-      const key = proven?.folders.get(folder)?.key;
-      return proven === undefined || (key !== undefined && key === still?.folders.get(folder)?.key);
+      const key = proven.folders.get(folder)?.key;
+      return key !== undefined && key === still.folders.get(folder)?.key;
     };
     // Several folders can be checkouts of one repository.
     const approved = new Set(
@@ -137,8 +131,8 @@ export function readOpenPullRequests(
     );
     if (
       !sources.wasListed(page) ||
-      proven?.complete === false ||
-      still?.complete === false ||
+      proven.complete === false ||
+      still.complete === false ||
       !sources.repositories.every(({ folders }) => folders.every(vouches))
     ) {
       failures.add("failed");
