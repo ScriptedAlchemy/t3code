@@ -249,11 +249,12 @@ it.live.each([
 // The previous version recorded a new steer as `completed` and left the outbox
 // effect to send it. An upgrade restart while that effect still waits must not drop it unseen.
 it.live.each([
-  { when: "had not sent", handedOver: false },
-  { when: "was still handing over", handedOver: true },
+  { when: "had not sent", handedOver: false, quit: false },
+  { when: "cancelled on shutdown before sending", handedOver: false, quit: true },
+  { when: "was still handing over", handedOver: true, quit: false },
 ] as const)(
   "an upgrade restart neither loses nor repeats a steer an older server $when",
-  ({ handedOver }) =>
+  ({ handedOver, quit }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const database = SqlitePersistence.layerFromPath(
@@ -347,6 +348,13 @@ it.live.each([
               },
             ],
           });
+          if (quit) {
+            yield* (yield* EffectOutbox.EffectOutboxV2).cancelUnsettled({
+              threadId,
+              effectTypes: ["provider-turn.steer"],
+              reason: "Cancelled because the server shut down before the provider work completed.",
+            });
+          }
         }),
       );
       yield* server(
@@ -365,6 +373,14 @@ it.live.each([
               candidate.type === "system_notice" &&
               candidate.title === "Steer delivery not confirmed",
           ).length;
+          if (quit) {
+            assert.isTrue(runs.find((run) => run.userMessageId === "message:steer")?.queueHeld);
+            assert.equal(
+              turnItems.find((i) => i.type === "user_message" && i.messageId === "message:steer")
+                ?.status,
+              "pending",
+            );
+          }
           const outcome = { steers: steers.length, queued, notices };
           // Either sent exactly once in total, or held to be sent, or the agent may have it and
           // the user is told so exactly once.

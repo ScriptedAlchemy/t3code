@@ -636,6 +636,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         },
         { discard: true },
       );
+    // A clean shutdown on an older server cancelled a steer before its first claim,
+    // leaving the optimistic completion in the transcript. Never revive user cancellations.
+    const recoverableSteer = sql`effect_type = 'provider-turn.steer' AND (
+      status IN ('pending', 'running') OR (
+        status = 'cancelled' AND attempt_count = 0
+        AND last_error = 'Cancelled because the server shut down before the provider work completed.'
+      )
+    )`;
     const effectPayload = sql`CASE
       WHEN json_valid(orchestration_v2_effect_outbox.payload_json)
       THEN orchestration_v2_effect_outbox.payload_json ELSE '{}' END`;
@@ -1083,8 +1091,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       listUnsettledSteerThreadIds: Effect.fn("EffectOutbox.listUnsettledSteerThreadIds")(() =>
         sql<{ readonly thread_id: ThreadId }>`
           SELECT DISTINCT thread_id FROM orchestration_v2_effect_outbox
-          WHERE status IN ('pending', 'running') AND effect_type = 'provider-turn.steer'
-            AND (${policyAdmissionState(true)}) IS NULL
+          WHERE ${recoverableSteer}
         `.pipe(
           Effect.map((rows) => rows.map((row) => row.thread_id)),
           Effect.mapError(
@@ -1096,10 +1103,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* (threadId) {
           const rows = yield* sql<EffectRow>`
             SELECT * FROM orchestration_v2_effect_outbox
-            WHERE status IN ('pending', 'running')
-              AND effect_type = 'provider-turn.steer'
-              AND thread_id = ${threadId}
-              AND (${policyAdmissionState(true)}) IS NULL
+            WHERE ${recoverableSteer} AND thread_id = ${threadId}
             ORDER BY created_at ASC, effect_id ASC
           `;
           return yield* decodeRows("list-unsettled-steers", rows);
