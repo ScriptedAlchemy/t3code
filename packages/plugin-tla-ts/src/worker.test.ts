@@ -211,6 +211,24 @@ const guards = [
     property: "savesOnlyWhileOn",
     steps: ["startPass", "callModel", "setSummaries(FALSE)", "receiveReply(TRUE)", "saveSummary"],
   },
+  {
+    model: "task-cancel.tla.ts",
+    off: ["KEEPS_PERSONS_MESSAGES"],
+    property: "personsMessageIsKept",
+    steps: ["editOlder", "cancelTask"],
+  },
+  {
+    model: "task-cancel.tla.ts",
+    off: ["DETACHES_EVERY_KEPT_MESSAGE"],
+    property: "keptMessageLeavesTheTask",
+    steps: ["editOlder", "cancelTask", "runOlder"],
+  },
+  {
+    model: "task-cancel.tla.ts",
+    off: ["REMOVES_IN_COMMIT"],
+    property: "cancelledTaskEnds",
+    steps: ["cancelTask", "editNewer", "removeQueued"],
+  },
 ];
 
 const layer = Layer.merge(NodeServices.layer, NodeCrypto.layerDigest);

@@ -6075,6 +6075,23 @@ describe("OrchestratorMcpService thread stop", () => {
             occurredAt: edited.requestedAt,
             payload: { ...edited, delegatedTaskId: task.id },
           });
+          // A newer follow-up of the same task that nobody edited is the run task_cancel targets.
+          const newest = yield* service.sendToThread(owner, {
+            threadId: childThreadId,
+            message: "And the network",
+            mode: "queue",
+            clientRequestId: "queue-third-follow-up",
+          });
+          const newestRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+          assert.equal(newestRun.id, newest.runId);
+          yield* projections.apply({
+            id: EventId.make("event:newest-follow-up-task"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: newestRun.id,
+            occurredAt: newestRun.requestedAt,
+            payload: { ...newestRun, delegatedTaskId: task.id },
+          });
           const cancelled = yield* service.cancelTask(owner, {
             taskId: task.id,
             clientRequestId: "cancel-task",
@@ -6090,7 +6107,11 @@ describe("OrchestratorMcpService thread stop", () => {
           const kept = [persons.id, followUp.runId];
           for (const id of kept)
             assert.equal(childAfter.runs.find((run) => run.id === id)?.status, "queued");
-          assert.equal((yield* service.taskStatus(owner, task.id)).workState, "result_available");
+          assert.equal(childAfter.runs.find((run) => run.id === newest.runId)?.status, "cancelled");
+          // The kept follow-up must not report to the cancelled task when it runs later.
+          assert.isUndefined(
+            childAfter.runs.find((run) => run.id === followUp.runId)?.delegatedTaskId,
+          );
           const runs = childAfter.runs.filter((run) => !kept.includes(run.id));
           assert.isFalse(Orchestrator.threadHasUnfinishedWork({ ...childAfter, runs }));
         }).pipe(Effect.provide(layerTest));
