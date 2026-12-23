@@ -6047,6 +6047,34 @@ describe("OrchestratorMcpService thread stop", () => {
             creationSource: "mcp",
             senderThreadId: parentThreadId,
           });
+          // So does the parent's own follow-up once a person rewrites it.
+          const followUp = yield* service.sendToThread(owner, {
+            threadId: childThreadId,
+            message: "Check the disk too",
+            mode: "queue",
+            clientRequestId: "queue-second-follow-up",
+          });
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("person-edits-follow-up"),
+            threadId: childThreadId,
+            runId: followUp.runId!,
+            text: "Check only the disk",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          // A follow-up to a finished child is a task of its own, so cancelling reaches it by task.
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const edited = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+          assert.equal(edited.id, followUp.runId);
+          yield* projections.apply({
+            id: EventId.make("event:follow-up-task"),
+            type: "run.updated",
+            threadId: childThreadId,
+            runId: edited.id,
+            occurredAt: edited.requestedAt,
+            payload: { ...edited, delegatedTaskId: task.id },
+          });
           const cancelled = yield* service.cancelTask(owner, {
             taskId: task.id,
             clientRequestId: "cancel-task",
@@ -6059,8 +6087,10 @@ describe("OrchestratorMcpService thread stop", () => {
             "interrupted",
           );
           assert.equal(childAfter.runs.find((run) => run.id === sent.runId)?.status, "cancelled");
-          assert.equal(childAfter.runs.find((run) => run.id === persons.id)?.status, "queued");
-          const runs = childAfter.runs.filter((run) => run.id !== persons.id);
+          const kept = [persons.id, followUp.runId];
+          for (const id of kept)
+            assert.equal(childAfter.runs.find((run) => run.id === id)?.status, "queued");
+          const runs = childAfter.runs.filter((run) => !kept.includes(run.id));
           assert.isFalse(Orchestrator.threadHasUnfinishedWork({ ...childAfter, runs }));
         }).pipe(Effect.provide(layerTest));
       }),

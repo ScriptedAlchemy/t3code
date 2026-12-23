@@ -3787,25 +3787,28 @@ const make = Effect.gen(function* () {
         const stopped = yield* threadManagement
           .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError(threadManagementFailure));
+        const personsMessageIds = new Set(
+          stopped.messages
+            .filter((message) => queuedMessageOwner(message) === "user")
+            .map((message) => message.id),
+        );
         const parentMessageIds = new Set(
           stopped.messages
-            .filter(
-              (message) =>
-                message.senderThreadId === scope.thread.threadId &&
-                queuedMessageOwner(message) !== "user",
-            )
+            .filter((message) => message.senderThreadId === scope.thread.threadId)
             .map((message) => message.id),
         );
         for (const run of stopped.runs) {
           if (
             run.status !== "queued" ||
+            personsMessageIds.has(run.userMessageId) ||
             (run.delegatedTaskId !== input.taskId &&
               run.id !== current.childRunId &&
               !parentMessageIds.has(run.userMessageId))
           )
             continue;
           // Stop preserves the queue for Resume. Cancelling a task must also
-          // remove its queued turns, including the parent's follow-ups and held ones.
+          // remove its queued turns, including the parent's follow-ups and held ones, but not a
+          // message a person wrote or edited.
           yield* threadManagement
             .dispatch({
               type: "queued-run.cancel",
