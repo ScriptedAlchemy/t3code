@@ -17420,7 +17420,6 @@
   "73c2ae7a56f0cb77": "Funktionserweiterungen",
   "a4969565290fdef2": "Startet noch. Es ist hier verfügbar, sobald es bereit ist.",
   "78945b092c503d2d": "Wartet auf ein anderes Plugin, das es benötigt.",
-  "9dddf2448abea6b7": "Nicht gestartet. Das Serverprotokoll zeigt, welcher Schritt fehlgeschlagen ist.",
   "8629b6a1f81cbaa5": "Nicht gestartet. Starte T3 Code neu, um es erneut zu versuchen.",
   "35f731166a75fa9f": "Während des Starts geändert. Starte T3 Code neu, um die Änderung zu übernehmen.",
   "02219ce936e20269": "Bereit. Lade neu, um es hier zu verwenden.",
@@ -25379,6 +25378,7 @@
     },
     " neu, um abzuschließen"
   ],
+  "2d23211033f92df6": "Plugin-Änderungen gelten nach dem Neustart. Ein Neustart stoppt laufende Agenten.",
   "2324ba2b5457fce4": "Provider-Plugins werden außerhalb von T3 Code festgelegt",
   "2517dab3e0e80993": "App-Plugins werden außerhalb von T3 Code festgelegt",
   "6bf133e5b806bd4f": [
@@ -25541,7 +25541,6 @@
     },
     " führt dieses Plugin aus, aber diese App hat es nicht geladen. Wenn Neuladen nicht hilft, installiere das Plugin auf dem Rechner, der die App bereitstellt."
   ],
-  "99d0664a2e0b92a1": "Plugin-Änderungen gelten nach dem Neustart. Beende die T3-Code-App auf diesem Rechner und öffne sie wieder, oder starte den Server neu, wenn er ohne die App läuft. Ein Neustart stoppt laufende Agenten.",
   "0eaff39ddd09585f": "Plugin wird geladen…",
   "6aab57afadf6f153": "Vor der Installation",
   "ecd547300ae54f58": "Neustart erforderlich",
@@ -25561,5 +25560,100 @@
       "v": "v"
     },
     " neu gestartet hast. Falls es Optionen hat, legst du sie auf dieser Seite fest."
-  ]
+  ],
+  "97f2e1a8a95c7c51": "Starte diese Umgebung neu, um das Peekaboo-Plugin zu verwenden.",
+  "bc74a5a861b9f496": "Mit dem Deaktivieren von Peekaboo wurde auch der Zugriff ausgeschaltet. Schalte ihn wieder ein, nachdem du das Plugin aktiviert und neu gestartet hast.",
+  "345dd7e8462fbf7a": "Nicht gestartet. Falls es in dieser Umgebung eingerichtet werden muss, schließe das ab und starte T3 Code neu. Das Serverprotokoll zeigt, welcher Schritt fehlgeschlagen ist.",
+  "1b94344a40d3b431": "Diese Umgebung kann es nicht ausführen. Der Grund steht im Serverprotokoll.",
+  "399045ffedf327fd": "Modellnutzung",
+  "1528be0563b08f97": "Agentenläufe, die es in Threads startet, werden hier weder begrenzt noch gezählt.",
+  "1cebc07daa63a1ba": "Modellaufrufe im Hintergrund",
+  "d8aa7e66e97ef5d5": "Für alle Plugins pausiert.",
+  "4470088f510e74ee": "Limits für alle Plugins",
+  "ee1f3ff02fb64ddf": "Immer erlaubte Tools",
+  "9dd7bb18a26da4c2": "Agenten verwenden diese Tools, ohne dich zu fragen.",
+  "394f80b18404035c": "Änderungen hier gelten nach einem Neustart.",
+  "ac1e976e69a027c2": "Wo du es findest",
+  "aece6dffdce6baf7": "Ein Panel in Threads, die du gestartet hast. Öffne es mit + im rechten Panel oder suche in der Befehlspalette danach.",
+  "9da2aa370f25707f": "Nachrichteneditor",
+  "1d004af8d64d4ef4": "Fügt Bedienelemente unter dem Text hinzu, den du in einem Thread schreibst.",
+  "4984b069e93dc2f7": "Der Server hat nicht geantwortet und wurde daher nicht neu gestartet.",
+  "c75197998c328a75": "Der Server ist nicht zurückgekehrt. Prüfe T3 Code auf diesem Rechner.",
+  "b631ed84236a4fa3": "Neu starten",
+  "2c6667c682fec5da": [
+    "T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " neu starten?"
+  ],
+  "71e31e55e0342aff": "Dort laufen keine Agenten.",
+  "b2322a813dc971d9": "T3 Code setzt unterbrochene Threads nach dem Neustart fort, soweit möglich.",
+  "e3a99102d006e274": "Befehle in Terminals dort werden ebenfalls beendet.",
+  "08e32852ba2b6dde": [
+    "Beende auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " die T3 Code-Desktop-App und öffne sie erneut."
+  ],
+  "cc080536941a85b1": [
+    "Führe auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    " aus."
+  ],
+  "d74945456a2da33c": [
+    "Wenn diese App T3 Code dort über SSH gestartet hat, beende die App und öffne sie erneut. Andernfalls stoppe T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " und starte es mit demselben Befehl wie zuvor."
+  ],
+  "fe0e394a916ee70c": [
+    "Drücke in dem Terminal, in dem T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " läuft, ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Führe dann denselben Befehl wie zuvor aus."
+  ],
+  "04aca7cb400f1bbd": ["T3 Code auf ", ["environment"], " wurde neu gestartet"],
+  "dc6df0a5478ff928": ["T3 Code auf ", ["environment"], " konnte nicht neu gestartet werden"],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " laufender Agent wird gestoppt."],
+        "other": [["count"], " laufende Agenten werden gestoppt."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wird neu gestartet…"
+  ],
+  "6caa5104aba19026": "Diese Seite verbindet sich von selbst wieder."
 }

@@ -17432,7 +17432,6 @@
   "73c2ae7a56f0cb77": "Modules complémentaires",
   "a4969565290fdef2": "Démarrage toujours en cours. L’extension sera disponible ici dès qu’elle sera prête.",
   "78945b092c503d2d": "En attente d’une autre extension dont elle dépend.",
-  "9dddf2448abea6b7": "N’a pas démarré. Le journal du serveur indique l’étape qui a échoué.",
   "8629b6a1f81cbaa5": "N’a pas démarré. Redémarrez T3 Code pour réessayer.",
   "35f731166a75fa9f": "L’extension a été modifiée pendant son démarrage. Redémarrez T3 Code pour appliquer la modification.",
   "02219ce936e20269": "Prêt. Rechargez pour l’utiliser ici.",
@@ -25434,6 +25433,7 @@
     },
     " pour terminer"
   ],
+  "2d23211033f92df6": "Les changements de plugins prennent effet après le redémarrage. Redémarrer arrête les agents en cours.",
   "2324ba2b5457fce4": "Les plugins de fournisseur sont définis hors de T3 Code",
   "2517dab3e0e80993": "Les plugins de l’app sont définis hors de T3 Code",
   "6bf133e5b806bd4f": [
@@ -25596,7 +25596,6 @@
     },
     " exécute ce plugin, mais cette app ne l’a pas chargé. Si recharger ne suffit pas, installez le plugin sur la machine qui sert l’app."
   ],
-  "99d0664a2e0b92a1": "Les changements de plugins prennent effet après le redémarrage. Quittez puis rouvrez l’app T3 Code sur cette machine, ou redémarrez son serveur s’il fonctionne sans l’app. Redémarrer arrête les agents en cours.",
   "0eaff39ddd09585f": "Chargement du plugin…",
   "6aab57afadf6f153": "Avant l’installation",
   "ecd547300ae54f58": "Redémarrage nécessaire",
@@ -25616,5 +25615,100 @@
       "v": "v"
     },
     ". S’il a des options, vous les réglez sur cette page."
-  ]
+  ],
+  "97f2e1a8a95c7c51": "Redémarrez cet environnement pour utiliser le plugin Peekaboo.",
+  "bc74a5a861b9f496": "La désactivation de Peekaboo a aussi désactivé son accès. Après avoir activé le plugin et redémarré, réactivez l’accès.",
+  "345dd7e8462fbf7a": "N’a pas démarré. Si une configuration est nécessaire dans cet environnement, terminez-la puis redémarrez T3 Code. Le journal du serveur indique l’étape qui a échoué.",
+  "1b94344a40d3b431": "Cet environnement ne peut pas l’exécuter. Le journal du serveur indique pourquoi.",
+  "399045ffedf327fd": "Utilisation des modèles",
+  "1528be0563b08f97": "Les exécutions d’agents qu’elle lance dans des fils ne sont ni limitées ni comptées ici.",
+  "1cebc07daa63a1ba": "Appels de modèles en arrière-plan",
+  "d8aa7e66e97ef5d5": "Suspendu pour toutes les extensions.",
+  "4470088f510e74ee": "Limites pour toutes les extensions",
+  "ee1f3ff02fb64ddf": "Outils toujours autorisés",
+  "9dd7bb18a26da4c2": "Les agents utilisent ces outils sans vous demander.",
+  "394f80b18404035c": "Les changements effectués ici s’appliquent après un redémarrage.",
+  "ac1e976e69a027c2": "Où le trouver",
+  "aece6dffdce6baf7": "Un panneau dans les fils que vous avez démarrés. Ouvrez-le avec + dans le panneau de droite, ou cherchez-le dans la palette de commandes.",
+  "9da2aa370f25707f": "Éditeur de messages",
+  "1d004af8d64d4ef4": "Ajoute des commandes sous le texte que vous écrivez dans un fil.",
+  "4984b069e93dc2f7": "Le serveur n’a pas répondu, il n’a donc pas été redémarré.",
+  "c75197998c328a75": "Le serveur n’est pas revenu. Vérifiez T3 Code sur cette machine.",
+  "b631ed84236a4fa3": "Redémarrer",
+  "2c6667c682fec5da": [
+    "Redémarrer T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ?"
+  ],
+  "71e31e55e0342aff": "Aucun agent n’y est en cours d’exécution.",
+  "b2322a813dc971d9": "T3 Code reprend les fils interrompus après le redémarrage lorsque c’est possible.",
+  "e3a99102d006e274": "Les commandes dans les terminaux s’y arrêtent aussi.",
+  "08e32852ba2b6dde": [
+    "Sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", quittez l’application de bureau T3 Code, puis rouvrez-la."
+  ],
+  "cc080536941a85b1": [
+    "Sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", exécutez ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "Si cette application y a démarré T3 Code via SSH, quittez-la puis rouvrez-la. Sinon, arrêtez T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " et démarrez-le avec la même commande qu’avant."
+  ],
+  "fe0e394a916ee70c": [
+    "Dans le terminal qui exécute T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", appuyez sur ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Exécutez ensuite la même commande qu’avant."
+  ],
+  "04aca7cb400f1bbd": ["T3 Code a redémarré sur ", ["environment"]],
+  "dc6df0a5478ff928": ["Impossible de redémarrer T3 Code sur ", ["environment"]],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent en cours s’arrêtera."],
+        "other": [["count"], " agents en cours s’arrêteront."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Redémarrage de T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "Cette page se reconnecte toute seule."
 }

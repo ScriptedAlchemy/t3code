@@ -1,21 +1,31 @@
-import type { PluginCatalog, PluginCatalogEntry, PluginKind } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  PluginCatalog,
+  PluginCatalogEntry,
+  PluginKind,
+} from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { BotIcon, InfoIcon, PuzzleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { BotIcon, InfoIcon, PuzzleIcon, TriangleAlertIcon } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { PluginRestartNotice } from "./PluginRestartNotice";
 
 /** What holds for every plugin on the environment, or for one kind on a details page. */
 export function PluginNotices({
   catalog,
   canChange,
+  environmentId,
   environmentLabel,
+  busy,
   kind,
 }: {
   readonly catalog: PluginCatalog;
   readonly canChange: boolean;
+  readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  readonly busy: boolean;
   readonly kind?: PluginKind;
 }) {
   const overridden = [
@@ -25,21 +35,11 @@ export function PluginNotices({
   return (
     <>
       {catalog.restartRequired ? (
-        <Alert variant="info">
-          <RotateCwIcon />
-          <AlertTitle>
-            <T>
-              Restart T3 Code on <Var>{environmentLabel}</Var> to finish
-            </T>
-          </AlertTitle>
-          <AlertDescription>
-            <T>
-              Plugin changes start after the restart. Quit and reopen the T3 Code app on that
-              machine, or restart its server if it runs without the app. Restarting stops running
-              agents.
-            </T>
-          </AlertDescription>
-        </Alert>
+        <PluginRestartNotice
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          busy={busy}
+        />
       ) : null}
       {overridden.map((variable) => (
         <Alert key={variable} variant="warning">
