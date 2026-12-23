@@ -162,7 +162,7 @@ function makeTestAdapter(input: {
   // ACP cannot truncate, so its rollback answers with a fresh, empty native session.
   // Claude answers a rewind to the start of a thread with a new provider thread on an empty session.
   readonly rollbackTargets?: Array<ProviderAdapter.ProviderAdapterRollbackTarget>;
-  readonly rollback?: "truncates" | "replaces_native_thread" | "replaces_provider_thread";
+  readonly rollback?: "truncates" | "forks" | "replaces_native_thread" | "replaces_provider_thread";
   readonly beforeForcedNativeThread?: Effect.Effect<void>;
   readonly unloadThread?: ProviderAdapter.ProviderAdapterSessionRuntime["unloadThread"];
 }): ProviderAdapter.ProviderAdapter["Service"] {
@@ -588,6 +588,7 @@ function makeTestAdapter(input: {
                       ? providerThread
                       : {
                           ...providerThread,
+                          ...(input.rollback === "forks" ? { status: "idle" as const } : {}),
                           ...(input.rollback === "replaces_provider_thread"
                             ? {
                                 id: ProviderThreadId.make(`${providerThread.id}:after-rollback`),
@@ -2744,6 +2745,10 @@ describe("orchestration v2 provider switching", () => {
   // Main persisted neither native reference and left the transfer open on success.
   const legacyReplacementEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
     events.flatMap((event): OrchestrationV2DomainEvent[] => {
+      if (event.type === "provider-thread.updated") {
+        const { nativeHistory: _history, ...payload } = event.payload;
+        return [{ ...event, payload }];
+      }
       if (
         event.type !== "context-transfer.updated" ||
         event.payload.resolution?.strategy !== "portable_context"
@@ -2832,7 +2837,8 @@ describe("orchestration v2 provider switching", () => {
       point: "unstored" | "stored" | "committed" | "legacy",
     ) {
       yield* loseSession;
-      yield* send("Request held");
+      const possiblySent = point === "committed" || point === "legacy";
+      yield* send(possiblySent ? "Request unconfirmed" : "Request held");
       const heldRunId = (yield* read).runs.at(-1)!.id;
       const stopped = yield* Deferred.make<void>();
       const write = eventSink.writeIfRunCurrent;
@@ -2857,9 +2863,12 @@ describe("orchestration v2 provider switching", () => {
       yield* Deferred.await(stopped);
       yield* Fiber.interrupt(dying);
       yield* recovery.recover;
-      const held = yield* read;
-      assert.equal(held.runs.find((r) => r.id === heldRunId)?.status, "queued");
-      return held;
+      const recovered = yield* read;
+      assert.equal(
+        recovered.runs.find((r) => r.id === heldRunId)?.status,
+        possiblySent ? "cancelled" : "queued",
+      );
+      return recovered;
     });
     const rollbackTo = Effect.fnUntraced(function* (ordinal: number) {
       const checkpoint = (yield* read).checkpoints.find(
@@ -2928,7 +2937,7 @@ describe("orchestration v2 provider switching", () => {
     }: {
       brokenRun?: number;
       resumesBrokenThreads?: true;
-      rollback?: "truncates" | "replaces_native_thread";
+      rollback?: "truncates" | "forks" | "replaces_native_thread";
     } = {},
   ) =>
     Effect.scoped(
@@ -3050,6 +3059,11 @@ describe("orchestration v2 provider switching", () => {
         yield* interrupt(point);
         yield* startWorker;
         yield* send("Request other", selection);
+        if (point === "committed") {
+          // The unconfirmed prompt is not retried automatically after the running write.
+          assert.lengthOf(yield* turns, 2);
+          yield* send("Request held");
+        }
         const [first, other, held] = yield* turns;
         assert.equal(other!.modelSelection.instanceId, selection.instanceId);
         assert.notEqual(first!.nativeThreadId, other!.nativeThreadId);
@@ -3072,16 +3086,38 @@ describe("orchestration v2 provider switching", () => {
     () =>
       withReplacement(
         "deferred-account",
-        ({ hold, interrupt, read, startWorker, startQueued, resume, turns }) =>
+        ({ hold, interrupt, read, startWorker, startQueued, send, turns, eventSink }) =>
           Effect.gen(function* () {
             yield* hold("Request ahead");
             const before = yield* interrupt("committed");
+            // The provider retries startup under a new ID before the queued account takes over.
+            const row = before.providerThreads[0]!;
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("deferred-account:copy"),
+                  type: "provider-thread.updated",
+                  threadId,
+                  driver: row.driver,
+                  providerInstanceId: row.providerInstanceId,
+                  occurredAt: row.updatedAt,
+                  payload: {
+                    ...row,
+                    nativeThreadRef: {
+                      ...row.nativeThreadRef!,
+                      nativeId: "claudeAgent:startup-retry",
+                    },
+                  },
+                },
+              ],
+            });
             yield* hold("/goal ship it", secondAccount);
             const slashRunId = (yield* read).runs.at(-1)!.id;
             yield* startWorker;
             yield* startQueued(slashRunId);
             yield* startQueued(before.runs[1]!.id);
-            yield* resume;
+            yield* turns;
+            yield* send("Request held");
             const [first, slash, ahead, held] = yield* turns;
             assert.notEqual(slash!.nativeThreadId, first!.nativeThreadId);
             assert.equal(slash!.nativeThreadId, held!.nativeThreadId);
@@ -3096,7 +3132,7 @@ describe("orchestration v2 provider switching", () => {
   it.live("resumes a legacy replacement after another queued run breaks it", () =>
     withReplacement(
       "legacy-replacement",
-      ({ hold, interrupt, startWorker, startQueued, resume, turns, read }) =>
+      ({ hold, interrupt, startWorker, startQueued, send, turns, read }) =>
         Effect.gen(function* () {
           yield* hold("Request other");
           yield* hold("Request separate");
@@ -3106,14 +3142,16 @@ describe("orchestration v2 provider switching", () => {
           yield* startQueued(before.runs[1]!.id);
           assert.equal((yield* read).providerThreads[0]!.status, "error");
           yield* startQueued(before.runs[2]!.id);
-          yield* resume;
+          yield* turns;
+          yield* send("Request held");
           const [, other, separate, held] = yield* turns;
           assert.equal(other!.nativeThreadId, separate!.nativeThreadId);
           assert.equal(other!.nativeThreadId, held!.nativeThreadId);
           assert.include(other!.text, "Request first");
           assert.notInclude(held!.text, "Request first");
         }),
-      { brokenRun: 2, resumesBrokenThreads: true },
+      // Starting the queued request moves it past the unconfirmed fourth run.
+      { brokenRun: 5, resumesBrokenThreads: true },
     ),
   );
 
@@ -3127,7 +3165,7 @@ describe("orchestration v2 provider switching", () => {
     ([name, point, delta]) =>
       withReplacement(
         "rewind-" + name + point,
-        ({ complete, interrupt, rollbackTo, read, startWorker, resume, turns }) =>
+        ({ complete, interrupt, rollbackTo, read, startWorker, resume, send, turns }) =>
           Effect.gen(function* () {
             yield* complete("Request discard");
             const instant = DateTime.toEpochMillis(yield* DateTime.now);
@@ -3137,7 +3175,7 @@ describe("orchestration v2 provider switching", () => {
             yield* rollbackTo(1);
             assert.equal((yield* read).runs[1]!.status, "rolled_back");
             yield* startWorker;
-            yield* resume;
+            yield* point === "committed" ? send("Request after edit") : resume;
             const [original, , retried] = yield* turns;
             const text = retried!.text;
             // Truncation may restore the checkpoint's original session, which still holds run 1.
@@ -3151,12 +3189,12 @@ describe("orchestration v2 provider switching", () => {
   );
 
   it.live("keeps owed history when the clock moved back before replacement", () =>
-    withReplacement("replacement-clock", ({ interrupt, startWorker, resume, turns }) =>
+    withReplacement("replacement-clock", ({ interrupt, startWorker, send, turns }) =>
       Effect.gen(function* () {
         using _clock = vi.spyOn(Date, "now").mockReturnValue(0);
         yield* interrupt("committed");
         yield* startWorker;
-        yield* resume;
+        yield* send("Request next");
         assert.include((yield* turns)[1]!.text, "Request first");
       }),
     ),
@@ -3204,6 +3242,8 @@ describe("orchestration v2 provider switching", () => {
         yield* interrupt("committed");
         yield* startWorker;
         yield* send("/compact");
+        assert.lengthOf(yield* turns, 1);
+        yield* send("Request held");
         const captured = yield* turns;
         assert.lengthOf(captured, 2);
         assert.include(captured[1]!.text, "Request first");
@@ -3263,6 +3303,90 @@ describe("orchestration v2 provider switching", () => {
   );
 
   it.live.each(["/goal ship it", "/compact"] as const)(
+    "delivers the history owed to a %s session after a rollback forks that session",
+    (command) =>
+      withReplacement(
+        "fork-owed",
+        ({ complete, loseSession, rollbackTo, turns }) =>
+          Effect.gen(function* () {
+            yield* loseSession;
+            yield* complete(command); // opens a new session, still owed "Request first"
+            yield* complete("Request third"); // takes the history
+            yield* rollbackTo(2); // "Edit" on Request third
+            yield* complete("Request fourth");
+            const [, , third, fourth] = yield* turns;
+            assert.include(third!.text, "Request first");
+            assert.notEqual(fourth!.nativeThreadId, third!.nativeThreadId);
+            assert.lengthOf(fourth!.text.split("Request first"), 2);
+            assert.include(fourth!.text, "claudeAgent response for run 1");
+            assert.notInclude(fourth!.text, "Request third");
+          }),
+        { rollback: "forks" },
+      ),
+  );
+
+  // A summary stored for a replacement that never started must not go to a rollback fork,
+  // which already holds the kept conversation. OpenCode's rollback snapshot reports the row idle.
+  it.live("does not send a stored summary to a rollback fork that holds the prefix", () =>
+    withReplacement(
+      "fork-stored",
+      ({ complete, interrupt, orchestrator, read, rollbackTo, startWorker, turns, send }) =>
+        Effect.gen(function* () {
+          yield* complete("Request second");
+          const held = yield* interrupt("stored");
+          yield* orchestrator.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make("fork-stored:cancel"),
+            threadId,
+            runId: held.runs.at(-1)!.id,
+          });
+          yield* rollbackTo(1);
+          assert.equal((yield* read).providerThreads[0]!.status, "idle");
+          yield* startWorker;
+          yield* send("Request fourth");
+          yield* waitForIdle(threadId);
+          assert.equal((yield* turns).at(-1)!.text, "Request fourth");
+        }),
+      { rollback: "forks" },
+    ),
+  );
+
+  // The live conversation can move to a new native ID without an attempt naming it: background
+  // compaction installs a compacted copy, and Claude's start-up retry opens under a new ID.
+  it.live("does not replay history into a healthy session that got a new native ID", () =>
+    withReplacement("moved-held", ({ eventSink, read, hold, startWorker, resume, turns }) =>
+      Effect.gen(function* () {
+        const row = (yield* read).providerThreads[0]!;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("moved-held:row"),
+              type: "provider-thread.updated",
+              threadId,
+              driver: row.driver,
+              providerInstanceId: row.providerInstanceId,
+              occurredAt: row.updatedAt,
+              payload: {
+                ...row,
+                nativeThreadRef: {
+                  ...row.nativeThreadRef!,
+                  nativeId: "claudeAgent:compacted-copy",
+                },
+              },
+            },
+          ],
+        });
+        yield* hold("Request held");
+        yield* startWorker;
+        yield* resume;
+        const held = (yield* turns).at(-1)!;
+        assert.equal(held.nativeThreadId, "claudeAgent:compacted-copy");
+        assert.equal(held.text, "Request held");
+      }),
+    ),
+  );
+
+  it.live.each(["/goal ship it", "/compact"] as const)(
     "keeps the history owed to a %s session when a later replacement is rolled back",
     (command) =>
       withReplacement("rollback-owed", ({ complete, loseSession, read, rollbackTo, turns }) =>
@@ -3274,6 +3398,8 @@ describe("orchestration v2 provider switching", () => {
           const before = yield* read;
           assert.isUndefined(before.contextHandoffs[0]!.delivery);
           yield* rollbackTo(2);
+          const restored = (yield* read).providerThreads[0]!;
+          assert.equal(restored.nativeHistory?.origin, restored.nativeThreadRef?.nativeId);
           yield* complete("Request fourth");
           yield* complete("Request fifth");
           const [, slash, third, fourth, fifth] = yield* turns;
@@ -3283,6 +3409,7 @@ describe("orchestration v2 provider switching", () => {
           assert.lengthOf(fourth!.text.split("Request first"), 2);
           assert.include(fourth!.text, "claudeAgent response for run 1");
           assert.notInclude(fourth!.text, "Request third");
+          assert.notInclude(fourth!.text, command);
           assert.notInclude(fifth!.text, "Request first");
         }),
       ),
@@ -3560,6 +3687,19 @@ describe("orchestration v2 provider switching", () => {
       withholds: ["favourite animal is an otter"],
     },
     {
+      name: "an empty ACP rollback whose first resume and replacement both fail",
+      instanceId: GROK_MODEL_SELECTION.instanceId,
+      driver: GROK_DRIVER,
+      capabilities: AcpProviderCapabilities,
+      modelSelection: GROK_MODEL_SELECTION,
+      rollback: "replaces_native_thread",
+      failResumeAfterRollback: true,
+      failReplacement: true,
+      history: "plain",
+      delivers: ["favourite colour is teal"],
+      withholds: ["favourite animal is an otter"],
+    },
+    {
       name: "a native rollback whose next resume fails",
       instanceId: CLAUDE_MODEL_SELECTION.instanceId,
       driver: CLAUDE_DRIVER,
@@ -3655,6 +3795,7 @@ describe("orchestration v2 provider switching", () => {
           const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
           const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
           const failResumeOnce = yield* Ref.make(false);
+          const failForcedNativeThreadOnce = yield* Ref.make(false);
           const nativeThreadGeneration = yield* Ref.make(0);
           const runtimeStarts = yield* Ref.make<ReadonlyArray<string>>([]);
           const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
@@ -3667,6 +3808,7 @@ describe("orchestration v2 provider switching", () => {
               capturedTurns,
               injectedHistory,
               failResumeOnce,
+              failForcedNativeThreadOnce,
               nativeThreadGeneration,
               rollback: scenario.rollback,
               runtimeStarts,
@@ -3821,6 +3963,7 @@ describe("orchestration v2 provider switching", () => {
               });
               yield* worker.drain();
               yield* Ref.set(failResumeOnce, true);
+              yield* Ref.set(failForcedNativeThreadOnce, "failReplacement" in scenario);
             }
             const historyBeforeRun3 = (yield* Ref.get(injectedHistory)).length;
             yield* runToCompletion(

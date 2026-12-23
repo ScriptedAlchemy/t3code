@@ -38,6 +38,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { resolveCodexRollbackTurnCount } from "./Adapters/CodexAdapter.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -1063,6 +1064,7 @@ const seedRollbackHistory = Effect.fn(function* (
             Effect.sync(() => {
               openedContinuationKeys.push(input.expectedContinuationKey);
               return {
+                providerSession: { capabilities: CodexProviderCapabilities },
                 rollbackThread: (input: ProviderAdapter.ProviderAdapterRollbackThreadInput) =>
                   Effect.gen(function* () {
                     rollbackCounts.push(yield* resolveCodexRollbackTurnCount(input));

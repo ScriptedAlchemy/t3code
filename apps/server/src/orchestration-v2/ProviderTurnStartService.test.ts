@@ -1318,6 +1318,7 @@ function makeLocalCommandHarness(input: {
       : (input: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
+  const readyCompaction = vi.fn(() => Effect.undefined);
   const open = vi.fn(() =>
     input.sideChat !== undefined
       ? Effect.succeed(sideChatSession as never)
@@ -1349,6 +1350,7 @@ function makeLocalCommandHarness(input: {
                       ? {}
                       : { supportsT3Tools: input.supportsT3Tools }),
                     startTurn: nativeStart,
+                    applyPreparedCompaction: () => Effect.die("No prepared copy"),
                     hasPendingBackgroundWork: Effect.succeed(input.pendingBackgroundWork ?? false),
                     getModelContextWindow: () => input.modelContextWindow,
                     ensureThread: () =>
@@ -1553,7 +1555,9 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
     Layer.provide(Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeedNone })),
-    Layer.provide(BackgroundCompactionService.layer),
+    Layer.provide(
+      Layer.mock(BackgroundCompactionService.BackgroundCompactions)({ ready: readyCompaction }),
+    ),
     Layer.provide(
       input.pstack ? Layer.succeed(PstackPack.PstackPack, input.pstack) : disabledLayer,
     ),
@@ -1747,6 +1751,7 @@ function makeLocalCommandHarness(input: {
   return {
     layer,
     interruptRun,
+    readyCompaction,
     settledRuns,
     getThreadRecords,
     getTurnStartContext,
@@ -4410,6 +4415,34 @@ effectIt.effect("resumes a native session marked broken without an abandonment s
   }),
 );
 
+effectIt.effect(
+  "keeps a continued conversation after a live native ID change without rollback support",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+        providerCanRollbackConversation: false,
+      });
+      const projection = harness.projection();
+      harness.setProjection({
+        ...projection,
+        attempts: projection.attempts.map((attempt) =>
+          attempt.providerTurnId === null && attempt.startedAt !== null
+            ? { ...attempt, nativeThreadId: "before-copy" }
+            : attempt,
+        ),
+        providerThreads: projection.providerThreads.map((thread) => ({
+          ...thread,
+          nativeHistory: { origin: "before-copy" },
+        })),
+      });
+      yield* harness.start;
+      expect(harness.startRootRun).toHaveBeenCalledOnce();
+      expect(harness.prepareProviderHandoff).not.toHaveBeenCalled();
+    }),
+);
+
 const waitingRecovery = Effect.fnUntraced(function* (providerCanRollbackConversation = true) {
   const harness = transitionHarness(false, {
     ensureThreadFailure: "initialize timed out",
@@ -4521,8 +4554,10 @@ effectIt.effect("resumes a non-truncating replacement with the latest owed summa
       transferId: ContextTransferId.make("newer"),
     };
     // A legacy retry could leave multiple summaries pointing to the same active attempt.
+    harness.readyCompaction.mockClear();
     harness.setProjection({
       ...abandoned,
+      providerThreads: [{ ...thread, status: "idle", nativeHistory: null }],
       attempts: abandoned.attempts.map((attempt) => ({
         ...attempt,
         nativeThreadId:
@@ -4532,6 +4567,7 @@ effectIt.effect("resumes a non-truncating replacement with the latest owed summa
       contextTransfers: [handoff, newer].map(legacyTransfer),
     });
     yield* harness.start;
+    expect(harness.readyCompaction).not.toHaveBeenCalled();
     const start = harness.startRootRun.mock.calls[0]![0];
     expect(start.providerThread.nativeThreadRef?.nativeId).toBe(thread.nativeThreadRef!.nativeId);
     yield* dispatchKnowledge(start);
@@ -4572,7 +4608,7 @@ effectIt.effect.each([
       ),
       providerThreads: abandoned.providerThreads.map((thread) =>
         reason === "a healthy session whose summary still waits"
-          ? { ...thread, status: "idle" as const }
+          ? { ...thread, nativeHistory: null, status: "idle" as const }
           : thread,
       ),
       contextTransfers: abandoned.contextTransfers.map((transfer) =>
@@ -4614,7 +4650,7 @@ effectIt.effect.each([
             }
           : {}),
         ...(reason === "a broken session whose summary was for another thread"
-          ? { toProviderThreadId: otherThreadId }
+          ? { fromProviderThreadIds: [otherThreadId], toProviderThreadId: otherThreadId }
           : {}),
       })),
     });

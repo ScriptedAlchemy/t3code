@@ -3071,14 +3071,17 @@ describe("AcpAdapter", () => {
       });
       const original = acp.thread.currentProviderThread();
       yield* acp.thread.turn("turn 1");
+      const source = original.nativeThreadRef!.nativeId!;
+      const nativeHistory = { origin: source, replacing: source };
       const replacement = yield* acp.harness.session.ensureThread({
         threadId: acp.threadId,
         modelSelection: acp.modelSelection,
         runtimePolicy: acp.runtimePolicy,
-        existingProviderThread: { ...original, nativeThreadRef: null },
+        existingProviderThread: { ...original, nativeThreadRef: null, nativeHistory },
         forceNewNativeThread: true,
       });
       assert.notEqual(replacement.nativeThreadRef?.nativeId, original.nativeThreadRef?.nativeId);
+      assert.deepEqual(replacement.nativeHistory, nativeHistory);
       assert.equal(replacement.id, original.id);
       assert.equal(replacement.nativeMetadata?.itemIdentityVersion, 2);
       yield* acp.harness.session.startTurn(yield* acp.turnInputFor(replacement, "turn 2", 2));

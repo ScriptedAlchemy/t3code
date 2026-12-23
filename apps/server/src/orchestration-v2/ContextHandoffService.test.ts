@@ -451,6 +451,8 @@ it.layer(layerTest)("ContextHandoffService runs that never started", (it) => {
         // Sent directly and cancelled by a restart: the timeline still shows it.
         { text: "SENT_DIRECTLY", inputIntent: "turn_start", status: "cancelled", startedAt: null },
         { text: "DELETED", inputIntent: "queued_turn", status: "cancelled", startedAt: null },
+        // A restart queues the new input on a run whose original prompt was already delivered.
+        { text: "BEFORE_RESTART", inputIntent: "queued_turn", status: "queued", startedAt: null },
         { text: "WAITING", inputIntent: "queued_turn", status: "queued", startedAt: null },
         { text: "STOPPED", inputIntent: "queued_turn", status: "cancelled", startedAt: now },
         // A fork keeps a run it inherited after the source rolls it back, so callers decide.
@@ -459,6 +461,9 @@ it.layer(layerTest)("ContextHandoffService runs that never started", (it) => {
       const runs = cases.map(({ text, status, startedAt }, index) =>
         makeRun(threadId, RunId.make(`run:${text}`), now, {
           ordinal: index + 1,
+          userMessageId: MessageId.make(
+            text === "BEFORE_RESTART" ? "message:new" : `message:${text}`,
+          ),
           status,
           startedAt,
         }),
@@ -484,7 +489,7 @@ it.layer(layerTest)("ContextHandoffService runs that never started", (it) => {
       });
       assert.deepEqual(
         handoff.history?.messages.map(({ text }) => text),
-        ["SENT_DIRECTLY", "STOPPED", "INHERITED"],
+        ["SENT_DIRECTLY", "BEFORE_RESTART", "STOPPED", "INHERITED"],
       );
     }),
   );

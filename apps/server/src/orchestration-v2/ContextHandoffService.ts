@@ -158,7 +158,7 @@ export function visibleConversationItems(
   return items.filter(visible);
 }
 
-/** A queued message whose run never started: still waiting, or deleted. A stopped run keeps its input. */
+/** A restart can queue a new input on a run whose earlier prompt was already sent. */
 function isUnsentQueuedMessage(
   item: OrchestrationV2TurnItem,
   run: OrchestrationV2Run | undefined,
@@ -166,7 +166,8 @@ function isUnsentQueuedMessage(
   return (
     item.type === "user_message" &&
     item.inputIntent === "queued_turn" &&
-    (run?.status === "queued" || (run?.status === "cancelled" && run.startedAt === null))
+    item.messageId === run?.userMessageId &&
+    (run.status === "queued" || (run.status === "cancelled" && run.startedAt === null))
   );
 }
 

@@ -1441,6 +1441,16 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   providerSessionId: Schema.NullOr(ProviderSessionId),
   appThreadId: Schema.NullOr(ThreadId),
   ownerNodeId: Schema.NullOr(NodeId),
+  // The origin survives copies and forks. While replacing, an early snapshot of a
+  // different native ID is empty until turn start commits its history transfer.
+  nativeHistory: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        origin: Schema.NullOr(Schema.String),
+        replacing: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   nativeThreadRef: Schema.NullOr(OrchestrationV2ProviderRef),
   nativeConversationHeadRef: Schema.NullOr(OrchestrationV2ProviderRef),
   status: Schema.Literals(["not_loaded", "idle", "active", "archived", "closed", "error"]),

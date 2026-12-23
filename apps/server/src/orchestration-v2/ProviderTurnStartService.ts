@@ -392,8 +392,8 @@ const nativeSessionLoadFailed = (error: unknown): boolean =>
   (Predicate.hasProperty(error, "cause") && nativeSessionLoadFailed(error.cause));
 
 /**
- * Whether the native session lost the conversation kept before `run`.
- * After a reset, the newest accepted turn was rolled back (works without legacy-missing
+ * Whether a non-truncating provider's native session lost the conversation kept before `run`.
+ * Rollback resets it: the newest accepted turn was rolled back (works without legacy-missing
  * native ids) or ran under another native id (rollback of runs the provider never accepted).
  */
 const nativeSessionMissesKeptTurns = (
@@ -403,7 +403,6 @@ const nativeSessionMissesKeptTurns = (
   >,
   providerThread: OrchestrationV2ProviderThread,
   run: OrchestrationV2Run,
-  canRollbackConversation: boolean,
 ): boolean => {
   const nativeId = providerThread.nativeThreadRef?.nativeId;
   if (nativeId === undefined) return false;
@@ -419,9 +418,6 @@ const nativeSessionMissesKeptTurns = (
     .toSorted((a, b) => ordinalOf(a) - ordinalOf(b) || a.attemptOrdinal - b.attemptOrdinal)
     .at(-1);
   if (newest === undefined) return false;
-  // Some providers implement rollback by forking a new native ID with the kept prefix.
-  const rewound = runsById.get(newest.runId)?.status === "rolled_back";
-  if (rewound && canRollbackConversation) return false;
   // Inherited fork history is kept even when every local run was rolled back.
   const keepsHistory =
     projection.thread.forkedFrom?.type === "run" ||
@@ -433,7 +429,8 @@ const nativeSessionMissesKeptTurns = (
     });
   return (
     keepsHistory &&
-    (rewound || (newest.nativeThreadId !== undefined && newest.nativeThreadId !== nativeId)) &&
+    (runsById.get(newest.runId)?.status === "rolled_back" ||
+      (newest.nativeThreadId !== undefined && newest.nativeThreadId !== nativeId)) &&
     !projection.contextHandoffs.some(
       (handoff) =>
         handoff.toProviderThreadId === providerThread.id &&
@@ -442,6 +439,18 @@ const nativeSessionMissesKeptTurns = (
     )
   );
 };
+
+function continuedHistory(
+  thread: OrchestrationV2ProviderThread,
+  origin = thread.nativeThreadRef?.nativeId,
+) {
+  return origin == null ? null : { origin };
+}
+
+function replacementHistory(thread: OrchestrationV2ProviderThread) {
+  const replacing = thread.nativeThreadRef?.nativeId;
+  return replacing == null ? null : { origin: thread.nativeHistory?.origin ?? null, replacing };
+}
 
 function replacementState(
   projection: Pick<
@@ -483,9 +492,7 @@ function replacementState(
       // A restart leaves the abandoned native ID on a superseded attempt of this same run.
       const active = projection.runs.find((run) => run.id === handoff.targetRunId)?.activeAttemptId;
       const attempt = projection.attempts.find((candidate) => candidate.id === active);
-      if (attempt?.nativeThreadId !== transfer.sourcePoint.providerThreadRef?.nativeId) {
-        destination = attempt?.nativeThreadId;
-      }
+      destination = attempt?.nativeThreadId;
     }
     const current =
       owner.id === providerThread?.id ||
@@ -495,51 +502,31 @@ function replacementState(
         owner.nativeMetadata?.continuationKey === providerThread.nativeMetadata?.continuationKey);
     return current ? [{ handoff, transfer, recovery, destination, index }] : [];
   });
-  // ACP may persist usage for a fresh session before the running write binds the summary.
-  // A rollback can also change the row's native ID, but that session already has an attempt.
-  const latest = recoveries.at(-1);
-  const source = latest?.transfer.sourcePoint.providerThreadRef;
   const nativeId = providerThread?.nativeThreadRef?.nativeId;
-  if (
-    latest?.recovery &&
-    !latest.handoff.delivery &&
-    latest.transfer.status === "resolved_portable" &&
-    latest.destination === undefined &&
-    providerThread !== undefined &&
-    providerThread.status !== "error" &&
-    nativeId != null &&
-    source?.driver === providerThread.driver &&
-    source.nativeId !== nativeId &&
-    !projection.attempts.some((attempt) => attempt.nativeThreadId === nativeId)
-  ) {
-    latest.destination = nativeId;
-  }
+  const replacing = providerThread?.nativeHistory?.replacing;
+  const empty = replacing !== undefined && replacing !== nativeId;
+  const origin = providerThread?.nativeHistory?.origin ?? nativeId;
   const waiting = recoveries.filter((entry) => !entry.handoff.delivery);
   // Older servers left open both a held summary and the one that replaced it. A later
   // destination in insertion order retires the earlier, unbound legacy claim.
   const latestOpened = recoveries.findLast((entry) => entry.destination !== undefined);
-  const abandoned =
-    providerThread?.status !== "error"
-      ? []
-      : waiting.filter((entry) => {
-          if (entry.transfer.status !== "resolved_portable" || entry.destination !== undefined)
-            return false;
-          const source = entry.transfer.sourcePoint.providerThreadRef;
-          return source
-            ? source.driver === providerThread.driver &&
-                source.nativeId === providerThread.nativeThreadRef?.nativeId
-            : entry.index > (latestOpened?.index ?? -1);
-        });
-  const owed = waiting.findLast(
-    ({ destination }) =>
-      destination !== undefined && destination === providerThread?.nativeThreadRef?.nativeId,
-  );
+  const open = waiting.filter(({ transfer, destination, index }) => {
+    if (destination !== undefined || transfer.status !== "resolved_portable") return false;
+    const source = transfer.sourcePoint.providerThreadRef;
+    return source
+      ? source.nativeId === (replacing ?? nativeId) &&
+          (replacing !== undefined || providerThread?.status === "error")
+      : providerThread?.status === "error" && index > (latestOpened?.index ?? -1);
+  });
+  const owed = empty
+    ? undefined
+    : waiting.findLast(({ destination }) => destination !== undefined && destination === origin);
   const pendingRecovery = recoveries.some(
     ({ handoff }) =>
       handoff.delivery?.status === "pending" &&
       handoff.delivery.nativeThreadId === providerThread?.nativeThreadRef?.nativeId,
   );
-  return { waiting, abandoned, owed, recoveryIds, pendingRecovery };
+  return { waiting, open, empty, owed, recoveryIds, pendingRecovery };
 }
 
 /** Missing execution records cannot be repaired by retrying a start. */
@@ -1328,11 +1315,12 @@ export const layer: Layer.Layer<
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
-      const { waiting, abandoned, owed, recoveryIds, pendingRecovery } = replacementState(
+      const { waiting, open, empty, owed, recoveryIds, pendingRecovery } = replacementState(
         projection,
         providerThread,
       );
-      const abandonedForReplacement = abandoned.length > 0;
+      const abandonedForReplacement = !empty && open.length > 0;
+      const needsHistory = empty || owed !== undefined;
       const pendingHandoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
@@ -1840,7 +1828,7 @@ export const layer: Layer.Layer<
         session.injectHistory === undefined &&
         providerMessage.attachments.length === 0 &&
         providerMessage.text.trim().toLowerCase() === "/compact" &&
-        (owed !== undefined ||
+        (needsHistory ||
           abandonedForReplacement ||
           pendingHandoffs.some(
             (handoff) =>
@@ -1975,7 +1963,7 @@ export const layer: Layer.Layer<
         cutTurn !== undefined ||
         abandonedTurn !== undefined ||
         nativeForkTransfer !== undefined ||
-        owed !== undefined ||
+        needsHistory ||
         pendingHandoffs.length > 0 ||
         sideChatHandoff !== undefined ||
         manualResume ||
@@ -2513,7 +2501,7 @@ export const layer: Layer.Layer<
           };
         },
       );
-      const committed = abandoned.findLast((entry) => entry.handoff.targetRunId === run.id);
+      const committed = open.findLast((entry) => entry.handoff.targetRunId === run.id);
       const recoveryHandoff = yield* Effect.cached(prepareRecoveryHandoff(committed));
       const handoffs =
         owed && !abandonedForReplacement
@@ -2551,8 +2539,7 @@ export const layer: Layer.Layer<
             };
       let recordForkMemory: Effect.Effect<void> = Effect.void;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
-      let recoveryTransfer: OrchestrationV2ContextTransfer | undefined =
-        owed?.recovery && owed.transfer.status === "resolved_portable" ? owed.transfer : undefined;
+      let recoveryTransfer: OrchestrationV2ContextTransfer | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
       const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
         if (rewoundHandoff !== undefined)
@@ -3140,9 +3127,16 @@ export const layer: Layer.Layer<
               handoff.toProviderThreadId === providerThread.id &&
               handoff.strategy === "manual_context",
           );
-        // A rollback or an ACP usage update before even the summary write can leave an
-        // empty session on the row. Resume that session and supply the missing turns.
+        const nativeSessionLacksKeptTurns =
+          rewoundHandoff === undefined &&
+          (empty ||
+            (providerThread.nativeHistory?.origin == null &&
+              owed === undefined &&
+              !session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
+              nativeSessionMissesKeptTurns(projection, providerThread, run)));
+        // A fresh rollback or early usage snapshot can take the missing prefix in place.
         const nativeSessionUnprompted =
+          nativeSessionLacksKeptTurns &&
           !projection.attempts.some(
             (source) => source.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
           ) &&
@@ -3150,23 +3144,6 @@ export const layer: Layer.Layer<
             (handoff) =>
               handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId,
           );
-        // A repaired native conversation can also have a new ID. Startup holds interrupted
-        // starts, and releasing the queue changes queueHeld to false without clearing it.
-        const interruptedStart =
-          nativeSessionUnprompted &&
-          projection.runs.some(
-            (source) =>
-              source.providerThreadId === providerThread.id &&
-              (source.id === run.id || source.status === "queued") &&
-              source.queueHeld !== undefined,
-          );
-        const canRollbackConversation =
-          session.providerSession.capabilities.checkpointing.providerCanRollbackConversation;
-        const nativeSessionLacksKeptTurns =
-          rewoundHandoff === undefined &&
-          owed === undefined &&
-          (!canRollbackConversation || interruptedStart) &&
-          nativeSessionMissesKeptTurns(projection, providerThread, run, canRollbackConversation);
         // The failed start that this run retries can leave the thread loaded, and then no load
         // tells the provider which run its restart load is for.
         if (
@@ -3401,7 +3378,11 @@ export const layer: Layer.Layer<
         // Until a replacement starts, a retry must not resume or prompt the abandoned native
         // session, even when opening the replacement fails (an initialize timeout).
         const transitionRecords = transition === undefined ? undefined : yield* recoveryRecords();
-        if (providerThread.status !== "error" || transitionRecords !== undefined) {
+        const nativeHistory = replacementHistory(providerThread);
+        if (
+          providerThread.nativeHistory?.replacing !== nativeHistory?.replacing ||
+          transitionRecords !== undefined
+        ) {
           const abandonedAt = yield* DateTime.now;
           const abandoned = yield* eventSink.writeIfRunCurrent({
             ...transitionGuard(),
@@ -3418,7 +3399,12 @@ export const layer: Layer.Layer<
                 driver: session.driver,
                 providerInstanceId: providerThread.providerInstanceId,
                 occurredAt: abandonedAt,
-                payload: { ...providerThread, status: "error", updatedAt: abandonedAt },
+                payload: {
+                  ...providerThread,
+                  nativeHistory,
+                  status: "error",
+                  updatedAt: abandonedAt,
+                },
               },
             ],
           });
@@ -3444,7 +3430,7 @@ export const layer: Layer.Layer<
             runtimePolicy: resolvedRuntimePolicy,
             providerSessionId,
             // Clear the native ref to force a fresh session while preserving row identity.
-            existingProviderThread: { ...providerThread, nativeThreadRef: null },
+            existingProviderThread: { ...providerThread, nativeHistory, nativeThreadRef: null },
             // A fresh session that never loaded the broken history needs no replacement.
             ...(opensFreshSession && resumed._tag === "Failure"
               ? {}
@@ -3576,6 +3562,10 @@ export const layer: Layer.Layer<
       }
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
+        nativeHistory: continuedHistory(
+          loadedProviderThread,
+          resumeFellBack ? undefined : providerThread.nativeHistory?.origin,
+        ),
         contextUsage: handoffUsage,
         id: providerThread.id,
         driver: session.driver,
@@ -4449,7 +4439,11 @@ export const layer: Layer.Layer<
               modelSelection: run.modelSelection,
               runtimePolicy: resolvedRuntimePolicy,
               providerSessionId,
-              existingProviderThread: { ...providerThread, nativeThreadRef: null },
+              existingProviderThread: {
+                ...runningProviderThread,
+                nativeHistory: replacementHistory(runningProviderThread),
+                nativeThreadRef: null,
+              },
               forceNewNativeThread: true,
             });
             if (
@@ -4468,6 +4462,7 @@ export const layer: Layer.Layer<
               ...(replacement.nativeMetadata === undefined
                 ? {}
                 : { nativeMetadata: replacement.nativeMetadata }),
+              nativeHistory: continuedHistory(replacement),
               nativeThreadRef: replacement.nativeThreadRef,
               nativeConversationHeadRef: replacement.nativeConversationHeadRef,
               contextUsage: freshContext.handoffUsage,

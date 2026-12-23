@@ -3659,6 +3659,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...queuedProviderThread,
             status: activeProviderThread.status,
             nativeThreadRef: activeProviderThread.nativeThreadRef,
+            nativeHistory: activeProviderThread.nativeHistory,
             nativeConversationHeadRef: activeProviderThread.nativeConversationHeadRef,
             nativeMetadata: activeProviderThread.nativeMetadata,
           }
