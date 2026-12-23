@@ -32,6 +32,7 @@ import {
 } from "@t3tools/plugin-api/feature-evidence";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import type { WorkspaceAccess } from "./FeatureProjectRepositories.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -250,12 +251,14 @@ export class FeatureEvidenceHost extends Context.Service<
     readonly bind: (input: {
       readonly scope: PluginOperationScope;
       readonly version?: "1" | "2" | "3";
+      readonly workspaceAccess?: WorkspaceAccess;
       readonly isCurrent: Effect.Effect<boolean, FeatureEvidenceError>;
     }) => FeatureEvidence["Service"];
     readonly bindProject: (input: {
       readonly projectId: ProjectId;
       readonly workerId: string;
       readonly version?: "1" | "2";
+      readonly workspaceAccess?: WorkspaceAccess;
       readonly isCurrent: Effect.Effect<boolean, FeatureEvidenceError>;
       readonly awaitClosed?: Effect.Effect<void>;
     }) => FeatureProjectEvidence["Service"];
@@ -504,6 +507,7 @@ const make = Effect.gen(function* () {
 
   const bind: FeatureEvidenceHost["Service"]["bind"] = ({
     scope: inputScope,
+    workspaceAccess,
     isCurrent,
     version = "1",
   }) => {
@@ -570,7 +574,7 @@ const make = Effect.gen(function* () {
         );
 
     return FeatureEvidence.of({
-      readWorkspace: read(true, (snapshot) =>
+      readWorkspace: read(!workspaceAccess, (snapshot) =>
         Effect.gen(function* () {
           const {
             prunedThrough: _prunedThrough,
@@ -584,6 +588,23 @@ const make = Effect.gen(function* () {
           );
           return yield* decodeWorkspace({ ...workspace, linkedPullRequestRevision });
         }),
+      ).pipe(
+        Effect.tap((snapshot) =>
+          Effect.gen(function* () {
+            if (!workspaceAccess) return;
+            const grant = yield* workspaceAccess(scope.projectId, snapshot.worktreePath).pipe(
+              Effect.mapError(checkoutUnavailable),
+            );
+            yield* grant.verify.pipe(Effect.mapError(checkoutUnavailable));
+            yield* read(false, (latest) =>
+              latest.revision === snapshot.revision &&
+              latest.cwd === snapshot.cwd &&
+              latest.workspaceRoot === snapshot.workspaceRoot
+                ? Effect.void
+                : Effect.fail(checkoutUnavailable()),
+            );
+          }),
+        ),
       ),
       readCheckoutIdentity: Effect.fn("FeatureEvidence.readCheckoutIdentity")(function* (input) {
         const revision = yield* decodeRevision(input).pipe(asInvalidEvidence("invalid-input"));
@@ -595,6 +616,11 @@ const make = Effect.gen(function* () {
           return Effect.succeed(snapshot);
         });
         const before = yield* checkedWorkspace;
+        const grant = yield* (
+          workspaceAccess?.(scope.projectId, before.worktreePath).pipe(
+            Effect.mapError(checkoutUnavailable),
+          ) ?? Effect.undefined
+        );
         const project = yield* resolveCheckout(before.workspaceRoot);
         const checkout =
           before.cwd === before.workspaceRoot ? project : yield* resolveCheckout(before.cwd);
@@ -621,6 +647,7 @@ const make = Effect.gen(function* () {
         if (before.cwd !== before.workspaceRoot) yield* stillBound(before.cwd, checkout.root);
         yield* stillBound(project.common.path, project.common);
 
+        if (grant) yield* grant.verify.pipe(Effect.mapError(checkoutUnavailable));
         const after = yield* checkedWorkspace;
         if (before.cwd !== after.cwd || before.workspaceRoot !== after.workspaceRoot)
           return yield* new FeatureEvidenceError({ reason: "stale" });
@@ -983,6 +1010,7 @@ const make = Effect.gen(function* () {
     bind,
     bindProject: ({
       projectId,
+      workspaceAccess,
       workerId,
       version = "1",
       isCurrent,
@@ -1046,8 +1074,15 @@ const make = Effect.gen(function* () {
             scope: { environmentId, projectId, threadId },
             isCurrent,
             version: version === "2" ? "3" : "2",
+            ...(workspaceAccess && { workspaceAccess }),
           });
-          yield* evidence.readWorkspace;
+          // Thread history belongs to this project even if its former checkout is now withheld.
+          if (workspaceAccess) {
+            const thread = yield* projections.findThread(threadId).pipe(mapEvidenceError);
+            if (!thread || thread.projectId !== projectId || thread.deletedAt !== null)
+              return yield* new FeatureEvidenceError({ reason: "invalid-scope" });
+            yield* current;
+          } else yield* evidence.readWorkspace;
           return evidence;
         }),
         readChanges: Effect.fn("FeatureProjectEvidence.readChanges")(function* (input) {

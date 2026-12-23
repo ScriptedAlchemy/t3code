@@ -15,6 +15,7 @@ import {
   type FeatureProviderRequest,
 } from "@t3tools/plugin-api/feature-generation";
 import * as Context from "effect/Context";
+import type { WorkspaceAccess } from "./FeatureProjectRepositories.ts";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
@@ -35,6 +36,7 @@ import * as GenerationWorkspace from "./GenerationWorkspace.ts";
 
 export interface GenerationTaskBinding {
   readonly claim: FeatureTaskClaim;
+  readonly workspaceAccess?: WorkspaceAccess;
   readonly isCurrent: () => boolean;
   readonly admitted: Effect.Effect<boolean>;
   readonly sourcesCurrent?: (phase: "dispatch" | "delivery") => Effect.Effect<boolean>;
@@ -199,6 +201,7 @@ const make = Effect.gen(function* () {
   return GenerationPort.of({
     forTask: Effect.fn("GenerationPort.forTask")(function* ({
       claim,
+      workspaceAccess,
       isCurrent,
       admitted,
       sourcesCurrent,
@@ -273,6 +276,7 @@ const make = Effect.gen(function* () {
               return {
                 updatedAt: thread.updatedAt,
                 cwd: thread.worktreePath ?? project.value.workspaceRoot,
+                worktreePath: thread.worktreePath,
                 historyRevision: withHistoryRevision
                   ? yield* projections.getTimelineRevision(threadId).pipe(Effect.mapError(internal))
                   : undefined,
@@ -427,6 +431,7 @@ const make = Effect.gen(function* () {
           };
           const operation = Effect.gen(function* () {
             let source: Source | undefined;
+            let grant: Effect.Success<ReturnType<WorkspaceAccess>> | undefined;
             let historyRevision: number | undefined;
             const runner = yield* generators.featureRunner(modelSelection.instanceId, {
               admit: assertCurrent().pipe(
@@ -436,7 +441,9 @@ const make = Effect.gen(function* () {
               beforeSend: Effect.suspend(() =>
                 source === undefined
                   ? Effect.void
-                  : sourceUnchanged(source, policy.history, historyRevision),
+                  : sourceUnchanged(source, policy.history, historyRevision).pipe(
+                      Effect.andThen(grant?.verify.pipe(Effect.mapError(stale)) ?? Effect.void),
+                    ),
               ).pipe(Effect.mapError(generationAdmissionError)),
             });
             if (runner === undefined) return yield* unsupported();
@@ -474,6 +481,12 @@ const make = Effect.gen(function* () {
               source = yield* readSource(false);
             }
             if (source !== undefined && workspaceFiles !== undefined) {
+              if (workspaceAccess) {
+                grant = yield* workspaceAccess(projectId, source.worktreePath).pipe(
+                  Effect.mapError(stale),
+                );
+                if (!grant.gitDirectory) return yield* stale();
+              }
               let files = workspaceFiles;
               if (policy.tools === "read-only") {
                 const selectionPrompt =
@@ -500,7 +513,9 @@ const make = Effect.gen(function* () {
                   source.cwd,
                   files,
                   assertCurrent,
+                  grant?.gitDirectory,
                 );
+                if (grant) yield* grant.verify.pipe(Effect.mapError(stale));
                 if (promptBytes(prompt) > maxPromptBytes) return yield* invalidInput();
               }
             }
@@ -509,7 +524,10 @@ const make = Effect.gen(function* () {
               historyRevision = yield* readHistoryRevision;
               prompt += yield* readHistory(maxPromptBytes - promptBytes(prompt));
             }
-            return yield* send(prompt, PluginOperationJson, answerTokens);
+            const result = yield* send(prompt, PluginOperationJson, answerTokens);
+            if (grant) yield* grant.verify.pipe(Effect.mapError(stale));
+            yield* assertCurrent();
+            return result;
           });
           return yield* execute(operation, request.output, input.timeoutMs);
         }),

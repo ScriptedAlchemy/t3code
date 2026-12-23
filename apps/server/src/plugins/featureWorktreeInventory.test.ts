@@ -35,6 +35,16 @@ it.effect("pages a project's checkouts by thread id until complete", () =>
   Effect.gen(function* () {
     for (const id of ["t-05", "t-01", "t-04", "t-02", "t-03"]) yield* insertThread({ id });
 
+    const filtered = yield* readProjectWorktrees(projectId, { limit: 2 }, (path) =>
+      Effect.succeed(path === "/w/t-02" || path === "/w/t-04"),
+    );
+    assert.deepStrictEqual(
+      filtered.rows.map((entry) => entry.threadId),
+      ["t-02", "t-04"],
+    );
+    assert.strictEqual(filtered.complete, true);
+    assert.isUndefined(filtered.nextThreadId);
+
     const first = yield* readProjectWorktrees(projectId, { limit: 2 });
     assert.deepStrictEqual(first, {
       rows: [

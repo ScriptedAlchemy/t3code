@@ -361,6 +361,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const domainStore = yield* Effect.serviceOption(DomainStore);
   const finalizations = yield* Effect.serviceOption(FinalizationContributions);
   const evidence = yield* Effect.serviceOption(FeatureEvidenceHost);
+  const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
   const storage = yield* Effect.serviceOption(FeatureProjectStorageStore);
   const previews = Option.getOrUndefined(
     yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
@@ -398,6 +399,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       return "Feature evidence is unavailable.";
     if (release.resources && (!taskResources || !resourceRoots.has(release.pluginId)))
       return "Verified task resources are unavailable.";
+    if (release.evidence?.projectFolder && Option.isNone(repositories))
+      return "Project folders are unavailable.";
     if (release.projectWorkers) {
       if (Option.isNone(projectWorkers)) return "Project workers are unavailable.";
       for (const worker of release.projectWorkers) {
@@ -505,6 +508,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const advertise = (release: FeaturePluginRelease) => ({
     pluginId: release.pluginId,
     ...featureTitle(release),
+    ...(release.evidence?.projectFolder && { projectFolder: true as const }),
     releaseId: release.releaseId,
     hostApiVersion: release.hostApiVersion,
     ...(release.threadKinds && {
@@ -793,7 +797,16 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               isCurrent,
             })
           : unavailableProjectStorage;
-      const bindEvidence = makeEvidenceBinding(release, Option.getOrUndefined(evidence), isCurrent);
+      const workspaceAccess =
+        release.evidence?.projectFolder && Option.isSome(repositories)
+          ? repositories.value.workspaceAccess
+          : undefined;
+      const bindEvidence = makeEvidenceBinding(
+        release,
+        Option.getOrUndefined(evidence),
+        isCurrent,
+        workspaceAccess,
+      );
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       const state =
         plugin.state === undefined
@@ -814,6 +827,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             releaseId: release.releaseId,
             hostApiVersion: release.hostApiVersion,
             workers: plugin.projectWorkers,
+            projectFolder: release.evidence?.projectFolder === true,
             resourceRoot: resourceRoots.get(release.pluginId),
             state,
             projectStorage,
@@ -894,6 +908,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         generation,
         projectStorage,
         queryWorker,
+        ...(workspaceAccess && { workspaceAccess }),
         bindEvidence,
         services: bindings,
         isCurrent,
@@ -1167,7 +1182,6 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         );
       }),
     );
-  const repositories = yield* Effect.serviceOption(ProjectRepositories.FeatureProjectRepositories);
   return FeatureRuntime.of({
     ...dispatch,
     get catalog() {
@@ -1190,11 +1204,17 @@ function makeEvidenceBinding(
   release: FeaturePluginRelease,
   host: FeatureEvidenceHost["Service"] | undefined,
   admitted: () => boolean,
+  workspaceAccess?: ProjectRepositories.WorkspaceAccess,
 ): Activation["bindEvidence"] {
   const version = release.evidence?.version;
   if (!version || !host) return undefined;
   return (scope, current) =>
-    host.bind({ scope, version, isCurrent: Effect.map(current, (ok) => ok && admitted()) });
+    host.bind({
+      scope,
+      version,
+      ...(workspaceAccess && { workspaceAccess }),
+      isCurrent: Effect.map(current, (ok) => ok && admitted()),
+    });
 }
 
 export function compileFeatureOperations(handlers: unknown, release: FeaturePluginRelease) {
@@ -1496,7 +1516,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
               project,
               projects,
               issues,
-              Option.getOrUndefined(repositories),
+              activation.projectFolder ? Option.getOrUndefined(repositories) : undefined,
               invocationCurrent,
             ),
           }),
@@ -1612,6 +1632,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
             return yield* failure("invalid-scope");
         });
         const verifyWorker = Effect.gen(function* () {
+          if (!active()) return yield* failure("unavailable");
           if (!authority || !filesAllowed()) return yield* failure("forbidden");
           yield* snapshot(
             Effect.andThen(
@@ -1619,6 +1640,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
               authority.verify.pipe(Effect.mapError(() => failure("unavailable"))),
             ),
           );
+          if (!active()) return yield* failure("unavailable");
           if (!filesAllowed()) return yield* failure("forbidden");
         });
         const sameCheckout = Effect.gen(function* () {
@@ -1648,6 +1670,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
             ? makeThreadWorkerQuery({
                 query: activation.queryWorker,
                 scope: threadScope,
+                projectFolder: activation.projectFolder === true,
                 workspaceRoot: project.workspaceRoot,
                 worktreePath: thread.worktreePath,
                 verifyScope: verifyFileRead,
@@ -1663,12 +1686,16 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           projectId: project.projectId,
           threadId: thread.id,
         });
-        const readThreadContext = Effect.succeed(
-          Object.freeze({
-            ...scope,
-            projectTitle: incoming ? "" : project.title.slice(0, 2048),
-            threadTitle: incoming ? "" : thread.title.slice(0, 2048),
-          }),
+        const readThreadContext = Effect.suspend(() =>
+          active()
+            ? Effect.succeed(
+                Object.freeze({
+                  ...scope,
+                  projectTitle: incoming ? "" : project.title.slice(0, 2048),
+                  threadTitle: incoming ? "" : thread.title.slice(0, 2048),
+                }),
+              )
+            : Effect.interrupt,
         );
         const principalIdentity = Object.freeze({ sessionId });
         const boundPreviews =
@@ -1817,6 +1844,15 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         if (descendant) yield* verifyCheckout;
         if (!active()) return yield* failure("unavailable");
         if (operation.requiresCheckout && !filesAllowed()) return yield* failure("forbidden");
+        const workspace =
+          operation.requiresCheckout && activation.projectFolder
+            ? Option.isSome(repositories)
+              ? yield* repositories.value
+                  .workspaceAccess(project.projectId, thread.worktreePath)
+                  .pipe(Effect.mapError(() => failure("unavailable")))
+              : yield* failure("unavailable")
+            : undefined;
+        if (!active()) return yield* failure("unavailable");
         const boundEvidence =
           activation.bindEvidence?.(
             scope,
@@ -1830,6 +1866,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
                 const listed = yield* repositories.value.threadRepositories({
                   scope,
                   threadCheckoutOnly: false,
+                  projectFolder: activation.projectFolder === true,
                 });
                 yield* verifyFileRead;
                 return freezeDecodedInput({ ...workspace, repositories: listed });
@@ -1907,6 +1944,7 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
           Effect.catchTags({ FeatureHandlerError: mapHandlerError(verifyCheckout) }),
         );
         const encoded = yield* encodeResult(value);
+        if (workspace) yield* workspace.verify.pipe(Effect.mapError(() => failure("unavailable")));
         yield* verifyCheckout;
         return { requestId: request.requestId, value: encoded };
       });

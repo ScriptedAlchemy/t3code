@@ -253,6 +253,9 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                       ),
                     })
                   : yield* generationPort.forTask({
+                      ...(registered.domain.workspaceAccess && {
+                        workspaceAccess: registered.domain.workspaceAccess,
+                      }),
                       claim,
                       isCurrent: () => !closed && registered.isCurrent(),
                       admitted: active.pipe(

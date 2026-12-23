@@ -18,6 +18,13 @@ import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
 } from "@t3tools/plugin-api/feature-release";
+import type { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
+import type { FeatureEvidence, FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
+import type { FeatureGeneration } from "@t3tools/plugin-api/feature-generation";
+import type {
+  FeatureProjectWorker,
+  FeatureProjectWorkerResources,
+} from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureInvocation, implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import * as Context from "effect/Context";
@@ -249,6 +256,86 @@ const layerIdentity = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity,
   getEnvironmentId: Effect.succeed(environmentId),
 });
 
+// Adding a host read, including an optional one, requires classifying its authority.
+// The values name the repository service that admits the read, or its non-filesystem source.
+type Source =
+  | keyof FeatureProjectRepositories.FeatureProjectRepositories["Service"]
+  | "invocation"
+  | "thread history"
+  | "plugin state"
+  | "release";
+type Surfaces = {
+  project: FeatureServiceInvocation["Service"];
+  thread: FeatureInvocation["Service"];
+  evidence: FeatureEvidence["Service"];
+  worker: FeatureProjectWorker["Service"];
+  resources: FeatureProjectWorkerResources["Service"];
+  changes: FeatureProjectEvidence["Service"];
+  context: FeatureContextInvocation["Service"];
+  generation: FeatureGeneration["Service"];
+};
+const access = {
+  project: {
+    scope: "invocation",
+    principal: "invocation",
+    pluginId: "invocation",
+    consumerPluginId: "invocation",
+    queryProjectRoot: "workspaceAccess",
+    readProjectRepositories: "projectRepositories",
+    queryProjectRepository: "projectRepositories",
+    readOpenIssues: "readableFolders",
+    readOpenPullRequests: "readableFolders",
+    readProjectWorktrees: "projectWorktrees",
+    queryProjectWorktree: "projectWorktrees",
+    readProjectFolder: "projectFolder",
+  },
+  thread: {
+    scope: "invocation",
+    principal: "invocation",
+    checkout: "workspaceAccess",
+    readThreadContext: "thread history",
+    readDomainSnapshot: "plugin state",
+    readDelegationLinks: "thread history",
+    listPeers: "invocation",
+    readPeer: "invocation",
+    generationModels: "invocation",
+    readDescendantTool: "invocation",
+    queryProjectWorker: "threadRepositories",
+  },
+  evidence: {
+    readWorkspace: "workspaceAccess",
+    readWorkspaceWithRepositories: "threadRepositories",
+    readCheckoutIdentity: "workspaceAccess",
+    query: "thread history",
+    readRecord: "thread history",
+    readChanges: "thread history",
+    readLinkedPullRequest: "thread history",
+  },
+  worker: {
+    workerId: "invocation",
+    generation: "invocation",
+    cache: "projectInventory",
+    project: "projectInventory",
+    worktrees: "projectInventory",
+  },
+  resources: { dataPath: "release", open: "projectInventory" },
+  changes: {
+    thread: "thread history",
+    readChanges: "thread history",
+    awaitChange: "thread history",
+  },
+  context: {
+    scope: "invocation",
+    readDomainSnapshot: "plugin state",
+    queryProjectWorker: "workspaceAccess",
+    readNativeSession: "thread history",
+    readDeliveries: "plugin state",
+    queryDeliveries: "plugin state",
+    readDeliveryObservations: "plugin state",
+  },
+  generation: { provider: "invocation", capabilities: "invocation", generate: "workspaceAccess" },
+} as const satisfies { [K in keyof Surfaces]: Record<keyof Surfaces[K], Source> };
+
 describe("project-scoped feature operations", () => {
   it.effect("offers declared project reads only, and none of them to a linked caller", () =>
     Effect.gen(function* () {
@@ -257,16 +344,13 @@ describe("project-scoped feature operations", () => {
         [
           projectReader(
             FeatureServiceInvocation.useSync((invocation) => {
+              const ordinary = new Set(["workspaceAccess", "projectRepositories", "invocation"]);
               offered.push(
-                (
-                  [
-                    "readOpenIssues",
-                    "readOpenPullRequests",
-                    "readProjectWorktrees",
-                    "queryProjectWorktree",
-                    "readProjectFolder",
-                  ] as const
-                ).filter((name) => invocation[name] !== undefined),
+                Object.keys(invocation)
+                  .filter(
+                    (name) => !ordinary.has(access.project[name as keyof typeof access.project]),
+                  )
+                  .toSorted(),
               );
             }),
           ),
@@ -325,11 +409,11 @@ describe("project-scoped feature operations", () => {
       yield* (yield* invoker(false))(request(), reader);
       expect(offered).toEqual([
         [
+          "queryProjectWorktree",
           "readOpenIssues",
           "readOpenPullRequests",
-          "readProjectWorktrees",
-          "queryProjectWorktree",
           "readProjectFolder",
+          "readProjectWorktrees",
         ],
         [],
         [],

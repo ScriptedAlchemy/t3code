@@ -23,6 +23,7 @@ type Json = typeof PluginOperationJson.Type;
 export interface ThreadWorkerQueryInput {
   readonly query: QueryProjectWorker;
   readonly scope: PluginOperationScope;
+  readonly projectFolder?: boolean;
   readonly workspaceRoot: string;
   readonly worktreePath: string | null;
   /** Fails unless the project and thread rows still name the checkout this invocation admitted. */
@@ -50,6 +51,11 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
       );
       if (repositoryId === undefined) {
         yield* admitted;
+        const grant = input.projectFolder
+          ? yield* repositories
+              .workspaceAccess(scope.projectId, input.worktreePath)
+              .pipe(Effect.catchIf(isUnproven, () => refused))
+          : undefined;
         const checkout = yield* checkouts
           .capture(input.worktreePath ?? input.workspaceRoot)
           .pipe(
@@ -69,15 +75,21 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
           resourceId,
           value,
         );
-        yield* admitted;
         yield* checkouts.verify(checkout);
+        if (grant) yield* grant.verify;
+        yield* admitted;
         return result;
       }
       // Without a well-formed id the host would list every repository, which selects none.
       if (typeof repositoryId !== "string") return yield* unavailable();
       const select = admitted.pipe(
         Effect.andThen(
-          repositories.threadRepositories({ scope, repositoryId, threadCheckoutOnly: false }),
+          repositories.threadRepositories({
+            scope,
+            repositoryId,
+            threadCheckoutOnly: false,
+            projectFolder: input.projectFolder === true,
+          }),
         ),
       );
       const [repository] = yield* select.pipe(Effect.catchIf(isUnproven, () => refused));
@@ -91,6 +103,7 @@ export const makeThreadWorkerQuery = (input: ThreadWorkerQueryInput) =>
         repository.root,
       );
       const [after] = yield* select;
+      yield* admitted;
       if (after?.root !== repository.root) return yield* unavailable();
       return result;
     },
@@ -158,12 +171,18 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
     value: Json,
   ) {
     yield* verifyProject;
+    const grant = input.withholdOthers
+      ? yield* repositories
+          .workspaceAccess(project.projectId, null)
+          .pipe(Effect.catchIf(isUnproven, () => refused))
+      : undefined;
     const checkout = yield* checkouts
       .capture(project.workspaceRoot)
       .pipe(Effect.catchIf(isUnproven, () => refused));
     const result = yield* query(project.projectId, null, workerId, resourceId, value);
-    yield* verifyProject;
     yield* checkouts.verify(checkout);
+    if (grant) yield* grant.verify;
+    yield* verifyProject;
     return result;
   }, sealed);
   const readProjectRepositories = readRepositories().pipe(
