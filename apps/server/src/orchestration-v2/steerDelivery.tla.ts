@@ -17,6 +17,9 @@ const ONE_NOTICE: boolean = true;
 const CLOSE_WITH_NOTICE: boolean = true;
 const RETRY_ONLY_BEFORE_START: boolean = true;
 const PROTECT_PROMPT_HANDOVER: boolean = true;
+// An item stored by the previous version starts completed, with no claim field.
+// Its outbox effect still decides whether it was sent. Off mirrors the current code.
+const MIGRATE_LEGACY: boolean = false;
 
 let run: "starting" | "stoppedBeforeStart" | "running" | "stopped" | "archived" | "ended" =
   "starting";
@@ -31,6 +34,7 @@ let item: (
   | "ran"
   | "reported"
   | "lost"
+  | "legacy"
 )[] = ["new", "new"];
 let copy: ("none" | "held" | "read")[] = ["none", "none"];
 let attempts: [number, number] = [0, 0];
@@ -61,6 +65,22 @@ export function begin() {
 export function send(i: 0 | 1) {
   if (item[i] !== "new" || run !== "running") return;
   item[i] = "waiting";
+}
+
+// The previous version accepted the steer before the upgrade. Its effect either never ran
+// (no copy) or already handed it over (copy held). Migration must read these as W and M.
+export function oldServerAccepts(i: 0 | 1, handedOver: boolean) {
+  if (item[i] !== "new" || run !== "running") return;
+  if (handedOver) copy[i] = "held";
+  if (MIGRATE_LEGACY) {
+    item[i] = handedOver ? "accepted" : "waiting";
+    if (handedOver) attempts[i] = 1;
+  } else item[i] = "legacy";
+}
+
+// The upgraded worker runs a policy-held legacy effect: the offer finds no pending item.
+export function legacyWorker(i: 0 | 1) {
+  if (item[i] !== "legacy") return;
 }
 
 export function offer(i: 0 | 1) {
@@ -196,6 +216,8 @@ export function acknowledgeNext(i: 0 | 1) {
 
 function safe(i: 0 | 1) {
   if (item[i] === "lost") return false;
+  // An old-format message nobody sent is unaccounted for once its turn is over.
+  if (item[i] === "legacy" && run !== "running") return false;
   if (item[i] === "read" && copy[i] !== "read") return false;
   if (item[i] === "reported" ? notices[i] !== 1 : notices[i] !== 0) return false;
   if (stopped[i] && item[i] !== "reported") return false;
