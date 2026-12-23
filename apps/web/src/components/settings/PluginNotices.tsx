@@ -33,7 +33,11 @@ export function PluginNotices({
             </T>
           </AlertTitle>
           <AlertDescription>
-            <T>Plugin changes start after the restart. Restarting stops running agents.</T>
+            <T>
+              Plugin changes start after the restart. Quit and reopen the T3 Code app on that
+              machine, or restart its server if it runs without the app. Restarting stops running
+              agents.
+            </T>
           </AlertDescription>
         </Alert>
       ) : null}

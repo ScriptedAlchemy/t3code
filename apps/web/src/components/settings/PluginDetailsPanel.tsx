@@ -16,7 +16,13 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { ChevronRightIcon, ExternalLinkIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  PlusIcon,
+  RotateCwIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import { ensureLocalApi } from "~/localApi";
@@ -382,20 +388,29 @@ function InstalledPluginOptions(
   return (
     <>
       {mismatch && !catalog.restartRequired ? (
-        <Notice title={gt`This app and ${{ environment: environment.label }} don't match`}>
-          {mismatch.appRelease === null ? (
-            <T>
-              <Var>{environment.label}</Var> runs this plugin, but this app hasn't loaded it. Reload
-              the app. If that doesn't help, install the plugin on the machine that serves the app.
-            </T>
-          ) : (
-            <T>
-              <Var>{environment.label}</Var> runs release <Var>{mismatch.serverRelease}</Var> and
-              this app has <Var>{mismatch.appRelease}</Var>. Its accounts stay unavailable until
-              both use the same release.
-            </T>
-          )}
-        </Notice>
+        <Alert variant="info">
+          <RotateCwIcon />
+          <AlertTitle>{gt`Reload to use this plugin here`}</AlertTitle>
+          <AlertDescription>
+            {mismatch.appRelease === null ? (
+              <T>
+                <Var>{environment.label}</Var> runs this plugin, but this app hasn't loaded it. If
+                reloading doesn't help, install the plugin on the machine that serves the app.
+              </T>
+            ) : (
+              <T>
+                <Var>{environment.label}</Var> runs release <Var>{mismatch.serverRelease}</Var> and
+                this app has <Var>{mismatch.appRelease}</Var>. Its accounts stay unavailable until
+                both use the same release.
+              </T>
+            )}
+          </AlertDescription>
+          <AlertAction>
+            <Button size="xs" variant="outline" onClick={() => window.location.reload()}>
+              <T>Reload</T>
+            </Button>
+          </AlertAction>
+        </Alert>
       ) : null}
       {editors.length > 0 ? (
         <SettingsSection id="plugin-composer-editor" title={gt`Composer`}>

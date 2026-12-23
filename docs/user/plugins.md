@@ -10,8 +10,10 @@ A plugin runs with full access to that machine. Install plugins only from publis
 
 1. Find the plugin under **Available** and select **Install**. The confirmation names its publisher
    and source. A plugin that can't run on this environment says why.
-2. Restart T3 Code on that machine. This stops running agents, so wait for them to finish. The
-   reminder stays on the page while a restart is needed.
+2. Restart T3 Code on that machine: quit and reopen the app, or run `t3 service restart` if it is
+   a [background service](./background-service.md). This stops running agents, so wait for them to
+   finish. The reminder stays on the page while a restart is needed. If the plugin's page then asks you to
+   reload, select **Reload**.
 3. Open the plugin and add any options it needs, such as a server and its key. These apply without
    another restart.
 
@@ -20,8 +22,8 @@ that account in **Settings → Providers**, at the setting to change.
 
 ## Change a plugin
 
-Open a plugin from the list to see its options and what uses it. Settings search finds plugins and
-their options too.
+Open a plugin from the list to see its options and what uses it. Settings search finds plugins, also
+ones you haven't installed, and the options of installed ones.
 
 - **Disable** turns a plugin off and keeps its options. If provider accounts depend on it, T3 Code
   names them first.

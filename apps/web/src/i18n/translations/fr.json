@@ -30483,18 +30483,6 @@
       "provider"
     ]
   ],
-  "f6b7991d8ed034de": [
-    "Point de terminaison ",
-    [
-      "number"
-    ],
-    " · Catalogue au démarrage (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "c9a9af377eff09bf": "Préparation du fournisseur",
   "939fb3a63e144fe3": "Direct",
   "d756b352c0ab8b98": "Incompatible",
   "cefb1c0307768675": "Non pris en charge",
@@ -30549,7 +30537,6 @@
     ]
   ],
   "35ec87449559ba42": "Configuration",
-  "592a06e022fdeaaa": "Choisissez une préparation disponible ou revenez à Direct.",
   "7785b9c923092c58": "Environnement d’exécution",
   "245c4473a9c5c88f": "Modèles",
   "e141c49816ed7a1f": "Remplacé pour ce projet",
@@ -35385,7 +35372,6 @@
   "5984818f07f6decd": "Animations de capture",
   "7d8c4fc69eb08bd8": "agents cli codex claude cursor grok fx kiro opencode antigravity google se connecter se déconnecter installer abonnement instances authentification clé d’api modèles configuration chemin du binaire répertoire de configuration codex_home home fantôme point de terminaison arguments variables d’environnement nom d’affichage couleur d’accent personnalisé favori masqué compactage auto sessions natives importer reprendre",
   "000e6726bcc5cd18": "Extensions des fournisseurs",
-  "063c0a75b33c3277": "compte fournisseur route profil point de terminaison catalogue de modèles",
   "c7d523a8080278d1": "Fournisseurs d’utilisation",
   "5adabd515ad931c3": "sources d’utilisation CLIProxyAPI proxy CLI hub quota abonnement limites clé de gestion ajouter supprimer",
   "9064800223f7e641": "Générateurs de texte",
@@ -41635,13 +41621,6 @@
     " a été retirée ou désactivée : ce plugin ne reçoit plus de mises à jour."
   ],
   "1d38bde35353a290": "Ce plugin a été installé depuis des fichiers locaux et ne reçoit pas de mises à jour.",
-  "9bf319ae7073bfff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " exécute ce plugin, mais cette app ne l’a pas chargé. Rechargez l’app. Si cela ne suffit pas, installez le plugin sur la machine qui sert l’app."
-  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -41772,7 +41751,6 @@
     },
     " pour terminer"
   ],
-  "2d23211033f92df6": "Les changements de plugins prennent effet après le redémarrage. Redémarrer arrête les agents en cours.",
   "2324ba2b5457fce4": "Les plugins de fournisseur sont définis hors de T3 Code",
   "2517dab3e0e80993": "Les plugins de l’app sont définis hors de T3 Code",
   "6bf133e5b806bd4f": [
@@ -41841,13 +41819,6 @@
     }
   ],
   "c34332a1e7a3c9f6": "Tester",
-  "3c8e21f3f4d4908d": [
-    "Cette app et ",
-    [
-      "environment"
-    ],
-    " ne correspondent pas"
-  ],
   "3a75efb959ba0044": "Utiliser l’éditeur de ce plugin",
   "110d9fd444230a9b": [
     [
@@ -41969,5 +41940,29 @@
     },
     " n’obtient pas ce plugin de la source indiquée dans ce lien, mais une autre source le propose."
   ],
-  "772b45760857f50f": "Afficher l’autre entrée"
+  "772b45760857f50f": "Afficher l’autre entrée",
+  "d8798672f3fb2cf2": [
+    "Adresse utilisée : ",
+    [
+      "number"
+    ],
+    ". Modèles : ",
+    [
+      "count"
+    ]
+  ],
+  "68f1c6fce251985a": "Connexion",
+  "1e0d054bedd42ec0": "Choisissez une connexion disponible ou revenez à Direct.",
+  "78acdd2e648a1a3f": "Choisissez la connexion d’un plugin, ou gardez Direct pour utiliser l’identification propre à ce compte.",
+  "645a80bd3e6aefd6": "Rechargez pour utiliser ce plugin ici",
+  "57cd4c3d3a5351c0": "Connexion du fournisseur",
+  "9366c706e6e4abde": "compte fournisseur route profil point de terminaison catalogue de modèles préparation proxy",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " exécute ce plugin, mais cette app ne l’a pas chargé. Si recharger ne suffit pas, installez le plugin sur la machine qui sert l’app."
+  ],
+  "99d0664a2e0b92a1": "Les changements de plugins prennent effet après le redémarrage. Quittez puis rouvrez l’app T3 Code sur cette machine, ou redémarrez son serveur s’il fonctionne sans l’app. Redémarrer arrête les agents en cours."
 }

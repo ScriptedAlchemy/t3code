@@ -30639,18 +30639,6 @@
       "provider"
     ]
   ],
-  "f6b7991d8ed034de": [
-    "Endpoint ",
-    [
-      "number"
-    ],
-    " · Catálogo ao iniciar (",
-    [
-      "count"
-    ],
-    ")"
-  ],
-  "c9a9af377eff09bf": "Preparação do provedor",
   "939fb3a63e144fe3": "Direto",
   "d756b352c0ab8b98": "Incompatível",
   "cefb1c0307768675": "Sem suporte",
@@ -30705,7 +30693,6 @@
     ]
   ],
   "35ec87449559ba42": "Configuração",
-  "592a06e022fdeaaa": "Escolha uma preparação disponível ou volte para Direto.",
   "7785b9c923092c58": "Runtime",
   "245c4473a9c5c88f": "Modelos",
   "e141c49816ed7a1f": "Substituído neste projeto",
@@ -35538,7 +35525,6 @@
   "5984818f07f6decd": "Animações de captura",
   "7d8c4fc69eb08bd8": "agentes cli codex claude cursor grok fx kiro opencode antigravity google entrar sair instalar assinatura instâncias autenticação chave de api modelos configuração caminho do binário diretório de configuração codex_home shadow home endpoint argumentos variáveis de ambiente nome de exibição cor de destaque personalizado favorito oculto compactação automática sessões nativas importar retomar",
   "000e6726bcc5cd18": "Plugins de provedores",
-  "063c0a75b33c3277": "conta do provedor rota perfil endpoint catálogo de modelos",
   "c7d523a8080278d1": "Provedores de uso",
   "5adabd515ad931c3": "fontes de uso CLIProxyAPI proxy de CLI hub cota assinatura limites chave de gerenciamento adicionar remover",
   "9064800223f7e641": "Geradores de texto",
@@ -41799,13 +41785,6 @@
     " foi removida ou desativada, então este plugin não recebe atualizações."
   ],
   "1d38bde35353a290": "Este plugin foi instalado de arquivos locais, então não recebe atualizações.",
-  "9bf319ae7073bfff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " executa este plugin, mas este app não o carregou. Recarregue o app. Se não resolver, instale o plugin na máquina que serve o app."
-  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -41936,7 +41915,6 @@
     },
     " para concluir"
   ],
-  "2d23211033f92df6": "As mudanças nos plugins valem após a reinicialização. Reiniciar interrompe os agentes em execução.",
   "2324ba2b5457fce4": "Os plugins de provedor são definidos fora do T3 Code",
   "2517dab3e0e80993": "Os plugins do app são definidos fora do T3 Code",
   "6bf133e5b806bd4f": [
@@ -42005,13 +41983,6 @@
     }
   ],
   "c34332a1e7a3c9f6": "Testar",
-  "3c8e21f3f4d4908d": [
-    "Este app e ",
-    [
-      "environment"
-    ],
-    " não correspondem"
-  ],
   "3a75efb959ba0044": "Usar o editor deste plugin",
   "110d9fd444230a9b": [
     [
@@ -42133,5 +42104,29 @@
     },
     " não obtém este plugin da fonte deste link, mas outra fonte o lista."
   ],
-  "772b45760857f50f": "Mostrar a outra entrada"
+  "772b45760857f50f": "Mostrar a outra entrada",
+  "d8798672f3fb2cf2": [
+    "Usando o endereço ",
+    [
+      "number"
+    ],
+    ". Modelos: ",
+    [
+      "count"
+    ]
+  ],
+  "68f1c6fce251985a": "Conexão",
+  "1e0d054bedd42ec0": "Escolha uma conexão disponível ou volte para Direto.",
+  "78acdd2e648a1a3f": "Escolha a conexão de um plugin ou mantenha Direto para usar o login desta conta.",
+  "645a80bd3e6aefd6": "Recarregue para usar este plugin aqui",
+  "57cd4c3d3a5351c0": "Conexão do provedor",
+  "9366c706e6e4abde": "conta do provedor rota perfil endpoint catálogo de modelos preparação proxy",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " executa este plugin, mas este app não o carregou. Se recarregar não resolver, instale o plugin na máquina que serve o app."
+  ],
+  "99d0664a2e0b92a1": "As mudanças nos plugins valem após a reinicialização. Encerre e reabra o app T3 Code nessa máquina ou reinicie o servidor, se ele funcionar sem o app. Reiniciar interrompe os agentes em execução."
 }
