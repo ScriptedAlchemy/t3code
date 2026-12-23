@@ -184,6 +184,8 @@ const make = Effect.gen(function* () {
       generation: string;
       status: ProjectWorkerStatus;
       readonly bound: Deferred.Deferred<void>;
+      /** An earlier attempt's COMMIT has not settled, so this worker has not started. */
+      readonly isHeld: () => boolean;
       query?: WorkerQuery;
     };
     const entries = new Map<string, Entry>();
@@ -253,6 +255,13 @@ const make = Effect.gen(function* () {
         workerVersion: declaration.version,
         checkoutIds: checkouts.map(({ id }) => id),
       }).pipe(Effect.provide(files));
+      const commitKey = yield* encodeIdentity([
+        input.pluginId,
+        project.projectId,
+        declaration.localId,
+      ]);
+      const ownCommits = commits.get(commitKey) ?? trackCommits();
+      commits.set(commitKey, ownCommits);
       const scope = yield* Scope.fork(workerScope, "sequential");
       const initial = yield* random.uuidV4();
       const entry: Entry = {
@@ -260,6 +269,7 @@ const make = Effect.gen(function* () {
         scope,
         cache,
         bound: yield* Deferred.make<void>(),
+        isHeld: ownCommits.pending,
         active: true,
         generation: initial,
         status: {
@@ -268,7 +278,7 @@ const make = Effect.gen(function* () {
           projectId: project.projectId,
           generation: initial,
           attempt: 0,
-          status: "running",
+          status: ownCommits.pending() ? "retrying" : "running",
         },
       };
       yield* Scope.addFinalizer(
@@ -282,17 +292,16 @@ const make = Effect.gen(function* () {
       );
       entries.set(yield* encodeIdentity([project.projectId, declaration.localId]), entry);
 
-      const commitKey = yield* encodeIdentity([
-        input.pluginId,
-        project.projectId,
-        declaration.localId,
-      ]);
-      const ownCommits = commits.get(commitKey) ?? trackCommits();
-      commits.set(commitKey, ownCommits);
-
       const execute = Effect.gen(function* () {
         const attempts = declaration.restart?.attempts ?? 2;
         for (let attempt = 0; attempt <= attempts; attempt++) {
+          if (ownCommits.pending())
+            yield* Effect.logWarning("Project worker waits for an earlier save before it starts", {
+              pluginId: input.pluginId,
+              workerId: declaration.localId,
+              projectId: project.projectId,
+              attempt,
+            });
           yield* ownCommits.settled;
           if (!isLive() || !entry.active || !input.isCurrent()) break;
           entry.generation = yield* random.uuidV4();
@@ -590,7 +599,7 @@ const make = Effect.gen(function* () {
         return yield* new ProjectWorkersError({ reason: "unavailable" });
       if (!entries.has(key)) yield* Deferred.await(initialProjects);
       const entry = entries.get(key);
-      if (entry && !entry.query) yield* Deferred.await(entry.bound);
+      if (entry && !entry.query && !entry.isHeld()) yield* Deferred.await(entry.bound);
       if (!isLive() || !input.isCurrent() || !entry?.active || !entry.query)
         return yield* new ProjectWorkersError({ reason: "unavailable" });
       return yield* entry

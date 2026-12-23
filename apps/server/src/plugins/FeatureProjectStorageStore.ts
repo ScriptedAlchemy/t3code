@@ -62,8 +62,8 @@ export class ProjectStorageWorker extends Context.Service<
   }
 >()("t3/plugins/FeatureProjectStorageStore/ProjectStorageWorker") {}
 
-/** How long an ending attempt waits for its own COMMIT before a stuck database stops holding it up. */
-const COMMIT_WAIT = "5 seconds";
+/** How long ending work waits for its own COMMIT before a stuck database stops holding it up. */
+export const COMMIT_WAIT = "5 seconds";
 
 /** The latest claimed COMMIT of one owner. Only one transaction can reach COMMIT at a time. */
 export const trackCommits = () => {
@@ -80,6 +80,7 @@ export const trackCommits = () => {
         Deferred.doneUnsafe(settled, Exit.void);
       };
     },
+    pending: () => latest !== undefined,
     settled,
     /** For an ending attempt, once it can claim nothing new. */
     settledOrStuck: (onStuck: Effect.Effect<void>) =>
@@ -186,13 +187,21 @@ export const unavailableProjectStorage: ProjectStorageBinding = {
 
 /**
  * COMMIT cannot be interrupted, so a stuck database would hold up whoever interrupts the caller.
- * The caller leaves at once; its transaction rolls back or lands on its own.
+ * The caller leaves after `farewell`; its transaction rolls back or lands on its own.
  */
-const leaveOnInterrupt = <A, E, R>(transaction: Effect.Effect<A, E, R>) =>
+export const leaveOnInterrupt = <A, E, R>(
+  transaction: Effect.Effect<A, E, R>,
+  farewell: (transaction: Fiber.Fiber<A, E>) => Effect.Effect<void> = () => Effect.void,
+) =>
   Effect.uninterruptibleMask((restore) =>
     Effect.flatMap(Effect.forkDetach(transaction), (fiber) =>
       restore(Fiber.join(fiber)).pipe(
-        Effect.onInterrupt(() => Effect.sync(() => fiber.interruptUnsafe())),
+        Effect.onInterrupt(() =>
+          Effect.andThen(
+            Effect.sync(() => fiber.interruptUnsafe()),
+            Effect.suspend(() => farewell(fiber)),
+          ),
+        ),
       ),
     ),
   );
