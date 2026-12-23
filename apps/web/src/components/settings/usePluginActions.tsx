@@ -22,12 +22,26 @@ interface Confirmation {
   readonly confirm: string;
   readonly destructive?: boolean;
   readonly providerSetting?: boolean;
+  /** The section to focus when confirming removes the control that asked. */
+  readonly focusAfter?: string;
   readonly run: () => Promise<unknown>;
 }
+
+const SUMMARY_ID = "plugin-summary";
+/** A plugin's own page has a summary, the list page does not. */
+const pageSection = (id = SUMMARY_ID) =>
+  document.getElementById(id) ?? document.getElementById("plugins");
 
 /** Two sources can list one plugin, so its progress belongs to the listing. */
 export const installKey = (plugin: PluginCatalogEntry) =>
   `install:${plugin.registryId}:${plugin.pluginId}`;
+
+/**
+ * Props for a button that has to wait for the change in flight. `disabled` would drop the focus of
+ * the button that started it.
+ */
+export const waitWhile = (busy: boolean, onClick: () => void) =>
+  busy ? ({ "aria-disabled": true } as const) : { onClick };
 
 /** The plugin changes both pages offer, each behind the confirmation it needs. */
 export function usePluginActions(
@@ -41,6 +55,7 @@ export function usePluginActions(
   const allowed = confirmation?.providerSetting ? api.canChangeSettings : api.canChange;
   if (open && !allowed) setOpen(false);
   const submitted = useRef(false);
+  const [announcement, setAnnouncement] = useState("");
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An install can finish after its page closed or switched environment, and must not navigate then.
   useLayoutEffect(() => {
@@ -61,19 +76,41 @@ export function usePluginActions(
       description: [environmentLabel, message].join(" · "),
     });
   };
-  const run = async (...args: Parameters<typeof api.change>) => {
-    const result = await api.change(...args);
+  const run = async (
+    input: Parameters<typeof api.change>[0],
+    {
+      key,
+      started = "",
+      done = "",
+    }: { readonly key?: string; readonly started?: string; readonly done?: string } = {},
+  ) => {
+    setAnnouncement(started);
+    const result = await api.change(input, key);
+    setAnnouncement(result.ok ? done : "");
     if (!result.ok) reportError(gt`Could not change plugins`, result.message);
     return result.ok;
   };
   const checkForUpdates = async () => {
+    setAnnouncement(gt`Checking for updates…`);
     const result = await api.checkForUpdates();
+    setAnnouncement(result.ok ? gt`Finished checking for updates` : "");
     if (!result.ok) reportError(gt`Could not check for updates`, result.message);
   };
   const fetchRelease = async (plugin: PluginCatalogEntry) => {
     if (!plugin.registryId) return false;
-    const { registryId, pluginId } = plugin;
-    return run({ action: "install", registryId, pluginId }, installKey(plugin));
+    const { registryId, pluginId, title } = plugin;
+    return run(
+      { action: "install", registryId, pluginId },
+      {
+        key: installKey(plugin),
+        started: plugin.installed
+          ? gt`Updating ${{ plugin: title }}…`
+          : gt`Installing ${{ plugin: title }}…`,
+        done: plugin.installed
+          ? gt`${{ plugin: title }} updated`
+          : gt`${{ plugin: title }} installed`,
+      },
+    );
   };
   /** The accounts a provider plugin takes down with it. */
   const affected = (plugin: PluginCatalogEntry, rest: ReactNode) =>
@@ -113,6 +150,7 @@ export function usePluginActions(
           </T>
         ),
       confirm: gt({ context: "verb, installs a plugin" })`Install`,
+      focusAfter: SUMMARY_ID,
       run: async () => {
         if ((await fetchRelease(plugin)) && mounted.current) onInstalled?.(plugin);
       },
@@ -120,6 +158,8 @@ export function usePluginActions(
   };
   const update = (plugin: PluginCatalogEntry) => {
     if (plugin.update !== "digest-changed") {
+      // The button goes away once the plugin is up to date.
+      pageSection()?.focus();
       void fetchRelease(plugin);
       return;
     }
@@ -127,29 +167,35 @@ export function usePluginActions(
       title: gt`Replace ${{ plugin: plugin.title }}?`,
       description: (
         <T>
-          <Var>{pluginSource(api.catalog, plugin)}</Var> changed the files of a release you already
+          <Var>{pluginSource(api.catalog, plugin)}</Var> changed the files of a version you already
           installed. Publishers normally release a new version instead. Continue only if you know
           why they changed.
         </T>
       ),
       confirm: gt`Replace files`,
       destructive: true,
+      focusAfter: SUMMARY_ID,
       run: () => fetchRelease(plugin),
     });
   };
   const enable = (plugin: PluginCatalogEntry) =>
-    void run({ action: "enable", pluginId: plugin.pluginId });
+    void run(
+      { action: "enable", pluginId: plugin.pluginId },
+      { done: gt`${{ plugin: plugin.title }} enabled` },
+    );
   const disable = (plugin: PluginCatalogEntry) => {
     const { pluginId } = plugin;
+    const disableNow = () =>
+      run({ action: "disable", pluginId }, { done: gt`${{ plugin: plugin.title }} disabled` });
     if (plugin.usedBy.length === 0) {
-      void run({ action: "disable", pluginId });
+      void disableNow();
       return;
     }
     ask({
       title: gt`Disable ${{ plugin: plugin.title }}?`,
       description: affected(plugin, null),
       confirm: gt`Disable`,
-      run: () => run({ action: "disable", pluginId }),
+      run: disableNow,
     });
   };
   const uninstall = (plugin: PluginCatalogEntry) => {
@@ -170,7 +216,12 @@ export function usePluginActions(
       ),
       confirm: gt`Uninstall`,
       destructive: true,
-      run: () => run({ action: "uninstall", pluginId }),
+      focusAfter: SUMMARY_ID,
+      run: () =>
+        run(
+          { action: "uninstall", pluginId },
+          { done: gt`${{ plugin: plugin.title }} uninstalled` },
+        ),
     });
   };
   const rollback = async (kind: PluginKind) => {
@@ -236,38 +287,55 @@ export function usePluginActions(
         </>
       ),
       confirm: gt`Roll back`,
-      run: () => run({ action: "rollback", kind, revision: target.revision }),
+      focusAfter: "plugins",
+      run: () =>
+        run(
+          { action: "rollback", kind, revision: target.revision },
+          { done: gt`Plugins rolled back` },
+        ),
     });
   };
 
   const dialog = (
-    <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogPopup>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{confirmation?.title}</AlertDialogTitle>
-          <AlertDialogDescription render={<div />}>
-            {confirmation?.description}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
-            <T>Cancel</T>
-          </AlertDialogClose>
-          <Button
-            disabled={!allowed}
-            variant={confirmation?.destructive ? "destructive" : "default"}
-            onClick={() => {
-              if (submitted.current) return;
-              submitted.current = true;
-              setOpen(false);
-              void confirmation?.run();
-            }}
-          >
-            {confirmation?.confirm}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogPopup>
-    </AlertDialog>
+    <>
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogPopup
+          finalFocus={() => {
+            // Losing the permission also removes the button that asked.
+            if (!allowed) return pageSection(confirmation?.focusAfter) ?? true;
+            const section = submitted.current && confirmation?.focusAfter;
+            return (section && document.getElementById(section)) || true;
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmation?.title}</AlertDialogTitle>
+            <AlertDialogDescription render={<div />}>
+              {confirmation?.description}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              disabled={!allowed}
+              variant={confirmation?.destructive ? "destructive" : "default"}
+              onClick={() => {
+                if (submitted.current) return;
+                submitted.current = true;
+                setOpen(false);
+                void confirmation?.run();
+              }}
+            >
+              {confirmation?.confirm}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
   );
   return {
     ask,

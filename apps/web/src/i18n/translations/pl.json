@@ -17259,7 +17259,21 @@
   "e62cedcbcdbafc75": "Klucz zarządzania",
   "f1b3d0634ec035cb": "Etykieta (opcjonalnie)",
   "b35256ca61016104": "Dodaj źródło",
-  "166240ed155efa18": "Wklej adres rejestru. Na tym serwerze wtyczki dostawców są konfigurowane poza T3 Code.",
+  "d1d8407452f518e1": "Wklej adres źródła. Wtyczki dostawców są ustawione poza T3 Code, więc nie można zainstalować ich z adresu.",
+  "49ceb4a91258d657": [
+    "Wklej adres źródła, aby wyświetlić jego wtyczki na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", albo adres ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    ", aby zainstalować jedną wtyczkę."
+  ],
   "52814dd6f7d0a15c": "Dodaj hub",
   "27b770d3402abfa2": "Zaawansowane",
   "2f0c483a5aea8b35": "Grafika",
@@ -18793,6 +18807,8 @@
     ]
   ],
   "fef2638aa5e797f4": "Pokaż pełny błąd",
+  "8d86bf7e3a5a6ff7": ["Wczytaj ponownie, aby używać ", ["plugin"]],
+  "5a169f3764261c22": ["Spróbuj ponownie: ", ["plugin"]],
   "c69383bdc09b36ab": "Nie udało się uruchomić wtyczki.",
   "73c2ae7a56f0cb77": "Rozszerzenia funkcji",
   "a4969565290fdef2": "Wtyczka nadal się uruchamia. Będzie tu dostępna, gdy będzie gotowa.",
@@ -19660,6 +19676,10 @@
     }
   ],
   "076351dc26d6c490": "Uprawnienia macOS",
+  "08091c72a1347fbb": "Uruchom ponownie T3 Code, aby używać wtyczki Peekaboo.",
+  "f3b66568cfa10452": "Włącz wtyczkę Peekaboo i uruchom ponownie T3 Code, aby znów jej używać.",
+  "8fbb874d4f87fe83": "Zainstaluj i włącz wtyczkę Peekaboo, a potem uruchom ponownie T3 Code.",
+  "51e008de20e6f9d0": "Nie udało się wczytać wtyczki Peekaboo. Sprawdź jej instalację i uruchom ponownie T3 Code.",
   "4f0b69908bd4d2a5": "Sprawdź ponownie",
   "02241e8f7740186a": "Ograniczenie działa, ale nie udało się go zapisać. Spróbuj ponownie przed ponownym uruchomieniem T3 Code.",
   "17b0142941b6fd5d": "Ponów zapis",
@@ -26885,20 +26905,6 @@
   "5e1c46705e90a3fb": "Zainstalować tę wtyczkę?",
   "025d5fcc1a524acf": "Dodaj źródło",
   "e31fe3b76c386aef": "Zainstaluj wtyczkę",
-  "82359967577f11ae": [
-    "Wklej adres rejestru, aby wyświetlić jego wtyczki na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", albo adres ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "provider.json"
-    },
-    ", aby zainstalować jedną wtyczkę."
-  ],
   "468548206ba16551": "T3 Code nie sprawdza wtyczek z tego źródła. Dodanie go niczego nie instaluje.",
   "379bf097bb0966f0": [
     "T3 Code nie sprawdza tej wtyczki. Działa ona z pełnym dostępem do ",
@@ -26924,23 +26930,6 @@
     " usunięto lub wyłączono, więc ta wtyczka nie dostaje aktualizacji."
   ],
   "1d38bde35353a290": "Tę wtyczkę zainstalowano z plików lokalnych, więc nie dostaje aktualizacji.",
-  "4e79605e6da81c32": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " używa wydania ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", a ta aplikacja ma ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    ". Konta będą niedostępne, dopóki oba nie użyją tego samego wydania."
-  ],
   "d85842dbbf668fa3": "Jeśli ta wtyczka ma więcej opcji, pojawią się tu po ponownym uruchomieniu.",
   "469c326076f5d2f8": "Włącz tę wtyczkę, aby zmienić jej opcje. Zapisane opcje są zachowane.",
   "a53a20a9cef0b2a7": "Ta wtyczka nie ma opcji.",
@@ -26954,11 +26943,11 @@
   "693ea2b78c273b2a": "Zainstalowane",
   "92ef720987bc2a06": "Szukaj wtyczek",
   "723c67a0a8769dbd": "Więcej działań na wtyczkach",
+  "7478b0aa1e5152c0": "Nie dostaje aktualizacji",
   "a8a52e8692f662d1": "Dostępne",
   "6bd702c37c508c45": "Wczytywanie wtyczek",
   "4d6cbd429ae088e7": ["Zainstaluj ", ["plugin"]],
   "00046d6747744c6e": ["Usunąć ", ["source"], "?"],
-  "015fca913f1c4d0f": "Ustawione przy uruchamianiu T3 Code",
   "016da9b44d07dce0": ["Używaj ", ["source"]],
   "bd35feb8c5dd0c8a": [
     "Zaktualizuj T3 Code na ",
@@ -26973,8 +26962,8 @@
   "75e83ec1bf2d15a1": "Przywróć poprzednie wtyczki aplikacji",
   "547f8d12b12244c7": "Brak wtyczek. Zainstaluj jakąś z listy poniżej.",
   "38323dafff7d21f9": "Nie zainstalowano żadnych wtyczek.",
-  "13ac2fbb458c0977": [
-    "Może brakować niektórych wtyczek, ponieważ nie udało się odczytać ",
+  "e770bcae40165ac9": [
+    "Może brakować niektórych wtyczek, ponieważ T3 Code nie odczytał całej zawartości ",
     {
       "i": 1,
       "v": "v"
@@ -26985,7 +26974,7 @@
   "24cada65426a0921": "Żadne wtyczki nie pasują do wyszukiwania.",
   "f1a065bd59e1b9d1": "Twoje źródła nie mają nic więcej do zainstalowania.",
   "d1e66e25f20838ea": "Włącz źródło poniżej, aby zobaczyć wtyczki do zainstalowania.",
-  "2c89e66a52ff2d70": "Żadne źródło nie jest włączone.",
+  "89c9631212713bdf": "Żadne źródło nie jest włączone.",
   "d8ad38c1c8f74552": [
     "Skąd ",
     {
@@ -26996,14 +26985,11 @@
   ],
   "c411d2fa39641c38": "Zainstalowane z niego wtyczki nadal działają, ale nie dostają już aktualizacji.",
   "d4e62c555651441d": "Jego wtyczki przestaną się tu pojawiać. Możesz dodać je ponownie później.",
-  "b4a0724e9a030e84": "Włącz wtyczkę Peekaboo i uruchom ponownie to środowisko, aby znów jej używać.",
-  "13e01c8d54e75d7b": "Zainstaluj i włącz wtyczkę Peekaboo, a potem uruchom ponownie to środowisko.",
-  "a7e5f31e404dd988": "Nie udało się wczytać wtyczki Peekaboo. Sprawdź jej instalację i uruchom ponownie to środowisko.",
-  "93dd9519ec94137d": ["Autor: ", ["publisher"]],
+  "93dd9519ec94137d": ["Wydawca: ", ["publisher"]],
   "13ed190b65e4c339": "Zainstaluj",
   "483a1a026a1b2a6f": "Nie udało się uruchomić tej wtyczki",
   "5cb3013a87c6a4be": ["Ta wtyczka nie może działać na ", ["environment"]],
-  "a9c3d5c1fe99dbdf": "Pliki tego wydania się zmieniły",
+  "cd72331942b134e1": "Pliki tej wersji się zmieniły",
   "02e1dc929e434bfc": ["Dostępna jest wersja ", ["version"]],
   "80eea8bf570080ab": "Sprawdź",
   "f73336636d3a20d8": ["Ustawienia wtyczki ", ["plugin"]],
@@ -27052,6 +27038,7 @@
   "b019f1079e9ff531": "Zachowaj zapisaną wartość",
   "5eaa72a3526a18c0": "Usuń zapisaną wartość",
   "9f8b5fb5ba56ac5b": "To połączenie nie może zarządzać dostawcami, więc nie widzi opcji tej wtyczki.",
+  "18c7294fe037be38": "Ta wtyczka nie działa. To połączenie nie może zarządzać dostawcami, więc nie widzi opcji tej wtyczki.",
   "b25d6fd3d9160ea9": "Wczytywanie opcji…",
   "8021e4b9e176560d": "Te opcje ustawisz po ponownym uruchomieniu.",
   "31c3ba3d269bf243": "Usuń zapisaną wartość",
@@ -27133,12 +27120,12 @@
     },
     "."
   ],
-  "3076edaf9f24fedf": [
+  "63828a98df249f92": [
     {
       "i": 1,
       "v": "v"
     },
-    " zmienia pliki wydania, które masz już zainstalowane. Zwykle wydawcy publikują wtedy nową wersję. Kontynuuj tylko, jeśli wiesz, skąd ta zmiana."
+    " zmienia pliki wersji, którą masz już zainstalowaną. Zwykle wydawcy publikują wtedy nową wersję. Kontynuuj tylko, jeśli wiesz, skąd ta zmiana."
   ],
   "53b0e7ca997927a4": [
     "Spowoduje to usunięcie wtyczki z ",
@@ -27181,6 +27168,23 @@
     },
     " używa tej wtyczki, ale ta aplikacja jej nie wczytała. Jeśli ponowne wczytanie nie pomoże, zainstaluj wtyczkę na komputerze, który udostępnia aplikację."
   ],
+  "5ab0a44809aa35b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " używa wersji ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", a ta aplikacja ma ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Konta będą niedostępne, dopóki wersje nie będą takie same."
+  ],
   "0eaff39ddd09585f": "Wczytywanie wtyczki…",
   "6aab57afadf6f153": "Przed instalacją",
   "ecd547300ae54f58": "Wymagane ponowne uruchomienie",
@@ -27201,12 +27205,11 @@
     },
     ". Jeśli ma opcje, ustawisz je na tej stronie."
   ],
-  "97f2e1a8a95c7c51": "Uruchom ponownie to środowisko, aby używać wtyczki Peekaboo.",
   "bc74a5a861b9f496": "Wyłączenie Peekaboo wyłączyło też jego dostęp. Po włączeniu wtyczki i ponownym uruchomieniu włącz dostęp jeszcze raz.",
   "345dd7e8462fbf7a": "Nie uruchomiono. Jeśli wymaga konfiguracji w tym środowisku, dokończ ją i uruchom ponownie T3 Code. Dziennik serwera pokazuje, który krok się nie powiódł.",
   "1b94344a40d3b431": "To środowisko nie może jej uruchomić. Powód znajdziesz w dzienniku serwera.",
   "399045ffedf327fd": "Użycie modeli",
-  "1528be0563b08f97": "Uruchomienia agentów, które rozpoczyna w wątkach, nie są tu ograniczane ani liczone.",
+  "abf0a37c0bdc49e3": "Uruchomienia agentów, które wtyczka rozpoczyna w wątkach, nie są tu ograniczane ani liczone.",
   "1cebc07daa63a1ba": "Wywołania modeli w tle",
   "d8aa7e66e97ef5d5": "Wstrzymano dla wszystkich wtyczek.",
   "4470088f510e74ee": "Limity dla wszystkich wtyczek",
@@ -27218,7 +27221,7 @@
   "9da2aa370f25707f": "Edytor wiadomości",
   "1d004af8d64d4ef4": "Dodaje elementy sterujące pod tekstem, który piszesz w wątku.",
   "4984b069e93dc2f7": "Serwer nie odpowiedział, więc nie został uruchomiony ponownie.",
-  "c75197998c328a75": "Serwer nie wrócił. Sprawdź T3 Code na tym komputerze.",
+  "c75197998c328a75": "Serwer nadal nie odpowiada. Sprawdź T3 Code na tym komputerze.",
   "b631ed84236a4fa3": "Uruchom ponownie",
   "2c6667c682fec5da": [
     "Uruchomić ponownie T3 Code na ",
@@ -27228,7 +27231,7 @@
     },
     "?"
   ],
-  "71e31e55e0342aff": "Nie działają tam żadne agenty.",
+  "71e31e55e0342aff": "Nie działają tam żadni agenci.",
   "b2322a813dc971d9": "Po ponownym uruchomieniu T3 Code wznawia przerwane wątki, gdy to możliwe.",
   "e3a99102d006e274": "Polecenia w tamtejszych terminalach też zostaną zatrzymane.",
   "08e32852ba2b6dde": [
@@ -27275,6 +27278,7 @@
     },
     ". Następnie uruchom to samo polecenie co wcześniej."
   ],
+  "adcf49dcfadd13be": "To połączenie nie może zarządzać dostawcami, więc widzisz tylko nazwy. T3 Code ich nie przetestował.",
   "04aca7cb400f1bbd": ["Ponownie uruchomiono T3 Code na ", ["environment"]],
   "dc6df0a5478ff928": ["Nie udało się ponownie uruchomić T3 Code na ", ["environment"]],
   "6c9a987f07be0cf2": [
@@ -27282,7 +27286,7 @@
       "count",
       "plural",
       {
-        "few": [["count"], " działające agenty zostaną zatrzymane."],
+        "few": [["count"], " działający agenci zostaną zatrzymani."],
         "many": [["count"], " działających agentów zostanie zatrzymanych."],
         "one": [["count"], " działający agent zostanie zatrzymany."],
         "other": [["count"], " działającego agenta zostanie zatrzymane."]
@@ -27297,5 +27301,21 @@
     },
     "…"
   ],
-  "6caa5104aba19026": "Ta strona połączy się ponownie sama."
+  "6caa5104aba19026": "Ta strona połączy się ponownie sama.",
+  "946697559511ef8b": "Zakończono sprawdzanie aktualizacji",
+  "50a7468b74bc5cd8": ["Zaktualizowano ", ["plugin"]],
+  "6585083a0de948f7": ["Zainstalowano ", ["plugin"]],
+  "d6c173b02ef74917": ["Aktualizowanie ", ["plugin"], "…"],
+  "9a62e82de1c4bf6a": ["Zaktualizuj ", ["plugin"]],
+  "c309a300704f2923": ["Instalowanie ", ["plugin"], "…"],
+  "e1a37fa731a327ec": ["Usunięto ", ["source"]],
+  "bcb5ac4b898ec2c4": "Ustawione poza T3 Code",
+  "20c0c20893884858": ["Sprawdzanie ", ["source"], "…"],
+  "86ba1d21ae6fd881": ["Spróbuj ponownie: ", ["source"]],
+  "9b66d546e7aa8454": ["Testuj ", ["name"]],
+  "4fea3739a53a651a": ["Włączono ", ["plugin"]],
+  "34c56b92a49c5e80": ["Wyłączono ", ["plugin"]],
+  "40a5e32cb34e21b2": ["Odinstalowano ", ["plugin"]],
+  "d33fa58188bac5cb": "Przywrócono poprzedni stan wtyczek",
+  "fb2acb50633df0cd": "Dostępne dla kont"
 }
