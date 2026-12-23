@@ -4822,7 +4822,13 @@ const layerWsRpc = (
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
           [WS_METHODS.serverManageFeatureCompanions]: (input) =>
             PeekabooAccess.manageCompanions(input, {
-              installer: featureInstaller,
+              installer: {
+                manageCompanions: (companions, revocation) =>
+                  featureInstaller.manageCompanions(companions, {
+                    ...revocation,
+                    withSettingsLock: (edit) => serverSettings.withSettingsSnapshot(() => edit),
+                  }),
+              },
               access: peekabooAccess,
               previews: featurePreviews,
             }).pipe(

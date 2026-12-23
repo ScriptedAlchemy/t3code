@@ -1,0 +1,52 @@
+import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+
+import { readSettingsObject, updateSettingsFile } from "../cli/theme.ts";
+import { featureToolName } from "./canonicalIdentity.ts";
+
+type SettingsFile = Readonly<Record<string, unknown>>;
+
+const PLUGIN_TOOL = /^t3_plugin_[0-9a-f]{16}_(.+)$/s;
+
+/**
+ * Drops what the user allowed these plugins: model use, and Codex tools allowed for a whole
+ * project. Both name the plugin, not its installation, so a reinstall would inherit them.
+ * A plugin's own saved settings are its data and stay.
+ */
+function withoutPluginPermissions(
+  settings: SettingsFile,
+  pluginIds: ReadonlySet<string>,
+): Record<string, unknown> {
+  const { pluginGeneration, codexMcpToolApprovals } = settings;
+  const isTheirs = (approval: unknown) => {
+    const tool = Predicate.hasProperty(approval, "tool") ? approval.tool : undefined;
+    const localId = typeof tool === "string" ? PLUGIN_TOOL.exec(tool)?.[1] : undefined;
+    return (
+      localId !== undefined &&
+      [...pluginIds].some((pluginId) => featureToolName(pluginId, localId) === tool)
+    );
+  };
+  return {
+    ...settings,
+    ...(Predicate.isObject(pluginGeneration) && {
+      pluginGeneration: Object.fromEntries(
+        Object.entries(pluginGeneration).filter(([pluginId]) => !pluginIds.has(pluginId.trim())),
+      ),
+    }),
+    ...(Array.isArray(codexMcpToolApprovals) && {
+      codexMcpToolApprovals: codexMcpToolApprovals.filter((approval) => !isTheirs(approval)),
+    }),
+  };
+}
+
+export const forgetPluginPermissions = Effect.fn("PluginPermissions.forget")(function* (
+  settingsPath: string,
+  pluginIds: ReadonlySet<string>,
+) {
+  const { settings } = yield* readSettingsObject(settingsPath);
+  if (settings.pluginGeneration === undefined && settings.codexMcpToolApprovals === undefined)
+    return;
+  yield* updateSettingsFile(settingsPath, (current) =>
+    withoutPluginPermissions(current, pluginIds),
+  );
+});
