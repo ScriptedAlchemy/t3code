@@ -31,6 +31,8 @@ export const DelegatedStopScope = Schema.Struct({
       threadId: ThreadId,
       lastRunOrdinal: NonNegativeInt,
       runs: Schema.Array(Schema.Struct({ runId: RunId, attemptId: Schema.NullOr(RunAttemptId) })),
+      /** Stop itself wrote this child's records, so cleanup only ends its runs' background work. */
+      settled: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
   pendingChildSources: Schema.optionalKey(Schema.Array(RunId)),

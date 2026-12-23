@@ -303,8 +303,12 @@ try {
       executableDir,
       NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
     );
+    // Windows packages keep the server in its own archive.
+    const archive = NodeFS.existsSync(NodePath.join(resourcesDir, "server.asar"))
+      ? "server.asar"
+      : "app.asar";
     const serverEntry =
-      values["server-entry"] ?? NodePath.join(resourcesDir, "app.asar/apps/server/dist/bin.mjs");
+      values["server-entry"] ?? NodePath.join(resourcesDir, archive, "apps/server/dist/bin.mjs");
     const install = (command: string[]) =>
       NodeUtil.promisify(NodeChildProcess.execFile)(
         NodePath.resolve(executable),
