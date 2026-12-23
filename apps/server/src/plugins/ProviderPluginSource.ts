@@ -1,7 +1,9 @@
 import {
   readProviderInstallation,
+  readProviderPin,
   type ProviderInstallation,
 } from "@t3tools/plugin-api/installation";
+import { withoutProviderPlugins } from "@t3tools/plugin-api/provider-sources";
 import { ProviderPluginSelection, contributedDriverKinds } from "@t3tools/plugin-api/release";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -11,13 +13,16 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
+import { type AccountRequest, holdUnapprovedProviders } from "./providerAccounts.ts";
 import { ProviderPluginError } from "./ProviderPluginError.ts";
 
 export class ProviderPluginSource extends Context.Service<
   ProviderPluginSource,
   {
     readonly selection: ProviderPluginSelection | undefined;
+    /** What may run and what a page is offered. Plugins that wait for the user are left out. */
     readonly installation: ProviderInstallation | undefined;
+    readonly waiting: ReadonlyArray<AccountRequest>;
   }
 >()("t3/plugins/ProviderPluginSource") {}
 
@@ -29,7 +34,7 @@ const pilotSource = Effect.fn("ProviderPluginSource.pilot")(function* (value?: s
         Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })),
       )
     : undefined;
-  return { selection, installation: undefined };
+  return { selection, installation: undefined, waiting: [] };
 });
 
 export const current = Effect.gen(function* () {
@@ -51,14 +56,37 @@ export const layer = Layer.effect(
     if (pilot !== undefined) return yield* pilotSource(pilot);
     const { stateDir, providerActivation, packagedPluginDefaults } =
       yield* ServerConfig.ServerConfig;
+    const pointer =
+      providerActivation ??
+      (yield* readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => "unreadable" as const)));
     const installation = yield* readProviderInstallation(
       stateDir,
-      providerActivation,
+      pointer,
       packagedPluginDefaults,
     ).pipe(Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })));
     for (const unavailable of installation?.unavailable ?? []) {
       yield* Effect.logWarning("Selected provider plugin is unavailable.", unavailable);
     }
-    return { selection: installation?.selection, installation };
+    // The app's own packaged plugins are not the user's installs.
+    if (!installation || pointer === "none")
+      return { selection: installation?.selection, installation, waiting: [] };
+    const waiting = yield* holdUnapprovedProviders(stateDir, {
+      pointer: pointer === "unreadable" ? undefined : pointer,
+      plugins: installation.selection.plugins,
+    });
+    for (const { pluginId, source } of waiting) {
+      yield* Effect.logWarning("Provider plugin waits for permission to use saved accounts", {
+        pluginId,
+        source: source.key,
+      });
+    }
+    return {
+      selection: installation.selection,
+      installation: withoutProviderPlugins(
+        installation,
+        new Set(waiting.map(({ pluginId }) => pluginId)),
+      ),
+      waiting,
+    };
   }),
 );

@@ -152,7 +152,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
     readonly path: Path.Path;
   },
   /** Plugins that wait for the user's agreement. None of their code may load. */
-  held: ReadonlySet<string> = new Set(),
+  held: ReadonlyMap<string, string> = new Map(),
 ) {
   const loader = injected ?? (yield* ProviderCodeLoader);
   const { selection, owners } = yield* Effect.try({
@@ -180,7 +180,8 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
 
   for (const { enabled, release } of selection.plugins) {
     const driverKinds = release.providers.map(({ driverKind }) => driverKind);
-    const waits = held.has(release.pluginId);
+    const heldReason = held.get(release.pluginId);
+    const waits = heldReason !== undefined;
     // Selection owns the slot even when disabled, incompatible or unavailable. A plugin that waits
     // owns nothing yet, so a built-in driver keeps serving its accounts.
     for (const provider of waits ? [] : release.providers) {
@@ -268,8 +269,9 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       hostApiVersion: release.hostApiVersion,
-      driverKinds,
+      driverKinds: waits ? driverKinds.filter((kind) => !drivers.has(kind)) : driverKinds,
       available: contribution !== undefined,
+      ...(waits ? { heldReason } : {}),
       ...(preparationPresets.length ? { preparationPresets } : {}),
     });
   }

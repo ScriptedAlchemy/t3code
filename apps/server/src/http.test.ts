@@ -566,6 +566,7 @@ it.layer(
             ]),
           }),
           Effect.provideService(ProviderPluginSource, {
+            waiting: [],
             selection,
             installation: {
               selection,
@@ -674,6 +675,7 @@ it.layer(
           devUrl: new URL("http://127.0.0.1:5733"),
         }),
         Effect.provideService(ProviderPluginSource, {
+          waiting: [],
           selection,
           installation: { selection, unavailable: [], webFiles: new Map(), nodeFiles: new Map() },
         }),

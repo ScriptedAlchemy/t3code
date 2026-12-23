@@ -16,6 +16,11 @@ import {
   readFeaturePin,
   readProviderPin,
 } from "@t3tools/plugin-api/installation";
+import {
+  findInstallRecord,
+  type InstallRecord,
+  releaseSource,
+} from "@t3tools/plugin-api/provider-sources";
 import { isCompanionRelease } from "@t3tools/plugin-api/registry";
 import {
   contributedDriverKinds,
@@ -208,15 +213,15 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   });
 
   // A provider added by URL has no artifact, and nothing here installed it.
-  const recordOf = (records: ReadonlyArray<PluginRegistries.InstallRecord>, plugin: Installed) =>
+  const recordOf = (records: ReadonlyArray<InstallRecord>, plugin: Installed) =>
     plugin.artifact === undefined
       ? undefined
-      : PluginRegistries.findInstallRecord(records, { ...plugin, artifact: plugin.artifact });
+      : findInstallRecord(records, { ...plugin, artifact: plugin.artifact });
 
   /** The registry an installed release came from. The host's catalog predates install records. */
   const originOf = (
     plugin: Installed,
-    record: PluginRegistries.InstallRecord | undefined,
+    record: InstallRecord | undefined,
     sources: ReadonlyArray<PluginRegistries.ReadRegistry>,
   ) =>
     record
@@ -426,9 +431,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const { url, sha256 } = entry;
     const expected = {
       ...entry,
-      changesSource:
-        PluginRegistries.releaseSource(record) !==
-        PluginRegistries.releaseSource({ ...entry, registryUrl: status.url }),
+      changesSource: releaseSource(record) !== releaseSource({ ...entry, registryUrl: status.url }),
       registry: {
         registryUrl: status.url,
         registryName: status.name,
@@ -450,7 +453,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       registryName: status.name,
       ...PluginRegistries.presentation(entry),
     };
-    const isPending = (item: PluginRegistries.InstallRecord) => item.artifact === undefined;
+    const isPending = (item: InstallRecord) => item.artifact === undefined;
     yield* registries.saveInstalls((saved) => [
       ...saved,
       { ...source, ...(current?.artifact === undefined ? {} : { replaces: current.artifact }) },

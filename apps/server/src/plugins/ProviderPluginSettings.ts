@@ -17,6 +17,7 @@ import type {
   ProviderPreparationSettingsHooks,
   ProviderPreparationSettings,
 } from "@t3tools/plugin-api/provider-preparation";
+import { pluginSettingsSecret } from "@t3tools/plugin-api/provider-sources";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -29,7 +30,6 @@ import * as ServerConfig from "../config.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
 import * as Settings from "../serverSettings.ts";
-import { pluginSettingsSecret } from "./providerAccounts.ts";
 import { preparationMarker } from "./providerPreparationSelection.ts";
 
 // A single atomic replacement commits the values and their secrets together. Keep

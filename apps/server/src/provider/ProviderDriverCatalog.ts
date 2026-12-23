@@ -1,6 +1,5 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import type { ServerProviderPlugin } from "@t3tools/contracts";
-import { readProviderPin } from "@t3tools/plugin-api/installation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -11,7 +10,7 @@ import * as ServerConfig from "../config.ts";
 import { serveInstalledNode } from "../plugins/installedNodeArtifacts.ts";
 import * as ProviderPluginSource from "../plugins/ProviderPluginSource.ts";
 import type { PreparedProviderInputs } from "../plugins/providerPreparation.ts";
-import { heldAccountReason, holdUnapprovedProviders } from "../plugins/providerAccounts.ts";
+import { heldAccountReason } from "../plugins/providerAccounts.ts";
 import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 import { restoreProviderSecretFields } from "../settingsSecrets.ts";
@@ -38,41 +37,36 @@ export class ProviderDriverCatalog extends Context.Reference<{
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
-    const { selection, installation } = yield* ProviderPluginSource.current;
+    const { selection, installation, waiting } = yield* ProviderPluginSource.current;
     if (selection) {
       const owners = yield* reserveProviderOwnership(selection);
       restoreProviderSecretFields(owners);
-      const { stateDir, providerActivation } = yield* ServerConfig.ServerConfig;
-      const pointer = yield* providerActivation === undefined
-        ? readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => "unreadable" as const))
-        : Effect.succeed(providerActivation);
-      // The launch environment and the app's own packaged plugins are not the user's installs.
-      const requests =
-        installation === undefined || pointer === "none"
-          ? []
-          : yield* holdUnapprovedProviders(stateDir, {
-              pointer: pointer === "unreadable" ? undefined : pointer,
-              plugins: selection.plugins,
-            });
-      for (const { pluginId, source } of requests) {
-        yield* Effect.logWarning("Provider plugin waits for permission to use saved accounts", {
-          pluginId,
-          source: source.key,
-        });
-      }
+      const { stateDir } = yield* ServerConfig.ServerConfig;
       const presetSource = { stateDir, fs: yield* FileSystem.FileSystem, path: yield* Path.Path };
       return Layer.effect(
         ProviderDriverCatalog,
         Effect.gen(function* () {
-          const runtimeSelection = installation?.nodeFiles.size
+          const served = installation?.nodeFiles.size
             ? yield* serveInstalledNode(installation)
-            : selection;
+            : undefined;
+          // Waiting plugins are not served, but they stay in the selection so accounts say why.
+          const runtimeSelection = {
+            ...selection,
+            plugins: selection.plugins.map(
+              (plugin) =>
+                served?.plugins.find(
+                  ({ release }) => release.pluginId === plugin.release.pluginId,
+                ) ?? plugin,
+            ),
+          };
           const catalog = yield* loadProviderPlugins(
             runtimeSelection,
             undefined,
             owners,
             presetSource,
-            new Set(requests.map(({ pluginId }) => pluginId)),
+            new Map(
+              waiting.map((request) => [request.pluginId, heldAccountReason(request)] as const),
+            ),
           );
           // What a loaded artifact declared about its secrets must survive a later cold start.
           yield* reserveProviderOwnership(selection, catalog.owners);
@@ -80,7 +74,7 @@ export const layer = Layer.unwrap(
           return {
             ...catalog,
             heldAccounts: new Map(
-              requests.flatMap((request) =>
+              waiting.flatMap((request) =>
                 request.driverKinds
                   .filter((kind) => !active.has(kind))
                   .map((kind) => [kind, heldAccountReason(request)] as const),

@@ -1,0 +1,368 @@
+import {
+  canonicalizeJson,
+  type ProviderInstallPointer,
+  PluginKind,
+  readProviderPreparationSelection,
+} from "@t3tools/contracts";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+
+import {
+  ProviderInstallationError,
+  WEB_INSTALLED_PREFIX,
+  type ProviderInstallation,
+} from "./installation.ts";
+import type { ProviderPluginRelease } from "./release.ts";
+
+const fail = (problem: string, cause: unknown) => new ProviderInstallationError({ problem, cause });
+const Digest256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+/**
+ * Where an installed release came from. `artifact` ties it to exactly one release on disk. It is
+ * absent while an install runs, so that a crash after activation still leaves the source. Then
+ * `replaces` names the files that were active before, which this record does not describe.
+ */
+const InstallRecord = Schema.Struct({
+  kind: PluginKind,
+  pluginId: Schema.String,
+  releaseId: Schema.String,
+  artifact: Schema.optionalKey(Digest256),
+  replaces: Schema.optionalKey(Digest256),
+  /** Tied to its files after a crash, by release id. A good guess, but no proof of who made them. */
+  restored: Schema.optionalKey(Schema.Literal(true)),
+  sha256: Digest256,
+  registryUrl: Schema.String,
+  registryName: Schema.String,
+  title: Schema.String,
+  description: Schema.String,
+  publisher: Schema.optionalKey(Schema.String),
+  homepage: Schema.optionalKey(Schema.String),
+});
+export type InstallRecord = typeof InstallRecord.Type;
+const SavedRegistries = Schema.Struct({
+  format: Schema.Literal(1),
+  officialEnabled: Schema.Boolean,
+  registries: Schema.Array(
+    Schema.Struct({ url: Schema.String, name: Schema.String, enabled: Schema.Boolean }),
+  ),
+  installs: Schema.Array(InstallRecord),
+});
+export type SavedRegistries = typeof SavedRegistries.Type;
+const decodeRegistries = Schema.decodeEffect(Schema.fromJsonString(SavedRegistries));
+export const encodeSavedRegistries = Schema.encodeEffect(Schema.fromJsonString(SavedRegistries));
+
+export const pluginRegistriesFile = (path: Path.Path, stateDir: string) =>
+  path.join(stateDir, "plugin-registries.json");
+
+export const readSavedRegistries = Effect.fn("PluginRegistries.readSaved")(function* (
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = pluginRegistriesFile(yield* Path.Path, stateDir);
+  return yield* fs.readFileString(file).pipe(
+    Effect.flatMap(decodeRegistries),
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.succeed<SavedRegistries>({
+              format: 1,
+              officialEnabled: true,
+              registries: [],
+              installs: [],
+            })
+          : Effect.fail(error),
+    }),
+    Effect.mapError((cause) => fail(`Cannot read the saved plugin registries in ${file}.`, cause)),
+  );
+});
+
+export const findInstallRecord = (
+  records: ReadonlyArray<InstallRecord>,
+  plugin: Pick<InstallRecord, "kind" | "pluginId" | "releaseId"> & { readonly artifact: string },
+) => {
+  const own = records.filter(
+    (record) => record.kind === plugin.kind && record.pluginId === plugin.pluginId,
+  );
+  return (
+    own.find((record) => record.artifact === plugin.artifact) ??
+    own.find(
+      (record) =>
+        record.artifact === undefined &&
+        record.releaseId === plugin.releaseId &&
+        record.replaces !== plugin.artifact,
+    )
+  );
+};
+
+/**
+ * Who chose a release: a registry and the publisher it names, or else this server's operator, by
+ * local copy or host catalog. A plugin id alone does not say who wrote the code.
+ */
+export const releaseSource = (
+  record: Pick<InstallRecord, "registryUrl" | "publisher"> | undefined,
+) =>
+  record && record.registryUrl !== ""
+    ? canonicalizeJson([record.registryUrl, record.publisher ?? null])
+    : undefined;
+
+export interface ProviderSource {
+  readonly key: string;
+  readonly origin: "registry" | "url" | "local" | "unknown";
+  /** T3 cannot be sure of the source, so the user answers for exactly these files. */
+  readonly uncertain?: true;
+  readonly publisher?: string | undefined;
+  /** A registry's name and address, or the address a provider was added from. */
+  readonly registry?: string | undefined;
+  readonly url?: string | undefined;
+}
+
+export interface ProviderSelectionSource {
+  /** Undefined when it cannot be read. */
+  readonly pointer: ProviderInstallPointer | undefined;
+  readonly plugins: ReadonlyArray<{
+    readonly enabled: boolean;
+    readonly release: ProviderPluginRelease;
+  }>;
+}
+
+type ListedRegistry = Pick<InstallRecord, "registryUrl" | "registryName" | "publisher">;
+const registrySource = (record: ListedRegistry): ProviderSource => ({
+  key: releaseSource(record) ?? "local",
+  origin: "registry",
+  publisher: record.publisher,
+  registry: record.registryName,
+  url: record.registryUrl || undefined,
+});
+
+/** `listed` is the registry of an install that runs now, whose record is not finished yet. */
+export const readProviderSources = Effect.fn("ProviderSources.read")(function* (
+  stateDir: string,
+  { pointer, plugins }: ProviderSelectionSource,
+  listed?: { readonly pluginId: string; readonly registry?: ListedRegistry },
+) {
+  const records = yield* readSavedRegistries(stateDir).pipe(
+    Effect.map(({ installs }) => installs),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const remotes = new Map(
+    pointer?.format === 2
+      ? pointer.remotes.map(({ release, source }) => [
+          Predicate.hasProperty(release, "pluginId") ? release.pluginId : undefined,
+          source,
+        ])
+      : [],
+  );
+  return new Map(
+    plugins.map(({ release }): [string, ProviderSource] => {
+      const { pluginId, releaseId } = release;
+      const url = remotes.get(pluginId);
+      if (url !== undefined)
+        return [pluginId, { key: canonicalizeJson(["url", url]), origin: "url", url }];
+      if (listed?.registry && listed.pluginId === pluginId)
+        return [pluginId, registrySource(listed.registry)];
+      const { entry } = release.artifacts.web;
+      const artifact = entry.startsWith(WEB_INSTALLED_PREFIX)
+        ? entry.slice(WEB_INSTALLED_PREFIX.length).split("/", 1)[0]
+        : entry;
+      if (!pointer || !records || artifact === undefined)
+        return [
+          pluginId,
+          { key: canonicalizeJson(["unknown", artifact]), origin: "unknown", uncertain: true },
+        ];
+      const record = findInstallRecord(records, {
+        kind: "provider",
+        pluginId,
+        releaseId,
+        artifact,
+      });
+      if (!record) return [pluginId, { key: "local", origin: "local" }];
+      const source = registrySource(record);
+      // The same answer before and after the next change ties an interrupted record to its files.
+      return record.artifact === undefined || record.restored
+        ? [
+            pluginId,
+            {
+              ...source,
+              key: canonicalizeJson(["restored", artifact, source.key]),
+              uncertain: true,
+            },
+          ]
+        : [pluginId, source];
+    }),
+  );
+});
+
+/**
+ * Provider accounts are saved by provider type, and a plugin id does not say who wrote the code.
+ * So the user agrees to each source before its code may use accounts that are already there.
+ */
+const AllowedSource = Schema.Struct({
+  pluginId: Schema.String,
+  source: Schema.String,
+  driverKinds: Schema.Array(Schema.String),
+  /** There was no account when it was installed. It says nothing about one that appears later. */
+  provisional: Schema.optionalKey(Schema.Literal(true)),
+});
+export type AllowedSource = typeof AllowedSource.Type;
+const SavedSources = Schema.fromJsonString(
+  Schema.Struct({ format: Schema.Literal(1), allowed: Schema.Array(AllowedSource) }),
+);
+const decodeSources = Schema.decodeEffect(SavedSources);
+export const encodeSavedSources = Schema.encodeEffect(SavedSources);
+
+export const providerSourcesFile = (path: Path.Path, stateDir: string) =>
+  path.join(stateDir, "provider-account-sources.json");
+
+/** `absent` means no version of T3 Code that asks has changed or started these plugins yet. */
+export const readAllowedSources = Effect.fn("ProviderSources.readAllowed")(function* (
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const contents = yield* fs.readFileString(providerSourcesFile(yield* Path.Path, stateDir)).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.undefined,
+    ),
+    Effect.mapError((cause) => fail("Cannot read which plugins may use your accounts.", cause)),
+  );
+  if (contents === undefined) return "absent" as const;
+  // A damaged file allows nothing.
+  return yield* decodeSources(contents).pipe(
+    Effect.map(({ allowed }) => allowed),
+    Effect.orElseSucceed((): ReadonlyArray<AllowedSource> => []),
+  );
+});
+
+/** Whether the user, or the lack of anything to protect, lets this source run. */
+export const isAllowedSource = (
+  allowed: ReadonlyArray<AllowedSource>,
+  { pluginId, providers }: ProviderPluginRelease,
+  source: ProviderSource | undefined,
+) =>
+  allowed.some(
+    (item) =>
+      !item.provisional &&
+      item.pluginId === pluginId &&
+      item.source === source?.key &&
+      providers.every(({ driverKind }) => item.driverKinds.includes(driverKind)),
+  );
+
+const decodeSettings = Schema.decodeUnknownEffect(
+  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
+);
+/** Undefined when the settings cannot be read, so nobody takes that for "no accounts". */
+export const readProviderAccounts = Effect.fn("ProviderSources.readAccounts")(function* (
+  stateDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const file = (yield* Path.Path).join(stateDir, "settings.json");
+  return yield* fs.readFileString(file).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed("{}"),
+    ),
+    Effect.flatMap((text) => decodeSettings(text.trim() === "" ? "{}" : text)),
+    Effect.map(({ providerInstances }) =>
+      Predicate.isObject(providerInstances)
+        ? Object.entries(providerInstances)
+        : providerInstances === undefined
+          ? []
+          : undefined,
+    ),
+    Effect.orElseSucceed(() => undefined),
+  );
+});
+
+/** Names the accounts of these types, and with `prepared` also those this plugin prepares. */
+export const accountsUsing = (
+  instances: ReadonlyArray<readonly [string, unknown]>,
+  pluginId: string,
+  driverKinds: ReadonlyArray<string>,
+  prepared: boolean,
+) =>
+  instances.flatMap(([id, instance]) => {
+    if (!Predicate.isObject(instance)) return [];
+    const { driver, displayName, environment } = instance as Record<string, unknown>;
+    const selection =
+      prepared && Array.isArray(environment)
+        ? readProviderPreparationSelection(environment)
+        : undefined;
+    return (typeof driver === "string" && driverKinds.includes(driver)) ||
+      selection === null ||
+      selection?.split("#", 1)[0] === pluginId
+      ? [typeof displayName === "string" && displayName.trim() ? displayName : id]
+      : [];
+  });
+
+/** The secret that holds the settings and keys a plugin manages itself. */
+export const pluginSettingsSecret = (pluginId: string) =>
+  "provider-plugin-" + encodeURIComponent(pluginId);
+
+export const savesOwnKeys = Effect.fn("ProviderSources.savesOwnKeys")(function* (
+  stateDir: string,
+  pluginId: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fs
+    .exists(path.join(stateDir, "secrets", pluginSettingsSecret(pluginId) + ".bin"))
+    .pipe(Effect.orElseSucceed(() => true));
+});
+
+/**
+ * For a host that only serves plugin pages, such as the desktop window. It must reach the same
+ * answer as the server without asking it, because the window can open first.
+ */
+export const heldProviderPlugins = Effect.fn("ProviderSources.held")(function* (
+  stateDir: string,
+  selection: ProviderSelectionSource,
+) {
+  const allowed = yield* readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
+  if (allowed === "absent") return new Set<string>();
+  const sources = yield* readProviderSources(stateDir, selection);
+  const accounts = yield* readProviderAccounts(stateDir);
+  const held = new Set<string>();
+  for (const { enabled, release } of selection.plugins) {
+    const { pluginId, providers } = release;
+    const source = sources.get(pluginId);
+    if (!enabled || isAllowedSource(allowed, release, source)) continue;
+    const kinds = providers.map(({ driverKind }) => driverKind);
+    const stillUnused =
+      allowed.some(
+        (item) => item.provisional && item.pluginId === pluginId && item.source === source?.key,
+      ) &&
+      accounts !== undefined &&
+      accountsUsing(accounts, pluginId, kinds, true).length === 0 &&
+      !(yield* savesOwnKeys(stateDir, pluginId));
+    if (!stillUnused) held.add(pluginId);
+  }
+  return held;
+});
+
+/** Leaves held plugins out completely: a page runs plugin code with the user's session. */
+export function withoutProviderPlugins<
+  Installation extends Pick<ProviderInstallation, "selection" | "webFiles" | "nodeFiles">,
+>(installation: Installation, held: ReadonlySet<string>): Installation {
+  if (held.size === 0) return installation;
+  const isHeld = ({ release }: { readonly release: ProviderPluginRelease }) =>
+    held.has(release.pluginId);
+  const prefixes = installation.selection.plugins
+    .filter(isHeld)
+    .map(({ release }) => release.artifacts.web.entry)
+    .filter((entry) => entry.startsWith(WEB_INSTALLED_PREFIX))
+    .map((entry) => entry.slice(0, WEB_INSTALLED_PREFIX.length + 64) + "/");
+  const kept = (files: ReadonlyMap<string, Uint8Array>) =>
+    new Map([...files].filter(([file]) => !prefixes.some((prefix) => file.startsWith(prefix))));
+  return {
+    ...installation,
+    selection: {
+      ...installation.selection,
+      plugins: installation.selection.plugins.filter((plugin) => !isHeld(plugin)),
+    },
+    webFiles: kept(installation.webFiles),
+    nodeFiles: kept(installation.nodeFiles),
+  };
+}

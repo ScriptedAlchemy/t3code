@@ -15,6 +15,7 @@ import {
   verifyProviderArtifact,
   verifyProviderInstallation,
 } from "@t3tools/plugin-api/installation";
+import type { ProviderSelectionSource } from "@t3tools/plugin-api/provider-sources";
 import {
   ProviderPluginSelection,
   validateProviderReleaseCompatibility,
@@ -42,7 +43,6 @@ import {
   allowProviderAccounts,
   changeProviderSelection,
   pendingAccountRequests,
-  type ProviderSelectionSource,
 } from "./providerAccounts.ts";
 import { validateProviderOwnership } from "./providerOwnership.ts";
 import { fetchRemoteRelease } from "./remoteProviderRelease.ts";

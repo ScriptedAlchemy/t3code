@@ -3,6 +3,7 @@ import {
   readProviderInstallation,
   readFeatureInstallation,
 } from "@t3tools/plugin-api/installation";
+import { heldProviderPlugins, withoutProviderPlugins } from "@t3tools/plugin-api/provider-sources";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Deferred from "effect/Deferred";
@@ -225,14 +226,25 @@ const startLocalBackend = Effect.gen(function* () {
       ? undefined
       : yield* environment.providerActivation.pipe(
           Effect.flatMap((pin) =>
-            readProviderInstallation(environment.stateDir, pin, environment.packagedPluginDefaults),
-          ),
-          Effect.map(
-            (installed) =>
-              installed && {
-                selection: installed.selection,
-                webFiles: installed.webFiles,
-              },
+            Effect.gen(function* () {
+              const { stateDir, packagedPluginDefaults } = environment;
+              const installed = yield* readProviderInstallation(
+                stateDir,
+                pin,
+                packagedPluginDefaults,
+              );
+              if (!installed) return undefined;
+              // This window runs plugin code too, so it leaves out what the server holds back.
+              const held =
+                pin === "none"
+                  ? new Set<string>()
+                  : yield* heldProviderPlugins(stateDir, {
+                      pointer: typeof pin === "string" ? undefined : pin,
+                      plugins: installed.selection.plugins,
+                    });
+              const { selection, webFiles } = withoutProviderPlugins(installed, held);
+              return { selection, webFiles };
+            }),
           ),
           Effect.catch((error) =>
             logBootstrapWarning("Cannot read the provider plugin selection.", {

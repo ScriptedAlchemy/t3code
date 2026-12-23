@@ -7,6 +7,8 @@ import {
   ProviderInstanceId,
   type ProviderInstanceConfigMap,
 } from "@t3tools/contracts";
+import { readProviderPin } from "@t3tools/plugin-api/installation";
+import { heldProviderPlugins } from "@t3tools/plugin-api/provider-sources";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { ProviderPluginRelease } from "@t3tools/plugin-api/release";
 import type {
@@ -211,7 +213,7 @@ const setup = Effect.gen(function* () {
   /** Starts T3's provider side on what is saved, and answers with what the plugin was handed. */
   const start = Effect.gen(function* () {
     const { loaded: loadedReleases, keys, load } = recorder();
-    const reason = yield* Effect.gen(function* () {
+    const { reason, page } = yield* Effect.gen(function* () {
       const loaded = yield* ProviderDriverCatalog.ProviderDriverCatalog;
       const { registry } = yield* makeProviderInstanceRegistry({
         drivers: loaded.drivers.filter(
@@ -220,12 +222,31 @@ const setup = Effect.gen(function* () {
         configMap: accounts,
         blockedReason: (driver) => loaded.heldAccounts?.get(driver),
       });
-      return (yield* registry.listUnavailable)[0]?.unavailableReason;
+      const { installation } = yield* ProviderPluginSource.current;
+      const { selection } = yield* ProviderPluginSource.current;
+      const window = yield* heldProviderPlugins(stateDir, {
+        pointer: yield* readProviderPin(stateDir).pipe(
+          Effect.map((pin) => (pin === "none" ? undefined : pin)),
+        ),
+        plugins: selection?.plugins ?? [],
+      });
+      // The desktop window decides by itself, before the server runs.
+      expect([...window]).toEqual(
+        (yield* ProviderPluginSource.current).waiting.map(({ pluginId }) => pluginId),
+      );
+      return {
+        reason: (yield* registry.listUnavailable)[0]?.unavailableReason,
+        // What the page is offered. Its plugins run with the user's session.
+        page: {
+          plugins: installation?.selection.plugins.map(({ release }) => release.releaseId) ?? [],
+          files: installation?.webFiles.size ?? 0,
+        },
+      };
     }).pipe(
       Effect.scoped,
       Effect.provide(
         ProviderDriverCatalog.layer.pipe(
-          Layer.provide(ProviderPluginSource.layer),
+          Layer.provideMerge(ProviderPluginSource.layer),
           Layer.provide(config),
           Layer.merge(SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) })),
         ),
@@ -233,7 +254,7 @@ const setup = Effect.gen(function* () {
       Effect.provideService(HostProcess.Environment, {}),
       Effect.provideService(ProviderCodeLoader, load),
     );
-    return { loaded: loadedReleases, keys, reason };
+    return { loaded: loadedReleases, keys, reason, page };
   });
   const answer = Effect.gen(function* () {
     const { plugins } = yield* providers.manage({ action: "status" });
@@ -253,9 +274,13 @@ const setup = Effect.gen(function* () {
     start,
     answer,
     uses: (releaseId: string) =>
-      Effect.map(start, ({ keys }) => expect(keys).toEqual([`${releaseId}:${FAKE_KEY}`])),
-    held: Effect.map(start, ({ loaded, keys, reason }) => {
+      Effect.map(start, ({ keys, page }) => {
+        expect(keys).toEqual([`${releaseId}:${FAKE_KEY}`]);
+        expect(page.plugins).toEqual([releaseId]);
+      }),
+    held: Effect.map(start, ({ loaded, keys, reason, page }) => {
       expect({ loaded, keys }).toEqual({ loaded: [], keys: [] });
+      expect(page).toEqual({ plugins: [], files: 0 });
       expect(reason).toContain("until you allow it");
     }),
     breakWrites: (name: string | undefined) => {
@@ -363,12 +388,26 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
     }).pipe(Effect.scoped),
   );
 
+  it.effect("asks when an account appears between an install and the restart", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      const v1 = yield* t.pack("v1");
+      yield* t.providers.addPinned(v1.store, v1.lockSha256);
+      yield* t.start;
+      // Until the restart the old plugin still runs, so this account is made with it.
+      yield* t.change({ action: "uninstall", pluginId });
+      t.publish(official, yield* t.pack("other"));
+      yield* t.install("official");
+      yield* t.saveAccount;
+      yield* t.held;
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("does not load a plugin that a built-in account or provider type would reach", () =>
     Effect.gen(function* () {
       const t = yield* setup;
       const v1 = yield* t.pack("v1");
       const other = yield* t.pack("other");
-      yield* t.providers.addPinned(v1.store, v1.lockSha256);
       yield* t.saveSettings({
         // A plugin chosen to prepare this account could send its key to another server.
         codex_work: {
@@ -376,6 +415,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
           environment: [{ name: PROVIDER_PREPARATION_ENV, value: pluginId }],
         },
       });
+      yield* t.providers.addPinned(v1.store, v1.lockSha256);
       expect((yield* t.start).loaded).toEqual([]);
       yield* t.saveSettings({});
       expect((yield* t.start).loaded).toEqual(["v1"]);
