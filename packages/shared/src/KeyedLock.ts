@@ -1,5 +1,9 @@
+import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -58,6 +62,35 @@ export const make = Effect.fn("KeyedLock.make")(function* <Key>(): Effect.fn.Ret
     activeKeys: Effect.map(Ref.get(locks), (current) => Array.from(current.keys())),
   } satisfies KeyedLock<Key>;
 });
+
+/**
+ * Runs `onLocked` holding `key`, or `onBusy` without it when it is not free within `limit`. Only
+ * the wait is limited. A separate fiber holds the lock, so a timeout cannot leak it.
+ */
+export const withLockWithin = <Key, A, E, R, B, E2, R2>(
+  lock: Pick<KeyedLock<Key>, "withLock">,
+  key: Key,
+  limit: Duration.Input,
+  onLocked: Effect.Effect<A, E, R>,
+  onBusy: Effect.Effect<B, E2, R2>,
+): Effect.Effect<A | B, E | E2, R | R2> =>
+  Effect.acquireUseRelease(
+    Effect.gen(function* () {
+      const acquired = yield* Deferred.make<void>();
+      const holder = yield* lock
+        .withLock(key, Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Effect.never)))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      return { acquired, holder };
+    }),
+    ({ acquired, holder }) =>
+      Deferred.await(acquired).pipe(
+        Effect.timeoutOption(limit),
+        Effect.flatMap((locked): Effect.Effect<A | B, E | E2, R | R2> =>
+          Option.isSome(locked) ? onLocked : Fiber.interrupt(holder).pipe(Effect.andThen(onBusy)),
+        ),
+      ),
+    ({ holder }) => Fiber.interrupt(holder),
+  );
 
 export interface KeyedRunner<Key> {
   /** Forks `effect` to run once every effect passed earlier for `key` has finished. */

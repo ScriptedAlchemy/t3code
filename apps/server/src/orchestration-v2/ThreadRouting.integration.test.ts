@@ -10,7 +10,7 @@ import {
   ThreadPolicyOperationError,
   ThreadPolicyRefusal,
   CommandId,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
@@ -46,6 +46,7 @@ import * as DomainStore from "../plugins/DomainStore.ts";
 import { prepareRelatedWork } from "../plugins/ThreadPolicyPlanner.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import { isNativeSlashCommand } from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -147,6 +148,71 @@ it.effect.each([
       assert.strictEqual(refusal.reason, reason);
       yield* checkRollback(source, before);
     }).pipe(Effect.provide(layerRuntime("routing-drift-" + change)), Effect.scoped),
+);
+
+it.effect("routes a queued edit by who wrote the text it leaves", () =>
+  Effect.gen(function* () {
+    const api = yield* Orchestrator.OrchestratorV2;
+    const routed: Array<readonly [string, unknown]> = [];
+    yield* activate(({ command, source }) => {
+      routed.push([command.text, source]);
+      return { type: "augment", plan: plan(routed.length, []) };
+    });
+    yield* createProject();
+    const { threadId } = create("edit-author");
+    yield* api.dispatch(create("edit-author"));
+    const person = { createdBy: "user", creationSource: "web" } as const;
+    const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+    const sender = ThreadId.make("edit-author:sender");
+    const editor = ThreadId.make("edit-author:editor");
+    const queue = (id: string, author: typeof person | typeof agent) =>
+      Effect.gen(function* () {
+        const message = {
+          ...send(threadId, id, id),
+          ...author,
+          ...(author === agent ? { senderThreadId: sender } : {}),
+        };
+        yield* api.dispatch(message);
+        const { runs } = yield* api.getThreadProjection(threadId);
+        const runId = runs.find((run) => run.userMessageId === message.messageId)!.id;
+        return (text: string, by: typeof person | typeof agent) =>
+          api
+            .dispatch({
+              type: "queued-run.edit",
+              commandId: CommandId.make(`${id}:${text}`),
+              threadId,
+              runId,
+              text,
+              ...by,
+              ...(by === agent ? { senderThreadId: editor } : {}),
+            })
+            .pipe(
+              Effect.andThen(api.getThreadProjection(threadId)),
+              Effect.map(({ messages }) => messages.find(({ id }) => id === message.messageId)!),
+            );
+      });
+
+    const editPersons = yield* queue("persons", person);
+    const editAgents = yield* queue("agents", agent);
+    routed.length = 0;
+    yield* editPersons("person edits own", person);
+    const taken = yield* editPersons("/goal agent edits person's", agent);
+    const returned = yield* editPersons("person edits again", person);
+    const agents = yield* editAgents("agent edits agent's", agent);
+    const adopted = yield* editAgents("person edits agent's", person);
+    assert.deepEqual(routed, [
+      ["person edits own", person],
+      ["/goal agent edits person's", agent],
+      ["person edits again", person],
+      ["agent edits agent's", agent],
+      ["person edits agent's", person],
+    ]);
+    assert.strictEqual(taken.senderThreadId, editor);
+    assert.isFalse(isNativeSlashCommand(taken));
+    assert.isUndefined(returned.senderThreadId);
+    assert.strictEqual(agents.senderThreadId, editor);
+    assert.isUndefined(adopted.senderThreadId);
+  }).pipe(Effect.provide(layerRuntime("edit-author")), Effect.scoped),
 );
 
 it.effect("validates every requested child before admitting an atomic first message", () =>

@@ -328,8 +328,16 @@ export function withProviderPreparations<R, UsageR>(
           catalog: patch.catalog,
         };
       });
+      const preparationError = (fallback: string) => {
+        const choice = marker.presetId && binding.settings?.testableChoice(marker.presetId);
+        return restrictError(
+          choice
+            ? `Could not use “${choice.label}”. Test this connection in Settings → Plugins.`
+            : fallback,
+        );
+      };
       const prepared = yield* prepare().pipe(
-        restrictError("Provider preparation failed. Refresh to retry or choose another route."),
+        preparationError("Provider preparation failed. Refresh to retry or choose another route."),
       );
       const { catalog, fingerprint } = prepared;
       let modelIds = catalog && new Set(catalog.models);
@@ -356,7 +364,7 @@ export function withProviderPreparations<R, UsageR>(
         const next = yield* prepare(catalog?.models).pipe(
           Effect.scoped,
           Effect.provideContext(services),
-          restrictError("Could not refresh the prepared provider catalog. Refresh to retry."),
+          preparationError("Could not refresh the prepared provider catalog. Refresh to retry."),
         );
         if (!exactModels || !next.catalog || next.fingerprint !== fingerprint) {
           return yield* fail(
