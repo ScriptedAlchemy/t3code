@@ -53,12 +53,15 @@ const THREAD_MESSAGE = "The release opens and shows this thread.";
 const STEP_TIMEOUT_MS = 60_000;
 
 const { values } = NodeUtil.parseArgs({
+  allowNegative: true,
   options: {
     executable: { type: "string" },
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
     "server-entry": { type: "string" },
     "artifacts-dir": { type: "string" },
+    // CI runners are disposable, so they test the real keychain.
+    isolated: { type: "boolean", default: !process.env.CI },
     "federated-grok": { type: "boolean", default: false },
     "grok-server-unavailable": { type: "boolean", default: false },
     "index-companion-sha256": { type: "string" },
@@ -77,7 +80,8 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
+      "--isolated gives the app a mock keychain and a temporary home. It is the default unless CI is set, because a launch on your own Mac otherwise uses your keychain: macOS can ask for access, and the app stays blank until you answer. --no-isolated tests the real keychain. The installed and remote provider fixtures are always isolated.",
   );
 const installedFixture = values["installed-provider-fixture"];
 const indexPin = values["index-companion-sha256"];
@@ -214,9 +218,10 @@ let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefi
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
 const rendererErrors: string[] = [];
 const scoringScope = checksScoring ? await Effect.runPromise(Scope.make()) : undefined;
-const isolatedHome = stockFixture
-  ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
-  : { args: [], env: {} };
+const isolatedHome =
+  values.isolated || stockFixture
+    ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
+    : { args: [], env: {} };
 try {
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
   const scoringModel = scoringScope
