@@ -362,6 +362,7 @@ function ListSection({
                   ),
                 confirm: gt`Remove`,
                 destructive: true,
+                providerSetting: true,
                 run: () => onRemove(row.rowId),
               });
             }}

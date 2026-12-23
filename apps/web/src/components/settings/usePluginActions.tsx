@@ -20,6 +20,7 @@ interface Confirmation {
   readonly description: ReactNode;
   readonly confirm: string;
   readonly destructive?: boolean;
+  readonly providerSetting?: boolean;
   readonly run: () => Promise<unknown>;
 }
 
@@ -36,6 +37,8 @@ export function usePluginActions(
   const gt = useGT();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [open, setOpen] = useState(false);
+  const allowed = confirmation?.providerSetting ? api.canChangeSettings : api.canChange;
+  if (open && !allowed) setOpen(false);
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An install can finish after its page closed or switched environment, and must not navigate then.
   useLayoutEffect(() => {
@@ -190,6 +193,7 @@ export function usePluginActions(
             <T>Cancel</T>
           </AlertDialogClose>
           <Button
+            disabled={!allowed}
             variant={confirmation?.destructive ? "destructive" : "default"}
             onClick={() => {
               setOpen(false);
