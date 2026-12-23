@@ -68,8 +68,12 @@ it("starts a fresh presence observation on a generation or thread change", async
   await screen.getByRole("textbox", { name: "first" }).click();
   const indicator = screen.getByLabelText("presence", { exact: true });
   await expect.element(indicator).toHaveTextContent("focused");
-  await userEvent.keyboard("a");
-  await expect.element(indicator).toHaveTextContent("composing");
+
+  // Composing ends after a pause, which a slow machine can take between two steps.
+  using _timers = fakeTimers();
+  const insert = () => act(() => document.execCommand("insertText", false, "a"));
+  await insert();
+  expect(indicator.element().textContent).toBe("composing");
   const readOriginal = paint.mock.lastCall![0].read;
   expect(readOriginal()).toBe("composing");
 
@@ -77,18 +81,18 @@ it("starts a fresh presence observation on a generation or thread change", async
   await screen.rerender(ui(first, "replacement"));
   expect(paint.mock.calls.map(([presence]) => presence.value)).not.toContain("composing");
   expect(readOriginal()).toBeUndefined();
-  await expect.element(indicator).toHaveTextContent("focused");
+  expect(indicator.element().textContent).toBe("focused");
 
-  await userEvent.keyboard("b");
-  await expect.element(indicator).toHaveTextContent("composing");
+  await insert();
+  expect(indicator.element().textContent).toBe("composing");
   const readReplacement = paint.mock.lastCall![0].read;
   paint.mockClear();
   await screen.rerender(ui(second, "replacement"));
   expect(paint.mock.calls.map(([presence]) => presence.value)).not.toContain("composing");
   expect(readReplacement()).toBeUndefined();
-  await expect.element(indicator).toHaveTextContent("inactive");
+  expect(indicator.element().textContent).toBe("inactive");
   await screen.rerender(ui(first, "original"));
-  await expect.element(indicator).toHaveTextContent("focused");
+  expect(indicator.element().textContent).toBe("focused");
   expect(readOriginal()).toBeUndefined();
   const readCurrent = paint.mock.lastCall![0].read;
   expect(readCurrent()).toBe("focused");
