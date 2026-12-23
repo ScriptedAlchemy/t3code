@@ -24916,13 +24916,6 @@
     " was removed or turned off, so this plugin doesn't get updates."
   ],
   "1d38bde35353a290": "This plugin was installed from local files, so it doesn't get updates.",
-  "9bf319ae7073bfff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " runs this plugin, but this app hasn't loaded it. Reload the app. If that doesn't help, install the plugin on the machine that serves the app."
-  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -25015,7 +25008,6 @@
     },
     " to finish"
   ],
-  "2d23211033f92df6": "Plugin changes start after the restart. Restarting stops running agents.",
   "2324ba2b5457fce4": "Provider plugins are set outside T3 Code",
   "2517dab3e0e80993": "App plugins are set outside T3 Code",
   "6bf133e5b806bd4f": [
@@ -25074,7 +25066,6 @@
     }
   ],
   "c34332a1e7a3c9f6": "Test",
-  "3c8e21f3f4d4908d": ["This app and ", ["environment"], " don't match"],
   "3a75efb959ba0044": "Use this plugin's editor",
   "110d9fd444230a9b": [["editor"], " replaces the built-in message editor."],
   "6bc328c8a4ced96e": "Replaces the built-in message editor.",
@@ -25158,5 +25149,14 @@
       "v": "v"
     },
     ", such as an install or an update. It can't restore an uninstalled plugin."
-  ]
+  ],
+  "645a80bd3e6aefd6": "Reload to use this plugin here",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " runs this plugin, but this app hasn't loaded it. If reloading doesn't help, install the plugin on the machine that serves the app."
+  ],
+  "99d0664a2e0b92a1": "Plugin changes start after the restart. Quit and reopen the T3 Code app on that machine, or restart its server if it runs without the app. Restarting stops running agents."
 }

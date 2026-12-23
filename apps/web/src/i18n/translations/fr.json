@@ -25350,13 +25350,6 @@
     " a été retirée ou désactivée : ce plugin ne reçoit plus de mises à jour."
   ],
   "1d38bde35353a290": "Ce plugin a été installé depuis des fichiers locaux et ne reçoit pas de mises à jour.",
-  "9bf319ae7073bfff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " exécute ce plugin, mais cette app ne l’a pas chargé. Rechargez l’app. Si cela ne suffit pas, installez le plugin sur la machine qui sert l’app."
-  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -25448,7 +25441,6 @@
     },
     " pour terminer"
   ],
-  "2d23211033f92df6": "Les changements de plugins prennent effet après le redémarrage. Redémarrer arrête les agents en cours.",
   "2324ba2b5457fce4": "Les plugins de fournisseur sont définis hors de T3 Code",
   "2517dab3e0e80993": "Les plugins de l’app sont définis hors de T3 Code",
   "6bf133e5b806bd4f": [
@@ -25506,7 +25498,6 @@
     }
   ],
   "c34332a1e7a3c9f6": "Tester",
-  "3c8e21f3f4d4908d": ["Cette app et ", ["environment"], " ne correspondent pas"],
   "3a75efb959ba0044": "Utiliser l’éditeur de ce plugin",
   "110d9fd444230a9b": [["editor"], " remplace l’éditeur de messages intégré."],
   "6bc328c8a4ced96e": "Remplace l’éditeur de messages intégré.",
@@ -25590,5 +25581,14 @@
       "v": "v"
     },
     ", comme une installation ou une mise à jour. Elle ne peut pas rétablir un plugin désinstallé."
-  ]
+  ],
+  "645a80bd3e6aefd6": "Rechargez pour utiliser ce plugin ici",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " exécute ce plugin, mais cette app ne l’a pas chargé. Si recharger ne suffit pas, installez le plugin sur la machine qui sert l’app."
+  ],
+  "99d0664a2e0b92a1": "Les changements de plugins prennent effet après le redémarrage. Quittez puis rouvrez l’app T3 Code sur cette machine, ou redémarrez son serveur s’il fonctionne sans l’app. Redémarrer arrête les agents en cours."
 }

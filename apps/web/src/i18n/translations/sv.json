@@ -25057,13 +25057,6 @@
     " har tagits bort eller stängts av, så pluginet får inga uppdateringar."
   ],
   "1d38bde35353a290": "Pluginet installerades från lokala filer, så det får inga uppdateringar.",
-  "9bf319ae7073bfff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kör pluginet, men den här appen har inte läst in det. Läs in appen igen. Om det inte hjälper installerar du pluginet på datorn som tillhandahåller appen."
-  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -25155,7 +25148,6 @@
     },
     " för att slutföra"
   ],
-  "2d23211033f92df6": "Pluginändringar börjar gälla efter omstarten. En omstart stoppar agenter som körs.",
   "2324ba2b5457fce4": "Leverantörsplugins anges utanför T3 Code",
   "2517dab3e0e80993": "Appplugins anges utanför T3 Code",
   "6bf133e5b806bd4f": [
@@ -25213,7 +25205,6 @@
     }
   ],
   "c34332a1e7a3c9f6": "Testa",
-  "3c8e21f3f4d4908d": ["Den här appen och ", ["environment"], " matchar inte"],
   "3a75efb959ba0044": "Använd det här pluginets redigerare",
   "110d9fd444230a9b": [["editor"], " ersätter den inbyggda meddelanderedigeraren."],
   "6bc328c8a4ced96e": "Ersätter den inbyggda meddelanderedigeraren.",
@@ -25297,5 +25288,14 @@
       "v": "v"
     },
     ", till exempel en installation eller uppdatering. Ett avinstallerat plugin kan inte återställas."
-  ]
+  ],
+  "645a80bd3e6aefd6": "Läs in igen för att använda pluginet här",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kör pluginet, men den här appen har inte läst in det. Om det inte hjälper att läsa in igen installerar du pluginet på datorn som tillhandahåller appen."
+  ],
+  "99d0664a2e0b92a1": "Pluginändringar börjar gälla efter omstarten. Avsluta T3 Code-appen på den datorn och öppna den igen, eller starta om servern om den körs utan appen. En omstart stoppar agenter som körs."
 }
