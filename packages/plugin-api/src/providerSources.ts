@@ -135,20 +135,29 @@ export interface ProviderSelectionSource {
 
 type ListedRegistry = Pick<InstallRecord, "registryUrl" | "registryName" | "publisher">;
 const registrySource = (record: ListedRegistry): ProviderSource => ({
-  key: releaseSource(record) ?? "local",
+  // Whoever runs this server chose what its own catalog lists, so an update there is no new source.
+  key: releaseSource(record) ?? CATALOG_KEY,
   origin: "registry",
   publisher: record.publisher,
   registry: record.registryName,
   url: record.registryUrl || undefined,
 });
 
+/** What a local copy and this server's own catalog shared as their key at first. */
+const OLD_LOCAL_KEY = "local";
+const CATALOG_KEY = canonicalizeJson(["catalog"]);
+/** The digest covers every file of the copy, for the server and for the page. */
+const localKey = (artifact: string) => canonicalizeJson(["local", artifact]);
+
 const decodeKey = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.NullOr(Schema.String))),
 );
 /** What a saved key says about its source, for showing one that is not installed any more. */
 export function describeSourceKey(key: string): Omit<ProviderSource, "key"> {
-  if (key === "local") return { origin: "local" };
+  if (key === OLD_LOCAL_KEY) return { origin: "local" };
+  if (key === CATALOG_KEY) return { origin: "registry" };
   const [first, second, third] = Option.getOrElse(decodeKey(key), () => []);
+  if (first === "local") return { origin: "local" };
   if (first === "url" && second) return { origin: "url", url: second };
   if (first === "restored" && third) return describeSourceKey(third);
   if (!first || first === "unknown") return { origin: "unknown" };
@@ -196,7 +205,7 @@ export const readProviderSources = Effect.fn("ProviderSources.read")(function* (
         releaseId,
         artifact,
       });
-      if (!record) return [pluginId, { key: "local", origin: "local" }];
+      if (!record) return [pluginId, { key: localKey(artifact), origin: "local" }];
       const source = registrySource(record);
       // The same answer before and after the next change ties an interrupted record to its files.
       return isCertainRecord(record)
@@ -221,6 +230,12 @@ const AllowedSource = Schema.Struct({
   pluginId: Schema.String,
   source: Schema.String,
   driverKinds: Schema.Array(Schema.String),
+  /**
+   * Only on what T3 allowed by itself, because there was no account to protect: the accounts that
+   * came while this source ran. Another one means that something else ran in between, such as an
+   * older T3 Code, which switches sources without asking. Then this no longer counts.
+   */
+  seen: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type AllowedSource = typeof AllowedSource.Type;
 const SavedSources = Schema.fromJsonString(
@@ -289,16 +304,31 @@ export const firstApprovals = (
 
 /** Whether the user, or the lack of anything to protect, lets this source run. */
 export const isAllowedSource = (
-  allowed: ReadonlyArray<AllowedSource>,
+  live: ReadonlyArray<AllowedSource>,
   { pluginId, providers }: ProviderPluginRelease,
   source: ProviderSource | undefined,
-) =>
-  allowed.some(
-    (item) =>
-      item.pluginId === pluginId &&
-      item.source === source?.key &&
-      providers.every(({ driverKind }) => item.driverKinds.includes(driverKind)),
+) => {
+  const kinds = live.flatMap((item) =>
+    item.pluginId === pluginId && item.source === source?.key ? [item.driverKinds] : [],
   );
+  return kinds.length > 0 && providers.every(({ driverKind }) => kinds.flat().includes(driverKind));
+};
+
+/**
+ * All local copies had one key once. What was allowed then belongs to the copy in use now, so
+ * updating T3 Code does not ask. Anything that replaces that copy has to do this first.
+ */
+export const withLocalDigests = (
+  allowed: ReadonlyArray<AllowedSource>,
+  sources: ReadonlyMap<string, ProviderSource>,
+): ReadonlyArray<AllowedSource> =>
+  allowed.map((item) => {
+    const source = item.source === OLD_LOCAL_KEY ? sources.get(item.pluginId) : undefined;
+    return source && !source.uncertain && /^\["(?:local|catalog)"/.test(source.key)
+      ? { ...item, source: source.key }
+      : item;
+  });
+export const isOldLocal = ({ source }: AllowedSource) => source === OLD_LOCAL_KEY;
 
 const decodeSettings = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
@@ -326,13 +356,13 @@ export const readProviderAccounts = Effect.fn("ProviderSources.readAccounts")(fu
   );
 });
 
-/** Names the accounts of these types, and with `prepared` also those this plugin prepares. */
+/** Finds the accounts of these types, and with `prepared` also those this plugin prepares. */
 export const accountsUsing = (
   instances: ReadonlyArray<readonly [string, unknown]>,
   pluginId: string,
   driverKinds: ReadonlyArray<string>,
   prepared: boolean,
-) =>
+): ReadonlyArray<{ readonly id: string; readonly name: string }> =>
   instances.flatMap(([id, instance]) => {
     if (!Predicate.isObject(instance)) return [];
     const { driver, displayName, environment } = instance as Record<string, unknown>;
@@ -343,7 +373,7 @@ export const accountsUsing = (
     return (typeof driver === "string" && driverKinds.includes(driver)) ||
       selection === null ||
       selection?.split("#", 1)[0] === pluginId
-      ? [typeof displayName === "string" && displayName.trim() ? displayName : id]
+      ? [{ id, name: typeof displayName === "string" && displayName.trim() ? displayName : id }]
       : [];
   });
 
@@ -362,9 +392,39 @@ export const savesOwnKeys = Effect.fn("ProviderSources.savesOwnKeys")(function* 
     .pipe(Effect.orElseSucceed(() => true));
 });
 
+/** Every account a source with these provider types could reach, and the keys the plugin keeps. */
+export const reachableAccounts = Effect.fn("ProviderSources.reachable")(function* (
+  stateDir: string,
+  instances: ReadonlyArray<readonly [string, unknown]>,
+  { pluginId, driverKinds }: Pick<AllowedSource, "pluginId" | "driverKinds">,
+) {
+  const ids = accountsUsing(instances, pluginId, driverKinds, true).map(({ id }) => id);
+  return (yield* savesOwnKeys(stateDir, pluginId)) ? [...ids, "(plugin settings)"] : ids;
+});
+
+/** What still counts. Undefined accounts could not be read, so none of them was certainly seen. */
+export const liveApprovals = Effect.fn("ProviderSources.live")(function* (
+  stateDir: string,
+  allowed: ReadonlyArray<AllowedSource>,
+  instances: ReadonlyArray<readonly [string, unknown]> | undefined,
+) {
+  const live: Array<AllowedSource> = [];
+  for (const item of allowed) {
+    const { seen } = item;
+    if (seen !== undefined) {
+      if (instances === undefined) continue;
+      const reachable = yield* reachableAccounts(stateDir, instances, item);
+      if (reachable.some((id) => !seen.includes(id))) continue;
+    }
+    live.push(item);
+  }
+  return live;
+});
+
 /**
  * For a host that only serves plugin pages, such as the desktop window. It holds what the server
- * would hold, and also what the server still has to decide when the page comes first.
+ * would hold, and also what the server still has to decide when the page comes first. It cannot see
+ * accounts from a policy or the environment. The server can, and ends what they rule out.
  */
 export const heldProviderPlugins = Effect.fn("ProviderSources.held")(function* (
   stateDir: string,
@@ -372,7 +432,11 @@ export const heldProviderPlugins = Effect.fn("ProviderSources.held")(function* (
 ) {
   const sources = yield* readProviderSources(stateDir, selection);
   const saved = yield* readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
-  const allowed = saved === "absent" ? firstApprovals(selection, sources) : saved;
+  const allowed = yield* liveApprovals(
+    stateDir,
+    saved === "absent" ? firstApprovals(selection, sources) : withLocalDigests(saved, sources),
+    yield* readProviderAccounts(stateDir),
+  );
   return new Set(
     selection.plugins.flatMap(({ enabled, release }) =>
       enabled && !isAllowedSource(allowed, release, sources.get(release.pluginId))

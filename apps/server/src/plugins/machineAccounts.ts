@@ -77,11 +77,25 @@ export const PolicyAccounts = Context.Reference<
     ),
 });
 
+/**
+ * The policy applies from a start, so one answer lasts as long as the process. The page asks for it
+ * often, and macOS runs a program to read it. A failure is not kept: the next question tries again.
+ */
+const policyAnswers = new WeakMap<typeof PolicyAccounts.Service, SavedAccounts>();
+const readPolicyOnce = Effect.gen(function* () {
+  const read = yield* PolicyAccounts;
+  const known = policyAnswers.get(read);
+  if (known) return known;
+  const accounts = yield* read;
+  if (accounts) policyAnswers.set(read, accounts);
+  return accounts;
+});
+
 /** Accounts that no settings file names. Undefined when they cannot all be known. */
 export const readMachineAccounts = Effect.fn("MachineAccounts.read")(function* (
   driverKinds: ReadonlyArray<string>,
 ) {
-  const managed = yield* yield* PolicyAccounts;
+  const managed = yield* readPolicyOnce;
   return (
     managed && [...managed, ...environmentAccounts(yield* HostProcess.Environment, driverKinds)]
   );

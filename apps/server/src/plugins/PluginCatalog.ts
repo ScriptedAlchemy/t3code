@@ -225,9 +225,15 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     companions: canonicalizeJson(saved.companions),
   };
   // Nothing asks about plugins that an environment variable chose.
-  const accountRequests = overridden.provider ? Effect.succeed([]) : providers.accountRequests;
   // What this server left out when it started. The command line has no server to ask.
   const started = yield* Effect.serviceOption(ProviderPluginSource.ProviderPluginSource);
+  const accountRequests = overridden.provider
+    ? Effect.succeed([])
+    : Effect.andThen(
+        // An account that was just added with a running plugin is no reason to ask about it.
+        Option.getOrUndefined(started)?.rememberAccounts ?? Effect.void,
+        providers.accountRequests,
+      );
   const heldAtStart = new Set(
     (Option.isSome(started)
       ? started.value.waiting

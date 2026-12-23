@@ -7,13 +7,17 @@ import {
   encodeSavedSources,
   firstApprovals,
   isAllowedSource,
+  isOldLocal,
+  liveApprovals,
   type ProviderSelectionSource,
   type ProviderSource,
   providerSourcesFile,
+  reachableAccounts,
   readAllowedSources,
   readProviderAccounts,
   readProviderSources,
   savesOwnKeys,
+  withLocalDigests,
 } from "@t3tools/plugin-api/provider-sources";
 import type { ProviderPluginRelease } from "@t3tools/plugin-api/release";
 import { canonicalizeJson } from "@t3tools/contracts";
@@ -36,7 +40,7 @@ export interface AccountRequest {
   readonly source: ProviderSource;
   /** Names of the saved accounts. Empty when only a sign-in outside T3 Code is at stake. */
   readonly accounts: ReadonlyArray<string>;
-  /** Where this plugin came from when the user last let it use accounts. */
+  /** The last other source of this plugin. The user need not have allowed it. */
   readonly previous?: Omit<ProviderSource, "key">;
 }
 
@@ -82,10 +86,21 @@ const kindsOf = (release: ProviderPluginRelease): ReadonlyArray<string> =>
 
 const add = (allowed: ReadonlyArray<AllowedSource>, grants: ReadonlyArray<AllowedSource>) =>
   grants.reduce<ReadonlyArray<AllowedSource>>((all, grant) => {
-    const same = (item: AllowedSource) =>
+    const sameSource = (item: AllowedSource) =>
       item.pluginId === grant.pluginId && item.source === grant.source;
-    const kinds = new Set([...(all.find(same)?.driverKinds ?? []), ...grant.driverKinds]);
-    return [...all.filter((item) => !same(item)), { ...grant, driverKinds: [...kinds] }];
+    // The user's answer and what T3 allowed by itself stay apart, as only one of them can end.
+    const last = all.find(
+      (item) => sameSource(item) && (item.seen === undefined) === (grant.seen === undefined),
+    );
+    const kinds = new Set([...(last?.driverKinds ?? []), ...grant.driverKinds]);
+    return [
+      ...all.filter((item) => item !== last && !(sameSource(item) && grant.seen === undefined)),
+      {
+        ...grant,
+        driverKinds: [...kinds],
+        ...(grant.seen && { seen: [...new Set([...(last?.seen ?? []), ...grant.seen])] }),
+      },
+    ];
   }, allowed);
 
 // The drivers import much of the server, which reads this decision while it is still loading.
@@ -96,6 +111,16 @@ const builtInKinds = Effect.promise(() => import("../provider/builtInDrivers.ts"
   ),
 );
 
+/** Undefined when a place that adds accounts cannot be read, so nobody takes that for "none". */
+const readAccounts = Effect.fn("ProviderAccounts.readAccounts")(function* (
+  stateDir: string,
+  { plugins }: Pick<ProviderSelectionSource, "plugins">,
+) {
+  const saved = yield* readProviderAccounts(stateDir);
+  const machine = yield* readMachineAccounts(plugins.flatMap(({ release }) => kindsOf(release)));
+  return saved && machine && [...saved, ...machine];
+});
+
 /** A source that was replaced before it had an account. It is known, but allowed nothing. */
 const formerSource = (key: string) => "former:" + key;
 /** The last source of a plugin that left. It decides nothing, and is only shown beside a new one. */
@@ -103,21 +128,27 @@ const leftSource = (key: string) => "left:" + key;
 const isLeft = ({ source }: AllowedSource) => source.startsWith(leftSource(""));
 const bareSource = ({ source }: AllowedSource) => source.replace(/^(?:former|left):/, "");
 
-/** Splits what the user has not agreed to into questions, and sources with no account to protect. */
+const asFormer = ({ pluginId, source }: AllowedSource): AllowedSource => ({
+  pluginId,
+  source: formerSource(source),
+  driverKinds: [],
+});
+
+/**
+ * Splits what the user has not agreed to into questions, and sources with no account to protect.
+ * `settled` is what was allowed, without what does not count any more.
+ */
 const review = Effect.fn("ProviderAccounts.review")(function* (
   stateDir: string,
   selection: ProviderSelectionSource,
-  allowed: ReadonlyArray<AllowedSource>,
+  saved: ReadonlyArray<AllowedSource>,
   expected?: ExpectedRelease,
 ) {
   const sources = yield* readProviderSources(stateDir, selection, expected);
+  const allowed = withLocalDigests(saved, sources);
   const builtIn = yield* builtInKinds;
-  const saved = yield* readProviderAccounts(stateDir);
-  const machine = yield* readMachineAccounts(
-    selection.plugins.flatMap(({ release }) => kindsOf(release)),
-  );
-  // Undefined when a place that adds accounts cannot be read, so nobody takes that for "none".
-  const instances = saved && machine && [...saved, ...machine];
+  const instances = yield* readAccounts(stateDir, selection);
+  const live = yield* liveApprovals(stateDir, allowed, instances);
   const requests: Array<AccountRequest> = [];
   const grants: Array<AllowedSource> = [];
   for (const { enabled, release } of selection.plugins) {
@@ -126,21 +157,25 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
     const source = sources.get(pluginId)!;
     const known = allowed.filter((item) => item.pluginId === pluginId);
     const own = known.filter((item) => !isLeft(item));
-    const current = own.find((item) => item.source === source.key);
-    const missing = kindsOf(release).filter((kind) => !current?.driverKinds.includes(kind));
-    if (isAllowedSource(allowed, release, source)) continue;
-    const accounts = accountsUsing(instances ?? [], pluginId, missing, !current);
+    const current = live.filter((item) => item.pluginId === pluginId && item.source === source.key);
+    const missing = kindsOf(release).filter(
+      (kind) => !current.some(({ driverKinds }) => driverKinds.includes(kind)),
+    );
+    if (isAllowedSource(live, release, source)) continue;
+    const isKnown = current.length > 0;
+    const accounts = accountsUsing(instances ?? [], pluginId, missing, !isKnown);
     const nothingToProtect =
       instances !== undefined &&
       accounts.length === 0 &&
       // Its own saved keys, like the accounts it prepares, belong to a source allowed already.
-      (current !== undefined || !(yield* savesOwnKeys(stateDir, pluginId))) &&
+      (isKnown || !(yield* savesOwnKeys(stateDir, pluginId))) &&
       // Another source may have used a sign-in that is kept outside T3 Code.
-      (current !== undefined || own.every((item) => item.source === formerSource(source.key))) &&
+      (isKnown || own.every((item) => item.source === formerSource(source.key))) &&
       !source.uncertain &&
       !missing.some((kind) => builtIn.has(kind));
     if (nothingToProtect) {
-      grants.push({ pluginId, source: source.key, driverKinds: missing });
+      const grant = { pluginId, source: source.key, driverKinds: missing };
+      grants.push({ ...grant, seen: yield* reachableAccounts(stateDir, instances, grant) });
     } else {
       const last = known.findLast((item) => bareSource(item) !== source.key);
       requests.push({
@@ -148,12 +183,15 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
         title: release.title ?? pluginId,
         driverKinds: kindsOf(release),
         source,
-        accounts,
+        accounts: accounts.map(({ name }) => name),
         ...(last ? { previous: describeSourceKey(bareSource(last)) } : {}),
       });
     }
   }
-  return { requests, grants };
+  const settled = instances
+    ? allowed.map((item) => (live.includes(item) ? item : asFormer(item)))
+    : allowed;
+  return { requests, grants, settled };
 });
 
 /** Names are untrusted, and each registry chooses its own. So the address comes first. */
@@ -222,12 +260,11 @@ export const holdUnapprovedProviders = Effect.fn("ProviderAccounts.holdUnapprove
         ? firstApprovals(selection, yield* readProviderSources(stateDir, selection))
         : [];
     const allowed = saved === "absent" ? first : saved;
-    const { requests, grants } = yield* review(stateDir, selection, allowed);
+    const { requests, grants, settled } = yield* review(stateDir, selection, allowed);
+    const next = add(settled, grants);
     // Also marks that this version has run, when there is nothing else to save.
     yield* updateAllowed(stateDir, (current) =>
-      current !== "absent" && grants.length === 0
-        ? current
-        : add(current === "absent" ? first : current, grants),
+      current !== "absent" && canonicalizeJson(current) === canonicalizeJson(next) ? current : next,
     ).pipe(Effect.catch((error) => Effect.logWarning(error.problem, { cause: error.cause })));
     return requests;
   });
@@ -241,6 +278,36 @@ export const holdUnapprovedProviders = Effect.fn("ProviderAccounts.holdUnapprove
   if (decided) return decided;
   const saved = yield* readSaved;
   return yield* asRequests(stateDir, selection, saved === "absent" ? [] : saved);
+});
+
+/**
+ * Adds the accounts that came while these plugins ran to what T3 allowed by itself, so the next
+ * start knows them. `sources` are the keys the plugins started with.
+ */
+export const rememberAccounts = Effect.fn("ProviderAccounts.remember")(function* (
+  stateDir: string,
+  running: Pick<ProviderSelectionSource, "plugins">,
+  sources: ReadonlyMap<string, string>,
+) {
+  const saved = yield* readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
+  const isRunning = (item: AllowedSource) =>
+    item.seen !== undefined && sources.get(item.pluginId) === item.source;
+  if (saved === "absent" || !saved.some(isRunning)) return;
+  const instances = yield* readAccounts(stateDir, running);
+  if (!instances) return;
+  const seen = new Map<AllowedSource, ReadonlyArray<string>>();
+  for (const item of saved.filter(isRunning)) {
+    const ids = yield* reachableAccounts(stateDir, instances, item);
+    if (new Set(ids).symmetricDifference(new Set(item.seen)).size > 0) seen.set(item, ids);
+  }
+  if (seen.size === 0) return;
+  const stale = new Map([...seen].map(([item, ids]) => [canonicalizeJson(item), ids]));
+  yield* updateAllowed(stateDir, (current) =>
+    (current === "absent" ? [] : current).map((item) => {
+      const ids = stale.get(canonicalizeJson(item));
+      return ids ? { ...item, seen: ids } : item;
+    }),
+  );
 });
 
 /** The questions for the saved selection, for Settings. */
@@ -326,8 +393,22 @@ export const changeProviderSelection = Effect.fn("ProviderAccounts.changeSelecti
   const isUnused = ({ pluginId, source }: AllowedSource) =>
     unused.has(pluginId) && unused.get(pluginId) !== source && !/^(?:former|left):/.test(source);
   const base = (saved: "absent" | ReadonlyArray<AllowedSource>) => {
-    const allowed = saved === "absent" ? (current ? firstApprovals(current, before!) : []) : saved;
-    if (saved !== "absent" && !allowed.some((item) => changed.has(item.pluginId) || isUnused(item)))
+    // A key without a digest belongs to the copy that is replaced now, and to no later one.
+    const allowed =
+      saved === "absent"
+        ? current
+          ? firstApprovals(current, before!)
+          : []
+        : withLocalDigests(saved, before ?? new Map()).map((item) =>
+            isOldLocal(item) && before?.get(item.pluginId)?.key !== after?.get(item.pluginId)?.key
+              ? asFormer(item)
+              : item,
+          );
+    if (
+      saved !== "absent" &&
+      canonicalizeJson(allowed) === canonicalizeJson(saved) &&
+      !allowed.some((item) => changed.has(item.pluginId) || isUnused(item))
+    )
       return saved;
     const left = [...changed].flatMap((pluginId) => {
       const last = allowed.findLast((item) => item.pluginId === pluginId);
@@ -337,9 +418,7 @@ export const changeProviderSelection = Effect.fn("ProviderAccounts.changeSelecti
       ...left,
       ...allowed
         .filter((item) => !changed.has(item.pluginId))
-        .map((item) =>
-          isUnused(item) ? { ...item, source: formerSource(item.source), driverKinds: [] } : item,
-        ),
+        .map((item) => (isUnused(item) ? asFormer(item) : item)),
     ];
   };
   const mode = yield* ProviderAccountMode;

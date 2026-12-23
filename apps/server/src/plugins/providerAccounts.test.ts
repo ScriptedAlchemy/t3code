@@ -95,6 +95,10 @@ const decodeRegistries = Schema.decodeUnknownEffect(
   ),
 );
 
+const decodeRecord = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
 const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -225,7 +229,9 @@ const setup = Effect.gen(function* () {
     },
   };
   /** Starts T3's provider side on what is saved, and answers with what the plugin was handed. */
-  const start = Effect.gen(function* () {
+  const startAnd = Effect.fnUntraced(function* (
+    whileRunning: Effect.Effect<void, PlatformError.PlatformError> = Effect.void,
+  ) {
     const { loaded: loadedReleases, keys, load } = recorder();
     const { reason, page, held } = yield* Effect.gen(function* () {
       const loaded = yield* ProviderDriverCatalog.ProviderDriverCatalog;
@@ -248,6 +254,8 @@ const setup = Effect.gen(function* () {
       expect([...window]).toEqual(
         (yield* ProviderPluginSource.current).waiting.map(({ pluginId }) => pluginId),
       );
+      yield* whileRunning;
+      yield* (yield* ProviderPluginSource.current).rememberAccounts;
       return {
         reason: (yield* registry.listUnavailable)[0]?.unavailableReason,
         held: loaded.held,
@@ -271,6 +279,7 @@ const setup = Effect.gen(function* () {
     );
     return { loaded: loadedReleases, keys, reason, page, held };
   });
+  const start = startAnd();
   /** What the installed row of the Plugins page asks. */
   const waiting = online(catalog.list()).pipe(
     Effect.map(({ plugins }) => plugins.find(({ installed }) => installed)?.accountRequest),
@@ -334,6 +343,14 @@ const setup = Effect.gen(function* () {
     windowFirst,
     approvals,
     start,
+    startAnd,
+    /** What an older T3 Code leaves behind: it switches the files and knows nothing of approvals. */
+    olderVersion: Effect.fnUntraced(function* (pointer: "none" | object) {
+      const file = state("plugin-artifacts/activation.json");
+      const saved = yield* fs.readFileString(file);
+      yield* fs.writeFileString(file, encodeJson({ ...decodeRecord(saved), active: pointer }));
+      return saved;
+    }),
     answer,
     uses: (releaseId: string) =>
       Effect.map(start, ({ keys, page }) => {
@@ -368,8 +385,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
         t.publish(community, yield* t.pack("other"), "Somebody else");
         const communityId = yield* t.addCommunity;
         yield* t.install("official");
-        yield* t.start;
-        yield* t.saveAccount;
+        yield* t.startAnd(t.saveAccount);
         yield* t.uses("v1");
 
         yield* t.change({ action: "uninstall", pluginId });
@@ -411,8 +427,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       const v3 = yield* t.pack("v3");
       t.publish(official, v1);
       yield* t.install("official");
-      yield* t.start;
-      yield* t.saveAccount;
+      yield* t.startAnd(t.saveAccount);
       t.publish(official, v2);
       yield* t.install("official");
       yield* t.uses("v2");
@@ -560,8 +575,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       const t = yield* setup;
       t.publish(official, yield* t.pack("v1"));
       yield* t.install("official");
-      yield* t.start;
-      yield* t.saveAccount;
+      yield* t.startAnd(t.saveAccount);
       yield* t.uses("v1");
       yield* t.fs.remove(t.state("provider-account-sources.json"));
       expect(yield* t.windowFirst).toEqual([pluginId]);
@@ -581,12 +595,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       const t = yield* setup;
       t.publish(official, yield* t.pack("v1"));
       yield* t.install("official");
-      yield* t.start;
-      yield* t.saveAccount;
+      yield* t.startAnd(t.saveAccount);
       yield* t.uses("v1");
       const allowed = yield* t.approvals;
       // Keys the plugin saves itself belong to the source that is allowed already.
-      yield* t.saveOwnKeys;
+      yield* t.startAnd(t.saveOwnKeys);
       t.publish(official, yield* t.pack("v2", undefined, "v2", ["unusedKind"]));
       yield* t.install("official");
       // An install grants nothing by itself, and takes nothing from the user's own answer.
@@ -657,8 +670,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       const t = yield* setup;
       t.publish(official, yield* t.pack("v1"));
       yield* t.install("official");
-      yield* t.start;
-      yield* t.saveAccount;
+      yield* t.startAnd(t.saveAccount);
       yield* t.uses("v1");
       // Whatever fails between the two steps leaves the account held, never open.
       t.breakWrites("activation.json");
@@ -739,8 +751,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       const copy = yield* t.pack("v1", undefined, "copy");
       t.publish(official, v1);
       yield* t.install("official");
-      yield* t.start;
-      yield* t.saveAccount;
+      yield* t.startAnd(t.saveAccount);
       yield* t.uses("v1");
 
       // A crash after the new files went live. The next change ties the record back to them.
@@ -775,6 +786,125 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       yield* t.change({ action: "disable", pluginId });
       yield* t.change({ action: "enable", pluginId });
       yield* t.held;
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks about another local copy, but not about the same files again", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      const v1 = yield* t.pack("v1");
+      const changed = yield* t.pack("v1", undefined, "changed");
+      const add = ({ store, lockSha256 }: typeof v1) =>
+        t.providers
+          .addPinned(store, lockSha256)
+          .pipe(Effect.provideService(ProviderAccountMode, "refuse"));
+      yield* add(v1);
+      yield* t.startAnd(t.saveAccount);
+      yield* t.uses("v1");
+      yield* add(v1);
+      yield* t.uses("v1");
+      // The same id and release, with other code.
+      expect((yield* add(changed).pipe(Effect.flip)).message).toContain("(Work)");
+      yield* t.uses("v1");
+
+      // The first version that asked gave all local copies one key.
+      const file = t.state("provider-account-sources.json");
+      const old = encodeJson({
+        format: 1,
+        allowed: [{ pluginId, source: "local", driverKinds: [driverKind] }],
+      });
+      yield* t.fs.writeFileString(file, old);
+      expect(yield* t.windowFirst).toEqual([]);
+      yield* t.uses("v1");
+      yield* t.fs.writeFileString(file, old);
+      yield* add(changed).pipe(Effect.flip);
+      yield* t.providers.addPinned(changed.store, changed.lockSha256);
+      yield* t.held;
+      yield* t.answer;
+      yield* t.uses("v1");
+
+      // Which copy it meant is unknown while the records are, and is not the next one either.
+      yield* t.providers.addPinned(v1.store, v1.lockSha256);
+      yield* t.fs.writeFileString(file, old);
+      yield* t.fs.writeFileString(t.state("plugin-registries.json"), "{");
+      yield* t.providers.addPinned(changed.store, changed.lockSha256);
+      yield* t.fs.remove(t.state("plugin-registries.json"));
+      yield* t.held;
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "does not count its own approval for an account that came while something else ran",
+    () =>
+      Effect.gen(function* () {
+        const t = yield* setup;
+        const other = yield* t.pack("other");
+        yield* t.providers.addPinned(other.store, other.lockSha256);
+        const otherPin = yield* readProviderPin(t.stateDir);
+        t.publish(official, yield* t.pack("v1"));
+        yield* t.change({ action: "uninstall", pluginId });
+        yield* t.install("official");
+        expect((yield* t.start).loaded).toEqual(["v1"]);
+
+        // An older version runs the other plugin, an account is made with that, and it goes back.
+        const mine = yield* t.olderVersion(otherPin as object);
+        yield* t.saveAccount;
+        yield* t.fs.writeFileString(t.state("plugin-artifacts/activation.json"), mine);
+        expect(yield* t.windowFirst).toEqual([pluginId]);
+        yield* t.held;
+        yield* t.held;
+        yield* t.answer;
+        yield* t.uses("v1");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps its own approval for accounts and keys that came while the source ran", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      t.publish(official, yield* t.pack("v1"));
+      yield* t.install("official");
+      yield* t.startAnd(t.saveOwnKeys);
+      expect((yield* t.start).loaded).toEqual(["v1"]);
+      yield* t.startAnd(t.saveAccount);
+      yield* t.uses("v1");
+      yield* t.fs.writeFileString(t.state("settings.json"), "{ no settings");
+      expect((yield* t.start).loaded).toEqual([]);
+      yield* t.saveAccount;
+      yield* t.uses("v1");
+      // The user's answer covers every later account as well.
+      yield* t.saveSettings({
+        work: { driver: driverKind, displayName: "Work" },
+        later: { driver: driverKind, displayName: "Later" },
+      });
+      yield* t.held;
+      yield* t.answer;
+      yield* t.saveSettings({ last: { driver: driverKind, displayName: "Last" } });
+      expect((yield* t.start).loaded).toEqual(["v1"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads the administrator's policy once, and again after a failure", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      t.publish(official, yield* t.pack("v1"));
+      yield* t.install("official");
+      let reads = 0;
+      let works = false;
+      const policy = Effect.sync(() => {
+        reads += 1;
+        return works ? [] : undefined;
+      });
+      yield* Effect.gen(function* () {
+        expect(yield* t.waiting).toBeDefined();
+        expect(yield* t.waiting).toBeDefined();
+        works = true;
+        expect(yield* t.waiting).toBeUndefined();
+        const before = reads;
+        yield* t.waiting;
+        yield* t.start;
+        yield* t.waiting;
+        expect(reads).toBe(before);
+      }).pipe(Effect.provideService(PolicyAccounts, policy));
     }).pipe(Effect.scoped),
   );
 

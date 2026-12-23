@@ -510,9 +510,13 @@ function AccountRequestNotice({
         {previous ? (
           <div>
             <p>
-              <T>You allowed it before from:</T>
+              <T>Before, this plugin came from:</T>
             </p>
-            <SourceFacts source={previous} />
+            {previous.origin === "local" && request.origin === "local" ? (
+              <p>{gt`A local copy with other files.`}</p>
+            ) : (
+              <SourceFacts source={previous} />
+            )}
           </div>
         ) : null}
         {names ? <p>{gt`Accounts: ${{ names }}`}</p> : null}

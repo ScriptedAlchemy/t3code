@@ -264,6 +264,7 @@ import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as ProviderPluginSettings from "./plugins/ProviderPluginSettings.ts";
+import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./plugins/PluginCatalog.ts";
 import { PluginSettingsLock } from "./plugins/pluginPermissions.ts";
@@ -3837,6 +3838,10 @@ const layerWsRpc = (
           | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator
         >();
         const { held } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+        const rememberAccounts =
+          Option.getOrUndefined(
+            yield* Effect.serviceOption(ProviderPluginSource.ProviderPluginSource),
+          )?.rememberAccounts ?? Effect.void;
         /** The accounts a plugin kept waiting now say that they need the restart. */
         const markProviderAllowed = Effect.fnUntraced(function* (
           pluginId: string,
@@ -4942,6 +4947,8 @@ const layerWsRpc = (
           [WS_METHODS.serverChangePluginSettings]: (input) =>
             ProviderPluginSettings.changePluginSettings(input).pipe(
               Effect.provide(pluginSettingsContext),
+              // Its own keys count as an account, and are in no settings that are watched.
+              Effect.tap(() => rememberAccounts),
             ),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({

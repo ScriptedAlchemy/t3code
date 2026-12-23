@@ -24952,7 +24952,7 @@
     },
     " with full access."
   ],
-  "379d5396c8209d79": "You allowed it before from:",
+  "4dbeac3e33b8dfc8": "Before, this plugin came from:",
   "d85842dbbf668fa3": "If this plugin has more options, they appear here after the restart.",
   "469c326076f5d2f8": "Enable this plugin to change its options. Your saved options are kept.",
   "a53a20a9cef0b2a7": "This plugin has no options.",
@@ -25344,6 +25344,7 @@
   "d33fa58188bac5cb": "Plugins rolled back",
   "fb2acb50633df0cd": "Available to accounts",
   "d9580f97c71efcea": "This plugin comes from a new source",
+  "1cd34dbe9f6a26e3": "A local copy with other files.",
   "3564f91d21208a6e": ["Publisher: ", ["publisher"]],
   "1b0f37254e278496": ["Name of the registry: ", ["registry"]],
   "f71727054013b286": "A name here uses letters from another alphabet that look like others. Check the address.",

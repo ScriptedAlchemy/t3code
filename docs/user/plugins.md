@@ -25,7 +25,7 @@ that account in **Settings → Providers**, at the setting to change.
 Open a plugin from the list to see its options and what uses it. Settings search finds plugins, also
 ones you haven't installed, and the options of installed ones.
 
-- **Disable** turns a plugin off and keeps its options. If provider accounts depend on it, T3 Code
+- **Disable** turns a plugin off and keeps its options and its permission to use your accounts. If provider accounts depend on it, T3 Code
   names them first. Disabling Peekaboo also turns off the access you gave it, so turn that
   on again after you enable the plugin and restart.
 - **Uninstall** deletes it, and rolling back can't restore it. Account settings and data the
