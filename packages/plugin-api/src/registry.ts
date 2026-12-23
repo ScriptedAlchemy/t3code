@@ -72,7 +72,7 @@ export function parsePluginRegistry(bytes: Uint8Array, source: string): PluginRe
   try {
     registry = decodeRegistry(parseJson(bytes));
   } catch (cause) {
-    throw new Error("This address does not serve a T3 Code plugin registry.", { cause });
+    throw new Error("This address does not serve a list of T3 Code plugins.", { cause });
   }
   const seen = new Set<string>();
   // An unknown kind belongs to a newer T3 Code, so it must not hide the others.
