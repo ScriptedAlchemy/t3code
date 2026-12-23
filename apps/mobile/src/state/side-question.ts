@@ -7,14 +7,30 @@ import { parseSideChatCommand, splitSideQuestion } from "@t3tools/shared/compose
 import * as Equal from "effect/Equal";
 
 import { referencedComposerContext } from "../lib/composerContext";
-import type { ComposerDraft, ComposerDraftContent, SentSideMessage } from "./use-composer-drafts";
 
-export interface SideQuestionParts {
-  readonly note: ComposerDraftContent;
-  readonly question: ComposerDraftContent;
+interface SideDraftAttachment {
+  readonly id: string;
 }
 
-function attachmentReferenceIds(text: string, draft: ComposerDraft): ReadonlySet<string> {
+export interface SideQuestionContent<Attachment extends SideDraftAttachment = SideDraftAttachment> {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext;
+  readonly attachments: ReadonlyArray<Attachment>;
+}
+
+interface SavedSideQuestion {
+  readonly draft: SideQuestionContent;
+}
+
+export interface SideQuestionParts<Attachment extends SideDraftAttachment = SideDraftAttachment> {
+  readonly note: SideQuestionContent<Attachment>;
+  readonly question: SideQuestionContent<Attachment>;
+}
+
+function attachmentReferenceIds<Attachment extends SideDraftAttachment>(
+  text: string,
+  draft: SideQuestionContent<Attachment>,
+): ReadonlySet<string> {
   const records = new Map(
     (draft.context?.records ?? []).map((record) => [record.contextId, record]),
   );
@@ -28,9 +44,9 @@ function attachmentReferenceIds(text: string, draft: ComposerDraft): ReadonlySet
   return ids;
 }
 
-function partContext(
+function partContext<Attachment extends SideDraftAttachment>(
   text: string,
-  draft: ComposerDraft,
+  draft: SideQuestionContent<Attachment>,
   fallbackIds: ReadonlySet<string>,
 ): OrchestrationMessageContext | undefined {
   const referenced = new Set(
@@ -43,10 +59,10 @@ function partContext(
 }
 
 /** Splits the displayed draft into the note that stays and the question to send. */
-export function splitSideQuestionDraft(
-  draft: ComposerDraft,
-  saved?: SentSideMessage,
-): SideQuestionParts | null {
+export function splitSideQuestionDraft<Attachment extends SideDraftAttachment>(
+  draft: SideQuestionContent<Attachment>,
+  saved?: SavedSideQuestion,
+): SideQuestionParts<Attachment> | null {
   const split = splitSideQuestion(draft.text);
   if (!split) return null;
   const questionRefs = attachmentReferenceIds(split.question, draft);
@@ -102,8 +118,8 @@ export function splitSideQuestionDraft(
 
 /** Whether a question's text, attachments and context match, ignoring order. */
 export function sameSideQuestionContent(
-  left: Pick<ComposerDraftContent, "text" | "attachments" | "context">,
-  right: Pick<ComposerDraftContent, "text" | "attachments" | "context">,
+  left: SideQuestionContent,
+  right: SideQuestionContent,
 ): boolean {
   if (left.text !== right.text) return false;
   const leftIds = new Set(left.attachments.map((attachment) => attachment.id));
@@ -121,7 +137,7 @@ export function sameSideQuestionContent(
 }
 
 /** The question body without its command, used to recognize a deleted line break. */
-export function savedSideQuestionPrompt(saved: SentSideMessage): string {
+export function savedSideQuestionPrompt(saved: SavedSideQuestion): string {
   return parseSideChatCommand(saved.draft.text)?.prompt ?? "";
 }
 
@@ -131,7 +147,7 @@ function plainSideText(text: string): string {
     .trim();
 }
 
-export function savedQuestionStillInText(text: string, saved: SentSideMessage): boolean {
+export function savedQuestionStillInText(text: string, saved: SavedSideQuestion): boolean {
   const prompt = savedSideQuestionPrompt(saved);
   if (prompt.length === 0) return false;
   const plainPrompt = plainSideText(prompt);

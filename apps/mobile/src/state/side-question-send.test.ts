@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { AsyncResult, type Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const fileMocks = vi.hoisted(() => {
@@ -224,6 +225,38 @@ import { useThreadComposerState } from "./use-thread-composer-state";
 import * as Drafts from "./use-composer-drafts";
 
 const KEY = "secondary:thread";
+
+const persistedAt3e89ed = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  drafts: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      text: Schema.String,
+      attachments: Schema.Array(Schema.Unknown),
+      sentSideMessages: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            targetThreadId: Schema.String,
+            forkCommandId: Schema.String,
+            commandId: Schema.String,
+            messageId: Schema.String,
+            draft: Schema.Struct({
+              text: Schema.String,
+              attachments: Schema.Array(Schema.Unknown),
+              modelSelection: Schema.Struct({ instanceId: Schema.String, model: Schema.String }),
+              runtimeMode: Schema.Literals([
+                "approval-required",
+                "auto-accept-edits",
+                "full-access",
+              ]),
+              interactionMode: Schema.Literals(["default", "plan"]),
+            }),
+          }),
+        ),
+      ),
+    }),
+  ),
+});
 
 function resetWorld() {
   Drafts.resetComposerDraftsLoadState();
@@ -1019,6 +1052,63 @@ describe("a side question line in the phone composer", () => {
     expect(r.main).toEqual([]);
     expect(r.side).toEqual([]);
     expect(Alert.alert).toHaveBeenCalled();
+  });
+
+  it("a draft saved after a restore reads with the schema of 3e89ed72d3e", async () => {
+    const s = makeServer();
+    await returned(s, "cloud note", "fail", undefined, "/side cloud q");
+    Drafts.setComposerDraftText(KEY, "cloud note\n\n/side cloud q edited");
+    const env = EnvironmentId.make("secondary");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    await Drafts.restoreCloudComposerDrafts("acct");
+    await Drafts.flushComposerDrafts();
+    const saved = Schema.decodeUnknownSync(persistedAt3e89ed)(JSON.parse(fileMocks.getDocument()));
+    expect(saved.drafts[KEY]?.sentSideMessages).toEqual([
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          text: "/side cloud q edited",
+          modelSelection: expect.objectContaining({ instanceId: "codex", model: "gpt-5.4" }),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      }),
+    ]);
+  });
+
+  it("fills a restored question's settings from the draft", async () => {
+    Drafts.updateComposerDraftSettings(KEY, {
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
+    Drafts.setComposerDraftText(KEY, "/side fresh question");
+    const env = EnvironmentId.make("secondary");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(messages()).toMatchObject([
+      {
+        status: "shown",
+        draft: {
+          text: "/side fresh question",
+          modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+          runtimeMode: "approval-required",
+          interactionMode: "plan",
+        },
+      },
+    ]);
+  });
+
+  it("keeps a restored question as text when its settings are unknown", async () => {
+    Drafts.setComposerDraftText(KEY, "/side fresh question");
+    const env = EnvironmentId.make("secondary");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().text).toBe("/side fresh question");
+    expect(messages()).toEqual([]);
+    await Drafts.flushComposerDrafts();
+    expect(() =>
+      Schema.decodeUnknownSync(persistedAt3e89ed)(JSON.parse(fileMocks.getDocument())),
+    ).not.toThrow();
   });
 
   it("A keeps an archived edited question on screen with new IDs and no duplicate", async () => {
