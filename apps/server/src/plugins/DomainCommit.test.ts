@@ -1283,7 +1283,58 @@ describe("durable domain tasks", () => {
       ),
   );
 
-  it.effect.each(["new-event", "later-event", "moved", "intent", "related"] as const)(
+  it.effect("prepares a task from one read of its thread's revision", () => {
+    let commitBetweenReads: Effect.Effect<void> = Effect.void;
+    return Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* (yield* TaskRegistry.TaskRegistry).register(yield* register());
+      yield* seedThreads;
+      yield* commits.execute(command("pending"), principal);
+      const claim = yield* claimTask();
+      commitBetweenReads = sink
+        .write({
+          events: [
+            {
+              id: EventId.make("reply-started"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: thread(threadId),
+            },
+          ],
+        })
+        .pipe(Effect.orDie, Effect.asVoid);
+      const { commandScopeFence, coreRevisions } = yield* commits.prepareTask(claim);
+      expect(coreRevisions.find((entry) => entry.threadId === threadId)?.revision).toBe(
+        commandScopeFence.threadRevision,
+      );
+    }).pipe(
+      Effect.provide(
+        testLayer({
+          wrapStore: (store) => ({
+            ...store,
+            coreRevisions: (ids) =>
+              Effect.suspend(() => {
+                const commit = commitBetweenReads;
+                commitBetweenReads = Effect.void;
+                return commit;
+              }).pipe(Effect.andThen(store.coreRevisions(ids))),
+          }),
+        }),
+      ),
+      Effect.scoped,
+    );
+  });
+
+  it.effect.each([
+    "new-event",
+    "later-event",
+    "moved",
+    "intent",
+    "related",
+    "related-changed",
+  ] as const)(
     "pins one fresh thread read for a data task while keeping the other guards (%s)",
     (change) =>
       Effect.gen(function* () {
@@ -1292,16 +1343,18 @@ describe("durable domain tasks", () => {
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const sink = yield* EventSink.EventSinkV2;
         const original = domain();
+        const related = change === "related" || change === "related-changed";
+        const changedThreadId = change === "related-changed" ? relatedThreadId : threadId;
         const update = (id: string) =>
           sink.write({
             events: [
               {
                 id: EventId.make(id),
                 type: "thread.metadata-updated",
-                threadId,
+                threadId: changedThreadId,
                 occurredAt: now,
                 payload: {
-                  ...thread(threadId),
+                  ...thread(changedThreadId),
                   title: id,
                   worktreePath: change === "moved" ? "/other" : null,
                 },
@@ -1317,7 +1370,7 @@ describe("durable domain tasks", () => {
               decide: (input) =>
                 Result.map(handler.decide(input), (plan) => ({
                   ...plan,
-                  intents: change === "related" ? plan.intents : [],
+                  intents: related ? plan.intents : [],
                 })),
             })),
             tasks: [
@@ -1342,9 +1395,9 @@ describe("durable domain tasks", () => {
         yield* seedThreads;
         yield* commits.execute(command("before"), principal);
         yield* worker.runOnce();
-        expect(refreshed).toEqual([change !== "moved" && change !== "related", false]);
+        expect(refreshed).toEqual([change !== "moved" && change !== "related-changed", false]);
         expect((yield* commits.snapshot({ pluginId, domainId, scope })).revision).toBe(
-          change === "new-event" ? 2 : 1,
+          change === "new-event" || change === "related" ? 2 : 1,
         );
       }).pipe(
         Effect.provide(

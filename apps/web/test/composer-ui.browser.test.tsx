@@ -73,6 +73,7 @@ import {
   publishFeaturePlugins,
   rejectPendingCommand,
   threadWithHistory,
+  threadWithPolicyApproval,
   withRequest,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
@@ -196,6 +197,45 @@ it("contains a suspended contribution and resumes it against the retained compos
     .toMatchTextContent(/^Edited while waiting/);
   await expect.element(screen.getByTestId("retained-host-controls")).toBeVisible();
 });
+
+it.each(["pending", "cancelled"] as const)(
+  "offers composer Stop only for unsettled work after the parent run ends (%s)",
+  async (status) => {
+    const thread = threadWithPolicyApproval(`held-review-${status}`, status);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using screen = await render(<AppRoot router={router} />, {
+      // AppRoot owns the real router.
+      router: false,
+    });
+    const card = screen.getByRole("region", {
+      name: status === "pending" ? "Approval requested" : "Cancelled",
+      exact: true,
+    });
+    await expect.element(card.getByText("Approve this request.", { exact: true })).toBeVisible();
+    const stop = screen.getByRole("button", { name: "Stop generation", exact: true });
+    if (status === "cancelled") {
+      await expect.element(screen.getByTestId("composer-editor")).toBeVisible();
+      await expect.element(stop).not.toBeInTheDocument();
+      return;
+    }
+    await expect.element(card.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
+    await expect.element(card.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
+    await stop.click();
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().filter((command) => command.type === "thread.stop")).toEqual([
+        expect.objectContaining({ threadId: thread.id }),
+      ]),
+    );
+  },
+);
 
 it("uses the built-in editor for structured drafts and when the selected editor unloads", async () => {
   createTestFederationHost();
