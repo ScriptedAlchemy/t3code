@@ -1,6 +1,7 @@
 import type { MessageId } from "@t3tools/contracts";
-import type { SideMessageReceipt } from "../features/threads/startSideChatTurn";
-import type { settleSentSideMessage } from "./use-composer-drafts";
+
+/** Only an explicit absence can distinguish a reusable empty fork from a missing or used one. */
+export type SideMessageReceipt = boolean | null | "missing" | "used";
 
 // A second screen shares in-flight reads, but can check again after an unanswered one.
 const RETRY_DELAYS_MS = [1_200, 4_000];
@@ -30,7 +31,13 @@ export function watchSideMessage(
   messageId: MessageId,
   read: (controller: AbortController) => Promise<SideMessageReceipt>,
   discard: () => void,
-  settle: typeof settleSentSideMessage,
+  settle: (
+    draftKey: string,
+    messageId: MessageId,
+    arrived: boolean | null,
+    attempt: undefined,
+    onDiscard: (() => void) | undefined,
+  ) => void,
 ) {
   const key = JSON.stringify([draftKey, messageId]);
   let timer: ReturnType<typeof setTimeout> | undefined;
