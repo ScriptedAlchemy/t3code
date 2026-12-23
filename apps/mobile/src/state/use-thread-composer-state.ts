@@ -39,7 +39,6 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type ProviderInteractionMode,
-  type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -84,7 +83,9 @@ import {
 import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
-import type { SideChatMessage } from "../features/threads/useStartSideChat";
+import type { SideChatMessage, SideChatSettings } from "../features/threads/startSideChatTurn";
+import type { UnconfirmedSideChatFork } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import { sideSendDraft, sendSideMessage, type SideMessageAttempt } from "./sent-side-messages";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
@@ -234,11 +235,12 @@ export function useThreadDraftForThread(input: {
 
 export function useThreadComposerState(input: {
   readonly workspaceMissing?: boolean;
-  /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
+  readonly reusableSideChat?: (source: ScopedThreadRef) => UnconfirmedSideChatFork | null;
   readonly startSideChat: (
     source: ScopedThreadRef,
     message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    settings: SideChatSettings,
+    attempt: SideMessageAttempt,
   ) => Promise<boolean>;
 }) {
   const {
@@ -335,7 +337,10 @@ export function useThreadComposerState(input: {
         ? selectedThreadKey
         : queuedEditDraftKey(selectedThreadKey, queuedRunEdit.runId);
   const selectedDraft = useComposerDraftSettings(composerDraftKey);
-  const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
+  const threadDraftSettings = useComposerDraftSettings(
+    selectedThreadKey,
+    selectedThreadShell?.runtimeMode,
+  );
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
@@ -672,10 +677,14 @@ export function useThreadComposerState(input: {
     }
     if (input.workspaceMissing) return null;
 
-    // Until a side chat start settles, its draft may be only partly back in the composer.
     if (startingSideChatRef.current) return null;
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    const draft = getComposerDraftSnapshot(threadKey);
+    const live = getComposerDraftSnapshot(threadKey);
+    const draft = sideSendDraft(
+      live,
+      selectedThreadShell.runtimeMode,
+      beforeDispatch === undefined ? "question" : "composer",
+    );
     if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
     const thread = selectedThreadShell;
     const text = trimMessageText(draft.text);
@@ -699,6 +708,13 @@ export function useThreadComposerState(input: {
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     const modelSelection =
       draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+    const provider = serverConfig?.providers.find(
+      (entry) => entry.instanceId === modelSelection.instanceId,
+    );
+    const sendInteractionMode = resolveProviderInteractionMode(
+      provider,
+      draft.interactionMode ?? thread.interactionMode,
+    );
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
       isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId);
@@ -751,62 +767,64 @@ export function useThreadComposerState(input: {
         const fileHolds = attachments
           .filter(isFileBackedComposerAttachment)
           .map(retainComposerAttachmentFileForPreview);
-        clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
-        const started = await settlePromise(async () => {
-          const prepared = await Effect.runPromise(
-            prepareTurnAttachments({
-              environmentId: thread.environmentId,
-              attachments,
-              supportsImageUploads: true,
-              uploadAttachment: (attachment) =>
-                uploadComposerAttachmentShared(thread.environmentId, attachment),
-            }),
-          );
-          if (prepared.status !== "ready") return false;
-          return input.startSideChat(
-            { environmentId: thread.environmentId, threadId: thread.id },
-            {
-              ...serializeComposerMessageForServer(
-                restoreAttachmentOnlyBootstrapPrompt(
-                  sideChatCommand.prompt,
-                  prepared.attachments.length > 0,
-                ),
-                uploadedComposerContext(draft.context, attachments, prepared.attachments),
-              ),
-              attachments: prepared.attachments,
-              titleSeed: deriveThreadTitleSeed(
-                { text: sideChatCommand.prompt, attachments },
-                resolve,
-              ),
-            },
-            {
-              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-              modelSelection,
-            },
-          );
-        });
-        if (AsyncResult.isSuccess(started) && started.value) {
-          scheduleUnusedComposerAttachmentCleanup(attachments);
-        } else {
-          // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
-          // A failed disk write still leaves the merged draft in memory, and the append saves again.
-          await mergeComposerDraftContent(threadKey, {
-            text: draft.text,
-            context: draft.context,
-            attachments: [],
-          }).catch(() => undefined);
-          appendComposerDraftAttachments(threadKey, attachments, { restore: true });
-          if (AsyncResult.isFailure(started)) {
-            const error = squashAtomCommandFailure(started);
-            const m = await getMessages();
-            Dialog.alert(
-              m(msg("Side chat not started")),
-              errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
+        const settings = {
+          runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+          interactionMode: sendInteractionMode,
+          modelSelection,
+        };
+        const started = await sendSideMessage({
+          draftKey: threadKey,
+          reusable:
+            live === draft
+              ? input.reusableSideChat?.({
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                })
+              : null,
+          settings,
+          send: async (attempt) => {
+            const prepared = await Effect.runPromise(
+              prepareTurnAttachments({
+                environmentId: thread.environmentId,
+                attachments,
+                supportsImageUploads: true,
+                uploadAttachment: (attachment) =>
+                  uploadComposerAttachmentShared(thread.environmentId, attachment),
+              }),
             );
-          }
+            if (prepared.status !== "ready") return false;
+            return input.startSideChat(
+              { environmentId: thread.environmentId, threadId: thread.id },
+              {
+                ...serializeComposerMessageForServer(
+                  restoreAttachmentOnlyBootstrapPrompt(
+                    sideChatCommand.prompt,
+                    prepared.attachments.length > 0,
+                  ),
+                  uploadedComposerContext(draft.context, attachments, prepared.attachments),
+                ),
+                attachments: prepared.attachments,
+                titleSeed: deriveThreadTitleSeed(
+                  { text: sideChatCommand.prompt, attachments },
+                  resolve,
+                ),
+              },
+              settings,
+              attempt,
+            );
+          },
+        }).finally(() => {
+          startingSideChatRef.current = false;
+          for (const release of fileHolds) release();
+        });
+        if (AsyncResult.isFailure(started)) {
+          const error = squashAtomCommandFailure(started);
+          const m = await getMessages();
+          Dialog.alert(
+            m(msg("Side chat not started")),
+            errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
+          );
         }
-        startingSideChatRef.current = false;
-        for (const release of fileHolds) release();
       }
       return null;
     }
@@ -828,9 +846,6 @@ export function useThreadComposerState(input: {
       alertModelUnavailable();
       return null;
     }
-    const provider = serverConfig?.providers.find(
-      (entry) => entry.instanceId === modelSelection.instanceId,
-    );
     const feedbackCommand =
       attachments.length === 0 && provider?.driver === "codex"
         ? parseCodexFeedbackCommand(text)
@@ -886,7 +901,11 @@ export function useThreadComposerState(input: {
       // A context paste still landing, or any draft or settings change while approvals were
       // declined, means this snapshot is no longer what the user sent.
       if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
-      const current = getComposerDraftSnapshot(threadKey);
+      const current = sideSendDraft(
+        getComposerDraftSnapshot(threadKey),
+        thread.runtimeMode,
+        "composer",
+      );
       if (
         current.text !== draft.text ||
         JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
@@ -944,10 +963,7 @@ export function useThreadComposerState(input: {
       context: draft.context,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-      interactionMode: resolveProviderInteractionMode(
-        provider,
-        draft.interactionMode ?? thread.interactionMode,
-      ),
+      interactionMode: sendInteractionMode,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
         : followUpDispatchMode === null
@@ -1097,7 +1113,8 @@ export function useThreadComposerState(input: {
       return;
     }
     const modelSelection =
-      getComposerDraftSnapshot(selectedThreadKey).modelSelection ?? selectedThread?.modelSelection;
+      sideSendDraft(getComposerDraftSnapshot(selectedThreadKey)).modelSelection ??
+      selectedThread?.modelSelection;
     const provider = selectedEnvironmentRuntime?.serverConfig?.providers.find(
       (candidate) => candidate.instanceId === modelSelection?.instanceId,
     );
