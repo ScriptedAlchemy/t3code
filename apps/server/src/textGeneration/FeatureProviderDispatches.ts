@@ -197,6 +197,7 @@ export const make = Effect.gen(function* () {
             AND dispatch_id NOT IN ${sql.in(ids)}) + ${ids.length} <= ${dailyCallLimit}
       RETURNING dispatch_id`.pipe(Effect.mapError(internal));
     if (counted.length === 0) return yield* refused("daily-limit");
+    return today;
   });
 
   const settle = Effect.fn("FeatureProviderDispatches.settle")(
@@ -265,10 +266,19 @@ export const make = Effect.gen(function* () {
       let notSent = true;
       const gate: DispatchGate = (checks, recheck) =>
         checks.pipe(
-          Effect.andThen(confirm(ids, claim.pluginId)),
-          Effect.andThen(recheck),
-          // Last, so a pause saved during any step above still stops the call.
-          Effect.andThen(admit(claim.pluginId)),
+          Effect.andThen(
+            Effect.gen(function* () {
+              let day = yield* confirm(ids, claim.pluginId);
+              while (true) {
+                yield* recheck;
+                // Last, so a pause saved during any step above still stops the call.
+                yield* admit(claim.pluginId);
+                if ((yield* startOfToday) === day) return;
+                // Midnight passed during the checks, so the call belongs to the new day's limit.
+                day = yield* confirm(ids, claim.pluginId);
+              }
+            }),
+          ),
           Effect.onExit((exit) =>
             Effect.sync(() => {
               passed ||= Exit.isSuccess(exit);
