@@ -2158,7 +2158,7 @@ const interceptProjectGit = (run: VcsProcess.VcsProcess["Service"]["run"]) =>
 
 it.live("proves only the workspaces used by a thread or worker page", () =>
   Effect.gen(function* () {
-    const { at, root } = yield* fixture;
+    const { at, root, fs } = yield* fixture;
     const nested = Array.from({ length: 8 }, (_, i) => at("primary", "repo-" + i));
     yield* Effect.forEach(nested, init, { concurrency: 2 });
     const paths = ["first", "second"].map((name) => at(name));
@@ -2194,6 +2194,10 @@ it.live("proves only the workspaces used by a thread or worker page", () =>
     const shared = yield* inventory.checkouts([null, null]);
     expect(shared.get(null)).toHaveLength(nested.length + 1);
     expect(calls.length).toBe(nested.length + 1);
+    const subfolder = at("primary", "subfolder");
+    yield* fs.makeDirectory(subfolder);
+    const mixed = yield* inventory.checkouts([null, subfolder]);
+    expect(mixed.get(subfolder)).toEqual([]);
     transfer = true;
     expect(yield* Effect.isFailure(inventory.checkouts(paths))).toBe(true);
   }).pipe(Effect.provide(testLayer)),

@@ -897,7 +897,7 @@ const make = Effect.gen(function* () {
             : undefined;
         if (enclosing === undefined) return empty;
         const own = enclosing === root.value.path;
-        const prior = previous?.get(enclosing);
+        const prior = own ? previous?.get(enclosing) : undefined;
         const stamp =
           own && projectFolder && (!options.enclosing || options.workspaces)
             ? yield* ordinaryCheckout(enclosing)
