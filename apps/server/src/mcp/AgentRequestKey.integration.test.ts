@@ -1142,6 +1142,60 @@ describe("a request key for delegated work and links", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect(
+    "a shared failure marked for a linked caller is left alone for an ordinary caller",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* AgentRequests.AgentRequests;
+        const sharedFailure = new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Shared failure.",
+        });
+        const linkedScope: McpInvocationContext.McpInvocationScope = {
+          ...scopeBase,
+          requestNamespace: "link",
+          thread: undefined,
+          client: {
+            sessionId: "link-session",
+            label: "Peer",
+            access: "full-access",
+            linked: true,
+          },
+        };
+        const linked = (yield* requests
+          .run("t3_thread_launch", { clientRequestId: "shared-linked" }, Effect.fail(sharedFailure))
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, linkedScope),
+            Effect.flip,
+          )) as OrchestratorMcpFailure;
+        assert.notEqual(linked, sharedFailure);
+        assert.equal(linked.code, "invalid_request");
+        assert.equal(linked.message, "Shared failure.");
+        assert.isTrue(linked.nothingWritten);
+        const ordinary = yield* requests
+          .run(
+            "t3_thread_launch",
+            { clientRequestId: "shared-ordinary" },
+            Effect.fail(sharedFailure),
+          )
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              ...scopeBase,
+              requestNamespace: "ordinary",
+              thread: {
+                threadId: callerId,
+                providerSessionId: "session-1",
+                providerInstanceId: instanceId,
+              },
+              client: undefined,
+            }),
+            Effect.flip,
+          );
+        assert.equal(ordinary, sharedFailure);
+        assert.notProperty(ordinary as unknown as Record<string, unknown>, "nothingWritten");
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("create_threads never takes another command for its prompt", () =>
     Effect.gen(function* () {
       const { orchestrator, call, textsOf } = yield* setup();

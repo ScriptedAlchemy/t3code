@@ -158,7 +158,8 @@ const make = Effect.gen(function* () {
     const fingerprint = version + "." + signature;
     const edit =
       tool === "schedule_task" ? " To edit an existing schedule, pass scheduledTaskId." : "";
-    return yield* locks.withLock(
+    let nothingWritten: boolean | undefined;
+    const result = locks.withLock(
       id,
       Effect.gen(function* () {
         const [row] = yield* sql<{
@@ -259,7 +260,7 @@ const make = Effect.gen(function* () {
               )
                 replay.onlyIds = true;
               if (!row && !wrote.value && scope.client?.linked === true && isFailure(error))
-                Object.assign(error, { nothingWritten: true });
+                nothingWritten = true;
             }),
           ),
           Effect.provideService(Request.Current, {
@@ -309,6 +310,17 @@ const make = Effect.gen(function* () {
         }
         return result;
       }),
+    );
+    return yield* result.pipe(
+      Effect.mapError((error) =>
+        nothingWritten === true && isFailure(error)
+          ? new OrchestratorMcpFailure({
+              code: error.code,
+              message: error.message,
+              nothingWritten: true,
+            })
+          : error,
+      ),
     );
   });
   return { run };
