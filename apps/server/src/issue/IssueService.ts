@@ -287,15 +287,10 @@ const make = Effect.gen(function* () {
   });
 
   const lookAt = (project: OrchestrationProjectShell, checkout: FolderCheckout | null) =>
-    checkout === null
+    checkout?.gitDirectory === undefined
       ? Effect.succeed(null)
       : repositoryIdentities
-          .resolve(
-            project.workspaceRoot,
-            checkout.gitDirectory === undefined
-              ? { refresh: true }
-              : { gitDirectory: checkout.gitDirectory },
-          )
+          .resolve(project.workspaceRoot, { gitDirectory: checkout.gitDirectory })
           .pipe(
             Effect.mapError(
               (cause) =>

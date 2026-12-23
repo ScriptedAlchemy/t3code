@@ -30,10 +30,6 @@ const isPlainWebUrl = (value: string) => {
   );
 };
 
-type OwnFolders = Effect.Success<ReturnType<FeatureProjectRepositories["Service"]["ownFolders"]>>;
-const describe = (own: OwnFolders | undefined) =>
-  own && [own.withheld, ...[...own.folders].flat()].join("\0");
-
 const repositoryKey = ({
   host,
   repository,
@@ -73,42 +69,34 @@ const toOpenPullRequest = (row: PullRequestListEntry): FeatureOpenPullRequest | 
 };
 
 /**
- * The invocation owns the live permission and caller checks. The unfiltered project list shares
- * the host's cached and in-flight read, so plugins asking together cost one request.
+ * The invocation owns the live permission and caller checks.
  */
 export function readOpenPullRequests(
   admitted: Pick<ProjectRow, "projectId" | "createdAt" | "workspaceRoot">,
   projects: Pick<ProjectStoreV2["Service"], "get">,
   service: Pick<PullRequestService["Service"], "list" | "repositoryFolders">,
   /** Absent when the host reads no project folders for plugins. */
-  repositories:
-    | Pick<FeatureProjectRepositories["Service"], "ownFolders" | "readableFolders">
-    | undefined,
+  repositories: Pick<FeatureProjectRepositories["Service"], "readableFolders"> | undefined,
   isCurrent: Effect.Effect<boolean>,
 ): NonNullable<FeatureServiceInvocation["Service"]["readOpenPullRequests"]> {
   const verifyProject = verifyAdmittedProject(admitted, projects, isCurrent);
 
-  const ownFolders = (
-    project: ProjectRow,
-  ): Effect.Effect<OwnFolders | undefined, FeatureServiceError> =>
-    repositories === undefined
-      ? Effect.undefined
-      : repositories.ownFolders(project).pipe(Effect.mapError(unavailable));
+  const look = (project: ProjectRow) =>
+    repositories?.readableFolders(project).pipe(Effect.mapError(unavailable)) ?? Effect.undefined;
 
   return Effect.gen(function* () {
     const before = yield* verifyProject;
-    // Another project's repository is never asked about, so its failures cannot hint at it either.
-    const own = yield* ownFolders(before);
-    // The list goes by a remembered repository per folder. This reads the one each folder leads to
-    // from the very checkout that was proven, and only a folder that is still that checkout after
-    // the list vouches for it.
-    const proven = yield* repositories?.readableFolders(before, own?.folders) ?? Effect.undefined;
+    const proven = yield* look(before);
     const sources = yield* service
       .repositoryFolders(admitted.projectId, proven?.folders)
       .pipe(Effect.mapError(unavailable));
-    // Without a withheld folder this is the list T3 itself shows, so all readers share one read.
-    const only = own?.withheld ? [...own.folders.keys()] : undefined;
-    const page = yield* service.list({ projectId: admitted.projectId, state: "open" }, only).pipe(
+    const page = yield* (
+      sources.listOpen ??
+      service.list(
+        { projectId: admitted.projectId, state: "open" },
+        proven && [...proven.folders.keys()],
+      )
+    ).pipe(
       // A plugin may not spend the quota reserved for what the user does.
       Effect.provideService(SourceControlRateLimit.Interactive, false),
       // A host that answered for no repository still says why.
@@ -118,7 +106,7 @@ export function readOpenPullRequests(
       Effect.timeout("30 seconds"),
       Effect.mapError(unavailable),
     );
-    if (page.providers.length === 0) return yield* unavailable();
+    if (page.providers.length === 0 && proven?.complete !== false) return yield* unavailable();
 
     const failures = new Set<FeatureOpenPullRequests["failures"][number]>(
       page.errors.map((error) => error.reason ?? "failed"),
@@ -126,7 +114,16 @@ export function readOpenPullRequests(
     if (failures.size === 0 && page.providers.some((provider) => !provider.configured)) {
       failures.add("unsupported");
     }
-    const still = yield* repositories?.readableFolders(before, own?.folders) ?? Effect.undefined;
+    const still = yield* look(before);
+    if (
+      proven?.complete !== still?.complete ||
+      proven?.folders.size !== still?.folders.size ||
+      (proven &&
+        [...proven.folders].some(
+          ([folder, proof]) => proof.key !== still?.folders.get(folder)?.key,
+        ))
+    )
+      return yield* unavailable();
     const vouches = (folder: string) => {
       const key = proven?.folders.get(folder)?.key;
       return proven === undefined || (key !== undefined && key === still?.folders.get(folder)?.key);
@@ -163,12 +160,8 @@ export function readOpenPullRequests(
       pullRequests.push(entry);
       if (row.observedAt !== undefined) oldest = Math.min(oldest ?? Infinity, row.observedAt);
     }
-    const latest = yield* ownFolders(before);
     const after = yield* verifyProject;
-    if (
-      !sameProjectFolders(before.trackedFolders, after.trackedFolders) ||
-      describe(latest) !== describe(own)
-    ) {
+    if (!sameProjectFolders(before.trackedFolders, after.trackedFolders)) {
       return yield* unavailable();
     }
     return {

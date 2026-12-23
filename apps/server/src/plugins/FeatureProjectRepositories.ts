@@ -1,7 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Repository keys must use the same deterministic SHA-256 as previous bindings.
 import * as NodeCrypto from "node:crypto";
 
-import type { PluginOperationScope, ProjectId } from "@t3tools/contracts";
+import {
+  PROJECT_TRACKED_FOLDERS_MAX,
+  type PluginOperationScope,
+  type ProjectId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -20,7 +24,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
-import { projectFolders } from "../workspace/WorkspaceFolders.ts";
+import { discoverFolders, projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as CheckoutOwnership from "./checkoutOwnership.ts";
 import {
   asUnavailable,
@@ -65,15 +69,33 @@ interface RepositoryCheckout {
 }
 
 interface ProjectInventory {
+  readonly verify: Effect.Effect<void, FeatureProjectRepositoryError>;
+  readonly checkoutIds: ReadonlyArray<string>;
   readonly repositories: ReadonlyArray<Repository>;
   readonly checkouts: (
     worktreePaths: ReadonlyArray<string | null>,
-  ) => Effect.Effect<ReadonlyMap<string | null, ReadonlyArray<RepositoryCheckout>>>;
+  ) => Effect.Effect<
+    ReadonlyMap<string | null, ReadonlyArray<RepositoryCheckout>>,
+    FeatureProjectRepositoryError
+  >;
 }
+
+export type WorkspaceAccess = (
+  projectId: ProjectId,
+  worktreePath: string | null,
+) => Effect.Effect<
+  {
+    readonly verify: Effect.Effect<void, FeatureProjectRepositoryError>;
+    readonly gitDirectory: string | undefined;
+    readonly root: string | undefined;
+  },
+  FeatureProjectRepositoryError
+>;
 
 export class FeatureProjectRepositories extends Context.Service<
   FeatureProjectRepositories,
   {
+    readonly workspaceAccess: WorkspaceAccess;
     /**
      * Fails only when an id selects a folder that cannot prove its repository. `incomplete` when a
      * full list leaves out a folder that is gone or whose repository cannot be read or proven.
@@ -96,6 +118,7 @@ export class FeatureProjectRepositories extends Context.Service<
       readonly scope: PluginOperationScope;
       readonly repositoryId?: string;
       readonly threadCheckoutOnly: boolean;
+      readonly projectFolder?: boolean;
     }) => Effect.Effect<ReadonlyArray<ThreadRepository>, FeatureProjectRepositoryError>;
     /** False when the thread's folder sits in another project's task folder, or strays in one. */
     readonly ownsThreadCheckout: (
@@ -104,33 +127,20 @@ export class FeatureProjectRepositories extends Context.Service<
     ) => Effect.Effect<boolean>;
     /** Folders this project works in that plugins are refused until someone repairs them. */
     readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
-    /**
-     * The project's folders without repositories found in it that T3 records as another project's,
-     * each with the identity of the folder that was decided about. `withheld` when one was left out.
-     */
-    readonly ownFolders: (project: ProjectStore.ProjectRow) => Effect.Effect<
+    /** A plain folder has no Git directory and can never resolve a remote. */
+    readonly readableFolders: (
+      project: ProjectStore.ProjectRow,
+      primaryOnly?: boolean,
+    ) => Effect.Effect<
       {
-        readonly folders: ReadonlyMap<string, string | undefined>;
-        readonly withheld: boolean;
+        readonly folders: ReadonlyMap<
+          string,
+          { readonly key: string; readonly gitDirectory: string | undefined }
+        >;
+        readonly complete: boolean;
       },
       FeatureProjectRepositoryError
     >;
-    /**
-     * The project's folders, or those in `own`, without those that are gone, have a repository Git
-     * cannot read, have one that does not name them back, or are no longer the folder `own` was
-     * decided about. Each comes with the checkout that was proven, whose key is empty for a folder
-     * without its own. `complete` when none was left out.
-     */
-    readonly readableFolders: (
-      project: ProjectStore.ProjectRow,
-      own?: ReadonlyMap<string, string | undefined>,
-    ) => Effect.Effect<{
-      readonly folders: ReadonlyMap<
-        string,
-        { readonly key: string; readonly gitDirectory: string | undefined }
-      >;
-      readonly complete: boolean;
-    }>;
     /** Linked worktrees of the project's repositories, or the one an id still selects. */
     readonly projectWorktrees: (
       project: ProjectStore.ProjectRow,
@@ -138,7 +148,8 @@ export class FeatureProjectRepositories extends Context.Service<
     ) => Effect.Effect<ProjectWorktrees, FeatureProjectRepositoryError>;
     readonly projectInventory: (
       project: ProjectStore.ProjectRow,
-    ) => Effect.Effect<ProjectInventory>;
+      projectFolder?: boolean,
+    ) => Effect.Effect<ProjectInventory, FeatureProjectRepositoryError>;
   }
 >()("t3/plugins/FeatureProjectRepositories") {}
 
@@ -146,6 +157,8 @@ interface RepositorySource {
   readonly original: string;
   readonly name: string;
   readonly primary: boolean;
+  readonly discovered?: boolean;
+  readonly stale?: boolean;
 }
 
 const repositoryIdPattern = /^[a-f0-9]{64}\.[a-f0-9]{64}$/;
@@ -252,6 +265,8 @@ const make = Effect.gen(function* () {
               ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
               "-C",
               source.root.path,
+              "--git-dir",
+              source.gitDirectory.path,
               "worktree",
               "list",
               "--porcelain",
@@ -308,16 +323,18 @@ const make = Effect.gen(function* () {
   const readOtherProjects = Effect.fn("FeatureProjectRepositories.readOtherProjects")(function* (
     project: ProjectStore.ProjectRow,
     worktrees: ReadonlyArray<string>,
+    folders: ReadonlyArray<string> = [],
   ) {
     const registered = yield* projects.list().pipe(Effect.mapError(asUnavailable));
     // The records of a deleted project outlive it, and nobody could release what they claim.
     const known = new Set<string>(registered.map(({ projectId }) => projectId));
-    const tasks = (yield* taskFolders.list.pipe(Effect.mapError(asUnavailable))).filter(
-      ({ projectId }) => known.has(projectId),
-    );
-    const threads = yield* projections
-      .getThreadWorktreePaths({ includeArchived: true })
-      .pipe(Effect.mapError(asUnavailable));
+    const rootsOfTasks = yield* taskFolders.roots.pipe(Effect.mapError(asUnavailable));
+    const threads =
+      worktrees.length === 0
+        ? []
+        : yield* projections
+            .getThreadWorktreePaths({ includeArchived: true })
+            .pipe(Effect.mapError(asUnavailable));
 
     // On Windows, touching a network path signs in to its host, and agents can write thread paths.
     const reachable = (folder: string) =>
@@ -355,6 +372,49 @@ const make = Effect.gen(function* () {
         .filter(({ discovered }) => discovered !== true)
         .map((folder) => ({ projectId, root: folder.path })),
     );
+    // Compare possible ancestors to the indexed spellings first. Only a matching directory
+    // identity grants or withholds access. Avoid a filesystem walk per unrelated task.
+    const spelling = (folder: string) =>
+      platform === "darwin"
+        ? folder
+            .replace(/^\/System\/Volumes\/Data(?=\/)/, "")
+            .normalize("NFD")
+            .toLowerCase()
+        : platform === "win32"
+          ? folder.toLowerCase()
+          : folder;
+    const around = new Set<string>();
+    const locations = new Map<string, string>();
+    const located = Effect.fnUntraced(function* (worktree: string) {
+      const known = locations.get(worktree);
+      if (known !== undefined) return known;
+      const found = Option.getOrElse(yield* canonical(worktree), () => path.resolve(worktree));
+      locations.set(worktree, found);
+      return found;
+    });
+    const workspace = spelling(yield* located(project.workspaceRoot));
+    const targets = [...folders, ...worktrees, project.workspaceRoot];
+    yield* Effect.forEach(
+      targets,
+      Effect.fnUntraced(function* (target) {
+        if (!reachable(target)) return;
+        for (
+          let dir = yield* located(target);
+          !around.has(spelling(dir));
+          dir = path.dirname(dir)
+        ) {
+          around.add(spelling(dir));
+        }
+      }),
+      { concurrency: 8, discard: true },
+    );
+    const near = (root: string) => {
+      const name = spelling(root);
+      return around.has(name) || name.startsWith(workspace + path.sep);
+    };
+    const tasks = rootsOfTasks.filter(
+      ({ projectId, root, realRoot }) => known.has(projectId) && (near(root) || near(realRoot)),
+    );
     const owners = new Map<string, Set<string>>();
     // Tracking a folder someone else opened does not make it shared.
     const followers = new Map<string, Set<string>>();
@@ -362,10 +422,16 @@ const make = Effect.gen(function* () {
       [[...roots, ...tasks], owners],
       [tracked, followers],
     ] as const) {
-      for (const { projectId, root } of folders) {
-        const identity = reachable(root) ? yield* identify(root) : undefined;
-        if (identity !== undefined) record(claims, identity, projectId);
-      }
+      yield* Effect.forEach(
+        folders,
+        Effect.fnUntraced(function* ({ projectId, root }) {
+          if (!reachable(root)) return;
+          const identity = yield* identify(root);
+          // A missing checkout has no inode. Keep its stored claim for omission only.
+          record(claims, identity ?? spelling(path.resolve(root)), projectId);
+        }),
+        { concurrency: 8, discard: true },
+      );
     }
     const ownTasks = new Set<string | undefined>();
     for (const { projectId, root } of tasks) {
@@ -399,6 +465,10 @@ const make = Effect.gen(function* () {
       { concurrency: 8, discard: true },
     );
     const users = new Map<string, Set<string>>();
+    const worktreeRoots = new Set(
+      worktrees.map((target) => spelling(locations.get(target) ?? target)),
+    );
+    const taskLocations = new Map(rootsOfTasks.map(({ root, realRoot }) => [root, realRoot]));
     yield* Effect.forEach(
       uniqueBy(
         threads.filter(
@@ -408,22 +478,21 @@ const make = Effect.gen(function* () {
         ({ projectId, worktreePath }) => projectId + "\0" + worktreePath,
       ),
       Effect.fnUntraced(function* ({ projectId, worktreePath }) {
-        const start = yield* canonical(worktreePath);
-        if (Option.isNone(start)) return;
-        const worktree = yield* worktreeAround(start.value);
+        const stored = taskLocations.get(worktreePath);
+        const start = stored ?? Option.getOrUndefined(yield* canonical(worktreePath));
+        if (!start) return;
+        let parent = start;
+        while (!worktreeRoots.has(spelling(parent))) {
+          const next = path.dirname(parent);
+          if (parent === next) return;
+          parent = next;
+        }
+        const worktree = yield* worktreeAround(yield* located(worktreePath));
         if (worktree) record(users, worktree, projectId);
       }),
       { concurrency: 8, discard: true },
     );
 
-    const locations = new Map<string, string>();
-    const located = Effect.fnUntraced(function* (worktree: string) {
-      const known = locations.get(worktree);
-      if (known !== undefined) return known;
-      const found = Option.getOrElse(yield* canonical(worktree), () => path.resolve(worktree));
-      locations.set(worktree, found);
-      return found;
-    });
     const isOthers = (recorded: ReadonlySet<string> | undefined) =>
       recorded !== undefined && !recorded.has(project.projectId);
     const claims = (identity: string | undefined) =>
@@ -431,7 +500,9 @@ const make = Effect.gen(function* () {
     /** Whether another project has the folder. */
     const contains = Effect.fnUntraced(function* (worktree: string) {
       const start = yield* located(worktree);
-      const owner = yield* innermost(start, (identity) => Effect.succeed(claims(identity)));
+      const owner = yield* innermost(start, (identity, folder) =>
+        Effect.succeed(claims(identity ?? spelling(folder))),
+      );
       const identity = (yield* identify(start)) ?? "";
       return [owner, opened.get(identity), users.get(identity)].some(isOthers);
     });
@@ -454,18 +525,49 @@ const make = Effect.gen(function* () {
   const repositorySources = Effect.fn("FeatureProjectRepositories.repositorySources")(function* (
     project: ProjectStore.ProjectRow,
     includeTracked = true,
+    scoped = false,
   ) {
     const sources: RepositorySource[] = [
       { original: path.resolve(project.workspaceRoot), name: project.title, primary: true },
     ];
     if (includeTracked) {
-      const tracked = yield* projectFolders(project).pipe(
+      const tracked = yield* (
+        scoped
+          ? discoverFolders(project.workspaceRoot).pipe(
+              Effect.map((found) => {
+                const added = project.trackedFolders.filter((entry) => !entry.discovered);
+                const chosen = new Set(added.map(({ path }) => path));
+                return [...found.filter((entry) => !chosen.has(entry.path)), ...added];
+              }),
+            )
+          : projectFolders(project)
+      ).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
       );
       for (const folder of tracked) {
         if (path.isAbsolute(folder.path)) {
-          sources.push({ original: path.resolve(folder.path), name: folder.name, primary: false });
+          sources.push({
+            original: path.resolve(folder.path),
+            name: folder.name,
+            primary: false,
+            discovered: folder.discovered === true,
+          });
+        }
+      }
+      if (scoped) {
+        // Disappearing from discovery is never an opt-in. A missing folder can explain
+        // an incomplete answer, but an old record cannot authorize a new checkout.
+        for (const folder of project.trackedFolders) {
+          if (folder.discovered && isWithinRoot(path, folder.path, project.workspaceRoot)) {
+            sources.push({
+              original: path.resolve(folder.path),
+              name: folder.name,
+              primary: false,
+              discovered: true,
+              stale: true,
+            });
+          }
         }
       }
     }
@@ -483,9 +585,15 @@ const make = Effect.gen(function* () {
     const workspaceRoot = path.resolve(project.workspaceRoot);
     const cwd = path.resolve(threadRoot);
     const shared = worktreePath === null;
-    const task = shared
+    let task = shared
       ? null
       : yield* taskFolders.findContaining(cwd).pipe(Effect.mapError(asUnavailable));
+    if (task && task.projectId !== project.projectId) {
+      const owner = yield* projects
+        .get(task.projectId, { includeDeleted: true })
+        .pipe(Effect.mapError(asUnavailable));
+      if (Option.isSome(owner) && owner.value.deletedAt !== null) task = null;
+    }
     if (task === null)
       return { workspaceRoot, cwd, shared, task, taskRoot: null, taskCwd: null, foreign: false };
     if (task.projectId !== project.projectId || path.resolve(task.projectRoot) !== workspaceRoot) {
@@ -558,114 +666,190 @@ const make = Effect.gen(function* () {
   const projectRepositoryKey = (project: ProjectStore.ProjectRow, original: string) =>
     hash(["project", environmentId, project.projectId, project.createdAt, original]);
 
-  /**
-   * Which repositories another project has, by the innermost recorded folder at or around each. One
-   * opened or added here stays; task checkouts and what happens below do not count. Compare each
-   * identity with the folder that is read, and `signature` with a second decision before answering.
-   */
-  const decideOwners = Effect.fn("FeatureProjectRepositories.decideOwners")(function* (
+  // An observed folder can grant its checkout without granting the repository behind it.
+  // In particular, opening a linked checkout cannot give away its owner's other branches.
+  const decideProjectAccess = (
+    projectFolder: boolean,
     project: ProjectStore.ProjectRow,
-    sources: ReadonlyArray<RepositorySource>,
-  ) {
-    const added = new Set(
-      project.trackedFolders
-        .filter(({ discovered }) => discovered !== true)
-        .map((folder) => path.resolve(folder.path)),
+    observed: ReadonlyArray<{
+      entry: RepositorySource;
+      identity: string | undefined;
+      foreign: boolean;
+      foreignCommon: boolean;
+      source: Checkout | undefined;
+      enclosing: Checkout | undefined;
+      missed: boolean;
+      unproven: boolean;
+    }>,
+  ) => {
+    const visible = observed
+      .filter(({ foreign }) => !projectFolder || !foreign)
+      .map((item) => ({
+        ...item,
+        restricted: projectFolder && item.foreignCommon,
+        key: projectRepositoryKey(project, item.entry.original),
+      }));
+    const repositories = visible.flatMap(({ entry, key, source }) =>
+      source ? [{ entry, key, source, id: checkoutId(key, source, source) }] : [],
     );
-    const found = sources.filter(({ original, primary }) => !primary && !added.has(original));
-    const identities = new Map<string, string | undefined>();
-    const hidden = new Set<string>();
-    // No worktrees are asked about, so what happens below or in a repository is not looked up.
-    const others = yield* readOtherProjects(project, []);
-    for (const { original } of found) {
-      identities.set(original, yield* others.identityOf(original));
-      if (yield* others.contains(original)) hidden.add(original);
-    }
+    const signature = JSON.stringify(
+      visible.map(({ entry, identity, source, enclosing, restricted, missed }) => [
+        entry,
+        identity,
+        source ? undefined : enclosing?.root,
+        enclosing?.gitDirectory,
+        enclosing?.common,
+        restricted,
+        missed,
+      ]),
+    );
+    return { visible, repositories, signature };
+  };
+
+  const projectAccess = Effect.fn("FeatureProjectRepositories.projectAccess")(function* (
+    project: ProjectStore.ProjectRow,
+    projectFolder: boolean,
+    options: {
+      readonly primaryOnly?: boolean;
+      readonly enclosing?: boolean;
+      readonly select?: string;
+    } = {},
+  ) {
+    if (!path.isAbsolute(project.workspaceRoot) || project.deletedAt !== null)
+      return yield* unavailable();
+    const sources = yield* repositorySources(project, !options.primaryOnly, projectFolder);
+    const others = projectFolder
+      ? yield* readOtherProjects(
+          project,
+          [],
+          sources.map(({ original }) => original),
+        )
+      : undefined;
+    // Decide every candidate before starting Git. A hidden repository must never occupy a Git
+    // permit, set an error flag, or displace a visible discovery from the bounded list.
+    const candidates = yield* Effect.forEach(
+      sources,
+      Effect.fnUntraced(function* (entry) {
+        const identity = others
+          ? yield* others.identityOf(entry.original)
+          : yield* directory(entry.original).pipe(
+              Effect.map((d) => d.identity),
+              Effect.orElseSucceed(() => undefined),
+            );
+        const foreign = !!(entry.discovered && others && (yield* others.contains(entry.original)));
+        return { entry, identity, foreign };
+      }),
+      { concurrency: 8 },
+    );
+    let remaining =
+      PROJECT_TRACKED_FOLDERS_MAX -
+      project.trackedFolders.filter((folder) => !folder.discovered).length;
+    const selected = candidates
+      .filter(({ entry, identity, foreign }) =>
+        entry.stale ? !identity && !foreign : !entry.discovered || foreign || remaining-- > 0,
+      )
+      .filter(
+        ({ entry }) =>
+          !options.select ||
+          options.select.startsWith(projectRepositoryKey(project, entry.original)),
+      );
+    const observed = yield* Effect.forEach(
+      selected,
+      Effect.fnUntraced(function* (item) {
+        const { entry, identity, foreign } = item;
+        const empty = {
+          ...item,
+          source: undefined,
+          enclosing: undefined,
+          missed: false,
+          unproven: false,
+          foreignCommon: false,
+        };
+        if (foreign) return empty;
+        if (entry.stale) return { ...empty, missed: true };
+        const original = entry.original;
+        const root = yield* directory(original).pipe(Effect.option);
+        if (Option.isNone(root)) return { ...empty, missed: true };
+        if (root.value.identity !== identity) return yield* unavailable();
+        const enclosing = options.enclosing
+          ? yield* plainFolder.enclosingRepository(root.value.path)
+          : (yield* shouldHaveRepository(original))
+            ? root.value.path
+            : undefined;
+        if (enclosing === undefined) return empty;
+        const own = enclosing === root.value.path;
+        const proof = yield* worktreeGit
+          .withPermit(resolveOwnCheckout(enclosing))
+          .pipe(Effect.result);
+        if (proof._tag === "Failure")
+          return { ...empty, missed: true, unproven: proof.failure.reason === "unproven-checkout" };
+        const source = proof.success;
+        if (own && source.root.identity !== identity) return yield* unavailable();
+        const linked = source.common.identity !== source.gitDirectory.identity;
+        const foreignCommon = !!(
+          others &&
+          entry.primary &&
+          (linked || !own) &&
+          (yield* others.contains(source.common.path))
+        );
+        return { ...empty, source: own ? source : undefined, enclosing: source, foreignCommon };
+      }),
+      { concurrency: 4 },
+    );
     return {
-      startsAt: others.startsAt,
-      identities,
-      own: sources.filter(({ original }) => !hidden.has(original)),
-      signature: [...identities]
-        .map(([original, identity]) => [original, identity, hidden.has(original)].join("\0"))
-        .join("\0"),
+      ...decideProjectAccess(projectFolder, project, observed),
+      hidden: observed.filter((entry) => entry.foreign),
+      startsAt: (identity: string) => others?.startsAt(identity) ?? false,
     };
   });
-  type OwnerDecision = Effect.Success<ReturnType<typeof decideOwners>>;
+  type ProjectAccess = Effect.Success<ReturnType<typeof projectAccess>>;
+  const unavailable = () => new FeatureProjectRepositoryError({ reason: "unavailable" });
 
-  /** Fails when who has a repository changed since `before`, whatever was read in between. */
-  const requireSameOwners = Effect.fn("FeatureProjectRepositories.requireSameOwners")(function* (
+  const verifyAccess = Effect.fn("FeatureProjectRepositories.verifyAccess")(function* (
     project: ProjectStore.ProjectRow,
-    sources: ReadonlyArray<RepositorySource>,
-    before: OwnerDecision,
+    before: ProjectAccess,
+    options?: Parameters<typeof projectAccess>[2],
   ) {
-    const now = yield* decideOwners(project, sources);
-    if (now.signature !== before.signature) {
-      return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    }
+    const latest = yield* projects.get(project.projectId).pipe(Effect.mapError(asUnavailable));
+    if (
+      Option.isNone(latest) ||
+      latest.value.createdAt !== project.createdAt ||
+      latest.value.workspaceRoot !== project.workspaceRoot ||
+      latest.value.archivedAt !== project.archivedAt
+    )
+      return yield* unavailable();
+    const now = yield* projectAccess(latest.value, true, options);
+    if (now.signature !== before.signature) return yield* unavailable();
     return now;
   });
 
-  const readRepositories = Effect.fn("FeatureProjectRepositories.readRepositories")(function* (
-    project: ProjectStore.ProjectRow,
-    sources: ReadonlyArray<RepositorySource>,
-    repositoryId?: string,
-    decision?: OwnerDecision,
-  ) {
-    let incomplete = false;
-    let replaced = false;
-    const candidates = yield* Effect.forEach(
-      // A repository another project has is dropped before anything could mark the list for it.
-      decision?.own ?? sources,
-      Effect.fnUntraced(
-        function* ({ original, name }) {
-          const key = projectRepositoryKey(project, original);
-          if (repositoryId !== undefined && !repositoryId.startsWith(key)) return undefined;
-          const source = yield* resolveOwnCheckout(original).pipe(
-            Effect.tapError(() =>
-              repositoryId === undefined
-                ? shouldHaveRepository(original).pipe(
-                    Effect.map((missed) => {
-                      if (missed) incomplete = true;
-                    }),
-                  )
-                : Effect.void,
-            ),
-          );
-          const decided = decision?.identities;
-          if (decided?.has(original) && decided.get(original) !== source.root.identity) {
-            replaced = true;
-          }
-          const id = checkoutId(key, source, source);
-          return repositoryId === undefined || repositoryId === id
-            ? { id, name, root: source.root.path }
-            : undefined;
-        },
-        skipUnless(repositoryId !== undefined),
+  const listedRepositories = (access: ProjectAccess, repositoryId?: string) => {
+    const entries = uniqueBy(
+      access.repositories.flatMap(({ id, entry, source }) =>
+        repositoryId === undefined || id === repositoryId
+          ? [{ id, name: entry.name, root: source.root.path }]
+          : [],
       ),
-      { concurrency: 4 },
-    );
-    if (replaced) return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-    const repositories = uniqueBy(
-      candidates.filter((entry) => entry !== undefined),
       (entry) => entry.root,
     );
-    return incomplete ? Object.assign(repositories, { incomplete }) : repositories;
-  });
+    return !repositoryId && access.visible.some(({ missed }) => missed)
+      ? Object.assign(entries, { incomplete: true })
+      : entries;
+  };
 
   const projectRepositories = Effect.fn("FeatureProjectRepositories.projectRepositories")(
-    function* (project: ProjectStore.ProjectRow, repositoryId?: string, withholdOthers = false) {
+    function* (project: ProjectStore.ProjectRow, repositoryId?: string, projectFolder = false) {
       if (
         !path.isAbsolute(project.workspaceRoot) ||
         (repositoryId !== undefined && !repositoryIdPattern.test(repositoryId))
-      ) {
+      )
         return [];
-      }
-      const sources = yield* repositorySources(project);
-      if (!withholdOthers) return yield* readRepositories(project, sources, repositoryId);
-      const decision = yield* decideOwners(project, sources);
-      const repositories = yield* readRepositories(project, sources, repositoryId, decision);
-      yield* requireSameOwners(project, sources, decision);
-      return repositories;
+      const options = repositoryId === undefined ? {} : { select: repositoryId };
+      const access = yield* projectAccess(project, projectFolder, options);
+      if (projectFolder) yield* verifyAccess(project, access, options);
+      if (repositoryId && access.visible.some(({ unproven }) => unproven))
+        return yield* new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
+      return listedRepositories(access, repositoryId);
     },
   );
 
@@ -674,14 +858,8 @@ const make = Effect.gen(function* () {
   )(
     function* (project) {
       const root = yield* plainFolder.capture(project.workspaceRoot);
-      const sources = yield* repositorySources(project);
-      const decision = yield* decideOwners(project, sources);
-      const visible = new Map(
-        (yield* readRepositories(project, sources, undefined, decision)).map(({ id, root }) => [
-          root,
-          id,
-        ]),
-      );
+      const decision = yield* projectAccess(project, true);
+      const visible = new Map(listedRepositories(decision).map(({ id, root }) => [root, id]));
       const met = new Map<string, boolean>();
       const listing = yield* plainFolder.list(root, (folder) => {
         const theirs = decision.startsAt(folder.identity);
@@ -689,7 +867,7 @@ const make = Effect.gen(function* () {
         return theirs && !visible.has(folder.path);
       });
       yield* plainFolder.verify(project.workspaceRoot, root);
-      const now = yield* requireSameOwners(project, sources, decision);
+      const now = yield* verifyAccess(project, decision);
       for (const [folder, theirs] of met) {
         if (now.startsAt(folder) !== theirs) {
           return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
@@ -715,59 +893,132 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const ownFolders = Effect.fn("FeatureProjectRepositories.ownFolders")(function* (
-    project: ProjectStore.ProjectRow,
-  ) {
-    // The stored list, which the pull request list reads, can still name what the disk lost.
-    const stored = project.trackedFolders.map((folder): RepositorySource => ({
-      original: path.resolve(folder.path),
-      name: folder.name,
-      primary: false,
-    }));
-    const sources = uniqueBy(
-      [...(yield* repositorySources(project)), ...stored],
-      ({ original }) => original,
-    );
-    const { own, identities } = yield* decideOwners(project, sources);
-    return {
-      folders: new Map(own.map(({ original }) => [original, identities.get(original)])),
-      withheld: own.length < sources.length,
-    };
-  });
-
   const readableFolders = Effect.fn("FeatureProjectRepositories.readableFolders")(function* (
     project: ProjectStore.ProjectRow,
-    own?: ReadonlyMap<string, string | undefined>,
+    primaryOnly = false,
   ) {
-    const sources = (yield* repositorySources(project))
-      .map(({ original }) => original)
-      .filter((original) => own?.has(original) !== false);
-    const checked = yield* Effect.forEach(
-      sources,
-      (folder) =>
-        worktreeGit.withPermit(resolveOwnCheckout(folder)).pipe(
-          Effect.map((source) => {
-            // Who has it was decided about another folder than the one that is here now.
-            const decided = own?.get(folder);
-            if (decided !== undefined && decided !== source.root.identity) return undefined;
-            return {
-              key: checkoutId("", source, source),
-              gitDirectory: source.gitDirectory.path,
-            };
-          }),
-          Effect.catch(() =>
-            shouldHaveRepository(folder).pipe(
-              Effect.map((missed) => (missed ? undefined : { key: "", gitDirectory: undefined })),
-            ),
-          ),
-          Effect.map((checkout) => [folder, checkout] as const),
-        ),
-      { concurrency: 4 },
+    const { visible } = yield* projectAccess(project, true, { primaryOnly, enclosing: true });
+    const folders = new Map<string, { key: string; gitDirectory: string | undefined }>();
+    let complete = true;
+    for (const { entry, identity, enclosing, missed, restricted } of visible) {
+      if (restricted) continue;
+      if (missed || !identity) {
+        complete = false;
+        continue;
+      }
+      folders.set(entry.original, {
+        key: enclosing ? checkoutId(identity, enclosing, enclosing) : identity,
+        gitDirectory: enclosing?.gitDirectory.path,
+      });
+    }
+    return { folders, complete };
+  });
+
+  const usedWorktrees = Effect.fn("FeatureProjectRepositories.usedWorktrees")(function* (
+    project: ProjectStore.ProjectRow,
+    access: ProjectAccess,
+  ) {
+    const restricted = access.visible.flatMap(({ key, source, restricted }) =>
+      source && restricted ? [{ key, source }] : [],
     );
-    const folders = new Map(
-      checked.flatMap(([folder, checkout]) => (checkout ? [[folder, checkout]] : [])),
+    if (!restricted.length && !access.hidden.length) return [];
+    const tasks = yield* taskFolders
+      .forProject(project.projectId)
+      .pipe(Effect.mapError(asUnavailable));
+    const threads = yield* projections
+      .getThreadWorktreePaths({ includeArchived: true, projectId: project.projectId })
+      .pipe(Effect.mapError(asUnavailable));
+    const nested = yield* plainFolder.taskCheckouts(
+      tasks.flatMap(({ root }) =>
+        path.isAbsolute(root) &&
+        (platform !== "win32" || !isNetworkPath(root) || isNetworkPath(project.workspaceRoot))
+          ? [root]
+          : [],
+      ),
     );
-    return { folders, complete: folders.size === sources.length };
+    const paths = new Set([
+      ...nested,
+      ...tasks.flatMap((task) => [
+        task.projectPath,
+        ...task.repositories.map(({ worktreePath }) => worktreePath),
+      ]),
+      ...threads.map(({ worktreePath }) => worktreePath),
+    ]);
+    if (!paths.size) return [];
+    const hidden = yield* Effect.forEach(
+      access.hidden,
+      Effect.fnUntraced(
+        function* ({ entry, identity }) {
+          const root = yield* directory(entry.original);
+          if (root.identity !== identity) return undefined;
+          const common = yield* directory(path.join(root.path, ".git"));
+          if (common.path !== path.join(root.path, ".git")) return undefined;
+          return {
+            key: projectRepositoryKey(project, entry.original),
+            source: { root, common, gitDirectory: common },
+          };
+        },
+        Effect.orElseSucceed(() => undefined),
+      ),
+      { concurrency: 8 },
+    );
+    const sources = [...restricted, ...hidden.filter((item) => item !== undefined)];
+    const used = yield* Effect.forEach(
+      paths,
+      Effect.fnUntraced(
+        function* (target) {
+          if (
+            !path.isAbsolute(target) ||
+            (platform === "win32" && isNetworkPath(target) && !isNetworkPath(project.workspaceRoot))
+          )
+            return undefined;
+          const root = yield* plainFolder.enclosingRepository((yield* directory(target)).path);
+          if (!root || (yield* fs.lstat(path.join(root, ".git"))).type !== "File") return undefined;
+          const checkout = yield* resolveOwnCheckout(root);
+          const match = sources.find(
+            ({ source }) => source.common.identity === checkout.common.identity,
+          );
+          if (!match || checkout.gitDirectory.identity === checkout.common.identity)
+            return undefined;
+          const read = (args: ReadonlyArray<string>) =>
+            git
+              .run({
+                operation: "FeatureProjectRepositories.usedWorktree",
+                command: "git",
+                cwd: root,
+                spawnCwd,
+                env: gitEnv,
+                args: [
+                  "--no-optional-locks",
+                  ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+                  "--git-dir",
+                  checkout.gitDirectory.path,
+                  ...args,
+                ],
+                timeoutMs: 500,
+                maxOutputBytes: 16384,
+                outputMode: "error",
+              })
+              .pipe(
+                Effect.map(({ stdout }) => stdout.trim()),
+                Effect.orElseSucceed(() => null),
+              );
+          const branch = yield* read(["symbolic-ref", "--quiet", "--short", "HEAD"]);
+          const head = yield* read(["rev-parse", "--verify", "HEAD"]);
+          return {
+            ...match,
+            restricted: true,
+            candidates: [
+              { path: root, branch, head: head && gitObjectIdPattern.test(head) ? head : null },
+            ],
+          };
+        },
+        Effect.timeout("750 millis"),
+        Effect.orElseSucceed(() => undefined),
+      ),
+      { concurrency: 2 },
+    );
+    return used.filter((row) => row !== undefined);
   });
 
   const projectWorktrees: FeatureProjectRepositories["Service"]["projectWorktrees"] = Effect.fn(
@@ -795,115 +1046,80 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
-      const added = new Set(
-        project.trackedFolders
-          .filter(({ discovered }) => discovered !== true)
-          .map((folder) => path.resolve(folder.path)),
+      const options = worktreeId ? { select: worktreeId } : {};
+      const access = yield* projectAccess(project, true, options);
+      partial = access.visible.some(({ missed }) => missed);
+      const sources = access.visible.flatMap(({ source, key, restricted }) =>
+        source ? [{ source, key, restricted }] : [],
       );
-      const registered = yield* Effect.forEach(
-        (yield* repositorySources(project)).filter(
-          ({ original }) =>
-            worktreeId === undefined ||
-            worktreeId.startsWith(projectRepositoryKey(project, original)),
-        ),
-        Effect.fnUntraced(function* ({ original, primary }) {
-          const source = yield* worktreeGit
-            .withPermit(resolveOwnCheckout(original))
-            .pipe(Effect.option, Effect.map(Option.getOrUndefined));
-          return {
-            key: projectRepositoryKey(project, original),
-            original,
-            // Someone opened or added it here, whoever else has it too.
-            chosen: primary || added.has(original),
-            source,
-            missed: source === undefined && (yield* shouldHaveRepository(original)),
-          };
-        }),
-        { concurrency: 4 },
-      );
-      const sources = registered.flatMap(({ source, ...entry }) =>
-        source === undefined ? [] : [{ ...entry, source }],
+      const full = uniqueBy(
+        sources.filter(({ restricted }) => !restricted),
+        ({ source }) => source.common.identity,
       );
       const repositories = yield* Effect.forEach(
-        // Two registered checkouts of one repository share its worktrees.
-        uniqueBy(sources, ({ source }) => source.common.identity),
-        Effect.fnUntraced(function* ({ source }) {
+        full,
+        Effect.fnUntraced(function* ({ key, source }) {
           const linked = yield* listLinkedWorktrees(source).pipe(
             Effect.orElseSucceed(() => ({ candidates: [], readable: false })),
           );
-          return {
-            ...linked,
-            checkouts: sources.filter(
-              (entry) => entry.source.common.identity === source.common.identity,
-            ),
-          };
+          if (!linked.readable) partial = true;
+          return { key, source, candidates: linked.candidates, restricted: false };
         }),
         { concurrency: 4 },
       );
-      /**
-       * What this project may see. Another project's repository can sit in this one's folder: then
-       * only the worktrees this project's own tasks and threads use are shown.
-       */
+      // Start from the project's own checkouts. Never enumerate an unrelated repository,
+      // even when its main checkout happens to be inside this project's folder.
+      const limited = yield* usedWorktrees(project, access);
+      const all = [
+        ...repositories,
+        ...limited.filter(
+          ({ source }) =>
+            !full.some((entry) => entry.source.common.identity === source.common.identity),
+        ),
+      ];
       const decide = Effect.gen(function* () {
-        const found = registered.filter(({ chosen }) => !chosen);
-        const candidates = repositories.flatMap((entry) => entry.candidates);
-        if (found.length + candidates.length === 0)
-          return { hidden: new Set<string>(), visible: [] };
+        const candidates = all.flatMap((entry) => entry.candidates);
         const others = yield* readOtherProjects(
           project,
           candidates.map((candidate) => candidate.path),
         );
-        const hidden = new Set<string>();
-        for (const { original, source } of found) {
-          // The worktrees were listed from this checkout, so the decision has to be about it too.
-          if (source && source.root.identity !== (yield* others.identityOf(original))) {
-            return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-          }
-          if (yield* others.contains(original)) hidden.add(original);
-        }
-        const visible = yield* Effect.forEach(
-          repositories,
-          Effect.fnUntraced(function* ({ candidates, checkouts }) {
-            const own = checkouts.find(({ original }) => !hidden.has(original));
-            const { key, source } = own ?? checkouts[0]!;
-            const shown = yield* Effect.filter(
+        const rows = yield* Effect.forEach(
+          all,
+          Effect.fnUntraced(function* ({ candidates, key, source, restricted }) {
+            return yield* Effect.forEach(
               candidates,
               Effect.fnUntraced(function* (candidate) {
-                if (yield* others.contains(candidate.path)) return false;
-                return own !== undefined || (yield* others.usesWorktree(candidate.path));
+                if (yield* others.contains(candidate.path)) return undefined;
+                if (restricted && !(yield* others.usesWorktree(candidate.path))) return undefined;
+                return {
+                  key,
+                  source,
+                  candidate,
+                  restricted,
+                  folder: yield* others.identityOf(candidate.path),
+                };
               }),
               { concurrency: 8 },
             );
-            return yield* Effect.forEach(shown, (candidate) =>
-              others
-                .identityOf(candidate.path)
-                .pipe(Effect.map((folder) => ({ key, source, candidate, folder }))),
-            );
           }),
         );
-        return { hidden, visible: visible.flat() };
+        return rows.flat().filter((row) => row !== undefined);
       });
-      const { hidden, visible } = yield* decide;
-      // Only now: a mark for a hidden repository would tell that it is there.
-      if (
-        registered.some(({ missed, original }) => missed && !hidden.has(original)) ||
-        repositories.some(
-          ({ readable, checkouts }) =>
-            !readable && checkouts.some(({ original }) => !hidden.has(original)),
-        )
-      ) {
-        partial = true;
-      }
+      const visible = yield* decide;
+
       const repositoryRoots = new Set(sources.map(({ source }) => source.root.identity));
       const resolved = yield* Effect.forEach(
         visible,
-        Effect.fnUntraced(function* ({ key, source, candidate, folder }) {
+        Effect.fnUntraced(function* ({ key, source, candidate, folder, restricted }) {
           const worktreeKey = hash([key, source.common.path, candidate.path]);
           if (worktreeId !== undefined && !worktreeId.startsWith(key + "." + worktreeKey)) {
             return undefined;
           }
           // A pruned, unmounted or deleted checkout is absent, not unreadable.
-          const target = yield* present(resolveLinkedWorktree(source, candidate.path), isMissing);
+          const linked = resolveLinkedWorktree(source, candidate.path);
+          const target = yield* restricted
+            ? linked.pipe(Effect.orElseSucceed(() => undefined))
+            : present(linked, isMissing);
           if (target === undefined || repositoryRoots.has(target.root.identity)) return undefined;
           // Another folder has taken its place since this one was found to be the project's.
           if (target.root.identity !== folder) {
@@ -918,9 +1134,17 @@ const make = Effect.gen(function* () {
             );
             if (checkout?.gitDirectory.identity !== target.gitDirectory.identity) return undefined;
           }
+          const verify = resolveLinkedWorktree(source, candidate.path).pipe(
+            Effect.flatMap((latest) =>
+              latest && key + "." + checkoutId(worktreeKey, source, latest) === id
+                ? Effect.void
+                : Effect.fail(unavailable()),
+            ),
+          );
           return {
+            verify,
             id,
-            repositoryId: checkoutId(key, source, source),
+            repositoryId: restricted ? hash([id]) : checkoutId(key, source, source),
             name: path.basename(target.root.path),
             branch: candidate.branch,
             head: candidate.head,
@@ -933,18 +1157,15 @@ const make = Effect.gen(function* () {
         resolved.filter((entry) => entry !== undefined),
         (entry) => entry.root,
       );
+      yield* verifyAccess(project, access, options);
       const now = yield* decide;
-      const decision = ({ hidden, visible }: typeof now) =>
-        [
-          ...hidden,
-          "",
-          ...visible.map(({ key, candidate, folder }) => [key, candidate.path, folder].join()),
-        ].join("\0");
-      if (decision(now) !== decision({ hidden, visible })) {
-        return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
-      }
+      const decision = (rows: typeof now) =>
+        JSON.stringify(rows.map(({ key, candidate, folder }) => [key, candidate.path, folder]));
+      if (decision(now) !== decision(visible)) return yield* unavailable();
+      const page = worktrees.slice(0, PROJECT_WORKTREE_LIMIT);
+      yield* Effect.forEach(page, ({ verify }) => verify, { concurrency: 8, discard: true });
       return {
-        worktrees: worktrees.slice(0, PROJECT_WORKTREE_LIMIT),
+        worktrees: page.map(({ verify: _verify, ...row }) => row),
         truncated: worktrees.length > PROJECT_WORKTREE_LIMIT,
         partial,
       };
@@ -955,9 +1176,70 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  // The thread id, task record or project row selects the path. No plugin-supplied path
+  // can create a grant. Generation and worker calls keep this proof across their I/O.
+  const workspaceKey = (
+    project: ProjectStore.ProjectRow,
+    root: Checkout["root"],
+    checkout: Checkout | undefined,
+    access: ProjectAccess,
+  ) => JSON.stringify([project.createdAt, project.workspaceRoot, root, checkout, access.signature]);
+  const workspaceAccess = Effect.fn("FeatureProjectRepositories.workspaceAccess")(function* (
+    projectId: ProjectId,
+    worktreePath: string | null,
+  ) {
+    const observe = Effect.gen(function* () {
+      const row = yield* projects.get(projectId).pipe(Effect.mapError(asUnavailable));
+      if (Option.isNone(row) || row.value.deletedAt !== null) return yield* unavailable();
+      const project = row.value;
+      const context = yield* checkoutContext(project, worktreePath);
+      if (context.foreign) return yield* unavailable();
+      const root = yield* directory(context.cwd);
+      if (yield* plainFolder.isPersonal(root)) return yield* unavailable();
+      const options = { primaryOnly: worktreePath === null, enclosing: true };
+      const access = yield* projectAccess(project, true, options);
+      const direct = access.visible.find(({ identity }) => identity === root.identity);
+      let checkout = direct?.enclosing;
+      if (direct?.unproven)
+        return yield* new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
+      if (direct?.missed) return yield* unavailable();
+      if (!direct) {
+        if (worktreePath === null) return yield* unavailable();
+        const others = yield* readOtherProjects(project, [root.path]);
+        if (yield* others.contains(root.path)) return yield* unavailable();
+        const enclosing = yield* plainFolder.enclosingRepository(root.path);
+        if (enclosing) {
+          checkout = yield* worktreeGit.withPermit(resolveOwnCheckout(enclosing));
+          if (
+            checkout.common.identity === checkout.gitDirectory.identity &&
+            !access.repositories.some(
+              ({ source }) => source.root.identity === checkout?.root.identity,
+            )
+          )
+            return yield* unavailable();
+        } else if (!context.task) return yield* unavailable();
+      }
+      return {
+        key: workspaceKey(project, root, checkout, access),
+        checkout,
+      };
+    });
+    const before = yield* observe;
+    const verify = observe.pipe(
+      Effect.flatMap((after) =>
+        after.key === before.key ? Effect.void : Effect.fail(unavailable()),
+      ),
+    );
+    return {
+      verify,
+      gitDirectory: before.checkout?.gitDirectory.path,
+      root: before.checkout?.root.path,
+    };
+  });
+
   const threadRepositories: FeatureProjectRepositories["Service"]["threadRepositories"] = Effect.fn(
     "FeatureProjectRepositories.threadRepositories",
-  )(function* ({ scope, repositoryId, threadCheckoutOnly }) {
+  )(function* ({ scope, repositoryId, threadCheckoutOnly, projectFolder = false }) {
     if (scope.environmentId !== environmentId) {
       return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
     }
@@ -983,14 +1265,18 @@ const make = Effect.gen(function* () {
     if (repositoryId !== undefined && !repositoryIdPattern.test(repositoryId)) return [];
 
     const context = yield* checkoutContext(project.value, thread.worktreePath);
-    const sources = yield* repositorySources(
-      project.value,
-      context.task !== null || (context.shared && !threadCheckoutOnly),
-    );
+    const options = {
+      primaryOnly: context.task === null && (!context.shared || threadCheckoutOnly),
+    };
+    const access = yield* projectAccess(project.value, projectFolder, options);
+    const grant =
+      projectFolder && thread.worktreePath !== null
+        ? yield* workspaceAccess(scope.projectId, thread.worktreePath)
+        : undefined;
     const candidates = yield* Effect.forEach(
-      sources,
+      access.visible,
       Effect.fnUntraced(
-        function* (entry) {
+        function* ({ entry, source, unproven }) {
           const checkout = checkoutPath(entry, context);
           if (checkout === undefined) return undefined;
           const key = hash([
@@ -1006,7 +1292,11 @@ const make = Effect.gen(function* () {
             checkout,
           ]);
           if (repositoryId !== undefined && !repositoryId.startsWith(key)) return undefined;
-          const source = yield* resolveOwnCheckout(entry.original);
+          if (!source) {
+            if (unproven && repositoryId)
+              return yield* new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
+            return undefined;
+          }
           const target =
             checkout === entry.original
               ? yield* resolveTarget(entry.original, source, checkout, context.taskRoot)
@@ -1037,6 +1327,22 @@ const make = Effect.gen(function* () {
       ),
       { concurrency: 4 },
     );
+    if (projectFolder) {
+      yield* verifyAccess(project.value, access, options);
+      if (grant) yield* grant.verify;
+      const latest = yield* projections
+        .getThreadShell(scope.threadId)
+        .pipe(Effect.mapError(asUnavailable));
+      if (
+        !latest ||
+        latest.projectId !== scope.projectId ||
+        latest.deletedAt !== null ||
+        latest.archivedAt !== null ||
+        latest.worktreePath !== thread.worktreePath ||
+        DateTime.formatIso(latest.createdAt) !== DateTime.formatIso(thread.createdAt)
+      )
+        return yield* unavailable();
+    }
     return uniqueBy(
       candidates.filter((entry) => entry !== undefined),
       (entry) => entry.root,
@@ -1076,43 +1382,40 @@ const make = Effect.gen(function* () {
 
   const projectInventory = Effect.fn("FeatureProjectRepositories.projectInventory")(function* (
     project: ProjectStore.ProjectRow,
+    projectFolder = false,
   ) {
-    const sources = path.isAbsolute(project.workspaceRoot) ? yield* repositorySources(project) : [];
-    const candidates = yield* Effect.forEach(
-      sources,
-      (entry) =>
-        resolveCheckout(entry.original).pipe(
-          Effect.map((source) => ({
-            entry,
-            repository: Object.freeze({
-              id: projectRepositoryId(project, source.root.path),
-              name: entry.name,
-              root: source.root.path,
-            }),
-          })),
-          Effect.option,
-        ),
-      { concurrency: 4 },
-    );
-    const registered = candidates.flatMap(Option.toArray);
-
+    if (projectFolder && (yield* plainFolder.isPersonal(yield* directory(project.workspaceRoot))))
+      return yield* unavailable();
+    const access = yield* projectAccess(project, projectFolder);
+    const registered = access.repositories.map(({ entry, source }) => ({
+      entry,
+      source,
+      repository: Object.freeze({
+        id: projectRepositoryId(project, source.root.path),
+        name: entry.name,
+        root: source.root.path,
+      }),
+    }));
+    const verify = projectFolder ? verifyAccess(project, access).pipe(Effect.asVoid) : Effect.void;
     const checkouts = Effect.fn("FeatureProjectRepositories.projectInventory.checkouts")(function* (
       worktreePaths: ReadonlyArray<string | null>,
     ) {
       const result = new Map<string | null, ReadonlyArray<RepositoryCheckout>>();
+      yield* verify;
       if (registered.length === 0 || worktreePaths.length === 0) return result;
-      const current = yield* Effect.forEach(
-        registered,
-        Effect.fnUntraced(
-          function* ({ entry, repository }) {
-            const source = yield* resolveCheckout(entry.original);
-            return source.root.path === repository.root ? { entry, repository, source } : undefined;
-          },
-          Effect.orElseSucceed(() => undefined),
-        ),
-        { concurrency: 4 },
-      );
-      const live = current.filter((entry) => entry !== undefined);
+      const live = projectFolder
+        ? registered
+        : (yield* Effect.forEach(
+            registered,
+            ({ entry, repository }) =>
+              resolveCheckout(entry.original).pipe(
+                Effect.map((source) =>
+                  source.root.path === repository.root ? { entry, repository, source } : undefined,
+                ),
+                Effect.orElseSucceed(() => undefined),
+              ),
+            { concurrency: 4 },
+          )).filter((row) => row !== undefined);
       for (const worktreePath of new Set(worktreePaths)) {
         const context = yield* checkoutContext(project, worktreePath).pipe(Effect.option);
         if (Option.isNone(context)) continue;
@@ -1128,6 +1431,7 @@ const make = Effect.gen(function* () {
                 checkout,
                 context.value.taskRoot,
               );
+              if (projectFolder && target !== source) yield* requireOwnRepository(target);
               return Object.freeze({ repositoryId: repository.id, checkout: target.root.path });
             },
             Effect.orElseSucceed(() => undefined),
@@ -1144,19 +1448,26 @@ const make = Effect.gen(function* () {
           ),
         );
       }
+      yield* verify;
       return result;
     });
     const repositories = uniqueBy(
       registered.map(({ repository }) => repository),
       (entry) => entry.id,
     );
-    return { repositories: Object.freeze(repositories), checkouts };
+    yield* verify;
+    return {
+      repositories: Object.freeze(repositories),
+      checkouts,
+      verify,
+      checkoutIds: access.repositories.map(({ id }) => id),
+    };
   });
 
   return FeatureProjectRepositories.of({
     projectRepositories,
+    workspaceAccess,
     projectFolder,
-    ownFolders,
     readableFolders,
     projectWorktrees,
     threadRepositories,
@@ -1166,6 +1477,5 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(FeatureProjectRepositories, make).pipe(
-  Layer.provide(CheckoutOwnership.layer),
-);
+export const layerFromOwnership = Layer.effect(FeatureProjectRepositories, make);
+export const layer = layerFromOwnership.pipe(Layer.provide(CheckoutOwnership.layer));

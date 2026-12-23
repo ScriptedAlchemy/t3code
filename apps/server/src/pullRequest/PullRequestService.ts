@@ -322,12 +322,16 @@ export class PullRequestService extends Context.Service<
      */
     readonly repositoryFolders: (
       projectId: ProjectId,
-      checkouts?: ReadonlyMap<string, { readonly gitDirectory: string | undefined }>,
+      checkouts?: ReadonlyMap<
+        string,
+        { readonly key: string; readonly gitDirectory: string | undefined }
+      >,
     ) => Effect.Effect<
       {
         readonly repositories: ReadonlyArray<RepositoryFolders>;
         /** Whether `page` was listed from exactly these. It may go by remembered repositories. */
         readonly wasListed: (page: PullRequestListResult) => boolean;
+        readonly listOpen?: Effect.Effect<PullRequestListResult, PullRequestError>;
       },
       PullRequestError
     >;
@@ -1300,9 +1304,13 @@ const make = Effect.gen(function* () {
       withIdentities,
       (project) =>
         Effect.forEach(
-          (project.trackedFolders ?? []).filter(
-            ({ path }) => filter.folders?.includes(path) !== false,
-          ),
+          look && filter.folders
+            ? filter.folders
+                .filter((path) => path !== project.workspaceRoot)
+                .map((path) => ({ path }))
+            : (project.trackedFolders ?? []).filter(
+                ({ path }) => filter.folders?.includes(path) !== false,
+              ),
           (folder) =>
             identityOf(project, folder.path).pipe(
               Effect.map((repositoryIdentity) =>
@@ -1599,33 +1607,60 @@ const make = Effect.gen(function* () {
 
   /** What each list was made from, which a cached one alone no longer tells. */
   const listedFrom = new WeakMap<PullRequestListResult, ReadonlyArray<RepositoryFolders>>();
+  // Keep at most one page per project. A changed proof or remote cannot hit an old page.
+  const provenPages = new Map<
+    ProjectId,
+    { key: string; page: Effect.Effect<PullRequestListResult, PullRequestError> }
+  >();
+  const provenPage = (projectId: ProjectId, workspace: WorkspaceProjects, key: string) =>
+    Effect.suspend(() => {
+      const existing = provenPages.get(projectId);
+      if (existing?.key === key) return existing.page;
+      return Effect.cachedWithTTL(
+        listUncached({ projectId, state: "open" }, undefined, workspace),
+        (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
+      ).pipe(
+        Effect.flatMap((page) => {
+          provenPages.delete(projectId);
+          if (provenPages.size >= PROJECT_LIST_CACHE_CAPACITY)
+            provenPages.delete(provenPages.keys().next().value!);
+          provenPages.set(projectId, { key, page });
+          return page;
+        }),
+      );
+    });
   const repositoryFolders: PullRequestService["Service"]["repositoryFolders"] = (
     projectId,
     checkouts,
   ) =>
     readWorkspaceProjects(
-      { projectId },
+      { projectId, ...(checkouts && { folders: [...checkouts.keys()] }) },
       Effect.fnUntraced(function* (folder: string) {
-        if (checkouts?.has(folder) === false) return null;
-        const gitDirectory = checkouts?.get(folder)?.gitDirectory;
-        if (gitDirectory === undefined) {
+        if (checkouts === undefined)
           return yield* repositoryIdentities.resolve(folder, { refresh: true });
-        }
-        const identity = yield* repositoryIdentities.resolve(folder, { gitDirectory });
-        // The list goes by the remembered answer, so an outdated one is not left to expire.
-        const remembered = yield* repositoryIdentities.resolve(folder);
-        if (remembered?.canonicalKey !== identity?.canonicalKey) {
-          yield* repositoryIdentities.resolve(folder, { refresh: true });
-        }
-        return identity;
+        const gitDirectory = checkouts.get(folder)?.gitDirectory;
+        return gitDirectory === undefined
+          ? null
+          : yield* repositoryIdentities.resolve(folder, { gitDirectory });
       }),
     ).pipe(
-      Effect.map(({ repositoryFolders, unresolved }) => ({
-        repositories: repositoryFolders,
-        wasListed: (page) =>
-          unresolved.length === 0 &&
-          JSON.stringify(listedFrom.get(page)) === JSON.stringify(repositoryFolders),
-      })),
+      Effect.map((workspace) => {
+        const { repositoryFolders, unresolved } = workspace;
+        return {
+          repositories: repositoryFolders,
+          // Reuse the proven sources. Neither the folder cache nor a previous list can vouch for them.
+          ...(checkouts && {
+            listOpen: provenPage(
+              projectId,
+              workspace,
+              JSON.stringify([listingsEpoch, [...checkouts], repositoryFolders, unresolved.length]),
+            ),
+          }),
+          wasListed: (page) =>
+            unresolved.length === 0 &&
+            JSON.stringify(listedFrom.get(page)) === JSON.stringify(repositoryFolders),
+        };
+      }),
     );
 
   // A failed read keeps the tools: their calls report the failure.
@@ -1870,9 +1905,11 @@ const make = Effect.gen(function* () {
     };
   };
 
-  const listUncached: PullRequestService["Service"]["list"] = Effect.fn(
-    "PullRequestService.listUncached",
-  )(function* (input, folders) {
+  const listUncached = Effect.fn("PullRequestService.listUncached")(function* (
+    input: PullRequestListInput,
+    folders?: ReadonlyArray<string>,
+    proven?: WorkspaceProjects,
+  ): Effect.fn.Return<PullRequestListResult, PullRequestError> {
     const involvement = input.involvement ?? "all";
     const epochAtStart = epochCounter;
     const continuation = yield* decodeCursors(input.cursors);
@@ -1883,7 +1920,7 @@ const make = Effect.gen(function* () {
       viewerRoots,
       refinedProjectIdsByHost,
       repositoryFolders: from,
-    } = yield* listWorkspaceProjects({ ...input, folders });
+    } = proven ?? (yield* listWorkspaceProjects({ ...input, folders }));
     // A continuation repeats only what it carries on, as for hosts it cannot read.
     const unresolved = continuation === null ? unidentified : [];
     const projectCounts = new Map<string, number>();

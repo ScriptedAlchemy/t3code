@@ -92,14 +92,14 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
       Effect.as(true),
       Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
     );
-  const isInRepository = Effect.fnUntraced(function* (start: string) {
+  const enclosingRepository = Effect.fnUntraced(function* (start: string) {
     for (let folder = start; ; folder = path.dirname(folder)) {
-      if (yield* mayExist(path.join(folder, ".git"))) return true;
+      if (yield* mayExist(path.join(folder, ".git"))) return folder;
       const bare = yield* Effect.forEach(BARE_REPOSITORY, (name) =>
         mayExist(path.join(folder, name)),
       );
-      if (bare.every(Boolean)) return true;
-      if (path.dirname(folder) === folder) return false;
+      if (bare.every(Boolean)) return folder;
+      if (path.dirname(folder) === folder) return undefined;
     }
   });
 
@@ -138,7 +138,7 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
     if (!path.isAbsolute(registered)) return yield* refused();
     const root = yield* directory(registered);
     if (yield* isPersonal(root)) return yield* refused();
-    if (yield* isInRepository(root.path)) return yield* refused();
+    if (yield* enclosingRepository(root.path)) return yield* refused();
     return root;
   });
 
@@ -248,5 +248,35 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
     return { files, truncated, partial } satisfies FolderListing;
   });
 
-  return { capture, verify, list };
+  // A task can contain additional worktrees after its record was written. Search the
+  // task itself, without following symlinks or opening other repositories' worktree lists.
+  const taskCheckouts = (roots: ReadonlyArray<string>) =>
+    Effect.tryPromise({
+      try: async (signal) => {
+        const pending = [...roots];
+        const linked: string[] = [];
+        let remaining = limits.entries;
+        for (const folder of pending) {
+          if (remaining <= 0) break;
+          const stream = await NodeFSP.opendir(folder).catch(() => undefined);
+          if (!stream) continue;
+          for await (const entry of stream) {
+            signal.throwIfAborted();
+            if (--remaining < 0) break;
+            if (entry.name === ".git") {
+              if (entry.isFile()) linked.push(folder);
+            } else if (entry.isDirectory() && entry.name !== "node_modules") {
+              pending.push(path.join(folder, entry.name));
+            }
+          }
+        }
+        return linked;
+      },
+      catch: asUnavailable,
+    }).pipe(
+      Effect.timeout("250 millis"),
+      Effect.orElseSucceed(() => []),
+    );
+
+  return { capture, verify, list, enclosingRepository, isPersonal, taskCheckouts };
 });

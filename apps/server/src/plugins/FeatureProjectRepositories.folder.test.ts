@@ -976,21 +976,25 @@ it.live.each([
   ),
 );
 
-it.live("does not take another folder for the one ownership was decided about", () =>
+it.live("binds a replacement to a new proof and reports only missing discoveries it owns", () =>
   withFixture(({ fs, init, inside, path, repositories, root }) =>
     Effect.gen(function* () {
       const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
       const project = yield* makeProject(root, primaryProjectId, [found(alpha), found(beta)]);
-      const { folders, withheld } = yield* repositories.ownFolders(project);
-      expect([...folders.keys()].toSorted()).toEqual([root, alpha, beta]);
-      expect(withheld).toBe(false);
-      expect((yield* repositories.readableFolders(project, folders)).complete).toBe(true);
-      yield* init(inside("theirs"));
+      const read = repositories.readableFolders(project);
+      const before = yield* read;
+      expect([...before.folders.keys()].toSorted()).toEqual([root, alpha, beta]);
       yield* fs.rename(beta, inside("moved"));
-      yield* fs.rename(inside("theirs"), beta);
-      const readable = yield* repositories.readableFolders(project, folders);
-      expect([...readable.folders.keys()].toSorted()).toEqual([root, alpha]);
-      expect(readable.complete).toBe(false);
+      const missing = yield* read;
+      expect(missing.complete).toBe(false);
+      expect([...missing.folders.keys()].toSorted()).toEqual([root, alpha]);
+      yield* init(beta);
+      const after = yield* read;
+      expect(after.complete).toBe(true);
+      expect(after.folders.get(beta)?.key).not.toBe(before.folders.get(beta)?.key);
+      yield* makeProject(beta, ProjectId.make("project:other"));
+      yield* fs.rename(beta, inside("theirs"));
+      expect((yield* read).complete).toBe(true);
     }),
   ),
 );

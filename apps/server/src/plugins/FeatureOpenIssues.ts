@@ -53,9 +53,10 @@ export function readOpenIssues(
     const before = yield* verifyProject;
     // Only the project's own folder names a repository here. Its issues are read for the very
     // checkout that was proven, and given out only if the folder is still that checkout.
-    const look = repositories
-      ?.readableFolders(before, new Map([[before.workspaceRoot, undefined]]))
-      .pipe(Effect.map(({ folders }) => folders.get(before.workspaceRoot) ?? null));
+    const look = repositories?.readableFolders(before, true).pipe(
+      Effect.map(({ folders }) => folders.get(before.workspaceRoot) ?? null),
+      Effect.mapError(unavailable),
+    );
     const checkout = look && (yield* look);
     const page = yield* service
       .list({ projectId, state: "open", sort: "updated", limit }, checkout)
@@ -100,7 +101,7 @@ export function readOpenIssues(
     }
     if (issues.length === 0 && page.errors.length > 0) return yield* unavailable();
     const observedAt = DateTime.formatIso(yield* DateTime.now);
-    if (look && checkout && (yield* look)?.key !== checkout.key) return yield* unavailable();
+    if (look && (yield* look)?.key !== checkout?.key) return yield* unavailable();
     yield* verifyProject;
     return { issues, partial, observedAt };
   });

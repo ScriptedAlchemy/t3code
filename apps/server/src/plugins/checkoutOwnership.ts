@@ -100,11 +100,8 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
     }
-    const named = yield* fs.realPath(top).pipe(
-      Effect.mapError(asUnavailable),
-      Effect.catchIf(isMissing, () => Effect.undefined),
-    );
-    if (named !== root.path) {
+    const named = yield* directory(top).pipe(Effect.catchIf(isMissing, () => Effect.undefined));
+    if (named?.identity !== root.identity) {
       // A folder below a checkout has no `.git`. One with its own was sent elsewhere by its config.
       yield* fs.lstat(path.join(root.path, ".git")).pipe(Effect.mapError(asUnavailable));
       return yield* unproven();
@@ -203,7 +200,7 @@ const make = Effect.gen(function* () {
     }
     if (source.gitDirectory.identity !== source.common.identity) {
       return yield* resolveLinkedWorktree(source, source.root.path).pipe(
-        Effect.map((linked) => linked !== undefined),
+        Effect.map((linked) => linked?.gitDirectory.identity === source.gitDirectory.identity),
       );
     }
     const placed = repoToolFolder(source.common.path);

@@ -100,9 +100,8 @@ const foldersOf = (paths: ReadonlyArray<string>, checkout = "checkout") => ({
   folders: new Map(paths.map((path) => [path, { key: checkout, gitDirectory: path + "/.git" }])),
   complete: paths.length === every.length,
 });
-const ownsEvery = { folders: new Map(every.map((path) => [path, path])), withheld: false };
+const ownsEvery = foldersOf(every);
 const allReadable = {
-  ownFolders: () => Effect.succeed(ownsEvery),
   readableFolders: () => Effect.succeed(foldersOf(every)),
 };
 
@@ -117,7 +116,6 @@ const read = (
     { get: () => Effect.succeedSome(project) },
     { list: () => Effect.succeed(result), repositoryFolders: () => sources },
     {
-      ownFolders: () => Effect.succeed(ownsEvery),
       readableFolders: () => Effect.succeed(foldersOf(readable)),
     },
     Effect.succeed(true),
@@ -264,7 +262,6 @@ describe("readOpenPullRequests", () => {
               ),
           },
           {
-            ownFolders: () => Effect.succeed(ownsEvery),
             readableFolders: () => Effect.sync(() => looks.shift()!),
           },
           Effect.succeed(true),
@@ -273,8 +270,10 @@ describe("readOpenPullRequests", () => {
         );
       };
       expect(yield* attempt(foldersOf(every))).toEqual([1, []]);
-      expect(yield* attempt(foldersOf(every, "replaced"))).toEqual([0, ["failed"]]);
-      expect(yield* attempt(foldersOf([]))).toEqual([0, ["failed"]]);
+      expect(yield* Effect.flip(attempt(foldersOf(every, "replaced")))).toMatchObject({
+        reason: "unavailable",
+      });
+      expect(yield* Effect.flip(attempt(foldersOf([])))).toMatchObject({ reason: "unavailable" });
       // Listed from a remembered repository, which can also have nothing open to show for it.
       expect(yield* attempt(foldersOf(every), false)).toEqual([1, ["failed"]]);
     }),
@@ -394,7 +393,7 @@ describe("readOpenPullRequests", () => {
         { row: { workspaceRoot: "/elsewhere" } },
         { row: { trackedFolders: [] } },
         // Another project opened one of its repositories.
-        { own: { folders: new Map([[every[0]!, every[0]!]]), withheld: true } },
+        { own: foldersOf([every[0]!]) },
       ];
       for (const change of changes) {
         let current = true;
@@ -417,7 +416,7 @@ describe("readOpenPullRequests", () => {
           },
           {
             ...allReadable,
-            ownFolders: () =>
+            readableFolders: () =>
               Effect.sync(() => {
                 if (change.revokeDuringDecision && calls > 0) current = false;
                 return own;
