@@ -1488,7 +1488,7 @@ const uniqueAttachments = (lists: ReadonlyArray<ReadonlyArray<DraftComposerAttac
     .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index);
 
 function knownSideSettings(draft: ComposerDraft): SideQuestionSettings {
-  const settingsCandidates = [draft.sideQuestionSettings, shownSideMessage(draft)?.draft, draft];
+  const settingsCandidates = [shownSideMessage(draft)?.draft, draft.sideQuestionSettings, draft];
   const modelSelection = settingsCandidates.find(
     (candidate) => candidate?.modelSelection,
   )?.modelSelection;
@@ -1501,6 +1501,32 @@ function knownSideSettings(draft: ComposerDraft): SideQuestionSettings {
     ...(runtimeMode ? { runtimeMode } : {}),
     ...(interactionMode ? { interactionMode } : {}),
   };
+}
+
+/** The settings of the returned question on screen, to keep when its saved entry goes. */
+function screenSideSettings(
+  draft: ComposerDraft,
+  question: ComposerDraftContent | undefined,
+): SideQuestionSettings | undefined {
+  const shown = shownSideMessage(draft);
+  if (!shown) return draft.sideQuestionSettings;
+  const onScreen =
+    question !== undefined ||
+    (hasInlineSideMarker(draft.text) && savedQuestionStillInText(draft.text, shown));
+  if (!onScreen) return draft.sideQuestionSettings;
+  const { modelSelection, runtimeMode, interactionMode } = shown.draft;
+  return { modelSelection, runtimeMode, interactionMode };
+}
+
+/** One send for both questions: the live question's settings, with the narrower permission. */
+function joinedSideSettings(live: ComposerDraft, archived: ComposerDraft): SideQuestionSettings {
+  const settings = knownSideSettings(live);
+  const archivedMode = knownSideSettings(archived).runtimeMode;
+  const runtimeMode =
+    settings.runtimeMode && archivedMode
+      ? sideMessageRuntimeMode(settings.runtimeMode, archivedMode)
+      : (settings.runtimeMode ?? archivedMode);
+  return { ...settings, ...(runtimeMode ? { runtimeMode } : {}) };
 }
 
 function newSideEntry(
@@ -1532,8 +1558,10 @@ function takeSideDraftApart(draft: ComposerDraft, keepSending = false) {
     const candidate = splitSideQuestionDraft(draft, message);
     if (candidate === null) return false;
     if (sameSideQuestionContent(candidate.question, message.draft)) return true;
-    // Undo can restore the same question text after its attachment was lost; keep its entry.
+    // Undo can restore a waiting question's text without its attachment; keep its entry.
+    // For the shown entry the screen wins: there the user removed the attachment.
     return (
+      message !== shown &&
       candidate.question.text === message.draft.text &&
       candidate.question.attachments.length === 0 &&
       candidate.question.context === undefined
@@ -1585,23 +1613,10 @@ function buildSideDraft({ base, note, question, entries }: SideDraftBuild): Comp
 function suspendSideMessages(draft: ComposerDraft): ComposerDraft {
   if (!draft.sentSideMessages?.length) return draft;
   const { note, question, entry, entries } = takeSideDraftApart(draft);
-  const shown = shownSideMessage(draft);
   const stripQuestion = question !== undefined && entry !== undefined;
-  const settings = stripQuestion ? undefined : (draft.sideQuestionSettings ?? shown?.draft);
-  const keepSettings =
-    settings &&
-    shown &&
-    (question || (hasInlineSideMarker(draft.text) && savedQuestionStillInText(draft.text, shown)));
   const { sideQuestionSettings: _settings, ...withoutSettings } = draft;
-  const { modelSelection, runtimeMode, interactionMode } = settings ?? {};
-  const base = stripQuestion
-    ? withoutSettings
-    : keepSettings
-      ? {
-          ...draft,
-          sideQuestionSettings: { modelSelection, runtimeMode, interactionMode },
-        }
-      : draft;
+  const settings = stripQuestion ? undefined : screenSideSettings(draft, question);
+  const base = { ...withoutSettings, ...(settings ? { sideQuestionSettings: settings } : {}) };
   const sentEntries = entry ? [entry, ...entries] : entries;
   return buildSideDraft({
     base,
@@ -1808,14 +1823,13 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
           live.question === undefined &&
           archived.question !== undefined &&
           archivedEntry === undefined;
-        const archivedSettings = archivedQuestionStaysText
-          ? knownSideSettings(savedDraft)
-          : undefined;
-        const baseDraft = archivedQuestionStaysText
-          ? (({ sideQuestionSettings: _settings, ...withoutSettings }) => withoutSettings)(
-              liveDraft ?? savedDraft,
-            )
-          : (liveDraft ?? savedDraft);
+        const { sideQuestionSettings: baseSettings, ...baseDraft } = liveDraft ?? savedDraft;
+        let sideQuestionSettings = baseSettings;
+        if (archivedQuestionStaysText) sideQuestionSettings = knownSideSettings(savedDraft);
+        else if (joinArchivedQuestion && liveDraft)
+          sideQuestionSettings = joinedSideSettings(liveDraft, savedDraft);
+        else if (liveDraft && !live.entry)
+          sideQuestionSettings = screenSideSettings(liveDraft, live.question);
         const noteText = mergeComposerDraftText(live.note.text, archived.note.text);
         const noteContext = mergeReferencedComposerContext(
           noteText,
@@ -1831,8 +1845,8 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
           base: {
             ...baseDraft,
             ...(importedShareIds.length ? { importedShareIds } : {}),
-            ...(archivedSettings && Object.keys(archivedSettings).length > 0
-              ? { sideQuestionSettings: archivedSettings }
+            ...(sideQuestionSettings && Object.keys(sideQuestionSettings).length > 0
+              ? { sideQuestionSettings }
               : {}),
           },
           note,

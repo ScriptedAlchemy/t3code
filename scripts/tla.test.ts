@@ -124,10 +124,23 @@ const guards = [
     steps: ["sendQuestion", "lostReply", "arriveOriginal"],
   },
   {
-    model: "mobile-side-line-rule.tla.ts",
+    model: "mobile-side-restore.tla.ts",
     off: ["KEEP_ARCHIVED_WITHOUT_SETTINGS"],
     property: "typedQuestionsKeptOnce",
     steps: ["typeUnsentQuestionA", "typeQuestionWhileSignedOut", "restoreTypedQuestions"],
+  },
+  {
+    model: "mobile-side-restore.tla.ts",
+    off: ["JOIN_KEEPS_RETURNED_SETTINGS"],
+    property: "joinedQuestionKeepsPermission",
+    steps: [
+      "typeUnsentQuestionA",
+      "typeQuestionWhileSignedOut",
+      "returnQuestionB",
+      "restoreTypedQuestions",
+      "widenThread",
+      "sendJoinedQuestion",
+    ],
   },
   {
     model: "plugin-restart.tla.ts",

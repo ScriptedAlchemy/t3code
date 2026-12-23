@@ -296,6 +296,15 @@ function file(id: string): DraftComposerAttachment {
   } as DraftComposerAttachment;
 }
 
+function image(id: string): DraftComposerAttachment {
+  return {
+    ...file(id),
+    type: "image",
+    mimeType: "image/png",
+    previewUri: `file:///documents/${id}`,
+  } as DraftComposerAttachment;
+}
+
 /** Server model: dedupes by messageId; records every run. */
 type Outcome = "ok" | "fail" | "lostAck" | "hold";
 interface SideCall {
@@ -1174,7 +1183,7 @@ describe("a side question line in the phone composer", () => {
     expect(live().text.match(/same note/g)).toHaveLength(1);
   });
 
-  it("A does not borrow live settings for an archived question with settings unknown", async () => {
+  it("A joined question uses the live model and plan mode but the narrower archived permission", async () => {
     const s = makeServer();
     const env = EnvironmentId.make("secondary");
     Drafts.updateComposerDraftSettings(KEY, { runtimeMode: "approval-required" });
@@ -1191,7 +1200,7 @@ describe("a side question line in the phone composer", () => {
     expect(messages()).toEqual([]);
     expect(displayed(s)).toMatchObject({
       modelSelection: { instanceId: "codex", model: "gpt-5.5" },
-      runtimeMode: "full-access",
+      runtimeMode: "approval-required",
       interactionMode: "plan",
     });
   });
@@ -1213,6 +1222,145 @@ describe("a side question line in the phone composer", () => {
     expect(messages()).toEqual([]);
     expect(live().sideQuestionSettings).toMatchObject({ runtimeMode: "approval-required" });
     expect(displayed(s).runtimeMode).toBe("approval-required");
+  });
+
+  const restoreEnvironment = EnvironmentId.make("secondary");
+  const signOut = () =>
+    Drafts.archiveCloudComposerDrafts("acct", new Set([restoreEnvironment]), [restoreEnvironment]);
+  const signIn = () => Drafts.restoreCloudComposerDrafts("acct");
+
+  it("A joined question keeps the returned question's narrower permission", async () => {
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, "/side question A");
+    await signOut();
+    state.thread.runtimeMode = "approval-required";
+    await returned(s, "", "fail", undefined, "/side question B");
+    state.thread.runtimeMode = "full-access";
+    await signIn();
+    expect(live().text).toBe("/side question B\n\n/side question A");
+    expect(displayed(s).runtimeMode).toBe("approval-required");
+    const r = await realSend(s);
+    expect(r.side).toHaveLength(1);
+    expect(r.side[0]!.settings).toMatchObject({ runtimeMode: "approval-required" });
+  });
+
+  it("A joined question takes the archived question's permission when it is narrower", async () => {
+    const s = makeServer();
+    Drafts.updateComposerDraftSettings(KEY, { runtimeMode: "approval-required" });
+    Drafts.setComposerDraftText(KEY, "/side question A");
+    await signOut();
+    await returned(s, "", "fail", undefined, "/side question B");
+    await signIn();
+    expect(displayed(s).runtimeMode).toBe("approval-required");
+    const r = await realSend(s);
+    expect(r.side[0]!.settings).toMatchObject({ runtimeMode: "approval-required" });
+  });
+
+  it("A keeps an edited returned question's permission when signing in restores a note", async () => {
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, "cloud note");
+    await signOut();
+    state.thread.runtimeMode = "approval-required";
+    await returned(s, "", "fail", undefined, "/side question B");
+    state.thread.runtimeMode = "full-access";
+    Drafts.setComposerDraftText(KEY, "/side question B edited");
+    await signIn();
+    expect(live().text).toBe("cloud note\n\n/side question B edited");
+    const r = await realSend(s);
+    expect(r.side[0]!.settings).toMatchObject({ runtimeMode: "approval-required" });
+  });
+
+  it("A keeps a glued returned question refused when signing in restores a note", async () => {
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, "cloud note");
+    await signOut();
+    await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, `${NOTE} ${Q}`);
+    await signIn();
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side).toEqual([]);
+    expect(Alert.alert).toHaveBeenCalled();
+  });
+
+  it("A joined question uses the shown question's permission, not one kept from an earlier question", async () => {
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, "/side question A");
+    await signOut();
+    Drafts.setComposerDraftText(KEY, "/side first");
+    s.setNext("hold");
+    const first = realSend(s);
+    await s.waitForCall(1);
+    state.thread.runtimeMode = "approval-required";
+    Drafts.setComposerDraftText(KEY, "/side second");
+    s.setNext("hold");
+    const second = realSend(s);
+    await s.waitForCall(2);
+    s.release("lostAck");
+    await first;
+    s.release("fail");
+    await second;
+    Drafts.setComposerDraftText(KEY, "/side first edited");
+    Drafts.settleSentSideMessage(KEY, s.calls[0]!.ids.messageId as never, true);
+    Drafts.settleSentSideMessage(KEY, s.calls[1]!.ids.messageId as never, false);
+    state.thread.runtimeMode = "full-access";
+    expect(live().text).toContain("/side second");
+    expect(live().sideQuestionSettings).toMatchObject({ runtimeMode: "full-access" });
+    expect(displayed(s).runtimeMode).toBe("approval-required");
+    await signIn();
+    expect(live().text).toContain("/side question A");
+    expect(displayed(s).runtimeMode).toBe("approval-required");
+    const r = await realSend(s);
+    expect(r.side[0]!.settings).toMatchObject({ runtimeMode: "approval-required" });
+  });
+
+  /** A returned question whose image has no chip in the text, so removing it keeps the text. */
+  async function returnedWithImage(server: ReturnType<typeof makeServer>) {
+    Drafts.appendComposerDraftAttachments(KEY, [image("image-b")]);
+    Drafts.setComposerDraftText(KEY, "/side question B");
+    server.setNext("fail");
+    const sent = await realSend(server);
+    expect(sent.side[0]!.attachments).toEqual(["uploaded-image-b"]);
+    expect(live().text).toBe("/side question B");
+    return sent.side[0]!;
+  }
+
+  it("A does not bring a removed image back when signing in joins the live question", async () => {
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, "cloud note");
+    await signOut();
+    state.thread.runtimeMode = "approval-required";
+    await returnedWithImage(s);
+    state.thread.runtimeMode = "full-access";
+    Drafts.removeComposerDraftAttachment(KEY, "image-b");
+    await signIn();
+    expect(live().text).toBe("cloud note\n\n/side question B");
+    expect(live().attachments).toEqual([]);
+    expect(messages()).toEqual([]);
+    const r = await realSend(s);
+    expect(r.side[0]).toMatchObject({
+      attachments: [],
+      settings: { runtimeMode: "approval-required" },
+    });
+  });
+
+  it("A does not bring a removed image back across sign-out and sign-in", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "approval-required";
+    const sent = await returnedWithImage(s);
+    state.thread.runtimeMode = "full-access";
+    Drafts.removeComposerDraftAttachment(KEY, "image-b");
+    await signOut();
+    await signIn();
+    expect(live().text).toBe("/side question B");
+    expect(live().attachments).toEqual([]);
+    expect(messages().flatMap((entry) => entry.draft.attachments)).toEqual([]);
+    const r = await realSend(s);
+    expect(r.side[0]).toMatchObject({
+      attachments: [],
+      settings: { runtimeMode: "approval-required" },
+    });
+    expect(r.side[0]!.ids.messageId).not.toBe(sent.ids.messageId);
   });
 
   it("A keeps an archived edited question on screen with new IDs and no duplicate", async () => {
@@ -1449,6 +1597,58 @@ describe("random side-question histories", () => {
       const cloudQuestionPrompts = new Set<string>();
       const undoRestoredPrompts = new Set<string>();
       const textHistory: string[] = [];
+      const removedFiles = new Set<string>();
+      // The permission each question last went out with; a pick by the user replaces it.
+      const questionModes = new Map<string, string>();
+      let checkedCalls = 0;
+      const screenQuestionTokens = () =>
+        questionTokens(splitSideQuestion(live().text)?.question ?? "");
+      const checkSentQuestions = () => {
+        for (const call of server.calls.slice(checkedCalls)) {
+          const mode = (call.settings as { runtimeMode: string }).runtimeMode;
+          for (const token of questionTokens(call.text)) {
+            if (questionModes.get(token) === "approval-required" && mode === "full-access")
+              fail("question-sent-with-wider-permission", { token, call });
+            questionModes.set(token, mode);
+          }
+          for (const id of removedFiles)
+            if (call.attachments.includes(`uploaded-${id}`))
+              fail("removed-file-sent", { id, call });
+        }
+        checkedCalls = server.calls.length;
+      };
+      const checkRemovedFiles = () => {
+        // The shown entry still describes what was sent; the screen decides what goes out next.
+        const waiting = messages().filter((message) => message.status !== "shown");
+        for (const id of removedFiles)
+          if (
+            [live(), ...waiting.map((message) => message.draft)].some((draft) =>
+              draft.attachments.some((attachment) => attachment.id === id),
+            )
+          )
+            fail("removed-file-came-back", { id, text: live().text, messages: messages() });
+      };
+      /** An image without a chip: removing it leaves the text as it was. */
+      const attachPlainImage = () => {
+        const id = `i${fileN++}`;
+        Drafts.appendComposerDraftAttachments(KEY, [image(id)]);
+      };
+      const removeReturnedFile = () => {
+        const returnedFiles =
+          messages().find((message) => message.status === "shown")?.draft.attachments ?? [];
+        const onScreen = live().attachments.filter((attachment) =>
+          returnedFiles.some((returnedFile) => returnedFile.id === attachment.id),
+        );
+        if (onScreen.length === 0) return;
+        const { id } = pick(onScreen);
+        Drafts.removeComposerDraftAttachment(KEY, id);
+        removedFiles.add(id);
+        trace.push(`removeFile ${id} -> ${JSON.stringify(live().text)}`);
+      };
+      const changeThreadMode = () => {
+        state.thread.runtimeMode = pick(["approval-required", "full-access"] as const);
+        trace.push(`thread mode ${state.thread.runtimeMode}`);
+      };
       const fail = (kind: string, detail: unknown): never => {
         throw new Error(
           `history ${history} (seed ${HISTORY_SEED}): ${kind}: ${JSON.stringify(
@@ -1728,7 +1928,16 @@ describe("random side-question histories", () => {
             Drafts.setComposerDraftText(KEY, noteA ? `${noteA}\n\n${questionA}` : questionA);
             await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
             Drafts.setComposerDraftText(KEY, noteB ? `${noteB}\n\n${questionB}` : questionB);
+            if (rnd() < 0.5) {
+              if (!noteB && rnd() < 0.6) attachPlainImage();
+              server.setNext("fail");
+              await realSend(server);
+              checkSentQuestions();
+              if (rnd() < 0.5) removeReturnedFile();
+              changeThreadMode();
+            }
             await Drafts.restoreCloudComposerDrafts("acct");
+            checkRemovedFiles();
             const protectedTokens = [
               archivedQuestion,
               liveQuestion,
@@ -1796,11 +2005,12 @@ describe("random side-question histories", () => {
             const nextText = note ? `${note}\n\n${question}` : question;
             textHistory.push(before.text);
             Drafts.setComposerDraftText(KEY, nextText);
-            if (rnd() < 0.3) {
+            const attachKind = rnd();
+            if (attachKind < 0.3) {
               const id = `qf${fileN++}`;
               const at = !note || rnd() < 0.5 ? live().text.length : note.length;
               uiAttach([file(id)], Math.min(at, live().text.length));
-            }
+            } else if (attachKind < 0.5) attachPlainImage();
             const beforeSend = live();
             const shownBefore = displayed(server);
             const sideN = server.calls.length;
@@ -1897,6 +2107,13 @@ describe("random side-question histories", () => {
             }
             textHistory.push(live().text);
             Drafts.setComposerDraftText(KEY, next);
+            // Any edit makes a new question, even a space that the sent prompt does not show.
+            const editedQuestion = splitSideQuestion(next)?.question;
+            if (editedQuestion && editedQuestion !== splitSideQuestion(text)?.question) {
+              const editedPrompt = parseSideChatCommand(editedQuestion)?.prompt ?? "";
+              cloudQuestionPrompts.delete(editedPrompt);
+              undoRestoredPrompts.add(editedPrompt);
+            }
             trace.push(`edit -> ${JSON.stringify(next)}`);
           } else if (roll < 0.59) {
             kind = "paste";
@@ -1917,6 +2134,9 @@ describe("random side-question histories", () => {
             kind = "undo";
             const previous = textHistory[Math.max(0, textHistory.length - 1 - int(3))]!;
             Drafts.setComposerDraftText(KEY, previous);
+            // Undo can bring back a question that was already finished: that is a new question.
+            for (const token of questionTokens(previous))
+              if (!questionTokens(before.text).includes(token)) questionModes.delete(token);
             const restoredQuestion = splitSideQuestion(previous)?.question;
             const restoredPrompt = restoredQuestion
               ? (parseSideChatCommand(restoredQuestion)?.prompt ?? "")
@@ -1946,6 +2166,8 @@ describe("random side-question histories", () => {
                 }
               : undefined;
             Drafts.updateComposerDraftSettings(KEY, pickSettings);
+            for (const token of screenQuestionTokens())
+              questionModes.set(token, pickSettings.runtimeMode);
             trace.push(
               `pick ${JSON.stringify(pickSettings)} before=${JSON.stringify(
                 before.text,
@@ -1998,6 +2220,9 @@ describe("random side-question histories", () => {
             const caret = pick(safePositions);
             uiAttach([file(id)], caret);
             trace.push(`attach ${id} at ${caret} -> ${JSON.stringify(live().text)}`);
+          } else if (roll < 0.89) {
+            kind = "removeFile";
+            removeReturnedFile();
           } else if (roll < 0.9) {
             kind = "reload";
             const textBefore = live().text;
@@ -2045,6 +2270,7 @@ describe("random side-question histories", () => {
               const nextText = note ? `${note}\n\n${question}` : question;
               textHistory.push(live().text);
               Drafts.setComposerDraftText(KEY, nextText);
+              if (rnd() < 0.3) attachPlainImage();
               const beforeSend = live();
               const shownBeforeCloud = displayed(server);
               const sideN = server.calls.length;
@@ -2056,7 +2282,10 @@ describe("random side-question histories", () => {
               if (livePrompt && !undoRestoredPrompts.has(livePrompt))
                 cloudQuestionPrompts.add(livePrompt);
               verifySend(beforeSend, shownBeforeCloud, sideN, mainN, "fail");
+              checkSentQuestions();
+              if (rnd() < 0.3) removeReturnedFile();
             }
+            if (rnd() < 0.3) changeThreadMode();
             await Drafts.restoreCloudComposerDrafts("acct");
             const shownEntries = messages().filter((entry) => entry.status === "shown");
             if (shownEntries.length > 1)
@@ -2064,21 +2293,17 @@ describe("random side-question histories", () => {
                 "cloud-multiple-shown-entries",
                 shownEntries.map((e) => e.messageId),
               );
-            const screenQuestionTokens = questionTokens(
-              splitSideQuestion(live().text)?.question ?? "",
-            );
-            if (new Set(screenQuestionTokens).size !== screenQuestionTokens.length)
+            const screenTokens = screenQuestionTokens();
+            if (new Set(screenTokens).size !== screenTokens.length)
               fail("cloud-doubled-question-text", { text: live().text });
             if (createdLive && archivedTokens.length > 0)
               for (const token of archivedTokens) {
-                const inText = plainQuestionText(live().text).split(token).length - 1;
+                const countToken = (text: string) =>
+                  questionTokens(text).filter((found) => found === token).length;
+                const inText = countToken(live().text);
                 const inEntries = messages()
                   .filter((message) => message.status !== "shown")
-                  .reduce(
-                    (sum, message) =>
-                      sum + (plainQuestionText(message.draft.text).split(token).length - 1),
-                    0,
-                  );
+                  .reduce((sum, message) => sum + countToken(message.draft.text), 0);
                 if (inText + inEntries !== 1)
                   fail("cloud-archived-question-not-once", {
                     token,
@@ -2115,8 +2340,18 @@ describe("random side-question histories", () => {
             for (const token of texts)
               if (!visible(token)) fail("lost-token", { token, kind, text: live().text });
             for (const id of filesBefore)
-              if (!fileAccounted(id)) fail("lost-file", { id, kind, text: live().text });
+              if (!removedFiles.has(id) && !fileAccounted(id))
+                fail("lost-file", { id, kind, text: live().text });
           }
+          checkSentQuestions();
+          checkRemovedFiles();
+          // Without a marker or a saved entry, the text is no longer that question.
+          if (
+            splitSideQuestion(live().text) === null &&
+            !hasInlineSideMarker(live().text) &&
+            !messages().some((message) => message.status === "shown")
+          )
+            for (const token of questionTokens(live().text)) questionModes.delete(token);
           const callTexts = new Map<string, string>();
           for (const call of server.calls) {
             const prior = callTexts.get(call.ids.messageId);
