@@ -11,9 +11,9 @@ type Run = 1 | 2 | 3; // a server process on this home; a token carries the numb
 let run: Run = 1;
 let up = true;
 let revokesAtStart = true; // false: the owner of a shared home is an older T3 Code
+// A token of the third, last server cannot leak to a later one, so it is not followed.
 let works1 = false;
 let works2 = false;
-let works3 = false;
 let phoneWorks = true; // a paired device's session
 
 let cached: 0 | Run = 0; // the desktop app's token
@@ -27,7 +27,6 @@ let oldStillWorked = false;
 const revokeAll = () => {
   works1 = false;
   works2 = false;
-  works3 = false;
 };
 
 export function exit() {
@@ -49,7 +48,6 @@ export function logIn() {
   if (REVOKES_THE_OLD_SESSION) revokeAll();
   if (run === 1) works1 = true;
   if (run === 2) works2 = true;
-  if (run === 3) works3 = true;
   cached = run;
   loggingIn = true;
 }

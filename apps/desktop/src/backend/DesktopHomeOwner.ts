@@ -136,7 +136,7 @@ export type HomeOwnerSession = {
   readonly environmentId: string;
 };
 
-export const readEnvironmentId = Effect.fn("DesktopHomeOwner.readEnvironmentId")(function* () {
+const readEnvironmentId = Effect.fn("DesktopHomeOwner.readEnvironmentId")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const { path, stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
   return (yield* fs.readFileString(path.join(stateDir, "environment-id"))).trim();

@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Answers a login challenge from a real local server.
-import * as NodeHmac from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 import {
   lanDiscoveryProofMessage,
   SERVER_EXIT_CODE_PORT_IN_USE,
@@ -231,7 +231,7 @@ function layerPool(
         } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"]),
         DesktopAppSettings.layerTest(),
         DesktopManagedPolicy.layerTest(),
-        NodeCrypto.layer,
+        NodeCryptoServices.layer,
         DesktopState.layer,
         DesktopWslEnvironment.layerTest(),
         Layer.succeed(ElectronDialog.ElectronDialog, {
@@ -612,7 +612,7 @@ describe("DesktopBackendPool", () => {
           for await (const chunk of request) chunks.push(chunk);
           const { nonce } = JSON.parse(Buffer.concat(chunks).toString());
           const { port } = server.address() as NodeNet.AddressInfo;
-          const proof = NodeHmac.createHmac("sha256", key)
+          const proof = NodeCrypto.createHmac("sha256", key)
             .update(lanDiscoveryProofMessage(nonce, environmentId, "127.0.0.1", port))
             .digest("base64url");
           response.end(JSON.stringify({ proof }));
