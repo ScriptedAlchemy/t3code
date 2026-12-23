@@ -1079,6 +1079,11 @@ async function loadPersistedComposerState(): Promise<
   }
 }
 
+// A send owns its record by identity. Its draft survives ID replacement and is unique to
+// that attempt, so later picks can follow it without modifying the in-flight request.
+const pendingSideDrafts = new WeakMap<ComposerDraft, ComposerDraft>();
+const returnDraft = (draft: ComposerDraft) => pendingSideDrafts.get(draft) ?? draft;
+
 function draftToSave({ sentSideMessages, ...draft }: ComposerDraft) {
   // The display is a projection. Persist each part once, so a kill never separates text from IDs.
   const before = sentSideMessages?.find(({ status }) => status === "shown")?.before;
@@ -1090,7 +1095,10 @@ function draftToSave({ sentSideMessages, ...draft }: ComposerDraft) {
     }),
     ...(sentSideMessages?.length && {
       sentSideMessages: sentSideMessages.map(
-        ({ status: _status, before: _before, onDiscard: _onDiscard, ...message }) => message,
+        ({ status: _status, before: _before, onDiscard: _onDiscard, ...message }) => ({
+          ...message,
+          draft: returnDraft(message.draft),
+        }),
       ),
     }),
   };
@@ -1468,7 +1476,7 @@ function suspendSideMessages(draft: ComposerDraft, keepActive = false): Composer
     sentSideMessages: messages.map((message) => {
       if (keepActive && message.status === "sending") return message;
       const { before: _before, onDiscard: _discard, ...entry } = message;
-      return { ...entry, status: "unconfirmed" };
+      return { ...entry, draft: returnDraft(entry.draft), status: "unconfirmed" };
     }),
   };
 }
@@ -1946,19 +1954,23 @@ export function updateComposerDraftSettings(
     // Parent picks can be released as soon as the thread acknowledges them.
     const sentSideMessages =
       source === "picker" && (modelSelection || interactionMode || runtimeMode)
-        ? draft.sentSideMessages?.map((entry) =>
-            entry.status === "shown"
-              ? {
-                  ...entry,
-                  draft: {
-                    ...entry.draft,
-                    ...(modelSelection && { modelSelection }),
-                    ...(interactionMode && { interactionMode }),
-                    ...(runtimeMode && { runtimeMode }),
-                  },
-                }
-              : entry,
-          )
+        ? draft.sentSideMessages?.map((entry) => {
+            const prior = returnDraft(entry.draft);
+            const next = {
+              ...prior,
+              ...(modelSelection && { modelSelection }),
+              ...(interactionMode && { interactionMode }),
+              ...(runtimeMode && {
+                runtimeMode:
+                  entry.status === "shown"
+                    ? runtimeMode
+                    : (sideMessageRuntimeMode(prior.runtimeMode, runtimeMode) ?? runtimeMode),
+              }),
+            };
+            if (entry.status !== "sending") return { ...entry, draft: next };
+            pendingSideDrafts.set(entry.draft, next);
+            return entry;
+          })
         : draft.sentSideMessages;
     return withComposerDraft(current, draftKey, {
       ...draft,
@@ -2471,9 +2483,10 @@ export function settleSentSideMessage(
   if (busy && !attempt) return;
   const before = { text: draft.text, context: draft.context, attachments: draft.attachments };
   if (!busy) markComposerDraftReset(draftKey);
+  const returned = { ...message, draft: returnDraft(message.draft) };
   const restored: SentSideMessage = busy
-    ? { ...message, status: "unconfirmed" }
-    : { ...message, status: "shown", before, onDiscard };
+    ? { ...returned, status: "unconfirmed" }
+    : { ...returned, status: "shown", before, onDiscard };
   updateComposerDrafts((current) => ({
     ...current,
     [draftKey]: {
@@ -2744,6 +2757,14 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
 );
 const EMPTY_DRAFT_SETTINGS_ATOM = Atom.make(EMPTY_DRAFT_SETTINGS);
 
+// Permission readers must supply the live thread ceiling, including the sheet and managed notice.
+export function useComposerDraftSettings(
+  draftKey: string | null,
+): Omit<ComposerDraftSettings, "runtimeMode">;
+export function useComposerDraftSettings(
+  draftKey: string | null,
+  threadMode: RuntimeMode | undefined,
+): ComposerDraftSettings;
 export function useComposerDraftSettings(
   draftKey: string | null,
   threadMode?: RuntimeMode,

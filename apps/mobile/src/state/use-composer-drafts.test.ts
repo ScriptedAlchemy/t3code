@@ -2507,6 +2507,60 @@ describe("a /side message while its side chat starts", () => {
     expect(draft()).toMatchObject(other);
   });
 
+  it.each(["failure", "restart", "replacement", "lookup", "sign-out"] as const)(
+    "retains picks made while hidden across %s without changing the active attempt",
+    async (outcome) => {
+      write();
+      const first = await send();
+      if (outcome === "lookup") await kill();
+      const owner = messages()[0];
+      const modelSelection = {
+        ...settings.modelSelection,
+        model: "new",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      };
+      updateComposerDraftSettings(draftKey, { modelSelection });
+      updateComposerDraftSettings(draftKey, {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      if (outcome !== "lookup") expect(messages()[0]).toBe(owner);
+      if (outcome === "replacement") expect(await first.attempt.replaceIds()).toBe(true);
+      if (outcome === "restart") {
+        await flushComposerDrafts();
+        await kill();
+      }
+      if (outcome === "sign-out") {
+        await archiveCloudComposerDrafts("A", new Set([EnvironmentId.make("environment-1")]), [
+          EnvironmentId.make("environment-1"),
+        ]);
+        await restoreCloudComposerDrafts("A");
+      }
+      first.finish(false);
+      await first.done;
+      if (outcome === "restart" || outcome === "lookup" || outcome === "sign-out")
+        settleSentSideMessage(draftKey, first.attempt.ids.messageId, false);
+      expect(messages()).toMatchObject([
+        {
+          ...first.attempt.ids,
+          status: "shown",
+          draft: { modelSelection, interactionMode: "default", runtimeMode: "approval-required" },
+        },
+      ]);
+      expect(draft().runtimeMode).toBe("full-access");
+    },
+  );
+
+  it("does not schedule another check after an empty result", async () => {
+    const { watch } = await returnedQuestion();
+    vi.useFakeTimers();
+    const read = vi.fn(async () => false);
+    const close = watch(read);
+    await vi.advanceTimersByTimeAsync(60_000);
+    close();
+    expect(read).toHaveBeenCalledOnce();
+  });
+
   it("keeps picks on the returned question through parent reconciliation and restart", async () => {
     write();
     const first = await send();

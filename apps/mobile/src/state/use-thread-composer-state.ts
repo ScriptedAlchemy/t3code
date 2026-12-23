@@ -680,8 +680,11 @@ export function useThreadComposerState(input: {
     if (startingSideChatRef.current) return null;
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     const live = getComposerDraftSnapshot(threadKey);
-    const draft =
-      beforeDispatch === undefined ? sideSendDraft(live, selectedThreadShell.runtimeMode) : live;
+    const draft = sideSendDraft(
+      live,
+      selectedThreadShell.runtimeMode,
+      beforeDispatch === undefined ? "question" : "composer",
+    );
     if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
     const thread = selectedThreadShell;
     const text = trimMessageText(draft.text);
@@ -898,7 +901,11 @@ export function useThreadComposerState(input: {
       // A context paste still landing, or any draft or settings change while approvals were
       // declined, means this snapshot is no longer what the user sent.
       if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
-      const current = getComposerDraftSnapshot(threadKey);
+      const current = sideSendDraft(
+        getComposerDraftSnapshot(threadKey),
+        thread.runtimeMode,
+        "composer",
+      );
       if (
         current.text !== draft.text ||
         JSON.stringify(current.context) !== JSON.stringify(draft.context) ||

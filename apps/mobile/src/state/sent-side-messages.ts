@@ -24,13 +24,19 @@ export interface SideMessageAttempt {
 const shownMessage = (draft: ComposerDraft) =>
   draft.sentSideMessages?.find(({ status }) => status === "shown");
 
-/** Only the retry uses these settings. A narrower live choice caps the saved permissions. */
-export function sideSendDraft(draft: ComposerDraft, threadMode?: RuntimeMode): ComposerDraft {
+/** A redirect answers the approval with the whole composer, including any newer text. */
+export function sideSendDraft(
+  draft: ComposerDraft,
+  threadMode?: RuntimeMode,
+  content: "question" | "composer" = "question",
+): ComposerDraft {
   const saved = shownMessage(draft)?.draft;
   if (!saved) return draft;
   const current = draft.runtimeMode ?? threadMode;
   return {
-    ...saved,
+    ...(content === "composer" ? draft : saved),
+    modelSelection: saved.modelSelection,
+    interactionMode: saved.interactionMode,
     runtimeMode: sideMessageRuntimeMode(saved.runtimeMode, current),
   };
 }

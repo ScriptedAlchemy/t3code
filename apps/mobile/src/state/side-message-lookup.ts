@@ -49,7 +49,7 @@ export function watchSideMessage(
     lookup.readers++;
     release = () => {
       if (--lookup.readers === 0) {
-        if (lookups.get(key) === lookup) lookups.delete(key);
+        lookups.delete(key);
         if (!lookup.edited) lookup.controller.abort();
       }
     };
