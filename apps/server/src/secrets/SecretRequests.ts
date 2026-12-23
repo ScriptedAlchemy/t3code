@@ -726,11 +726,14 @@ const make = Effect.gen(function* () {
     return yield* Effect.gen(function* () {
       if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
         const kept = yield* fileSystem
-          .readFileString(file)
+          .readFile(file)
           .pipe(
             Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
           );
-        return kept === input.value ? Option.some(file) : Option.none();
+        // As bytes: decoding drops a byte-order mark, and encoding replaces broken Unicode.
+        return Mac.timingSafeEqual(kept, new TextEncoder().encode(input.value))
+          ? Option.some(file)
+          : Option.none();
       }
       yield* writeSecretFile(filesDir, file, input.value);
       return Option.some(file);

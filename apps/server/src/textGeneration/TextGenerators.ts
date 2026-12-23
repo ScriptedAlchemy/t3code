@@ -28,15 +28,12 @@ import {
 } from "./textGeneratorDrivers.ts";
 
 /** A feature runner with the instructions saved on the same generator configuration it dispatches
- * with; dispatch fails if that configuration changes. */
+ * with. */
 export type FeatureRunner = TextGenerationOperations.Runner<"generateFeature"> & {
   readonly featureInstructions?: string;
+  /** Fails once the generator's saved configuration differs. Check it in `beforeDispatch`. */
+  readonly checkConfig: Effect.Effect<void, TextGenerationError>;
 };
-
-interface FeatureDispatchAdmission {
-  readonly admit: Effect.Effect<void, TextGenerationError>;
-  readonly beforeSend?: Effect.Effect<void, TextGenerationError>;
-}
 
 /** Text generators configured in settings: model APIs that generate text but cannot run agents. */
 export class TextGenerators extends Context.Service<
@@ -46,11 +43,8 @@ export class TextGenerators extends Context.Service<
     readonly runner: (
       id: ProviderInstanceId,
     ) => Effect.Effect<TextGenerationOperations.Runner | undefined>;
-    /** Recheck the task after resolving credentials and immediately before dispatch. */
-    readonly featureRunner: (
-      id: ProviderInstanceId,
-      admission: FeatureDispatchAdmission,
-    ) => Effect.Effect<FeatureRunner | undefined>;
+    /** Runs each request's `beforeDispatch` after resolving credentials, immediately before sending. */
+    readonly featureRunner: (id: ProviderInstanceId) => Effect.Effect<FeatureRunner | undefined>;
     readonly listModels: (
       input: ListTextGeneratorModelsInput,
     ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
@@ -106,14 +100,13 @@ export const make = Effect.gen(function* () {
   const runnerFor =
     (
       config: TextGeneratorConfig,
-      beforeDispatch: Effect.Effect<void, TextGeneratorRequestError | TextGenerationError>,
     ): TextGenerationOperations.Runner<TextGenerationOperations.Operation> =>
     (request) => {
       const driver = TEXT_GENERATOR_DRIVERS[config.kind];
       const label = generatorLabel(config);
       return connect(config).pipe(
         Effect.flatMap((connection) =>
-          beforeDispatch.pipe(
+          (request.beforeDispatch ?? Effect.void).pipe(
             Effect.andThen(
               Effect.suspend(() =>
                 driver.generate(
@@ -142,42 +135,42 @@ export const make = Effect.gen(function* () {
       );
     };
 
-  const runner = Effect.fn("TextGenerators.runner")(function* (
-    id: ProviderInstanceId,
-    featureAdmission?: FeatureDispatchAdmission,
-  ) {
+  const runner = Effect.fn("TextGenerators.runner")(function* (id: ProviderInstanceId) {
     const config = yield* readConfig(id).pipe(Effect.orElseSucceed(() => undefined));
     if (config === undefined) return undefined;
-    const label = generatorLabel(config);
-    if (!config.enabled) {
-      if (featureAdmission !== undefined) return undefined;
-      return ((request) =>
-        Effect.fail(
-          new TextGenerationError({
-            operation: request.operation,
-            detail: `${label} is off. Turn it on in Settings → Providers.`,
-          }),
-        )) satisfies TextGenerationOperations.Runner<TextGenerationOperations.Operation>;
-    }
-    const checkConfig = Effect.gen(function* () {
-      if (!Equal.equals(yield* readConfig(id), config)) {
-        return yield* new TextGeneratorRequestError({
-          detail: "The model API settings changed.",
-        });
-      }
+    if (config.enabled) return runnerFor(config);
+    return ((request) =>
+      Effect.fail(
+        new TextGenerationError({
+          operation: request.operation,
+          detail: `${generatorLabel(config)} is off. Turn it on in Settings → Providers.`,
+        }),
+      )) satisfies TextGenerationOperations.Runner<TextGenerationOperations.Operation>;
+  });
+
+  const featureRunner = Effect.fn("TextGenerators.featureRunner")(function* (
+    id: ProviderInstanceId,
+  ) {
+    const config = yield* readConfig(id).pipe(Effect.orElseSucceed(() => undefined));
+    if (!config?.enabled) return undefined;
+    const changed = (cause?: TextGeneratorRequestError) =>
+      new TextGenerationError({
+        operation: "generateFeature",
+        detail: cause?.detail ?? "The model API settings changed.",
+        ...(cause && { cause }),
+      });
+    const checkConfig = readConfig(id).pipe(
+      Effect.mapError(changed),
+      Effect.flatMap((current) =>
+        Equal.equals(current, config) ? Effect.void : Effect.fail(changed()),
+      ),
+    );
+    return Object.assign(runnerFor(config), {
+      checkConfig,
+      ...(config.featureInstructions !== undefined && {
+        featureInstructions: config.featureInstructions,
+      }),
     });
-    const beforeDispatch =
-      featureAdmission === undefined
-        ? Effect.void
-        : checkConfig.pipe(
-            Effect.andThen(featureAdmission.admit),
-            Effect.andThen(checkConfig),
-            Effect.andThen(featureAdmission.beforeSend ?? Effect.void),
-          );
-    const run = runnerFor(config, beforeDispatch);
-    return config.featureInstructions === undefined
-      ? run
-      : Object.assign(run, { featureInstructions: config.featureInstructions });
   });
 
   const listModels = Effect.fn("TextGenerators.listModels")(
@@ -244,7 +237,7 @@ export const make = Effect.gen(function* () {
     Effect.mapError((error) => new TextGeneratorError({ detail: error.detail })),
   );
 
-  return TextGenerators.of({ runner, featureRunner: runner, listModels });
+  return TextGenerators.of({ runner, featureRunner, listModels });
 });
 
 export const layer = Layer.effect(TextGenerators, make).pipe(

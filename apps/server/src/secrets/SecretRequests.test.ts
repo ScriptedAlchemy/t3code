@@ -1082,6 +1082,12 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
           // the file stays unchanged for a command already holding its path.
           assert.deepEqual(yield* save("key-1", pasted), Option.some(file));
           assert.isTrue(Option.isNone(yield* save("key-1", "other")));
+          for (const [index, value] of ["\uFEFFmarked", "broken\uD800", "\uFEFF"].entries()) {
+            const saved = yield* save(`bytes-${index}`, value);
+            assert.isTrue(Option.isSome(saved));
+            assert.deepEqual(yield* save(`bytes-${index}`, value), saved);
+            assert.isTrue(Option.isNone(yield* save(`bytes-${index}`, "marked")));
+          }
           assert.equal(yield* fs.readFileString(file), pasted);
           // Another key, or the same key from another provider session, gets its own file.
           assert.notDeepEqual(yield* save("key-2", "x"), Option.some(file));

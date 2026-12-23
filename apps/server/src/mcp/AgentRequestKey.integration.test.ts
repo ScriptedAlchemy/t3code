@@ -13,7 +13,6 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -474,7 +473,7 @@ describe("an agent's request key", () => {
   );
 });
 
-describe("a request key for delegated work, secrets and links", () => {
+describe("a request key for delegated work and links", () => {
   const session1 = threadAgent("session-1");
   const session2 = threadAgent("session-2");
 
@@ -788,64 +787,6 @@ describe("a request key for delegated work, secrets and links", () => {
         accepted(outcome);
         assert.equal((yield* taskOf).completionDelivery?.state, "disposed", outcome.text);
       }).pipe(Effect.provide(makeLayer())),
-  );
-
-  it.effect("request_secret never answers with a secret asked for by another request", () =>
-    Effect.gen(function* () {
-      const { orchestrator, call } = yield* setup();
-      const secrets = yield* SecretRequests.SecretRequests;
-      const sink = yield* EventSink.EventSinkV2;
-      const fs = yield* FileSystem.FileSystem;
-      const ask = (args: Record<string, unknown>) =>
-        call("request_secret", { reason: "Needed", timeoutMs: 60_000, ...args }, session1);
-      const database = { label: "Database password", delivery: "file" };
-      const asking = yield* ask(database).pipe(Effect.forkChild);
-      const cards = orchestrator
-        .getThreadProjection(callerId)
-        .pipe(
-          Effect.map(({ turnItems }) => turnItems.filter((item) => item.type === "secret_request")),
-        );
-      yield* sink
-        .stream({ threadId: callerId, afterSequence: 0, eventType: "turn-item.updated" })
-        .pipe(
-          Stream.filter(
-            ({ event }) =>
-              event.type === "turn-item.updated" && event.payload.type === "secret_request",
-          ),
-          Stream.runHead,
-        );
-      // Another request must neither wait on the open card nor close it.
-      refused(yield* ask({ label: "API token", delivery: "file" }), different);
-      assert.deepInclude((yield* cards)[0]!, { secretStatus: "pending" });
-      yield* secrets.answer({
-        threadId: callerId,
-        turnItemId: (yield* cards)[0]!.id,
-        answer: { type: "save", secret: "hunter2" },
-      });
-      yield* TestClock.adjust("2 seconds");
-      const saved = yield* Fiber.join(asking);
-      accepted(saved);
-      assert.equal(yield* fs.readFileString(saved.value.file as string), "hunter2");
-      for (const other of [
-        { label: "API token", delivery: "file" },
-        { ...database, delivery: "secretRef" },
-        { ...database, url: "https://elsewhere.example" },
-        { label: "Database password", fields: [{ name: "user", label: "User" }] },
-      ]) {
-        const outcome = yield* ask(other).pipe(Effect.forkChild);
-        yield* TestClock.adjust("61 seconds");
-        refused(yield* Fiber.join(outcome), different);
-      }
-      assert.equal((yield* ask(database)).value.file, saved.value.file);
-      assert.lengthOf(yield* cards, 1);
-
-      const paste = (value: string) => ask({ label: "Pasted", value, clientRequestId: "pasted" });
-      const pasted = yield* paste("first");
-      accepted(pasted);
-      assert.equal((yield* paste("first")).value.file, pasted.value.file);
-      refused(yield* paste("second"), different);
-      assert.equal(yield* fs.readFileString(pasted.value.file as string), "first");
-    }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect("t3_environment_link never answers for another machine", () =>

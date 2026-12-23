@@ -3066,8 +3066,8 @@ const make = Effect.gen(function* () {
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
-      // An earlier call may have opened this key's card. Its answer is for what that card asked,
-      // so another request must not wait on it, read it or close it.
+      // An earlier call may have opened this key's card. The user answered what that card showed,
+      // so a request that would show anything else must not wait on it, read it or close it.
       const assertOwnCard =
         input.clientRequestId === undefined
           ? Effect.void
@@ -3087,6 +3087,8 @@ const make = Effect.gen(function* () {
                   const card = turnItems.find((candidate) => candidate.id === turnItemId);
                   return card?.type !== "secret_request" ||
                     (card.label === input.label &&
+                      card.reason === input.reason &&
+                      card.placeholder === input.placeholder &&
                       card.browserUse?.useId === input.browserUseId &&
                       // A browser card names the page T3 saw, not one the agent gave.
                       (input.browserUseId !== undefined || card.url === input.url) &&
@@ -3162,6 +3164,7 @@ const make = Effect.gen(function* () {
             );
 
       const answered = yield* Effect.acquireUseRelease(
+        // Checked again: two calls can both find no card, and only one of them opens it.
         record("pending").pipe(Effect.andThen(assertOwnCard)),
         () =>
           Effect.gen(function* () {
