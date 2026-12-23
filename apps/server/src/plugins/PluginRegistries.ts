@@ -1,4 +1,5 @@
 import {
+  canonicalizeJson,
   PluginKind,
   type PluginRegistryPreview,
   type PluginRegistryStatus,
@@ -32,6 +33,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import { pluginWriteError } from "./pluginArtifactStore.ts";
 import { readCompanionCatalog } from "./companionCatalog.ts";
 import { readRemoteCompanionFile, readRemotePluginFile } from "./remoteFeatureCompanion.ts";
 
@@ -52,13 +54,15 @@ const RETRY_AFTER_MS = 30_000;
 const Digest256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 /**
  * Where an installed release came from. `artifact` ties it to exactly one release on disk. It is
- * absent while an install runs, so that a crash after activation still leaves the source.
+ * absent while an install runs, so that a crash after activation still leaves the source. Then
+ * `replaces` names the files that were active before, which this record does not describe.
  */
 const InstallRecord = Schema.Struct({
   kind: PluginKind,
   pluginId: Schema.String,
   releaseId: Schema.String,
   artifact: Schema.optionalKey(Digest256),
+  replaces: Schema.optionalKey(Digest256),
   sha256: Digest256,
   registryUrl: Schema.String,
   registryName: Schema.String,
@@ -80,6 +84,69 @@ type Saved = typeof Saved.Type;
 const decodeSaved = Schema.decodeEffect(Schema.fromJsonString(Saved));
 const encodeSaved = Schema.encodeEffect(Schema.fromJsonString(Saved));
 
+const registriesFile = (path: Path.Path, stateDir: string) =>
+  path.join(stateDir, "plugin-registries.json");
+const loadSaved = Effect.fn("PluginRegistries.loadSaved")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readFileString(file).pipe(
+    Effect.flatMap(decodeSaved),
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.succeed<Saved>({
+              format: 1,
+              officialEnabled: true,
+              registries: [],
+              installs: [],
+            })
+          : Effect.fail(error),
+    }),
+    Effect.mapError((cause) =>
+      fail(
+        cause._tag === "SchemaError"
+          ? "The server’s plugin-registries.json file is invalid. Repair it or restore a backup and try again."
+          : "Cannot read plugin-registries.json. Check file permissions on the server and try again.",
+        cause,
+      ),
+    ),
+  );
+});
+
+export const readInstallRecords = Effect.fn("PluginRegistries.readInstallRecords")(function* (
+  stateDir: string,
+) {
+  return (yield* loadSaved(registriesFile(yield* Path.Path, stateDir))).installs;
+});
+
+export const findInstallRecord = (
+  records: ReadonlyArray<InstallRecord>,
+  plugin: Pick<InstallRecord, "kind" | "pluginId" | "releaseId"> & { readonly artifact: string },
+) => {
+  const own = records.filter(
+    (record) => record.kind === plugin.kind && record.pluginId === plugin.pluginId,
+  );
+  return (
+    own.find((record) => record.artifact === plugin.artifact) ??
+    own.find(
+      (record) =>
+        record.artifact === undefined &&
+        record.releaseId === plugin.releaseId &&
+        record.replaces !== plugin.artifact,
+    )
+  );
+};
+
+/**
+ * Who chose a release: a registry and the publisher it names, or else this server's operator, by
+ * local copy or host catalog. A plugin id alone does not say who wrote the code.
+ */
+export const releaseSource = (
+  record: Pick<InstallRecord, "registryUrl" | "publisher"> | undefined,
+) =>
+  record && record.registryUrl !== ""
+    ? canonicalizeJson([record.registryUrl, record.publisher ?? null])
+    : undefined;
+
 export type ListedPlugin = Omit<PluginRegistryEntry, "publisher"> & {
   readonly publisher?: string;
   readonly problem?: string;
@@ -96,7 +163,7 @@ const normalizeUrl = (url: string) =>
   Effect.try({
     try: () => validateRemoteProviderUrl(url.trim()),
     catch: () =>
-      fail("Use the HTTPS address of a registry, without a username, password, or # part."),
+      fail("Use the HTTPS address of a source, without a username, password, or # part."),
   });
 
 export class PluginRegistries extends Context.Service<
@@ -132,34 +199,24 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   const environment = yield* HostProcess.Environment;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | Digest.Digest>();
   const linuxLibc = yield* HostProcess.LinuxLibc;
-  const file = path.join(stateDir, "plugin-registries.json");
+  const file = registriesFile(path, stateDir);
   const officialUrl = yield* normalizeUrl(
     environment.T3CODE_PLUGIN_REGISTRY_URL?.trim() || buildRegistryUrl,
   ).pipe(Effect.orDie);
   const companionCatalog = environment.T3CODE_FEATURE_COMPANION_CATALOG;
 
-  const load = fs.readFileString(file).pipe(
-    Effect.flatMap(decodeSaved),
-    Effect.catchTags({
-      PlatformError: (error) =>
-        error.reason._tag === "NotFound"
-          ? Effect.succeed<Saved>({
-              format: 1,
-              officialEnabled: true,
-              registries: [],
-              installs: [],
-            })
-          : Effect.fail(error),
-    }),
-    Effect.mapError((cause) => fail(`Cannot read the saved plugin registries in ${file}.`, cause)),
-  );
+  const load = loadSaved(file).pipe(Effect.provideService(FileSystem.FileSystem, fs));
 
   const update = Effect.fn("PluginRegistries.update")(
     function* <E>(change: (saved: Saved) => Effect.Effect<Saved, E>) {
       yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => acquireServiceSelectionLock(file),
-          catch: (cause) => fail("Another change to the plugin registries is running.", cause),
+          catch: (cause) =>
+            pluginWriteError(
+              "Another change to the plugin sources is still running. Try again when it is done.",
+              cause,
+            ),
         }),
         (release) =>
           Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
@@ -169,7 +226,12 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       if (next === saved) return;
       yield* encodeSaved(next).pipe(
         Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
-        Effect.mapError((cause) => fail("Cannot save the plugin registries.", cause)),
+        Effect.mapError((cause) =>
+          pluginWriteError(
+            "Cannot save the plugin sources. Check the server’s plugin-registries.json file and try again.",
+            cause,
+          ),
+        ),
       );
     },
     Effect.scoped,
@@ -179,7 +241,7 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   const idOf = (url: string) =>
     digest.digestHex(Digest.sha256, new TextEncoder().encode(url)).pipe(
       Effect.map((hash) => `r-${hash.slice(0, 16)}`),
-      Effect.mapError((cause) => fail("Cannot identify this registry.", cause)),
+      Effect.mapError((cause) => fail("Cannot identify this source.", cause)),
     );
 
   interface Cached {
@@ -191,12 +253,13 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
 
   const fetchRegistry = Effect.fn("PluginRegistries.fetch")(function* (url: string) {
     const bytes = yield* readRemotePluginFile(new URL(url), MAX_REGISTRY_BYTES, {
-      what: "registry",
+      what: "plugin list",
       timeout: REGISTRY_TIMEOUT,
     });
     return yield* Effect.try({
       try: () => parsePluginRegistry(bytes, url),
-      catch: (cause) => fail(cause instanceof Error ? cause.message : "Invalid registry.", cause),
+      catch: (cause) =>
+        fail(cause instanceof Error ? cause.message : "This source is not valid.", cause),
     });
   });
 
@@ -215,7 +278,7 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
           const bytes = yield* readRemoteCompanionFile(url, MAX_METADATA_BYTES).pipe(
             Effect.timeoutOrElse({
               duration: REGISTRY_TIMEOUT,
-              orElse: () => Effect.fail(fail("Remote companion file download timed out.")),
+              orElse: () => Effect.fail(fail("The plugin file download timed out.")),
             }),
           );
           const { release } = yield* readPinnedCompanionVariant(bytes, manifestSha256);
@@ -288,7 +351,10 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
     readCached(
       url,
       refresh,
-      Effect.map(fetchRegistry(url), (registry) => ({ registry })),
+      Effect.map(fetchRegistry(url), (registry) => ({
+        registry,
+        ...(registry.problem === undefined ? {} : { problem: registry.problem }),
+      })),
     );
 
   const listed = (registry: PluginRegistry | undefined): ReadonlyArray<ListedPlugin> =>
@@ -353,7 +419,9 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   const readNow = Effect.fn("PluginRegistries.readNow")(function* (url: string) {
     const href = yield* normalizeUrl(url);
     const { registry, problem } = yield* readUrl(href, true);
-    if (!registry || problem !== undefined) return yield* fail(problem ?? "Cannot read registry.");
+    if (!registry || problem !== registry.problem) {
+      return yield* fail(problem ?? "Cannot read this source.");
+    }
     return { href, registry };
   });
 
@@ -377,13 +445,13 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       yield* update(
         Effect.fnUntraced(function* (saved) {
           if (href === officialUrl) {
-            return yield* fail("This is the official registry, which is already in the list.");
+            return yield* fail("This is the official source, which is already in the list.");
           }
           if (saved.registries.some((entry) => entry.url === href)) {
-            return yield* fail("This registry is already in the list.");
+            return yield* fail("This source is already in the list.");
           }
           if (saved.registries.length >= MAX_REGISTRIES) {
-            return yield* fail(`You can add up to ${MAX_REGISTRIES} registries.`);
+            return yield* fail(`You can add up to ${MAX_REGISTRIES} sources.`);
           }
           return {
             ...saved,
@@ -394,24 +462,24 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
     }),
     remove: Effect.fn("PluginRegistries.remove")(function* (id) {
       if (id === OFFICIAL_ID) {
-        return yield* fail("The official registry cannot be removed. Turn it off instead.");
+        return yield* fail("The official source cannot be removed. Turn it off instead.");
       }
-      if (id === HOST_ID) return yield* fail("This registry is set by the server.");
+      if (id === HOST_ID) return yield* fail("This source is set outside T3 Code.");
       yield* update(
         Effect.fnUntraced(function* (saved) {
           const ids = yield* Effect.forEach(saved.registries, ({ url }) => idOf(url));
-          if (!ids.includes(id)) return yield* fail("This registry is not in the list.");
+          if (!ids.includes(id)) return yield* fail("This source is not in the list.");
           return { ...saved, registries: saved.registries.filter((_, index) => ids[index] !== id) };
         }),
       );
     }),
     setEnabled: Effect.fn("PluginRegistries.setEnabled")(function* (id, enabled) {
-      if (id === HOST_ID) return yield* fail("This registry is set by the server.");
+      if (id === HOST_ID) return yield* fail("This source is set outside T3 Code.");
       yield* update(
         Effect.fnUntraced(function* (saved) {
           if (id === OFFICIAL_ID) return { ...saved, officialEnabled: enabled };
           const ids = yield* Effect.forEach(saved.registries, ({ url }) => idOf(url));
-          if (!ids.includes(id)) return yield* fail("This registry is not in the list.");
+          if (!ids.includes(id)) return yield* fail("This source is not in the list.");
           return {
             ...saved,
             registries: saved.registries.map((entry, index) =>

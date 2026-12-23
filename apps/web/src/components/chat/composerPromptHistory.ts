@@ -104,6 +104,7 @@ function stripInlineTerminalLabels(prompt: string, headers: ReadonlyArray<string
 export function recallableComposerPrompt(
   messageText: string,
   keptContextIds: ReadonlySet<string> = new Set(),
+  keepPlanPrompt = false,
 ): string {
   let prompt = trimMessageText(messageText);
   if (prompt.startsWith(CLAUDE_ULTRATHINK_PREFIX)) {
@@ -145,7 +146,7 @@ export function recallableComposerPrompt(
   const trimmed = trimMessageText(prompt);
   if (
     trimmed === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ||
-    trimmed.startsWith(PLAN_IMPLEMENTATION_PROMPT_PREFIX)
+    (!keepPlanPrompt && trimmed.startsWith(PLAN_IMPLEMENTATION_PROMPT_PREFIX))
   ) {
     return "";
   }
@@ -155,10 +156,12 @@ export function recallableComposerPrompt(
 /**
  * A sent message's text as the composer can hold it, with the mention records its chips need.
  * `attachmentChips` maps the context ids of attachments put back in the draft to their new chips.
+ * A request to implement a plan recalls as nothing unless `keepPlanPrompt` is set.
  */
 export function recallComposerMessage(
   message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
   attachmentChips: ReadonlyMap<string, string> = new Map(),
+  keepPlanPrompt = false,
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
@@ -171,6 +174,7 @@ export function recallComposerMessage(
           ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
           ...attachmentChips.keys(),
         ]),
+        keepPlanPrompt,
       ),
       (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
     ),

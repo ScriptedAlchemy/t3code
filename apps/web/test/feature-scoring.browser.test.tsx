@@ -7,8 +7,6 @@ import {
   type PluginOperationResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import {
   scoringDomain,
@@ -32,6 +30,7 @@ import {
   threadWithHistory,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
+import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
 
 it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", async (layout) => {
@@ -51,8 +50,8 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
           format: 1,
           selectedReplacement: "t3/composer-layout/compact",
           plugins: [
-            { enabled: true, release: composerLayoutRelease() },
-            { enabled: true, release: draftActionRelease() },
+            { enabled: true, release: composerLayoutRelease },
+            { enabled: true, release: draftActionRelease },
           ],
         }
       : undefined;
@@ -215,7 +214,9 @@ it.for(["standard", "compact", "mismatch"])("keeps score controls usable (%s)", 
     input: {},
   });
   await act(() => pending[0]!.reply(null));
-  await expect.element(status).toHaveTextContent("No completed result score yet.");
+  await expect
+    .element(status)
+    .toHaveTextContent("No result score yet. Check Plugin model use in Settings.");
   await expect.element(editor).toMatchTextContent(/Keep the result review draft/);
   await checkFooter();
 

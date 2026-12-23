@@ -99,6 +99,27 @@ jobs:
       - name: Build JS bundle
         run: vp run build:desktop
 
+      # Only a warning. After an Effect upgrade no published plugin matches until this nightly is out,
+      # because t3-plugins builds against the newest nightly.
+      - name: Install a published plugin with the release CLI and check its worker
+        continue-on-error: true
+        timeout-minutes: 5
+        run: node apps/server/scripts/check-feature-federation.ts --release-cli apps/server/dist/bin.mjs
+
+      - name: Package the T3 API
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: tar -czf "t3_api-$VERSION.tar.gz" -C apps/server/dist/client/federation/t3_api .
+
+      - name: Upload the T3 API
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: t3-api
+          path: t3_api-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
       # Hidden files are excluded from the upload. The desktop workflow restores this path.
       - name: Stage web asset manifest
         run: mv apps/server/dist/client/.vite/manifest.json apps/server/dist/client/vite-manifest.release.json
@@ -249,6 +270,12 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - name: Download the T3 API
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: t3-api
+          path: release-assets
+
       - name: Prepare updater metadata and checksums
         shell: bash
         env:
@@ -267,6 +294,7 @@ jobs:
             "t3-${VERSION}-linux-x64.tar.gz"
             "t3-${VERSION}-win32-arm64.zip"
             "t3-${VERSION}-win32-x64.zip"
+            "t3_api-${VERSION}.tar.gz"
           )
           for asset in "${required[@]}"; do
             if [[ ! -f "$asset" || ! -s "$asset" ]]; then
@@ -276,7 +304,7 @@ jobs:
           done
           rm -f builder-debug.yml
           shopt -s nullglob
-          archives=(t3-*.tar.gz t3-*.zip T3-Code-*.dmg T3-Code-*.zip T3-Code-*.exe T3-Code-*.AppImage T3-Code-*.deb)
+          archives=(t3-*.tar.gz t3_api-*.tar.gz t3-*.zip T3-Code-*.dmg T3-Code-*.zip T3-Code-*.exe T3-Code-*.AppImage T3-Code-*.deb)
           shopt -u nullglob
           sha256sum "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
@@ -398,3 +426,36 @@ jobs:
               --notes "The desktop updater uses this release to find the newest Nightly. Do not delete it."
           fi
           gh release upload update-feed nightly.json --repo "$GITHUB_REPOSITORY" --clobber
+
+  publish_t3_api:
+    name: Publish the T3 API to Pages
+    needs: [bundle, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Download the T3 API
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: t3-api
+
+      # A push made with GITHUB_TOKEN may not start a Pages build, so request one.
+      - name: Publish the T3 API
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.bundle.outputs.version }}
+        run: |
+          set -euo pipefail
+          site_url="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url)"
+          .github/scripts/publish-t3-api.sh "t3_api-$VERSION.tar.gz" "$VERSION" \
+            "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "$site_url"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"

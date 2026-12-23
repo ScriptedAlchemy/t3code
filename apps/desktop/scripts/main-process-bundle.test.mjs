@@ -146,19 +146,23 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
       `import { getCompileCacheDir } from 'node:module'; console.log(getCompileCacheDir() ? 'cached' : 'uncached');`,
     );
     for (const disabled of [false, true]) {
-      for (const args of [
-        [NodePath.join(outputDirectory, "boot.cjs")],
-        [
-          "--require",
-          NodePath.join(outputDirectory, "compileCache.cjs"),
-          NodePath.join(outputDirectory, "backend.mjs"),
-        ],
+      for (const { args, backend } of [
+        { args: [NodePath.join(outputDirectory, "boot.cjs")], backend: false },
+        {
+          args: [
+            "--require",
+            NodePath.join(outputDirectory, "compileCache.cjs"),
+            NodePath.join(outputDirectory, "backend.mjs"),
+          ],
+          backend: true,
+        },
       ]) {
         const child = NodeChildProcess.spawnSync(process.execPath, args, {
           encoding: "utf8",
           env: {
             ...process.env,
             APPIMAGE: "",
+            ELECTRON_RUN_AS_NODE: backend ? "1" : undefined,
             NODE_COMPILE_CACHE: undefined,
             NODE_DISABLE_COMPILE_CACHE: disabled ? "1" : undefined,
             XDG_CACHE_HOME: directory,
@@ -168,7 +172,8 @@ it("loads the emitted packaged boot entry and backend cache preload", async () =
           },
         });
         assert.equal(child.status, 0, child.stderr);
-        assert.equal(child.stdout.trim(), disabled ? "uncached" : "cached");
+        // Without a prepared cache the server decides, because its first start must write nothing.
+        assert.equal(child.stdout.trim(), disabled || backend ? "uncached" : "cached");
       }
     }
   } finally {

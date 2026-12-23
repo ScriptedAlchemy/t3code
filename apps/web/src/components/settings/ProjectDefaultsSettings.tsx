@@ -1,5 +1,7 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { threadPolicyDefaultChoice } from "@t3tools/client-runtime/thread-policy-default";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   type ModelSelection,
   type WorktreeSubmodules,
@@ -18,6 +20,7 @@ import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
@@ -107,6 +110,16 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
+  const operable = useEnvironmentsWithScope(connectedEnvironments, AuthOrchestrationOperateScope);
+  const threadType = threadPolicyDefaultChoice(
+    targets.map((candidate) => ({
+      serverConfig: environments.find(
+        (environment) => environment.environmentId === candidate.environmentId,
+      )?.serverConfig,
+      selection: candidate.settings.defaultThreadPolicySelection,
+    })),
+    m,
+  );
   const mixedWorkspace = useScopedSettingsMixed(["defaultThreadEnvMode"]);
   const mixedAutoPull = useScopedSettingsMixed(["defaultAutoPull"]);
   const mixedAgentCredits = useScopedSettingsMixed(["removeAgentCreditsOnMerge"]);
@@ -269,6 +282,63 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     />
   );
 
+  const threadTypeRow = threadType && (
+    <SettingsRow
+      serverScoped
+      settingKeys={["defaultThreadPolicySelection"]}
+      managed={
+        connectedEnvironments.every(({ environmentId }) => operable.has(environmentId))
+          ? undefined
+          : gt`This connection lacks permission to change settings on the selected environment.`
+      }
+      mixed={threadType.mixed}
+      id="default-thread-type"
+      title={gt`Default thread type`}
+      description={
+        isProjectScope
+          ? gt`The kind of agent thread new threads in this project start as.`
+          : gt`The kind of agent thread new threads start as. Projects can override it.`
+      }
+      resetAction={
+        !isProjectScope && (threadType.mixed || threadType.selected?.id !== "builtin") ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default thread type to default`}
+            onClick={() => updateSettings({ defaultThreadPolicySelection: null })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={threadType.selected?.id ?? null}
+          onValueChange={(value) => {
+            const option = threadType.options.find(({ id }) => id === value);
+            if (option) updateSettings({ defaultThreadPolicySelection: option.value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Default thread type`}>
+            <SelectValue>
+              {threadType.mixed
+                ? gt({ context: "values differ across targets" })`Mixed`
+                : (threadType.selected?.label ?? threadType.other)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {threadType.options.map((option) => (
+              <SelectItem key={option.id} value={option.id} className="min-w-64">
+                <div className="grid gap-0.5">
+                  <span className="font-medium">{option.label}</span>
+                  <span className="text-xs leading-4 text-muted-foreground">
+                    {option.description}
+                  </span>
+                </div>
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+
   const fallbackRow = !isProjectScope ? (
     <SettingsRow
       serverScoped
@@ -361,6 +431,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           {modelRow}
           {fallbackRow}
           {workspaceRow}
+          {threadTypeRow}
         </>
       ) : category === "general" ? (
         <>
@@ -439,6 +510,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             }
           />
           {workspaceRow}
+          {threadTypeRow}
         </>
       ) : (
         <>

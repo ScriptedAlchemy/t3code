@@ -5,11 +5,11 @@ Run these commands from the repo root with the workspace Node version and depend
 ## Build and exercise known producers
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-tla-ts build:federation
+vp run --concurrency-limit 1 --filter @t3tools/provider-fixture --filter @t3tools/plugin-thread-context build:federation
 node apps/server/scripts/check-feature-federation.ts
 ```
 
-The [federation check](../../../../apps/server/scripts/check-feature-federation.ts) loads emitted code. Look for the TLA-ts counterexample and the Thread Context state and recovery checks. The missing-manifest case deliberately exercises failure. Check the command’s exit status.
+The [federation check](../../../../apps/server/scripts/check-feature-federation.ts) installs a pinned TLA-ts build over HTTPS and loads the local host fixtures. Look for the TLA-ts counterexample and the Thread Context state and recovery checks. The missing-manifest case deliberately exercises failure. Check the command’s exit status.
 
 ## Install a server-only companion
 
@@ -21,7 +21,7 @@ Use the distribution root containing `federation-artifacts.json`. Substitute you
   unset T3CODE_FEATURE_PLUGINS
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' EXIT
-  dist="$PWD/packages/plugin-tla-ts/dist"
+  dist="${T3_COMPANION_DIR:?Point to the trusted local build from t3-plugins}"
   pin=$(shasum -a 256 "$dist/federation-artifacts.json" | cut -d ' ' -f 1)
   cli=apps/server/src/bin.ts
   node "$cli" plugins feature enable "$dist" --manifest-sha256 "$pin" --base-dir "$work/home"

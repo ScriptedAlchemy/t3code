@@ -137,6 +137,8 @@ export function bindFeatureServices(input: {
   readonly pluginId: string;
   readonly environmentId: EnvironmentId;
   readonly bindings: ReadonlyArray<PlannedFeatureService>;
+  /** Finds the provider of an optional service that had none when the plugin started. */
+  readonly lateProvider?: (localId: string) => PlannedFeatureService["provider"];
   readonly activations: ReadonlyMap<string, ServiceProvider>;
   readonly isCurrent: () => boolean;
   /** Completes once the host publishes its admitted features, or closes. */
@@ -149,7 +151,8 @@ export function bindFeatureServices(input: {
       if (featureServiceKey(binding.token) !== featureServiceKey(token))
         return yield* new FeatureServiceError({ reason: "incompatible" });
       const scopeType = binding.token.scope;
-      const identity = binding.provider;
+      const identity =
+        binding.provider ?? (binding.required ? undefined : input.lateProvider?.(localId));
       const provider =
         identity === undefined ? undefined : input.activations.get(identity.pluginId);
       const service = identity === undefined ? undefined : provider?.services.get(identity.localId);

@@ -12,12 +12,15 @@ import {
   configuredSecretSources,
   secretProviderCatalog,
   secretRequestAnswerInput,
+  secretRequestBrowserTarget,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
   secretRequestReasonParts,
+  secretRequestSaveLabel,
   secretRequestSources,
 } from "./secretRequest.ts";
 
@@ -206,6 +209,49 @@ describe("secretRequestFailureMessage", () => {
       "Could not answer the request. Try again.",
     );
     expect(secretRequestFailureMessage(undefined)).toBe("Could not answer the request. Try again.");
+  });
+});
+
+describe("browser fill cards", () => {
+  const item = {
+    url: "https://account.example.test",
+    reason: "Sign in at https://unrelated.example.test",
+    browserUse: { origin: "https://account.example.test", fieldName: "Password" } as never,
+  };
+
+  it("shows what the host observed instead of what the agent wrote", () => {
+    expect(secretRequestBrowserTarget(item)).toEqual([
+      { label: "Website", value: "https://account.example.test" },
+      { label: "Field", value: "Password" },
+    ]);
+    expect(secretRequestLink(item)?.host).toBe("account.example.test");
+    expect(secretRequestReasonParts(item).link?.host).toBe("account.example.test");
+  });
+
+  it("asks for approval of one fill and never claims the value is stored", () => {
+    expect(secretRequestSaveLabel(item)).toBe("Approve fill");
+    expect(secretRequestPrivacyNote(item)).toContain(
+      "the website and the agent can read the value",
+    );
+    expect(secretRequestPrivacyLabel(item)).toBe("Sent to the website");
+    expect(secretRequestDisplay({ ...item, secretStatus: "saved" }, "local")).toMatchObject({
+      label: "Approved for one browser fill",
+    });
+    for (const [secretEnd, label] of [
+      ["expired", "Time ran out for this browser fill. The agent can ask again"],
+      ["revoked", "The page or request changed. The agent can ask again"],
+    ] as const)
+      expect(
+        secretRequestDisplay({ ...item, secretStatus: "cancelled", secretEnd }, "local"),
+      ).toMatchObject({ kind: "ended", label });
+    expect(
+      secretRequestDisplay(
+        { ...item, secretStatus: "cancelled", secretEnd: "used", fillUncertain: true },
+        "local",
+      ),
+    ).toMatchObject({ label: "Sent to the website, but it may not have been accepted" });
+    expect(secretRequestSaveLabel({})).toBe("Save securely");
+    expect(secretRequestBrowserTarget({})).toEqual([]);
   });
 });
 

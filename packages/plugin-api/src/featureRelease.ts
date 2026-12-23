@@ -298,7 +298,7 @@ export function decodeFeaturePluginSelection(
 }
 
 /** A distribution default must name built-in chat or a kind its enabled, hosted release declares. */
-export function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
+function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
   const policy = selection.defaultThreadPolicySelection;
   if (policy === undefined) return;
   if (selection.format < 2)
@@ -709,10 +709,12 @@ export function validateFeatureHostCompatibility(
 ): void {
   if (release.hostApiVersion !== host.hostApiVersion) {
     throw new Error(
-      `Feature plugin '${release.pluginId}' requires a different feature API version.`,
+      `Feature plugin '${release.pluginId}' was built for a different version of T3 Code (feature API).`,
     );
   }
   if (release.effectVersion !== host.effectVersion) {
-    throw new Error(`Feature plugin '${release.pluginId}' requires a different Effect version.`);
+    throw new Error(
+      `Feature plugin '${release.pluginId}' was built for a different version of T3 Code (Effect).`,
+    );
   }
 }

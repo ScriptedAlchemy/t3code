@@ -66,6 +66,7 @@ type AnyCommandReceiptV2 = CommandReceiptV2 | ProjectCommandReceiptV2;
 
 export interface CommandReceiptStoreV2Shape {
   readonly assertPolicyScope: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["assertPolicyScope"];
+  readonly assertPolicyThread: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["assertPolicyThread"];
   readonly getPolicyRequest: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["getPolicyRequest"];
   readonly recoverPolicyCommand: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["recoverPolicyCommand"];
   readonly recordPolicyCommand: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["recordPolicyCommand"];
@@ -142,6 +143,7 @@ const layerBase: Layer.Layer<
 
     return CommandReceiptStoreV2.of({
       assertPolicyScope: receipts.assertPolicyScope,
+      assertPolicyThread: receipts.assertPolicyThread,
       getPolicyRequest: receipts.getPolicyRequest,
       recoverPolicyCommand: receipts.recoverPolicyCommand,
       recordPolicyCommand: receipts.recordPolicyCommand,

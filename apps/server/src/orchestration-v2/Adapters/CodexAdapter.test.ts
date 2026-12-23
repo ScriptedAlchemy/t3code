@@ -1475,18 +1475,71 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "records it", recorded: true, rejected: false, end: "completed" as const },
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
+    {
+      codex: "never answers",
+      recorded: false,
+      rejected: true,
+      failure: new CodexError.CodexAppServerInputStreamEndedError(),
+      unknown: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "accepts it in a reply that does not decode",
+      recorded: false,
+      rejected: true,
+      failure: CodexError.CodexAppServerRequestError.unexpectedPayload(
+        "turn/steer",
+        "decode-payload",
+        { accepted: true },
+      ),
+      unknown: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "ends the turn without it, then never answers",
+      recorded: false,
+      rejected: true,
+      failure: new CodexError.CodexAppServerInputStreamEndedError(),
+      endsFirst: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "ends the turn while the steer is prepared, then never answers",
+      recorded: false,
+      rejected: true,
+      failure: new CodexError.CodexAppServerInputStreamEndedError(),
+      endsFirst: true,
+      endsWhilePreparing: true,
+      end: "completed" as const,
+    },
+    {
+      codex: "drops it on Stop, then never answers",
+      recorded: false,
+      rejected: true,
+      failure: new CodexError.CodexAppServerInputStreamEndedError(),
+      endsFirst: true,
+      end: "interrupted" as const,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
       const release = yield* Deferred.make<void>();
+      const ended = yield* Deferred.make<void>();
       const { harness, thread } = yield* openCodexHarness({
         scenario: `steer-delivery-${scenario.end}-${scenario.recorded}`,
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Deferred.await(release).pipe(
               Effect.andThen(controller.completeTurn({ threadId, turnId, status: scenario.end })),
+              Effect.andThen(Deferred.succeed(ended, undefined)),
             ),
           onRequest: (method, params, ctrl, fallback) => {
+            // The service tier is the last thing sent before the steer.
+            if (method === "thread/settings/update" && scenario.endsWhilePreparing)
+              return Deferred.succeed(release, undefined).pipe(
+                Effect.andThen(Deferred.await(ended)),
+                Effect.andThen(fallback()),
+              );
             if (method !== "turn/steer") return fallback();
             const { threadId, expectedTurnId } = params as {
               readonly threadId: string;
@@ -1516,9 +1569,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               : Effect.void;
             return record.pipe(
               Effect.andThen(Deferred.succeed(release, undefined)),
+              Effect.andThen(scenario.endsFirst ? Deferred.await(ended) : Effect.void),
               Effect.andThen(
                 scenario.rejected
-                  ? Effect.fail(codexRpcError(method, -32600, "no active turn to steer"))
+                  ? Effect.fail(
+                      scenario.failure ?? codexRpcError(method, -32600, "no active turn to steer"),
+                    )
                   : fallback(),
               ),
             );
@@ -1528,20 +1584,52 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const turn = yield* thread.startTurn("Work.");
       yield* turn.awaitStarted();
       const steered = yield* turn
-        .steer("Use the smaller change.", { messageId: steerMessageId })
+        .steer("Use the smaller change.", {
+          messageId: steerMessageId,
+          ...(scenario.endsWhilePreparing
+            ? {
+                modelSelection: {
+                  ...CODEX_TEST_MODEL_SELECTION,
+                  options: [{ id: "serviceTier", value: "fast" }],
+                },
+              }
+            : {}),
+        })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
+      if (Exit.isFailure(steered)) {
+        // Only a refusal, or a turn that ended without the steer, lets the host send it again.
+        const error = Cause.squash(steered.cause);
+        assert.equal(
+          Predicate.hasProperty(error, "deliveryUnknown") && error.deliveryUnknown === true,
+          scenario.unknown === true,
+        );
+        assert.equal(
+          Predicate.isTagged(error, "ProviderAdapterSteerDeclinedError"),
+          scenario.endsFirst === true,
+        );
+      }
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
+      yield* harness.awaitEventOf("steer.updated");
       assert.deepEqual(
         harness.eventsOf("steer.updated").map((event) => ({
           messageId: event.messageId,
           status: event.status,
           runId: event.runId,
+          unknown: event.deliveryUnknown === true,
         })),
         [
-          { messageId: steerMessageId, status: "pending", runId: turn.runId },
-          ...(scenario.rejected || scenario.recorded
-            ? [{ messageId: steerMessageId, status: "completed", runId: turn.runId }]
+          { messageId: steerMessageId, status: "pending", runId: turn.runId, unknown: false },
+          // The failed run can cancel the steer request, so the event alone must say it is unknown.
+          ...((scenario.rejected && !scenario.endsFirst) || scenario.recorded
+            ? [
+                {
+                  messageId: steerMessageId,
+                  status: "completed",
+                  runId: turn.runId,
+                  unknown: scenario.unknown === true,
+                },
+              ]
             : []),
         ],
       );

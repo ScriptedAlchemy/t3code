@@ -64,6 +64,7 @@ export interface RegisteredPullRequestCodeView {
 }
 
 export interface RegisteredPluginPage {
+  readonly retainAcrossProjects?: true;
   readonly id: string;
   readonly pluginId: string;
   readonly releaseId: string;
@@ -452,6 +453,9 @@ export function createComposerUiRegistry(
         if (entry.declaration.kind === contribution.kind) {
           pages.push(
             Object.freeze({
+              ...(contribution.retainAcrossProjects === true && {
+                retainAcrossProjects: true as const,
+              }),
               id: entry.id,
               pluginId: entry.release.pluginId,
               releaseId: entry.release.releaseId,
