@@ -8,6 +8,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  OrchestratorMcpFailure,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -44,7 +45,9 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as AgentRequests from "./AgentRequests.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
@@ -473,6 +476,119 @@ describe("an agent's request key", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect("recording any command marks the request as having written", () =>
+    Effect.gen(function* () {
+      const wrote = { value: false };
+      const commits = yield* Ref.make(0);
+      yield* AgentRequest.recordCommand(
+        {
+          resultSequence: 1,
+          commandType: "thread.create",
+          commandId: CommandId.make("record-without-commit"),
+          threadId: callerId,
+        },
+        [],
+      ).pipe(
+        Effect.provideService(AgentRequest.Current, {
+          tool: "t3_thread_send",
+          restart: false,
+          wrote,
+          release: Effect.void,
+          commit: () => Ref.update(commits, (count) => count + 1).pipe(Effect.asVoid),
+        }),
+      );
+      assert.isTrue(wrote.value);
+      assert.equal(yield* Ref.get(commits), 0);
+    }),
+  );
+
+  it.effect("a commit before a refusal keeps the request uncertain", () =>
+    Effect.gen(function* () {
+      const requests = yield* AgentRequests.AgentRequests;
+      const failed = yield* requests
+        .run(
+          "t3_thread_launch",
+          { clientRequestId: "commit-wrote" },
+          AgentRequest.Current.pipe(
+            Effect.flatMap((current) =>
+              current === undefined
+                ? Effect.die("missing current request")
+                : current.commit({ pending: true }),
+            ),
+            Effect.andThen(
+              Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message: "Refused after writing.",
+                }),
+              ),
+            ),
+          ),
+        )
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...scopeBase,
+            requestNamespace: "link",
+            thread: undefined,
+            client: {
+              sessionId: "link-session",
+              label: "Peer",
+              access: "full-access",
+              linked: true,
+            },
+          }),
+          Effect.flip,
+        );
+      assert.notProperty(failed as unknown as Record<string, unknown>, "nothingWritten");
+      assert.equal((failed as unknown as { code: string }).code, "invalid_request");
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a replay does not rename the thread again", () =>
+    Effect.gen(function* () {
+      const { call, uiRename, state } = yield* setup();
+      const rename = (title: string) => call("t3_thread_update", { action: "rename", title });
+      const first = yield* rename("First");
+      accepted(first);
+      yield* uiRename("unrelated");
+      const replay = yield* rename("First");
+      replayed(replay);
+      assert.equal(replay.value.title, "From the UI");
+      assert.equal((yield* state).thread.title, "From the UI");
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a changed secret store is told apart from a changed request", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const sql = yield* SqlClient.SqlClient;
+      const latestFingerprint = () =>
+        sql<{ fingerprint: string }>`
+          SELECT fingerprint FROM mcp_agent_requests ORDER BY rowid DESC LIMIT 1
+        `.pipe(Effect.map((rows) => rows[0]!.fingerprint));
+      accepted(yield* call("t3_thread_send", { message: "First", clientRequestId: "store" }));
+      yield* sql`UPDATE mcp_agent_requests SET fingerprint = 'older-key-version.signature'
+        WHERE fingerprint = ${yield* latestFingerprint()}`;
+      const changed = yield* call("t3_thread_send", {
+        message: "Second",
+        clientRequestId: "store",
+      });
+      refused(changed, /can no longer compare this key/);
+      assert.isFalse(/already used for a different request/.test(changed.text));
+
+      accepted(yield* call("t3_thread_send", { message: "First", clientRequestId: "tagless" }));
+      const fingerprint = yield* latestFingerprint();
+      const untagged = fingerprint.slice(fingerprint.indexOf(".") + 1);
+      yield* sql`UPDATE mcp_agent_requests SET fingerprint = ${untagged}
+        WHERE fingerprint = ${fingerprint}`;
+      const retry = yield* call("t3_thread_send", {
+        message: "First",
+        clientRequestId: "tagless",
+      });
+      refused(retry, /can no longer compare this key/);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("a launch key starts one thread even after events are gone", () =>
     Effect.gen(function* () {
       const { orchestrator, call, forget, textsOf } = yield* setup();
@@ -491,6 +607,30 @@ describe("an agent's request key", () => {
       refused(yield* launch({ message: "Second" }), different);
       assert.deepEqual(yield* textsOf(launched), ["First"]);
       assert.lengthOf((yield* orchestrator.getThreadProjection(launched)).runs, 1);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a retry does not revive a deleted launched thread", () =>
+    Effect.gen(function* () {
+      const { call, orchestrator } = yield* setup();
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const scope = threadAgent("session-1");
+      const launch = () => call("t3_thread_launch", {}, scope);
+      const first = yield* launch();
+      accepted(first);
+      const launched = ThreadId.make(first.value.threadId as string);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete-launched-thread"),
+        threadId: launched,
+      });
+      const retry = yield* launch();
+      accepted(retry);
+      assert.equal(retry.value.threadId, launched);
+      assert.match(retry.text, /Current details are unavailable/);
+      const shell = yield* threads.getThreadShell(launched);
+      assert.isNotNull(shell?.deletedAt);
+      assert.lengthOf((yield* orchestrator.getShellSnapshot()).threads, 2);
     }).pipe(Effect.provide(makeLayer())),
   );
 
@@ -1410,6 +1550,49 @@ describe("a request key for delegated work and links", () => {
         assert.equal(retry.value.threadId, threadId);
         yield* tracker.awaitWorkspaceRelease(threadId);
         assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.worktreePath);
+      }),
+    ).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a resumed worktree setup uses the base branch it recorded first", () =>
+    withRepo((repo, git) =>
+      Effect.gen(function* () {
+        const { call, orchestrator } = yield* setup();
+        yield* seedWorktreeProject(repo);
+        const blocker = NodePath.join(repo, ".git", "worktrees");
+        NodeFS.writeFileSync(blocker, "x");
+        const launch = () =>
+          call(
+            "t3_thread_launch",
+            {
+              projectId: worktreeProjectId,
+              workspaceStrategy: { type: "worktree" },
+              clientRequestId: "worktree-original-base",
+            },
+            session1,
+          );
+        const first = yield* launch();
+        accepted(first);
+        const threadId = ThreadId.make(first.value.threadId as string);
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        NodeFS.rmSync(blocker, { force: true });
+        const gitAt = (cwd: string, args: ReadonlyArray<string>) =>
+          git
+            .execute({ operation: "request-key-test", cwd, args })
+            .pipe(Effect.map((result) => result.stdout.trim()));
+        const mainCommit = yield* gitAt(repo, ["rev-parse", "main"]);
+        yield* gitAt(repo, ["checkout", "-b", "other"]);
+        yield* gitAt(repo, ["commit", "--allow-empty", "-m", "other"]);
+        const otherCommit = yield* gitAt(repo, ["rev-parse", "HEAD"]);
+        assert.notEqual(mainCommit, otherCommit);
+        const retry = yield* launch();
+        accepted(retry);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        const worktreePath = (yield* orchestrator.getThreadProjection(threadId)).thread
+          .worktreePath;
+        assert.isNotNull(worktreePath);
+        assert.equal(yield* gitAt(worktreePath!, ["rev-parse", "HEAD"]), mainCommit);
       }),
     ).pipe(Effect.provide(makeLayer())),
   );

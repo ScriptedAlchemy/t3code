@@ -168,14 +168,14 @@ const make = Effect.gen(function* () {
         }>`SELECT fingerprint,accepted_at,outcome FROM mcp_agent_requests WHERE request_id=${id}`.pipe(
           Effect.mapError(unavailable),
         );
-        if (row && row.fingerprint !== signature && !row.fingerprint.startsWith(version + "."))
+        if (row && !row.fingerprint.startsWith(version + "."))
           return yield* new OrchestratorMcpFailure({
             code: "orchestration_error",
             message:
               "T3 can no longer compare this key with the earlier request. Check the server secret store and the original work before using a new key." +
               edit,
           });
-        if (row && row.fingerprint !== fingerprint && row.fingerprint !== signature)
+        if (row && row.fingerprint !== fingerprint)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message:

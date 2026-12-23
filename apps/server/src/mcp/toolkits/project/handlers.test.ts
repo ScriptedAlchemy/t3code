@@ -156,6 +156,18 @@ const clientLaunchHarness = (input: {
                 },
           );
         },
+        getThreadRecords: (threadId, kinds, options) => {
+          const launch = input.launched.find((candidate) => candidate.threadId === threadId);
+          if (launch === undefined) return real.getThreadRecords(threadId, kinds, options);
+          return Effect.succeed(
+            idleThreadProjection({
+              ...liveThreadShell(launch.threadId!),
+              projectId: launch.projectId,
+              modelSelection: launch.modelSelection ?? modelSelection,
+              deletedAt: null,
+            }),
+          );
+        },
       }),
     ),
   ).pipe(Layer.provide(layerSupport));
