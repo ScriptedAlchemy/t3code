@@ -6090,6 +6090,7 @@ describe("OrchestratorMcpService thread stop", () => {
           const kept = [persons.id, followUp.runId];
           for (const id of kept)
             assert.equal(childAfter.runs.find((run) => run.id === id)?.status, "queued");
+          assert.equal((yield* service.taskStatus(owner, task.id)).workState, "result_available");
           const runs = childAfter.runs.filter((run) => !kept.includes(run.id));
           assert.isFalse(Orchestrator.threadHasUnfinishedWork({ ...childAfter, runs }));
         }).pipe(Effect.provide(layerTest));

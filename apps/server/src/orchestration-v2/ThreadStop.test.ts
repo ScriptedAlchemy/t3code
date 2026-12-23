@@ -3793,7 +3793,7 @@ it.effect.each(["steer", "auto", "restart"] as const)(
     }),
 );
 
-it.effect.each(["root", "delegated child", "finished turn"] as const)(
+it.effect.each(["root", "delegated child", "finished turn", "removed message"] as const)(
   "a background wake that arrives while Stop is ending the run is dropped (%s)",
   (who) =>
     Effect.gen(function* () {
@@ -3863,7 +3863,17 @@ it.effect.each(["root", "delegated child", "finished turn"] as const)(
           yield* Fiber.join(childRunning);
         }
         const source = (yield* orchestrator.getThreadProjection(target)).runs[0]!;
-        if (who === "finished turn") {
+        if (who === "removed message") {
+          yield* send(target, "removed", "queue_after_active");
+          const removed = (yield* orchestrator.getThreadProjection(target)).runs.at(-1)!;
+          yield* orchestrator.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make("remove:stop-wake"),
+            threadId: target,
+            runId: removed.id,
+          });
+        }
+        if (who === "finished turn" || who === "removed message") {
           const projections = yield* ProjectionStore.ProjectionStoreV2;
           const { providerThreads } = yield* orchestrator.getThreadProjection(target);
           yield* projections.apply({
@@ -3892,8 +3902,11 @@ it.effect.each(["root", "delegated child", "finished turn"] as const)(
           dropWake: retire,
         });
         yield* Deferred.await(retired);
-        yield* worker.drain();
-        assert.lengthOf((yield* orchestrator.getThreadProjection(target)).runs, 1);
+        yield* Effect.raceFirst(worker.drain(), Effect.forever(TestClock.adjust("1 second")));
+        assert.lengthOf(
+          (yield* orchestrator.getThreadProjection(target)).runs,
+          who === "removed message" ? 2 : 1,
+        );
       }).pipe(Effect.provide(layerLive));
     }),
 );
@@ -3945,5 +3958,77 @@ it.effect.each([
       (yield* threadState(threadId)).runs.slice(1),
       held ? ["queued:held"] : ["queued", "queued"],
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("cancelling a follow-up that a person edited ends its task and keeps the message", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentThreadId = ThreadId.make("thread:edited-follow-up");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "child");
+    yield* endRun((yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!, "completed");
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("event:edited-follow-up:original"),
+      type: "subagent.updated",
+      threadId: parentThreadId,
+      occurredAt: now,
+      payload: {
+        ...(yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!,
+        status: "completed",
+        result: "Original result",
+        completedAt: now,
+      },
+    });
+    yield* send(childThreadId, "a person's turn", "start_immediately");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("follow-up"),
+      threadId: childThreadId,
+      messageId: MessageId.make("message:follow-up"),
+      text: "Check the disk too",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: parentThreadId,
+    });
+    const followUp = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+    const taskId = followUp.delegatedTaskId;
+    assert.isDefined(taskId);
+    yield* orchestrator.dispatch({
+      type: "queued-run.edit",
+      commandId: CommandId.make("edit:follow-up"),
+      threadId: childThreadId,
+      runId: followUp.id,
+      text: "Check only the disk",
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    yield* orchestrator.cancelDelegatedTask({
+      parentThreadId,
+      taskId,
+      command: {
+        type: "thread.stop",
+        commandId: CommandId.make("cancel:follow-up"),
+        threadId: childThreadId,
+        stopDelegatedTasks: false,
+      },
+      stopDescendants: () => Effect.void,
+    });
+
+    const kept = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+    assert.equal(kept.id, followUp.id);
+    assert.equal(kept.status, "queued");
+    assert.isUndefined(kept.delegatedTaskId);
+    const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+      ({ id }) => id === taskId,
+    );
+    assert.equal(task?.status, "cancelled");
+    assert.isNotNull(task?.result);
   }).pipe(Effect.provide(layerTest)),
 );
