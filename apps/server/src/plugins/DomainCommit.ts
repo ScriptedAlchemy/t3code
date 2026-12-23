@@ -62,6 +62,7 @@ export class DomainCommit extends Context.Service<
         readonly effects: "data" | "host";
         /** Set only by the host when it derived `commandId` itself. */
         readonly derivedCommandId?: boolean;
+        readonly legacyCommandId?: (sessionId: string) => string;
       },
     ) => Effect.Effect<PluginCommandResult, PluginCommandError>;
     readonly snapshot: (
@@ -395,6 +396,7 @@ export const layer = Layer.effect(
             ...request,
             fingerprint,
             sessionId: principal.sessionId,
+            ...(options?.legacyCommandId && { legacyCommandId: options.legacyCommandId }),
           });
           if (previous !== null) {
             return {
