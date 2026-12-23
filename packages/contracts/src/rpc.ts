@@ -600,6 +600,8 @@ import {
   PluginCommandInput,
   PluginCommandResult,
   PluginSubscriptionError,
+  PluginGenerationUsage,
+  PluginGenerationUsageError,
   PluginSubscriptionFrame,
   PluginSubscriptionInput,
   PluginOperationError,
@@ -636,6 +638,7 @@ export const WS_METHODS = {
   projectsAdd: "projects.add",
   projectsRemove: "projects.remove",
   pluginsInvoke: "plugins.invoke",
+  pluginsGenerationUsage: "plugins.generationUsage",
   pluginsCommand: "plugins.command",
   pluginsSubscribe: "plugins.subscribe",
   pluginsPreviewWatch: "plugins.preview.watch",
@@ -2626,6 +2629,15 @@ const WsOrchestrationV2ListThreadPolicyApprovalsRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetThreadPolicyApprovalMessageRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage,
+  {
+    payload: OrchestrationV2RpcSchemas.getThreadPolicyApprovalMessage.input,
+    success: OrchestrationV2RpcSchemas.getThreadPolicyApprovalMessage.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2RespondThreadPolicyApprovalRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval,
   {
@@ -3089,6 +3101,11 @@ export const WsRpcGroup = RpcGroup.make(
     success: PluginOperationResult,
     error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
   }),
+  Rpc.make(WS_METHODS.pluginsGenerationUsage, {
+    payload: Schema.Struct({}),
+    success: PluginGenerationUsage,
+    error: Schema.Union([PluginGenerationUsageError, EnvironmentAuthorizationError]),
+  }),
   Rpc.make(WS_METHODS.pluginsCommand, {
     payload: PluginCommandInput,
     success: PluginCommandResult,
@@ -3400,6 +3417,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2RebindThreadPolicyRpc,
   WsOrchestrationV2RecoverThreadPolicyRpc,
   WsOrchestrationV2ListThreadPolicyApprovalsRpc,
+  WsOrchestrationV2GetThreadPolicyApprovalMessageRpc,
   WsOrchestrationV2RespondThreadPolicyApprovalRpc,
   WsOrchestrationV2RecoverThreadPolicyApprovalRpc,
   WsOrchestrationV2LaunchThreadRpc,

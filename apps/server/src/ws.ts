@@ -140,6 +140,8 @@ import {
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type ServerDirectEndpoint,
+  type SettingsRejectedIssue,
+  replaceServerConfigIssues,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
   type ServerSettings as ContractServerSettings,
@@ -329,6 +331,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as FeatureProviderDispatches from "./textGeneration/FeatureProviderDispatches.ts";
 import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import { DomainCommit } from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -439,6 +442,12 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+/** `next` is absent when a settings change left the file's issues as they were. */
+const withSettingsIssues = (
+  issues: ClientServerConfig["issues"],
+  next: ClientServerConfig["issues"] | undefined,
+) => (next === undefined ? issues : replaceServerConfigIssues(issues, "settings", next));
+
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<
@@ -446,6 +455,7 @@ const withLateConfigDiscovery = <E, R>(
     | {
         readonly type: "pstackUpdated";
         readonly settings: ClientServerConfig["settings"];
+        readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
         readonly pstackSkills: ClientServerConfig["pstackSkills"];
       },
     E,
@@ -469,6 +479,7 @@ const withLateConfigDiscovery = <E, R>(
         | {
             readonly type: "pstackUpdated";
             readonly settings: ClientServerConfig["settings"];
+            readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
             readonly pstackSkills: ClientServerConfig["pstackSkills"];
           }
         | {
@@ -560,6 +571,7 @@ const withLateConfigDiscovery = <E, R>(
             const next = {
               ...rest,
               settings: event.settings,
+              issues: withSettingsIssues(current.issues, event.issues),
               ...(event.pstackSkills === undefined ? {} : { pstackSkills: event.pstackSkills }),
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
@@ -603,12 +615,24 @@ const withLateConfigDiscovery = <E, R>(
             const next = { ...current, scratchWorkspaceRoot: event.root };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
-          case "keybindingsUpdated":
-            return [{ ...current, ...event.payload }, [event]];
+          case "keybindingsUpdated": {
+            const { keybindings, issues } = event.payload;
+            const next = {
+              ...current,
+              keybindings,
+              issues: replaceServerConfigIssues(current.issues, "keybindings", issues),
+            };
+            return [next, [event]];
+          }
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const updated = { ...current, settings: event.event.payload.settings };
+            const { settings, issues } = event.event.payload;
+            const updated = {
+              ...current,
+              settings,
+              issues: withSettingsIssues(current.issues, issues),
+            };
             if (event.label === current.environment.label) return [updated, [event.event]];
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
@@ -961,7 +985,12 @@ const withCompactServerConfigStream = (options: {
         }
         case "settingsUpdated": {
           const nextSettings = event.payload.settings;
-          if (!options.sparseSettings || lastSentSettings === undefined) {
+          // A patch cannot carry issues, which change rarely, so send those settings whole.
+          if (
+            !options.sparseSettings ||
+            lastSentSettings === undefined ||
+            event.payload.issues !== undefined
+          ) {
             return [nextSettings, [event]];
           }
           return [
@@ -2523,6 +2552,17 @@ export const layerServerConfigWsRpc = (options: {
                 : { ...provider, mcpStartupFailures };
             });
 
+      // Everyone reading this config runs on the defaults, so everyone is told. Only a session
+      // that may change settings can act on the file's location.
+      const canWriteSettings = currentSession.scopes.includes(AuthSettingsWriteScope);
+      const currentSettingsIssues = serverSettings.getFileIssue.pipe(
+        Effect.map((issue): ReadonlyArray<SettingsRejectedIssue> => {
+          if (issue === undefined) return [];
+          const { path: _path, ...withoutPath } = issue;
+          return [canWriteSettings ? issue : withoutPath];
+        }),
+      );
+
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (loadOptions: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2538,6 +2578,7 @@ export const layerServerConfigWsRpc = (options: {
           keybindingsConfig,
           currentProviders,
           currentSettings,
+          settingsIssues,
           environment,
           auth,
           scratchWorkspaceRoot,
@@ -2555,6 +2596,7 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
+            settingsIssues: currentSettingsIssues,
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
@@ -2619,13 +2661,16 @@ export const layerServerConfigWsRpc = (options: {
           homeDirectory: yield* HostProcess.HomeDirectory,
           keybindingsConfigPath: config.keybindingsConfigPath,
           keybindings: keybindingsConfig.keybindings,
-          issues: keybindingsConfig.issues,
+          issues: [...keybindingsConfig.issues, ...settingsIssues],
           providers,
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
           ...(featureRuntime.catalog.length > 0 &&
           currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { featurePlugins: featureRuntime.catalog }
             : {}),
+          ...(featureRuntime.distributionThreadPolicyDefault && {
+            distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault,
+          }),
           ...(currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { pluginPreviews: true }
             : {}),
@@ -3025,6 +3070,14 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
+              let sentSettingsIssues = serverConfig.issues.filter(
+                (issue) => issue.kind === "settings.rejected",
+              );
+              const changedSettingsIssues = Effect.map(currentSettingsIssues, (issues) => {
+                if (sameJsonValue(sentSettingsIssues, issues)) return {};
+                sentSettingsIssues = [...issues];
+                return { issues };
+              });
               const settingsUpdates = settingsChanges.pipe(
                 Stream.mapAccum(
                   () => serverConfig.settings.pstackEnabled,
@@ -3036,9 +3089,11 @@ export const layerServerConfigWsRpc = (options: {
                 ),
                 Stream.mapEffect(({ settings, changed }) =>
                   Effect.gen(function* () {
+                    const issues = yield* changedSettingsIssues;
                     if (changed)
                       return {
                         type: "pstackUpdated" as const,
+                        ...issues,
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
@@ -3050,6 +3105,7 @@ export const layerServerConfigWsRpc = (options: {
                       version: 1,
                       type: "settingsUpdated",
                       payload: {
+                        ...issues,
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
@@ -3945,6 +4001,7 @@ const layerWsRpc = (
 
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
+          [WS_METHODS.pluginsGenerationUsage]: () => FeatureProviderDispatches.usageToday(sql),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
           [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
           [WS_METHODS.pluginsPreviewWatch]: (input) =>
@@ -4007,6 +4064,15 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: (input) =>
             threadManagement
               .listThreadPolicyApprovals(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage]: (input) =>
+            threadManagement
+              .getThreadPolicyApprovalMessage(input, currentSession.scopes)
               .pipe(
                 Effect.provideService(
                   ServerEnvironment.ServerEnvironmentIdentity,

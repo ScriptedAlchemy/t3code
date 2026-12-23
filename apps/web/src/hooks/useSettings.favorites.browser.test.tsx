@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -12,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { projectOverridesPatch } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -88,12 +90,17 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => state.persist) as never,
 }));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  readEnvironmentScope: () => true,
+}));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ensureClientSettingsHydrated,
   startModelPreferencesMigration,
   useToggleEnvironmentModelFavorite,
+  useUpdateEnvironmentSettings,
 } from "./useSettings";
 
 const primaryId = EnvironmentId.make("primary");
@@ -224,6 +231,24 @@ describe("environment favorite toggles", () => {
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
     },
   );
+});
+
+describe("project setting saves", () => {
+  it("tells the server which project setting changed", async () => {
+    await using fixture = await setup();
+    const patch = projectOverridesPatch(
+      { [ProjectId.make("project")]: { providerInstances: { [provider]: { enabled: false } } } },
+      ["providerInstances"],
+    );
+    function Editor() {
+      const update = useUpdateEnvironmentSettings(primaryId);
+      return <button onClick={() => update(patch)}>Save</button>;
+    }
+    await fixture.show(<Editor />);
+    await act(async () => void fixture.click());
+    expect(fixture.writes.map((write) => write.patch)).toEqual([patch]);
+    await act(async () => fixture.writes[0]!.finish());
+  });
 });
 
 describe("legacy model preferences migration", () => {

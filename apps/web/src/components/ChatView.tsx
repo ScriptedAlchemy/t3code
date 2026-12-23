@@ -42,6 +42,7 @@ import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
+import { OperatorActionContext, useOperatorAction } from "./chat/useOperatorAction";
 import { useComposerResume } from "./chat/useComposerResume";
 import { useImplementPlanInNewThread } from "./chat/useProposedPlanSend";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
@@ -60,6 +61,7 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
 import { useFollowWorkspacePanel } from "./plugins/useFollowWorkspacePanel";
+import { WorkspaceSourceDialog } from "./plugins/WorkspaceSourceDialog";
 import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
@@ -632,6 +634,7 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
+  const { chatColumnRef, captureOperatorAction } = useOperatorAction(routeThreadKey);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -1709,7 +1712,7 @@ export default function ChatView(props: ChatViewProps) {
     environmentId,
     projectId: activeThread?.projectId ?? null,
     threadId: isServerThread ? (activeThread?.id ?? null) : null,
-    policy: serverProjection?.thread.policy,
+    projection: serverProjection,
   });
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
   const candidateInstanceIds = [
@@ -2389,8 +2392,9 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
-  const steerNextQueuedMessage = (repeat = false) =>
-    routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
+  const steerNextQueuedMessage = (repeat = false, confirmOperatorSend?: () => void) =>
+    routeKind !== "draft" &&
+    queuedRunsControlRef.current?.steerNext(repeat, confirmOperatorSend) === true;
   const steerNextQueuedMessageStable = useStableCallback(steerNextQueuedMessage);
 
   const {
@@ -3471,7 +3475,7 @@ export default function ChatView(props: ChatViewProps) {
         ) {
           return false;
         }
-        return steerNextQueuedMessage(event.repeat);
+        return steerNextQueuedMessage(event.repeat, captureOperatorAction("sent", event));
       },
       "thread.editQueuedMessage": ({ event }) =>
         routeKind !== "draft" &&
@@ -3581,26 +3585,30 @@ export default function ChatView(props: ChatViewProps) {
   );
   const openSurfaceInMainView = useOpenSurfaceInMainView(activeThreadRef);
   const sendSideChatStable = useStableCallback(sideChat.open);
-  const { onConfirmRevertStable, onForkFromRunStable, onRevertTimelineTurnStable } =
-    useTimelineRewind({
-      environmentId,
-      routeThreadRef,
-      routeThreadKey,
-      currentRouteThreadKeyRef,
-      serverProjection,
-      activeThread,
-      timelineMessages,
-      phase,
-      isSendBusy,
-      isRevertingCheckpoint,
-      supportsConversationRollback,
-      activeEnvironmentUnavailable,
-      activeEnvironmentUnavailableLabel,
-      promptRef,
-      composerRef,
-      composerDraftTarget,
-      setThreadError,
-    });
+  const {
+    onConfirmRevertStable,
+    onForkFromRunStable,
+    onRestoreHeldMessageStable,
+    onRevertTimelineTurnStable,
+  } = useTimelineRewind({
+    environmentId,
+    routeThreadRef,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    serverProjection,
+    activeThread,
+    timelineMessages,
+    phase,
+    isSendBusy,
+    isRevertingCheckpoint,
+    supportsConversationRollback,
+    activeEnvironmentUnavailable,
+    activeEnvironmentUnavailableLabel,
+    promptRef,
+    composerRef,
+    composerDraftTarget,
+    setThreadError,
+  });
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
@@ -4190,6 +4198,14 @@ export default function ChatView(props: ChatViewProps) {
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
+      {isServerThread && activeThreadRef && activeProject && activeWorkspaceRoot ? (
+        <WorkspaceSourceDialog
+          threadRef={activeThreadRef}
+          projectId={activeProject.id}
+          cwd={activeWorkspaceRoot}
+          parentId={parentPanel?.hostRef.threadId}
+        />
+      ) : null}
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
       <div
         className={cn(
@@ -4198,6 +4214,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
+        ref={chatColumnRef}
         data-chat-thread-key={routeThreadKey}
         data-chat-project-id={activeProject?.id}
         style={
@@ -4397,6 +4414,7 @@ export default function ChatView(props: ChatViewProps) {
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
+                  onRestoreHeldMessage={onRestoreHeldMessageStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   isRevertingCheckpoint={isRevertingCheckpoint}
@@ -5043,7 +5061,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <OperatorActionContext value={captureOperatorAction}>{content}</OperatorActionContext>
     </FileMetadataThreadProvider>
   );
 }

@@ -8,7 +8,7 @@ import {
   ResolvedKeybindingsConfig,
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
-  ServerConfigIssue,
+  KeybindingsConfigIssue,
 } from "@t3tools/contracts";
 import * as Array from "effect/Array";
 import * as Cache from "effect/Cache";
@@ -202,19 +202,19 @@ const isSameResolvedKeybindingRule = Schema.toEquivalence(ResolvedKeybindingRule
 
 export interface KeybindingsConfigState {
   readonly keybindings: ResolvedKeybindingsConfig;
-  readonly issues: readonly ServerConfigIssue[];
+  readonly issues: readonly KeybindingsConfigIssue[];
 }
 
 const isSameKeybindingsConfigState = Schema.toEquivalence(
   Schema.Struct({
     keybindings: ResolvedKeybindingsConfig,
-    issues: Schema.Array(ServerConfigIssue),
+    issues: Schema.Array(KeybindingsConfigIssue),
   }),
 );
 
 export interface KeybindingsChangeEvent {
   readonly keybindings: ResolvedKeybindingsConfig;
-  readonly issues: readonly ServerConfigIssue[];
+  readonly issues: readonly KeybindingsConfigIssue[];
 }
 
 function trimIssueMessage(message: string): string {
@@ -222,14 +222,14 @@ function trimIssueMessage(message: string): string {
   return trimmed.length > 0 ? trimmed : "Invalid keybindings configuration.";
 }
 
-function malformedConfigIssue(detail: string): ServerConfigIssue {
+function malformedConfigIssue(detail: string): KeybindingsConfigIssue {
   return {
     kind: "keybindings.malformed-config",
     message: trimIssueMessage(detail),
   };
 }
 
-function invalidEntryIssue(index: number, detail: string): ServerConfigIssue {
+function invalidEntryIssue(index: number, detail: string): KeybindingsConfigIssue {
   return {
     kind: "keybindings.invalid-entry",
     index,
@@ -353,7 +353,7 @@ const make = Effect.gen(function* () {
   const loadRuntimeCustomKeybindingsConfig = Effect.fn(function* (): Effect.fn.Return<
     {
       readonly keybindings: readonly KeybindingRule[];
-      readonly issues: readonly ServerConfigIssue[];
+      readonly issues: readonly KeybindingsConfigIssue[];
       readonly entries: ReadonlyArray<unknown>;
     },
     KeybindingsConfigError
@@ -374,7 +374,7 @@ const make = Effect.gen(function* () {
     }
 
     const keybindings: KeybindingRule[] = [];
-    const issues: ServerConfigIssue[] = [];
+    const issues: KeybindingsConfigIssue[] = [];
     for (const [index, entry] of decodedEntries.value.entries()) {
       const decodedRule = decodeKeybindingRuleExit(entry);
       if (decodedRule._tag === "Failure") {

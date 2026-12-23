@@ -11,6 +11,7 @@ import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 
+import { makeChecker } from "./checker.ts";
 import {
   TlaReport,
   TlaSnapshot,
@@ -62,6 +63,107 @@ const session = Effect.gen(function* () {
     revalidate: request("revalidate").pipe(Effect.flatMap(Schema.decodeUnknownEffect(TlaSnapshot))),
   };
 });
+
+// Each rule this repository's models guard, with the shortest trace once its switches are off.
+const guards = [
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["CLEANUP_ACTS_PAST_LATER_WORK"],
+    property: "stopReachesSource",
+    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["CLEANUP_INTERRUPTS_SOURCE"],
+    property: "stopReachesSource",
+    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["CLEANUP_MARKS_SETTLED_SOURCE"],
+    property: "stoppedSourceCannotDelegate",
+    steps: [
+      "commitStop",
+      "sendLaterWork",
+      "completeSource",
+      "reportBackgroundWork",
+      "holdLaterWork",
+      "runCleanup",
+      "delegateLocally",
+    ],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["STOP_MARKS_REMOTE_SOURCE", "CLEANUP_MARKS_SETTLED_SOURCE"],
+    property: "stoppedSourceCannotDelegate",
+    steps: ["commitStop", "sendLaterWork", "completeSource", "runCleanup", "followUpRemotely"],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["CLEANUP_REQUIRES_SCOPE"],
+    property: "laterWorkIsUntouched",
+    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["RETRY_LIFTS_LIMIT"],
+    property: "retriedRunCanDelegate",
+    steps: ["stopThread", "retryPreparation", "startPreparedRun"],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["RETRY_CANCELS_MARKER"],
+    property: "retriedRunCanDelegate",
+    steps: ["stopThread", "retryPreparation", "startPreparedRun"],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["RETRY_SPARES_LATER_RUNS"],
+    property: "stoppedWorkNeverStarts",
+    steps: [
+      "stopThread",
+      "sendLaterMessage",
+      "delegate",
+      "completeRun",
+      "retryPreparation",
+      "stopThread",
+      "retryPreparation",
+      "startWork",
+    ],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["RETRY_NEEDS_ENDED_RUN"],
+    property: "onlyAnEndedPreparationIsRetried",
+    steps: ["retryPreparation"],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["STOP_RAISES_LIMIT"],
+    property: "stoppedWorkNeverStarts",
+    steps: [
+      "stopThread",
+      "sendLaterMessage",
+      "delegate",
+      "completeRun",
+      "retryPreparation",
+      "stopThread",
+      "startWork",
+    ],
+  },
+  {
+    model: "summary-opt-out.tla.ts",
+    off: ["CHECKS_BEFORE_CALL"],
+    property: "callsOnlyWhileOn",
+    steps: ["startPass", "setSummaries", "callModel"],
+  },
+  {
+    model: "summary-opt-out.tla.ts",
+    off: ["CHECKS_BEFORE_SAVE"],
+    property: "savesOnlyWhileOn",
+    steps: ["startPass", "callModel", "setSummaries", "receiveReply", "saveSummary"],
+  },
+];
 
 const layer = Layer.merge(NodeServices.layer, NodeCrypto.layerDigest);
 const options = { timeout: 60_000 };
@@ -188,6 +290,38 @@ it.layer(layer)("TLA-ts worker", (it) => {
           sourceId: "tla-ts/omitted",
           sourceRevision: "2",
         });
+      }).pipe(Effect.scoped),
+    options,
+  );
+
+  it.effect(
+    "this repository's models all pass, and each fails once a guarded rule is off",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* path.fromFileUrl(new URL("../../..", import.meta.url));
+        const checker = yield* makeChecker;
+        const report = yield* checker.check(root);
+        const files = yield* fs.readDirectory(path.join(root, "tla"));
+        expect(files.toSorted()).toEqual(report.models.map(({ name }) => name));
+        expect(report.models.map(({ name, status }) => [name, status])).toEqual(
+          [...new Set(guards.map(({ model }) => model))].map((name) => [name, "checked"]),
+        );
+
+        const { write, check } = yield* session;
+        for (const { model, off, property, steps } of guards) {
+          const source = yield* fs.readFileString(path.join(root, "tla", model));
+          const mutant = off.reduce((text, rule) => {
+            const on = `const ${rule}: boolean = true;`;
+            expect(text).toContain(on);
+            return text.replace(on, `const ${rule}: boolean = false;`);
+          }, source);
+          yield* write("mutant.tla.ts", mutant);
+          expect((yield* check).models, off.join()).toEqual([
+            expect.objectContaining({ status: "violation", property, steps }),
+          ]);
+        }
       }).pipe(Effect.scoped),
     options,
   );
