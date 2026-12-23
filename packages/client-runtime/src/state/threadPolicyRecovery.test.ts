@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
   CommandId,

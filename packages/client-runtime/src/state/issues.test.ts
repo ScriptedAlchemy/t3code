@@ -8,7 +8,7 @@ import {
   type IssueListResult,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   createIssueCommentPager,
   createMergedIssueListAtoms,

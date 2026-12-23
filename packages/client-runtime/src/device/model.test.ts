@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { createDeviceModelSlot, type DeviceModelSource } from "./model.ts";
 
 const pro: DeviceModelSource = { id: "iphone-18-pro", url: "/pro.glb" };
@@ -10,8 +10,8 @@ function fixture() {
     resolve: (model: { dispose: () => void }) => void;
     reject: (error: Error) => void;
   }[] = [];
-  const install = vi.fn();
-  const load = vi.fn(
+  const install = rs.fn();
+  const load = rs.fn(
     (_source: DeviceModelSource, signal: AbortSignal) =>
       new Promise<{ dispose: () => void }>((resolve, reject) =>
         pending.push({ signal, resolve, reject }),
@@ -28,8 +28,8 @@ it("cancels superseded downloads and releases a late decoded model without insta
   expect(load).toHaveBeenCalledTimes(1);
   slot.set(max);
   expect(pending[0]!.signal.aborted).toBe(true);
-  const latest = { dispose: vi.fn() };
-  const stale = { dispose: vi.fn() };
+  const latest = { dispose: rs.fn() };
+  const stale = { dispose: rs.fn() };
   pending[1]!.resolve(latest);
   await Promise.resolve();
   pending[0]!.resolve(stale);

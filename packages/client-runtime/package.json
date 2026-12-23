@@ -905,7 +905,7 @@
     }
   },
   "scripts": {
-    "test": "vp test run"
+    "test": "rs test run"
   },
   "dependencies": {
     "@noble/hashes": "catalog:",
@@ -934,9 +934,10 @@
     "unbash": "^5.0.0"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
+    "@rstest/core": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
+    "effect-rstest": "catalog:",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
     "unified": "catalog:",

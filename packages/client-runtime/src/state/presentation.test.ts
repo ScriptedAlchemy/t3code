@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it, rs } from "effect-rstest";
 import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -97,7 +97,7 @@ describe("environment summary subscriptions", () => {
 
 describe("offline environments", () => {
   it("lists an environment once it stays disconnected past the grace period", () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     const h = harness();
     const stop = h.registry.subscribe(h.offlineEnvironmentIdsAtom, () => {});
     const offlineAfter = (phase: "connected" | "connecting" | "backoff" | "blocked") => {
@@ -110,9 +110,9 @@ describe("offline environments", () => {
     try {
       expect(offlineAfter("connected")).toEqual([]);
       expect(offlineAfter("backoff")).toEqual([]);
-      vi.advanceTimersByTime(OFFLINE_ENVIRONMENT_GRACE_MS - 1);
+      rs.advanceTimersByTime(OFFLINE_ENVIRONMENT_GRACE_MS - 1);
       expect(h.registry.get(h.offlineEnvironmentIdsAtom)).toEqual([]);
-      vi.advanceTimersByTime(1);
+      rs.advanceTimersByTime(1);
       expect(h.registry.get(h.offlineEnvironmentIdsAtom)).toEqual([FIRST, SECOND]);
       // A retry does not restart the grace period; only a connection does.
       expect(offlineAfter("connecting")).toEqual([FIRST, SECOND]);
@@ -123,7 +123,7 @@ describe("offline environments", () => {
     } finally {
       stop();
       h.registry.dispose();
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 });
