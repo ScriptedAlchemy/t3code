@@ -89,6 +89,11 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly wsBaseUrl: string;
       readonly bearerToken: string;
       readonly connectionMethod: ClientConnectionMethod;
+      /**
+       * Fails when the host is no longer at this address. Runs just before the token is sent: the
+       * environment id is public, so a server that took over the port could show the right one.
+       */
+      readonly confirmAddress?: Effect.Effect<void, ConnectionAttemptError>;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     readonly authorizeDpop: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
@@ -276,8 +281,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly wsBaseUrl: string;
       readonly bearerToken: string;
       readonly connectionMethod: ClientConnectionMethod;
+      readonly confirmAddress?: Effect.Effect<void, ConnectionAttemptError>;
     }) {
       const descriptor = yield* verifyDirectEndpoint(input);
+      yield* input.confirmAddress ?? Effect.void;
       const socket =
         options.directWebSocketHeaders === true
           ? yield* resolveDirectBearerWebSocketConnection({

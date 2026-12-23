@@ -462,6 +462,10 @@ const layerCapabilities = Layer.effectContext(
       deviceId: Effect.succeedNone,
     });
     const primaryAuth = ClientCapabilities.PrimaryEnvironmentAuth.of({
+      address: Effect.sync(() => {
+        const read = readPrimaryEnvironmentTargetResult(readDesktopBootstrapsResult());
+        return Option.fromNullishOr(read._tag === "Success" ? read.target?.target : null);
+      }),
       bearerToken: Effect.tryPromise({
         try: readDesktopPrimaryBearerToken,
         catch: (cause) =>

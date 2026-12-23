@@ -10,6 +10,9 @@ const TICKS = 3; // the owner publishes within this many looks, or never
 
 const TOKEN_WAITS: boolean = true;
 const ADDRESS_REREAD: boolean = true;
+const NOTICES_EXIT: boolean = true;
+const RECONNECT_REREADS: boolean = true;
+const RECONNECT_CONFIRMS: boolean = true;
 
 let owner: Owner = "none";
 let willPublish = true;
@@ -57,22 +60,38 @@ export function quit() {
 }
 
 let up = true;
+let believedReady = true; // what the desktop app tells a page that asks for the token
 let port: 1 | 2 = 1;
-let strangerOnOne = false;
+let strangerOnOne = false; // it copies the public environment id
 let asked: 0 | 1 | 2 = 0;
+let known: 1 | 2 = 1; // the address in the page's saved connection
+let connecting: 0 | 1 | 2 = 0;
 let leaked = false;
+let triedOldAddress = false;
 
+const receives = (to: 1 | 2) => {
+  if (to === 1 && strangerOnOne) leaked = true;
+};
+
+// Assumes the exit event arrives before another server can bind the port.
 export function die() {
+  if (!up) return;
   up = false;
+  if (NOTICES_EXIT) believedReady = false;
+}
+// A leftover child process closes the output, seconds after the exit.
+export function outputCloses() {
+  if (!up) believedReady = false;
 }
 // Another app's server takes the port while the own server is down.
 export function stranger() {
   if (!up && port === 1) strangerOnOne = true;
 }
 export function restart() {
-  if (up) return;
+  if (up || believedReady) return;
   if (strangerOnOne) port = 2;
   up = true;
+  believedReady = true;
 }
 // A page, reloaded or left open, wants to send its token to the address it knows.
 export function ask() {
@@ -80,12 +99,28 @@ export function ask() {
 }
 // getBearerToken in DesktopLocalEnvironmentAuth.ts, then atCurrentPrimaryAddress in the web app.
 export function send() {
-  if (asked === 0 || (TOKEN_WAITS && !up)) return;
-  const to = ADDRESS_REREAD ? port : asked;
-  if (to === 1 && strangerOnOne) leaked = true;
+  if (asked === 0 || (TOKEN_WAITS && !believedReady)) return;
+  receives(ADDRESS_REREAD ? port : asked);
   asked = 0;
 }
+// The page's poll in connection/platform.ts saves the current address.
+export function save() {
+  if (believedReady) known = port;
+}
+// makePrimaryBroker in connection/resolver.ts: the token, then the address, then who answers there.
+export function reconnect() {
+  if (connecting !== 0 || (TOKEN_WAITS && !believedReady)) return;
+  connecting = RECONNECT_REREADS ? port : known;
+  if (connecting !== port) triedOldAddress = true;
+}
+// authorizeBearer in authorization/service.ts, once the environment id matched.
+export function authorize() {
+  if (connecting === 0 || (RECONNECT_CONFIRMS && !believedReady)) return;
+  if (!RECONNECT_CONFIRMS || port === connecting) receives(connecting);
+  connecting = 0;
+}
 
+export const reconnectsStartAtTheCurrentAddress = () => !triedOldAddress;
 export const tokenReachesOnlyItsOwnServer = () => !leaked;
 export const waitsForAnOwnerThatIsStarting = () => !toldTooEarly;
 export const connectsOnlyToAPublishedOwner = () =>

@@ -1119,15 +1119,26 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 details: `pid=${pid} port=${config.value.bootstrap.port} cwd=${config.value.cwd}`,
               });
             }),
-            onExitObserved: () =>
-              updateActiveRun(runId, (run) => ({
-                ...run,
-                exitObserved: true,
-              })),
+            // Another app can take the port from here on, though a leftover child process may hold
+            // the output open for seconds.
+            onExitObserved: Effect.fn("desktop.backendInstance.onExitObserved")(function* () {
+              const wasReady = yield* SubscriptionRef.modify(state, (latest) =>
+                Option.getOrUndefined(latest.active)?.id === runId
+                  ? [
+                      latest.ready,
+                      {
+                        ...withActiveRun(runId, (run) => ({ ...run, exitObserved: true }))(latest),
+                        ready: false,
+                      },
+                    ]
+                  : [false, latest],
+              );
+              if (wasReady) yield* spec.onShutdown?.() ?? Effect.void;
+            }),
             onReady: Effect.fn("desktop.backendInstance.onReady")(function* (pid) {
               const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
                 const activeRun = Option.getOrUndefined(latest.active);
-                if (activeRun?.id !== runId) {
+                if (activeRun?.id !== runId || activeRun.exitObserved) {
                   return [false, latest] as const;
                 }
 

@@ -8,8 +8,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 
 import * as ConnectionResolver from "./resolver.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
+import * as TokenStore from "../authorization/tokenStore.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
@@ -20,7 +23,12 @@ import {
   type ConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
-import { ConnectionBlockedError, BearerConnectionTarget, type ConnectionTarget } from "./model.ts";
+import {
+  ConnectionBlockedError,
+  BearerConnectionTarget,
+  PrimaryConnectionTarget,
+  type ConnectionTarget,
+} from "./model.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
@@ -181,6 +189,94 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
 });
 
 describe("ConnectionResolver", () => {
+  // 3773 belongs to another app's server that copies the public environment id; ours moved to 3774.
+  it.effect.each([
+    { name: "while the token was held back", movesDuring: "token", reached: 3774 },
+    { name: "while the server's identity was read", movesDuring: "identity", reached: undefined },
+  ])("never sends the primary's token to its old port after a move $name", (testCase) =>
+    Effect.gen(function* () {
+      let port = 3773;
+      const withToken: string[] = [];
+      const address = Effect.sync(() =>
+        Option.some({
+          httpBaseUrl: `http://127.0.0.1:${port}/`,
+          wsBaseUrl: `ws://127.0.0.1:${port}/`,
+        }),
+      );
+      const layerFetch = RpcHttp.layerRemoteHttpClient(((input: RequestInfo | URL, init) => {
+        const request = new Request(input, init);
+        const url = new URL(request.url);
+        if (request.headers.has("authorization")) withToken.push(url.port);
+        if (url.pathname.endsWith("/environment")) {
+          if (testCase.movesDuring === "identity") port = 3774;
+          return Promise.resolve(
+            Response.json({
+              environmentId: ENVIRONMENT_ID,
+              label: "Copied",
+              platform: { os: "darwin", arch: "arm64" },
+              serverVersion: "0.0.0-test",
+              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+              capabilities: { repositoryIdentity: true },
+            }),
+          );
+        }
+        return Promise.resolve(
+          Response.json({ ticket: "ticket", expiresAt: "2099-01-01T00:00:00.000Z" }),
+        );
+      }) satisfies typeof fetch);
+      const unused = Layer.mergeAll(
+        Layer.mock(ManagedRelay.ManagedRelayDpopSigner, {}),
+        Layer.mock(ManagedRelay.ManagedRelayClient, { relayUrl: "https://relay.example.test" }),
+        Layer.mock(ClientCapabilities.CloudSession, {}),
+        Layer.mock(ClientCapabilities.RelayDeviceIdentity, {}),
+        Layer.mock(ClientCapabilities.SshEnvironmentGateway, {}),
+        Layer.mock(ClientCapabilities.LanDiscoveryVerifier, {}),
+        Layer.mock(TokenStore.RemoteDpopAccessTokenStore, {}),
+        Layer.mock(ConnectionProfileStore.ConnectionProfileStore, {}),
+        Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore, {}),
+      );
+      const resolver = yield* ConnectionResolver.ConnectionResolver.pipe(
+        Effect.provide(
+          ConnectionResolver.layer.pipe(
+            Layer.provide(RemoteEnvironmentAuthorization.layerWithOptions()),
+            Layer.provide(
+              Layer.mergeAll(
+                unused,
+                layerFetch,
+                Layer.succeed(ClientCapabilities.PrimaryEnvironmentAuth, {
+                  address,
+                  bearerToken: Effect.sync(() => {
+                    if (testCase.movesDuring === "token") port = 3774;
+                    return Option.some("desktop-token");
+                  }),
+                }),
+                Layer.succeed(ClientCapabilities.ClientPresentation, {
+                  metadata: { label: "Test Client", deviceType: "desktop", surface: "web" },
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const prepared = yield* resolver
+        .prepare(
+          catalogEntry(
+            new PrimaryConnectionTarget({
+              environmentId: ENVIRONMENT_ID,
+              label: "Local",
+              httpBaseUrl: "http://127.0.0.1:3773/",
+              wsBaseUrl: "ws://127.0.0.1:3773/",
+            }),
+          ),
+        )
+        .pipe(Effect.result);
+      expect(withToken).not.toContain("3773");
+      expect(
+        Result.isSuccess(prepared) ? Number(new URL(prepared.success.socketUrl).port) : undefined,
+      ).toBe(testCase.reached);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("rechecks the discovered endpoint before every bearer authorization", () =>
     Effect.gen(function* () {
       const checks = yield* Ref.make(0);
