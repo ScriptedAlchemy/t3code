@@ -166,6 +166,7 @@ export const makeConformanceAdapter = (
     let thread: OrchestrationV2ProviderThread | undefined;
     let active: ActiveTurn | undefined;
     let closed = false;
+    let replies = 0;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         closed = true;
@@ -217,7 +218,8 @@ export const makeConformanceAdapter = (
             }),
         ),
       );
-      const nativeId = `${turn.id}:reply:${message.messageId}`;
+      // Numbered per session, so an input received twice leaves two replies.
+      const nativeId = `${turn.id}:reply:${++replies}`;
       const nodeId = NodeId.make(`node:${nativeId}`);
       const replyId = MessageId.make(`message:${nativeId}`);
       const nativeItemRef = { driver, nativeId, strength: "strong" as const };

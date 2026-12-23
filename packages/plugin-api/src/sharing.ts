@@ -29,6 +29,7 @@ export const providerNodeShareKeys = [
   "@t3tools/provider-core/server/managedProvider",
   "@t3tools/shared/AgentScope",
   "@t3tools/shared/HostProcess",
+  "@t3tools/shared/cliArgs",
   "@t3tools/shared/shell",
   "effect-acp/client",
   "effect-acp/protocol",
