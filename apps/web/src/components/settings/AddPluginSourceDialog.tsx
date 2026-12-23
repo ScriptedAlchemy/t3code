@@ -16,7 +16,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import type { usePluginCatalog } from "./pluginCatalog";
-import { isProviderReleaseUrl } from "./pluginCatalog.logic";
+import { isProviderReleaseUrl, pluginDisplayText } from "./pluginCatalog.logic";
 
 type Step =
   | { readonly kind: "url" }
@@ -92,7 +92,7 @@ export function AddPluginSourceDialog({
                 {step.kind === "url"
                   ? gt`Add a plugin source`
                   : step.kind === "registry"
-                    ? gt`Add ${{ source: step.preview.name }}?`
+                    ? gt`Add ${{ source: pluginDisplayText(step.preview.name) }}?`
                     : gt`Install this plugin?`}
               </DialogTitle>
               <DialogDescription>
@@ -147,7 +147,7 @@ export function AddPluginSourceDialog({
                     <ul className="max-h-60 divide-y overflow-y-auto rounded-lg border px-3">
                       {step.preview.plugins.map((plugin) => (
                         <li key={plugin.pluginId} className="py-2 font-medium">
-                          {plugin.title}
+                          {pluginDisplayText(plugin.title)}
                         </li>
                       ))}
                     </ul>

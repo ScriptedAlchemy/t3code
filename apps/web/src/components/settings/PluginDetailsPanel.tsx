@@ -43,6 +43,8 @@ import {
   findCatalogPlugin,
   isOfficialPlugin,
   PEEKABOO_PLUGIN_ID,
+  pluginDisplayText,
+  pluginHomepage,
   pluginOrigin,
   pluginReleaseMismatch,
 } from "./pluginCatalog.logic";
@@ -172,7 +174,8 @@ function PluginSummary({
   readonly environmentLabel: string;
 }) {
   const gt = useGT();
-  const { installed, available, homepage } = plugin;
+  const { installed, available } = plugin;
+  const homepage = pluginHomepage(plugin.homepage);
   const locked = api.pending !== null || catalog.overridden[plugin.kind];
   const installing = api.pending === installKey(plugin);
   const from = installed?.source;
@@ -196,6 +199,7 @@ function PluginSummary({
               <Button
                 size="micro"
                 variant="ghost-muted"
+                title={homepage}
                 onClick={() => void ensureLocalApi().shell.openExternal(homepage)}
               >
                 <T context="link to a plugin's website">Website</T>
@@ -292,7 +296,8 @@ function PluginSummary({
         <p className="px-3 text-xs text-muted-foreground sm:px-4">
           {from?.type === "registry" ? (
             <T>
-              <Var>{from.name}</Var> was removed or turned off, so this plugin doesn't get updates.
+              <Var>{pluginDisplayText(from.name)}</Var> was removed or turned off, so this plugin
+              doesn't get updates.
             </T>
           ) : (
             <T>This plugin was installed from local files, so it doesn't get updates.</T>

@@ -1,4 +1,5 @@
 import type { PluginCatalog, PluginCatalogEntry, ServerProviderPlugin } from "@t3tools/contracts";
+import { parseUrl } from "@t3tools/shared/url";
 
 import { normalizeSearchText } from "~/lib/utils";
 
@@ -69,9 +70,19 @@ function listedByDefault(catalog: PluginCatalog, rows: ReadonlyArray<PluginCatal
   return rows.find((plugin) => isOfficialPlugin(catalog, plugin)) ?? rows[0];
 }
 
+/** Keep the direction of registry text from changing the source or warning beside it. */
+export function pluginDisplayText(text: string) {
+  return text.replace(/[\p{Bidi_Control}\p{Cc}]/gu, " ");
+}
+
+export function pluginHomepage(homepage: string | undefined) {
+  const url = homepage && parseUrl(homepage);
+  return url && url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
+}
+
 /** An address that names one plugin. Any other is read as a registry first. */
 export function isProviderReleaseUrl(url: string) {
-  return URL.parse(url)?.pathname.endsWith("/provider.json") === true;
+  return parseUrl(url)?.pathname.endsWith("/provider.json") === true;
 }
 
 /** Why this app and the environment can't use a provider plugin together, when their releases differ. */
