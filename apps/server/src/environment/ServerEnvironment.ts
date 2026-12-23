@@ -269,6 +269,7 @@ export const make = Effect.gen(function* () {
       skillsLibrary: true,
       providerPluginManagement: true,
       featureCompanionManagement: true,
+      pluginCatalog: true,
       textGeneratorUpdates: true,
       agentMcpServerUpdates: true,
       secretSourceCheck: true,
