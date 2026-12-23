@@ -6,6 +6,7 @@ import {
   appendBrowsePathSegment,
   ensureBrowseDirectoryPath,
   getBrowseParentPath,
+  pluginRefusedFolderMessage,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
 import {
@@ -160,6 +161,15 @@ function CheckoutRepositories({ member }: { member: SidebarProjectGroupMember })
           </Button>
         }
       />
+      {listQuery.data?.pluginRefusedFolders?.map((path) => (
+        <p
+          key={path}
+          role="alert"
+          className="px-3 py-2 text-xs wrap-anywhere text-warning-foreground sm:px-4"
+        >
+          {m(pluginRefusedFolderMessage(path))}
+        </p>
+      ))}
       {folders.length === 0 ? (
         <p className="px-3 py-2 text-base text-muted-foreground sm:px-4 sm:text-sm">
           <T>

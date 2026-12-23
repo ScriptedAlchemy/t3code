@@ -423,11 +423,13 @@ export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> => {
-  const found = new Set(discovered.map((folder) => folder.path));
   const added = trackedFolders
-    .filter((folder) => folder.discovered !== true && !found.has(folder.path))
+    .filter((folder) => folder.discovered !== true)
     .slice(0, PROJECT_TRACKED_FOLDERS_MAX);
-  return [...discovered.slice(0, PROJECT_TRACKED_FOLDERS_MAX - added.length), ...added];
+  // One that is both stays added: the choice outlives whatever the scan finds.
+  const chosen = new Set(added.map((folder) => folder.path));
+  const found = discovered.filter((folder) => !chosen.has(folder.path));
+  return [...found.slice(0, PROJECT_TRACKED_FOLDERS_MAX - added.length), ...added];
 };
 
 /**

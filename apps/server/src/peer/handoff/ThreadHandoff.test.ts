@@ -2035,3 +2035,73 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+it.live("a moved thread keeps a prompt cut by a restart from the agent there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const local = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, local);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "mcp",
+        commandId: CommandId.make("command:send:cut"),
+        threadId,
+        messageId: MessageId.make("message:cut"),
+        text: "Release the package.\nPUBLISH_EXACTLY_ONCE",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      // What ProviderRuntimeRecoveryService stores for a cut prompt.
+      const view = yield* a.orchestrator.getThreadProjection(threadId);
+      const run = view.runs[0]!;
+      const message = view.messages.find(({ id }) => id === run.userMessageId)!;
+      const item = view.turnItems.find((row) => row.type === "user_message")!;
+      const now = message.updatedAt;
+      yield* a.sink.write({
+        events: [
+          {
+            id: EventId.make("cut:run"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "interrupted" },
+          },
+          {
+            id: EventId.make("cut:message"),
+            type: "message.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...message, restartCut: true },
+          },
+          {
+            id: EventId.make("cut:item"),
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...item, restartCut: true } as OrchestrationV2TurnItem,
+          },
+        ],
+      });
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") throw new Error("not departed");
+      yield* idle(b.orchestrator, moved.threadId);
+      const [first] = yield* Ref.get(turns);
+      expect(first?.text).toContain("Continue where it left off.");
+      expect(first?.text).toContain("Release the package.");
+      expect(first?.text).toContain("It was not sent again.");
+      expect(first?.text).not.toContain("PUBLISH_EXACTLY_ONCE");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);

@@ -32,6 +32,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
+  draftSync,
 } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentCatalog } from "../connection/catalog";
@@ -673,6 +674,7 @@ export function releaseDraftAttachment(
     attachment.uploadedAttachmentId !== undefined &&
     attachment.uploadEnvironmentId !== undefined
   ) {
+    if (draftSync.usesUpload(attachment.uploadedAttachmentId)) return;
     releasePersistedAttachmentUpload({
       id: attachment.id,
       environmentId: attachment.uploadEnvironmentId,

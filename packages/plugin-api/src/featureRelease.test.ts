@@ -634,6 +634,50 @@ describe("paired feature release admission", () => {
     expect(() => decode({ ...canonical, evidence: { version: "2", openIssues: true } })).toThrow(
       "version 3",
     );
+    const reads = { openPullRequests: true, projectWorktrees: true, projectFolder: true };
+    const indexWorker = { localId: "index", version: 1 };
+    const projectReads = {
+      ...execution,
+      evidence: { version: "3", ...reads },
+      projectWorkers: [indexWorker],
+    };
+    expect(decode(projectReads).plugins[0]?.release.evidence).toEqual(projectReads.evidence);
+    for (const name of ["openPullRequests", "projectWorktrees", "projectFolder"]) {
+      expect(() =>
+        decode({
+          ...canonical,
+          projectWorkers: [indexWorker],
+          evidence: { version: "2", [name]: true },
+        }),
+      ).toThrow("version 3");
+    }
+    // These reads return ids that only a project worker can query.
+    for (const name of ["projectWorktrees", "projectFolder"]) {
+      expect(() => decode({ ...execution, evidence: { version: "3", [name]: true } })).toThrow(
+        "project worker",
+      );
+    }
+    // Linked callers arrive only through tools, so a tool must not reach a project operation.
+    expect(() =>
+      decode({
+        ...projectReads,
+        operations: [{ ...projectReads.operations[0], scope: "project" }],
+        tools: [
+          {
+            localId: "leak",
+            operationId: projectReads.operations[0]!.localId,
+            access: "read",
+            title: "Read a project",
+            description: "Reads a project.",
+            linkedEnvironments: true,
+          },
+        ],
+      }),
+    ).toThrow("unavailable operation");
+    // How an older host refuses a capability it does not know.
+    expect(() =>
+      decode({ ...execution, evidence: { version: "3", laterCapability: true } }),
+    ).toThrow("excess property");
   });
 
   it("bounds services, contexts and thread kinds across the whole selection", () => {

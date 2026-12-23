@@ -1,6 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   appendTrackedFolders,
+  pluginRefusedFolderMessage,
   suggestedTrackedFolders,
 } from "@t3tools/client-runtime/state/projects";
 import {
@@ -62,8 +63,12 @@ export function ProjectRepositoriesSection(props: {
     : NO_RESULT;
   const listResult = useAtomValue(listAtom);
   const refreshList = useAtomRefresh(listAtom);
+  const listing = AsyncResult.getOrElse(listResult, () => null);
   const folders: ReadonlyArray<ProjectTrackedFolder & { state?: WorkspaceFolderState }> =
-    AsyncResult.getOrElse(listResult, () => null)?.folders ?? tracked;
+    listing?.folders ?? tracked;
+  const refused = (listing?.pluginRefusedFolders ?? []).map((path) =>
+    m(pluginRefusedFolderMessage(path)),
+  );
   // Only a workspace file's folders are offered: the rest is found without asking.
   const scanResult = useAtomValue(
     canReadFiles
@@ -144,6 +149,7 @@ export function ProjectRepositoriesSection(props: {
       <GroupedSection title={props.title}>
         <TextBlock
           lines={[
+            ...refused,
             m(
               msg(
                 "Repositories inside this project's folder are part of it as soon as they are there.",
@@ -159,6 +165,7 @@ export function ProjectRepositoriesSection(props: {
   return (
     <GroupedSection title={props.title}>
       {[
+        ...(refused.length > 0 ? [<TextBlock key="refused" lines={refused} />] : []),
         ...folders.map((folder) => (
           <GroupedRow
             key={folder.path}

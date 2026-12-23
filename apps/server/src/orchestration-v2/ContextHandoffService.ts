@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { restartCutReason } from "@t3tools/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -27,7 +28,10 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { conversationEvidenceText } from "@t3tools/provider-core/server/conversationEvidence";
+import {
+  canReplayPrompt,
+  conversationEvidenceText,
+} from "@t3tools/provider-core/server/conversationEvidence";
 import {
   historicalMessageProvenance,
   messageProvenanceLabel,
@@ -276,7 +280,13 @@ function userMessageLabel(item: Extract<OrchestrationV2TurnItem, { type: "user_m
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message":
-      return `- ${userMessageLabel(item)}: ${compactText(item.text)}`;
+      return canReplayPrompt(item)
+        ? `- ${userMessageLabel(item)}: ${compactText(item.text)}`
+        : null;
+    case "error": {
+      const reason = item.runId === null ? undefined : restartCutReason([item], item.runId);
+      return reason === undefined ? null : `- ${conversationEvidenceText(reason)}`;
+    }
     case "assistant_message":
       return `- Assistant: ${compactText(item.text)}`;
     case "command_execution":
@@ -325,6 +335,7 @@ const SIDE_CHAT_DIGEST_TYPES = [
   "file_change",
   "checkpoint",
   "handoff",
+  "error",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 export interface SideChatDigestLine {
@@ -415,7 +426,9 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   const sections = items.flatMap((item) => {
     switch (item.type) {
       case "user_message":
-        return [{ label: userMessageLabel(item), body: conversationEvidenceText(item.text) }];
+        return canReplayPrompt(item)
+          ? [{ label: userMessageLabel(item), body: conversationEvidenceText(item.text) }]
+          : [];
       case "assistant_message":
         return [{ label: "Assistant", body: conversationEvidenceText(item.text) }];
       default:

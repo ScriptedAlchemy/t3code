@@ -94,11 +94,17 @@ const readConnection = (environmentId: EnvironmentId) =>
   appAtomRegistry.get(environmentConnectionAtom(connectionAtomRuntime, environmentId));
 
 function supportsProjectCode(
-  config: Pick<ServerConfig, "environment"> | null,
+  config: Pick<ServerConfig, "environment" | "featurePlugins"> | null,
   environmentId: EnvironmentId,
+  pluginId?: string,
 ) {
+  // The index can include nested repositories, and neither its matches nor its refresh events
+  // carry a folder proof. An unidentified consumer must satisfy every participating release.
   return (
     config?.environment.environmentId === environmentId &&
+    !config.featurePlugins?.some(
+      (plugin) => (pluginId === undefined || plugin.pluginId === pluginId) && plugin.projectFolder,
+    ) &&
     config.environment.capabilities.projectCode === true
   );
 }
@@ -117,6 +123,7 @@ export function createHostFeatureClient(
   lifetime: FeatureClientLifetime,
   canOperate = false,
   m?: M,
+  pluginId?: string,
 ): FeatureClient {
   const projectId = owner.projectId ?? null;
   const threadId = owner.threadId ?? null;
@@ -366,14 +373,14 @@ export function createHostFeatureClient(
     session !== null &&
     canReadFiles &&
     m !== undefined &&
-    supportsProjectCode(config, environmentId)
+    supportsProjectCode(config, environmentId, pluginId)
       ? {
           checkoutDescription: m(msg("Search the project's current checkout.")),
           search: async (text, signal, onRefresh) => {
             const query = text.trim();
             const readConfig = () =>
               appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-            const hasCapability = () => supportsProjectCode(readConfig(), environmentId);
+            const hasCapability = () => supportsProjectCode(readConfig(), environmentId, pluginId);
             if (!query || !hasCapability() || signal.aborted) return null;
             const method = WS_METHODS.projectCodeQuery;
             const input = {
@@ -564,13 +571,14 @@ function WebServiceScope(props: {
 }
 
 export function HostFeatureClientProvider(props: {
+  readonly pluginId: string;
   readonly scope: HostFeatureScope;
   /** A contribution's registration. Withdrawing it revokes the client before React unmounts it. */
   readonly isCurrent?: (() => boolean) | undefined;
   readonly subscribe?: ((listener: () => void) => () => void) | undefined;
   readonly children?: ReactNode;
 }) {
-  const { isCurrent, subscribe } = props;
+  const { isCurrent, subscribe, pluginId } = props;
   const m = useMessages();
   const locale = useLocale();
   const projectId = props.scope.projectId ?? null;
@@ -589,7 +597,7 @@ export function HostFeatureClientProvider(props: {
     projectId !== null &&
     threadId === null &&
     canReadFiles &&
-    supportsProjectCode(config, environmentId)
+    supportsProjectCode(config, environmentId, pluginId)
       ? locale
       : null;
   const bind = () => {
@@ -613,6 +621,7 @@ export function HostFeatureClientProvider(props: {
         lifetime,
         canOperate,
         m,
+        pluginId,
       ),
       service: createWebServiceClient(container, owner, lifetime),
     };
@@ -622,6 +631,7 @@ export function HostFeatureClientProvider(props: {
       isCurrent,
       subscribe,
       projectSearchLocale,
+      pluginId,
       environmentId,
       projectId,
       threadId,
@@ -637,6 +647,7 @@ export function HostFeatureClientProvider(props: {
   };
   const [binding, setBinding] = useState(bind);
   if (
+    binding.pluginId !== pluginId ||
     binding.isCurrent !== isCurrent ||
     binding.subscribe !== subscribe ||
     binding.projectSearchLocale !== projectSearchLocale ||

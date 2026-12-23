@@ -29,6 +29,7 @@ import {
   ProviderThreadId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ServerSettings as ServerSettingsSchema,
   TextGenerationError,
   ThreadId,
@@ -1765,6 +1766,52 @@ it.effect(
           .sources[0]?.result,
         { state: "unavailable", reason: "changed" },
       );
+    }).pipe(Effect.provide(makeLayer(model.generate, optedIn)));
+  },
+);
+
+it.effect.each(["agent-sent", "delegated", "scheduled"] as const)(
+  "excludes a cut %s prompt from new and previously generated summaries",
+  (kind) => {
+    const model = citing();
+    return Effect.gen(function* () {
+      yield* seed;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const prompt = messageEvent(0, rawText(0));
+      if (prompt.type !== "message.updated") return yield* Effect.die("Expected a message");
+      const original = {
+        ...prompt.payload,
+        ...(kind === "scheduled"
+          ? { scheduledTaskId: ScheduledTaskId.make("schedule") }
+          : {
+              createdBy: "agent" as const,
+              creationSource: "mcp" as const,
+              senderThreadId: ThreadId.make(kind),
+            }),
+        attachments: [
+          {
+            type: "image" as const,
+            id: "cut-image",
+            name: "cut.png",
+            mimeType: "image/png",
+            sizeBytes: 42,
+          },
+        ],
+      };
+      yield* projections.apply({ ...prompt, payload: original });
+      yield* summarize;
+      const summary = yield* onlySummary;
+      yield* projections.apply({
+        ...prompt,
+        id: EventId.make("restart-cut"),
+        payload: { ...original, restartCut: true },
+      });
+      const service = yield* ConversationSummaries.ConversationSummaries;
+      assert.equal((yield* service.describe({ ...scope, summaryId: summary.id })).state, "stale");
+      yield* summarize;
+      assert.lengthOf(model.calls, 2);
+      assert.isTrue(model.calls[1]!.messages.every((message) => message.text !== rawText(0)));
+      assert.notInclude(JSON.stringify(model.calls[1]!.messages), "cut-image");
     }).pipe(Effect.provide(makeLayer(model.generate, optedIn)));
   },
 );

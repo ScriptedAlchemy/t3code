@@ -62,27 +62,33 @@ export class ElectronProtocolUnregistrationError extends Schema.TaggedError<Elec
   }
 }
 
-interface DesktopAssets {
+interface PluginAssets<Selection> {
+  readonly selection: Selection;
+  readonly webFiles: ReadonlyMap<string, Uint8Array>;
+}
+interface DesktopPlugins {
+  readonly features?: PluginAssets<BrowserFeatureSelection> | undefined;
+  readonly providers?: PluginAssets<ProviderPluginSelection> | undefined;
+}
+interface DesktopAssets extends DesktopPlugins {
   readonly assetDirectory: string;
-  readonly features?:
-    | {
-        readonly selection: BrowserFeatureSelection;
-        readonly webFiles: ReadonlyMap<string, Uint8Array>;
-      }
-    | undefined;
-  readonly providers?:
-    | {
-        readonly selection: ProviderPluginSelection;
-        readonly webFiles: ReadonlyMap<string, Uint8Array>;
-      }
-    | undefined;
 }
 
 export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
   readonly clerkFrontendApiHostname: string | undefined;
   readonly custom: () => CustomFrontendSource | undefined;
-} & (DesktopAssets | { readonly targetOrigin: URL });
+} & (
+  | {
+      readonly assetDirectory: string;
+      /**
+       * What the window may load. Read again for each page load, so a reload drops the code of a
+       * plugin that was uninstalled or is not allowed any more.
+       */
+      readonly plugins?: Effect.Effect<DesktopPlugins>;
+    }
+  | { readonly targetOrigin: URL }
+);
 
 export class ElectronProtocol extends Context.Service<
   ElectronProtocol,
@@ -265,10 +271,9 @@ export const make = Effect.gen(function* () {
       if (yield* Ref.get(registered)) return;
 
       const contentSecurityPolicy = makeDesktopContentSecurityPolicy(input);
-      const bundledContentSecurityPolicy =
-        "providers" in input && input.providers
-          ? makeDesktopContentSecurityPolicy(input, remoteWebOrigins(input.providers.selection))
-          : contentSecurityPolicy;
+      const readPlugins: Effect.Effect<DesktopPlugins> =
+        ("plugins" in input ? input.plugins : undefined) ?? Effect.succeed({});
+      let plugins: Promise<DesktopPlugins> | undefined;
 
       yield* Effect.acquireRelease(
         Effect.try({
@@ -276,9 +281,17 @@ export const make = Effect.gen(function* () {
             Electron.protocol.handle(input.scheme, async (request) => {
               const custom = input.custom();
               const source = custom ?? input;
+              if (plugins === undefined || isDocumentRequest(request)) {
+                plugins = runPromise(readPlugins);
+              }
+              const bundled = custom ? {} : await plugins;
               const response = await runPromise(
                 "assetDirectory" in source
-                  ? serveDesktopAsset(request, source, !!custom)
+                  ? serveDesktopAsset(
+                      request,
+                      { ...bundled, assetDirectory: source.assetDirectory },
+                      !!custom,
+                    )
                   : proxyRequest(request, source, DESKTOP_HOST).pipe(
                       Effect.catchTags({
                         ElectronProtocolFetchError: (error) =>
@@ -304,7 +317,12 @@ export const make = Effect.gen(function* () {
                   },
                 });
               }
-              const policy = custom ? contentSecurityPolicy : bundledContentSecurityPolicy;
+              const policy = bundled.providers
+                ? makeDesktopContentSecurityPolicy(
+                    input,
+                    remoteWebOrigins(bundled.providers.selection),
+                  )
+                : contentSecurityPolicy;
               if ("assetDirectory" in source) {
                 response.headers.set("Content-Security-Policy", policy);
                 return response;

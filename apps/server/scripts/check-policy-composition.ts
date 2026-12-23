@@ -815,9 +815,14 @@ const composeRestored = Effect.fn("PolicyComposition.composeRestored")(function*
   selection: Selection,
   previous: Composed,
   partial: Effect.Success<ReturnType<typeof composeWithoutRouting>>,
+  order: Order,
 ) {
   const remotes = makeRemotes();
   return yield* Effect.gen(function* () {
+    NodeAssert.deepEqual(
+      remotes.loaded(),
+      orders[order].map((role) => plugins[role].identity.pluginId),
+    );
     NodeAssert.deepEqual(yield* inspectAll, partial);
     NodeAssert.deepEqual(yield* readPolicy(threads.restored), previous.policy);
     yield* respond(responseTo(pendingApproval(previous.state.restored)), "approved");
@@ -833,6 +838,33 @@ const composeRestored = Effect.fn("PolicyComposition.composeRestored")(function*
     return state;
   }).pipe(Effect.provide(layerHost(filename, selection, remotes.load)), Effect.scoped);
 });
+
+const composeWithoutContinuation = Effect.fn("PolicyComposition.composeWithoutContinuation")(
+  function* (
+    filename: string,
+    selection: Selection,
+    previous: Effect.Success<ReturnType<typeof composeRestored>>,
+  ) {
+    const remotes = makeRemotes("continuation");
+    const threadId = ThreadId.make("composition:routing-alone");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      NodeAssert.deepEqual(remotes.loaded(), [compositionRoutingIdentity.pluginId]);
+      NodeAssert.deepEqual((yield* readPolicy(threads.refused)).availability, {
+        available: false,
+        reason: "unavailable",
+      });
+      yield* orchestrator.dispatch(send(threads.refused, "again")).pipe(Effect.flip);
+      yield* startThread(threadId, selectionOf("routing"));
+      const proposed = yield* inspect(threadId);
+      assertInertRouting(proposed, "pending");
+      yield* respond(responseTo(pendingApproval(proposed)), "approved");
+      assertRoutedOnce(yield* inspect(threadId), proposed, threadId);
+      NodeAssert.deepEqual(remotes.calls(), { routing: 1, continuation: 0 });
+      NodeAssert.deepEqual(yield* inspectAll, previous, "the other threads are untouched");
+    }).pipe(Effect.provide(layerHost(filename, selection, remotes.load)), Effect.scoped);
+  },
+);
 
 /** Everything but the times and the digests that cover them must match between the two orders. */
 const comparable = (state: ThreadState) => ({
@@ -1225,7 +1257,7 @@ const checkComposition = Effect.fn("PolicyComposition.checkComposition")(functio
   });
   NodeAssert.deepEqual(reverse, forward);
   yield* Console.log(
-    "Policy composition passed in both plugin orders with the same work identities and outcomes. Ordinary chat, Stop and the other plugin kept working while one plugin's code was missing.",
+    "Policy composition passed in both plugin orders with the same work identities and outcomes. The same database also reopened with the order reversed. Ordinary chat, Stop and the other plugin kept working while either plugin's code was missing.",
   );
 });
 
@@ -1239,7 +1271,11 @@ const composeCommand = Command.make(
     const selection = yield* serveReleases(orders[order]);
     const both = yield* composeBoth(database, selection, order);
     const partial = yield* composeWithoutRouting(database, selection, both);
-    const state = yield* composeRestored(database, selection, both, partial);
+    // The plugins come back in the other order over the same database.
+    const other = order === "forward" ? "reverse" : "forward";
+    const restored = { ...selection, plugins: selection.plugins.toReversed() };
+    const state = yield* composeRestored(database, restored, both, partial, other);
+    yield* composeWithoutContinuation(database, restored, state);
     const outcome = Object.fromEntries(
       Object.entries(state).map(([name, value]) => [name, comparable(value)]),
     );

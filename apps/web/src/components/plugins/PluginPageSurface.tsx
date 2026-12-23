@@ -263,6 +263,7 @@ function RegisteredPage({
       <Suspense>
         {scope.environmentId ? (
           <HostFeatureClientProvider
+            pluginId={page.pluginId}
             isCurrent={retained ? visit.isCurrent : undefined}
             scope={{
               environmentId: scope.environmentId,

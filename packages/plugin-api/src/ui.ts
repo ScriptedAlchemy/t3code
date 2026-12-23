@@ -434,7 +434,10 @@ export function useComposerController() {
   return { controller, snapshot, actions: controller.actions };
 }
 
+type RenderComposerContribution = (entry: RegisteredUiComponent, children: ReactNode) => ReactNode;
+
 interface ComposerFrame {
+  readonly renderContribution: RenderComposerContribution | undefined;
   readonly registry: ComposerUiRegistry;
   readonly controller: ComposerController;
   readonly snapshot: ComposerUiRegistrySnapshot;
@@ -644,14 +647,15 @@ function createComposerContributionLease(
 }
 
 function ComposerContribution({
-  entry: { id, instanceId, Component },
-  frame: { registry, controller },
+  entry,
+  frame: { registry, controller, renderContribution },
   Original,
 }: {
   readonly entry: RegisteredUiComponent;
   readonly frame: ComposerFrame;
   readonly Original: ComponentType;
 }) {
+  const { id, instanceId, Component } = entry;
   const lease = useMemo(
     () => createComposerContributionLease(registry, controller, id, instanceId),
     [registry, controller, id, instanceId],
@@ -661,10 +665,11 @@ function ComposerContribution({
     lease.resume();
     return lease.revoke;
   }, [lease]);
+  const child = createElement(Component, { Original, parts: ComposerParts });
   return createElement(
     ComposerControllerProvider,
     { controller: lease.controller },
-    createElement(Component, { Original, parts: ComposerParts }),
+    renderContribution ? renderContribution(entry, child) : child,
   );
 }
 
@@ -691,6 +696,7 @@ function ComposerStep({ frame }: { readonly frame: ComposerFrame }): ReactNode {
 }
 
 export function ComposerExtensionSurface(props: {
+  readonly renderContribution?: RenderComposerContribution;
   readonly surface?: "footer" | "editor";
   readonly registry: ComposerUiRegistry;
   readonly controller: ComposerController;
@@ -716,6 +722,7 @@ export function ComposerExtensionSurface(props: {
   if (steps.length === 0 && (editor || snapshot.toolbar.length === 0)) return props.children;
   const frame: ComposerFrame = Object.freeze({
     registry: props.registry,
+    renderContribution: props.renderContribution,
     controller: props.controller,
     snapshot,
     steps,
@@ -765,6 +772,7 @@ function CheckComposerLayout(props: {
 }
 
 export function ComposerLayoutSurface(props: {
+  readonly renderContribution?: RenderComposerContribution;
   readonly registry: ComposerUiRegistry;
   readonly controller: ComposerController;
   readonly parts: ComposerHostParts;
@@ -782,6 +790,7 @@ export function ComposerLayoutSurface(props: {
   if (!entry) return props.children;
   const frame = {
     registry: props.registry,
+    renderContribution: props.renderContribution,
     controller: props.controller,
     snapshot,
     steps: [],
@@ -796,6 +805,10 @@ export function ComposerLayoutSurface(props: {
     props.registry.reportRenderFailure(entry.id, error);
     props.onError?.(error, entry.id);
   };
+  const layout = createElement(entry.Component, {
+    Original: OriginalComposerLayout,
+    parts: ComposerParts,
+  });
   return createElement(
     ComposerContributionBoundary,
     { key: `${entry.id}:${entry.instanceId}`, entry, frame, fallback: props.children },
@@ -808,10 +821,7 @@ export function ComposerLayoutSurface(props: {
         createElement(
           ComposerLayoutContext,
           { value: { parts: props.parts, tracker } },
-          createElement(entry.Component, {
-            Original: OriginalComposerLayout,
-            parts: ComposerParts,
-          }),
+          props.renderContribution ? props.renderContribution(entry, layout) : layout,
           createElement(CheckComposerLayout, { tracker, report }),
         ),
       ),

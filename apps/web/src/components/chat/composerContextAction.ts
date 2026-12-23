@@ -130,7 +130,17 @@ export function bindComposerContext(scope: PluginOperationScope, entry: Register
   ) {
     if (signal.aborted || !current()) throw unavailable();
     const lifetime = createFeatureClientLifetime(current);
-    const client = createHostFeatureClient(boundScope, session, config, true, false, lifetime);
+    const client = createHostFeatureClient(
+      boundScope,
+      session,
+      config,
+      true,
+      false,
+      lifetime,
+      false,
+      undefined,
+      pluginId,
+    );
     const identity = {
       pluginId,
       releaseId,

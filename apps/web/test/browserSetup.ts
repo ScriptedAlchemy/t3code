@@ -1,6 +1,8 @@
 import { beforeEach } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
+import type { RealTabAction } from "./realTabs";
+
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
@@ -9,6 +11,8 @@ declare module "vite-plus/test/browser" {
     pointerDown: () => Promise<void>;
     /** Defined in vite.config.ts. Releases the primary button. */
     pointerUp: () => Promise<void>;
+    /** Defined in test/realTabs.ts. Drives another tab of this browser, which shares its storage. */
+    realTab: (name: string, action: RealTabAction) => Promise<unknown>;
   }
 }
 

@@ -14,7 +14,7 @@ export interface DeferredStorage<TValue> {
   flush: () => boolean;
 }
 
-export function createMemoryStorage(): StateStorage {
+export function createMemoryStorage(): StateStorage & Pick<Storage, "key" | "length"> {
   const store = new Map<string, string>();
   return {
     getItem: (name) => store.get(name) ?? null,
@@ -23,6 +23,10 @@ export function createMemoryStorage(): StateStorage {
     },
     removeItem: (name) => {
       store.delete(name);
+    },
+    key: (index) => [...store.keys()][index] ?? null,
+    get length() {
+      return store.size;
     },
   };
 }

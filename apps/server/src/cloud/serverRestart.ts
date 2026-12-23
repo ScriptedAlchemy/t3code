@@ -1,6 +1,7 @@
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE, ServerRestartError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -9,6 +10,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
 import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { RequestedRestart } from "./requestedRestart.ts";
 import { SERVICE_UNIT_ENV } from "./serviceProtocol.ts";
 
 /**
@@ -34,7 +36,12 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
   const unit = (yield* HostProcess.Environment)[SERVICE_UNIT_ENV];
-  const restart = yield* DatabaseStorage.ServerRestart;
+  const supervised = yield* DatabaseStorage.ServerRestart;
+  const requested = yield* RequestedRestart;
+  const restart =
+    supervised !== null && requested !== null
+      ? Deferred.succeed(requested, undefined).pipe(Effect.asVoid)
+      : supervised;
 
   return ServerRestart.of({
     request: Effect.gen(function* () {
@@ -54,13 +61,15 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore({ log: true }));
       }
       // Shutdown otherwise releases the T3 Connect tunnel, and a new one takes minutes to resolve.
-      yield* fs
-        .writeFileString(
-          path.join(config.baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE),
-          "",
-          { mode: 0o600 },
-        )
-        .pipe(Effect.ignore({ log: true }));
+      const runtimeDir = path.join(config.baseDir, "runtime");
+      yield* fs.makeDirectory(runtimeDir, { recursive: true }).pipe(
+        Effect.andThen(
+          fs.writeFileString(path.join(runtimeDir, DESKTOP_UPDATE_RESTART_MARKER_FILE), "", {
+            mode: 0o600,
+          }),
+        ),
+        Effect.ignore({ log: true }),
+      );
       yield* Effect.logInfo("Restarting on request");
       yield* restart.pipe(Effect.delay("500 millis"), Effect.forkDetach);
     }).pipe(Effect.withSpan("ServerRestart.request")),

@@ -296,6 +296,8 @@ export const ServerFeaturePlugin = Schema.Struct({
   title: Schema.optionalKey(Schema.NonEmptyString),
   releaseId: Identifier,
   hostApiVersion: Identifier,
+  /** This release requires per-folder decisions for project data. */
+  projectFolder: Schema.optionalKey(Schema.Literal(true)),
   /** An active project worker can supply canonical owners of pending requests. */
   projectExecutionEvidence: Schema.optionalKey(Schema.Struct({ includeArchived: Schema.Boolean })),
   available: Schema.Boolean,
