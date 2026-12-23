@@ -9,8 +9,8 @@
     "push:android:watch": "node scripts/android-push-watch.ts",
     "tunnels:census": "node scripts/tunnel-census.ts",
     "destroy": "alchemy destroy",
-    "test": "vp test run --config ../../vite.config.ts --dir .",
-    "test:live": "vp test run --config ../../vite.config.ts stories/LiveStage.e2e.test.ts"
+    "test": "rs test run -c rstack.config.ts",
+    "test:live": "rs test run -c rstack.config.ts stories/LiveStage.e2e.test.ts"
   },
   "dependencies": {
     "@alchemy.run/axiom": "catalog:",
@@ -35,10 +35,11 @@
     "@alchemy.run/test": "catalog:",
     "@cloudflare/workers-types": "catalog:",
     "@effect/platform-node": "catalog:",
-    "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "0.3.15",
+    "@rstest/core": "catalog:",
     "@types/node": "catalog:",
     "drizzle-kit": "1.0.0-rc.5",
+    "effect-rstest": "catalog:",
     "pg": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:"

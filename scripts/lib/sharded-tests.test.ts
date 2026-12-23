@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- verifies Vitest discovery in a disposable project.
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

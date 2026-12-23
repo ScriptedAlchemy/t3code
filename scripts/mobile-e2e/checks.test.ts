@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import { layoutChecks, type Snapshot, type SnapshotNode } from "./checks.ts";
 
