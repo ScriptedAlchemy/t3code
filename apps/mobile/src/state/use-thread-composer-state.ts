@@ -84,6 +84,7 @@ import { selectPendingAcknowledgedMessages } from "../features/threads/pending-t
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import type { SideChatMessage, SideChatSettings } from "../features/threads/startSideChatTurn";
+import { sendSideMessage, type SideMessageAttempt } from "./sent-side-messages";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
@@ -238,6 +239,7 @@ export function useThreadComposerState(input: {
     source: ScopedThreadRef,
     message: SideChatMessage,
     settings: SideChatSettings,
+    attempt: SideMessageAttempt,
   ) => Promise<boolean>;
 }) {
   const {
@@ -757,60 +759,53 @@ export function useThreadComposerState(input: {
         const fileHolds = attachments
           .filter(isFileBackedComposerAttachment)
           .map(retainComposerAttachmentFileForPreview);
-        clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
-        const started = await settlePromise(async () => {
-          const prepared = await Effect.runPromise(
-            prepareTurnAttachments({
-              environmentId: thread.environmentId,
-              attachments,
-              supportsImageUploads: true,
-              uploadAttachment: (attachment) =>
-                uploadComposerAttachmentShared(thread.environmentId, attachment),
-            }),
-          );
-          if (prepared.status !== "ready") return false;
-          return input.startSideChat(
-            { environmentId: thread.environmentId, threadId: thread.id },
-            {
-              ...serializeComposerMessageForServer(
-                restoreAttachmentOnlyBootstrapPrompt(
-                  sideChatCommand.prompt,
-                  prepared.attachments.length > 0,
-                ),
-                uploadedComposerContext(draft.context, attachments, prepared.attachments),
-              ),
-              attachments: prepared.attachments,
-              titleSeed: deriveThreadTitleSeed(
-                { text: sideChatCommand.prompt, attachments },
-                resolve,
-              ),
-            },
-            {
-              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-              interactionMode: sendInteractionMode,
-              modelSelection,
-            },
-          );
-        });
-        if (AsyncResult.isSuccess(started) && started.value) {
-          scheduleUnusedComposerAttachmentCleanup(attachments);
-        } else {
-          // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
-          // A failed disk write still leaves the merged draft in memory, and the append saves again.
-          await mergeComposerDraftContent(threadKey, {
-            text: draft.text,
-            context: draft.context,
-            attachments: [],
-          }).catch(() => undefined);
-          appendComposerDraftAttachments(threadKey, attachments, { restore: true });
-          if (AsyncResult.isFailure(started)) {
-            const error = squashAtomCommandFailure(started);
-            const m = await getMessages();
-            Dialog.alert(
-              m(msg("Side chat not started")),
-              errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
+        const settings = {
+          runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+          interactionMode: sendInteractionMode,
+          modelSelection,
+        };
+        const started = await sendSideMessage({
+          draftKey: threadKey,
+          settings,
+          send: async (attempt) => {
+            const prepared = await Effect.runPromise(
+              prepareTurnAttachments({
+                environmentId: thread.environmentId,
+                attachments,
+                supportsImageUploads: true,
+                uploadAttachment: (attachment) =>
+                  uploadComposerAttachmentShared(thread.environmentId, attachment),
+              }),
             );
-          }
+            if (prepared.status !== "ready") return false;
+            return input.startSideChat(
+              { environmentId: thread.environmentId, threadId: thread.id },
+              {
+                ...serializeComposerMessageForServer(
+                  restoreAttachmentOnlyBootstrapPrompt(
+                    sideChatCommand.prompt,
+                    prepared.attachments.length > 0,
+                  ),
+                  uploadedComposerContext(draft.context, attachments, prepared.attachments),
+                ),
+                attachments: prepared.attachments,
+                titleSeed: deriveThreadTitleSeed(
+                  { text: sideChatCommand.prompt, attachments },
+                  resolve,
+                ),
+              },
+              settings,
+              attempt,
+            );
+          },
+        });
+        if (AsyncResult.isFailure(started)) {
+          const error = squashAtomCommandFailure(started);
+          const m = await getMessages();
+          Dialog.alert(
+            m(msg("Side chat not started")),
+            errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
+          );
         }
         startingSideChatRef.current = false;
         for (const release of fileHolds) release();

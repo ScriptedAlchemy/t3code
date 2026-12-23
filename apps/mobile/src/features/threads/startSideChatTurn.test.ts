@@ -1,4 +1,5 @@
 import {
+  CommandId,
   EnvironmentId,
   MessageId,
   ProviderInstanceId,
@@ -39,6 +40,7 @@ function server(stored: ProviderInteractionMode, refused?: string) {
         interactionMode,
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
       },
+      commandId: CommandId.make("command"),
       messageId: MessageId.make("message"),
       createdAt: "2026-12-22T00:00:00.000Z",
       setRuntimeMode: command("permissions", (input) => Object.assign(modes, input)),

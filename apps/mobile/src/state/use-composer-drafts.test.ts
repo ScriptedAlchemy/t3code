@@ -156,7 +156,8 @@ vi.mock("../lib/composerImages", async (importOriginal) => ({
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
 }));
 
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
+const uuid = vi.hoisted(() => vi.fn(() => "uuid"));
+vi.mock("../lib/uuid", () => ({ uuidv4: uuid }));
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
 vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
 vi.mock("./session", () => ({ environmentSession: {} }));
@@ -168,6 +169,10 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   runAtomCommand: () => {
     throw new Error("Unexpected network command in the inline read test");
   },
+  settlePromise: async (run: () => Promise<unknown>) => ({
+    _tag: "Success",
+    value: await run(),
+  }),
   squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
 }));
 
@@ -185,6 +190,11 @@ import type { RestorableHeldMessage } from "@t3tools/client-runtime/thread-polic
 import { heldMessageDraftContent } from "../lib/heldMessageDraft";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
+import {
+  sendSideMessage,
+  settleSentSideMessage,
+  type SideMessageAttempt,
+} from "./sent-side-messages";
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
@@ -2054,5 +2064,153 @@ describe("putting a held approval message back", () => {
       "Knowledge one",
       "Knowledge two",
     ]);
+  });
+});
+
+describe("a /side message while its side chat starts", () => {
+  const draftKey = "environment-1:thread-1";
+  const attachment = {
+    type: "file",
+    id: "file-1",
+    name: "build.log",
+    mimeType: "text/plain",
+    sizeBytes: 3,
+    fileUri: "file:///documents/build.log",
+  } as DraftComposerAttachment;
+  const settings = {
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+    runtimeMode: "approval-required",
+    interactionMode: "plan",
+  } as const;
+  const draft = () => getComposerDraftSnapshot(draftKey);
+  const messages = () => draft().sentSideMessages ?? [];
+  const text = "/side why?";
+
+  function write() {
+    let next = 0;
+    uuid.mockImplementation(() => `uuid-${next++}`);
+    onTestFinished(() => void uuid.mockImplementation(() => "uuid"));
+    setComposerDraftText(draftKey, text);
+    appendComposerDraftAttachments(draftKey, [attachment]);
+  }
+  /** Sends the draft and returns once its side chat may start; `answer` ends the attempt. */
+  async function send() {
+    const answer = Promise.withResolvers<boolean>();
+    const reached = Promise.withResolvers<SideMessageAttempt>();
+    const done = sendSideMessage({
+      draftKey,
+      settings,
+      send: (attempt) => {
+        reached.resolve(attempt);
+        return answer.promise;
+      },
+    });
+    return { attempt: await reached.promise, finish: answer.resolve, done };
+  }
+  /** Ends the app without saving, and starts it from the file. */
+  async function kill() {
+    resetComposerDraftsLoadState();
+    appAtomRegistry.set(composerDraftsAtom, {});
+    ensureComposerDraftsLoaded();
+    await waitForComposerDraftsLoaded();
+  }
+
+  it.each([false, null])(
+    "comes back after the app is killed when the server says %s, and goes out as the same message",
+    async (arrived) => {
+      write();
+      const { attempt } = await send();
+      await kill();
+      expect(draft().text).toBe("");
+      expect(messages()).toMatchObject([{ ...attempt.ids, status: "unconfirmed" }]);
+      // The saved message still owns its file.
+      await releaseUnusedComposerAttachmentFiles([attachment]);
+      expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+
+      await settleSentSideMessage(draftKey, attempt.ids.messageId, arrived);
+      expect(draft()).toMatchObject({ text, attachments: [attachment], ...settings });
+      // It is still the same message after another restart.
+      await flushComposerDrafts();
+      await kill();
+      const again = await send();
+      expect(again.attempt).toMatchObject({ ids: attempt.ids, sentBefore: true });
+      again.finish(true);
+      await again.done;
+      expect(messages()).toEqual([]);
+      expect(draft()).toMatchObject({ text: "", attachments: [] });
+    },
+  );
+
+  it("does not come back once its side chat has it", async () => {
+    write();
+    const { attempt } = await send();
+    await kill();
+    await settleSentSideMessage(draftKey, attempt.ids.messageId, true);
+    expect(draft().text).toBe("");
+    expect(messages()).toEqual([]);
+    await vi.waitFor(() =>
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(attachment.fileUri),
+    );
+  });
+
+  it("joins what was typed since, before or after the app was killed", async () => {
+    write();
+    const { attempt } = await send();
+    setComposerDraftText(draftKey, "typed before");
+    await flushComposerDrafts();
+    resetComposerDraftsLoadState();
+    appAtomRegistry.set(composerDraftsAtom, {});
+    // Typing can start before the file is read.
+    setComposerDraftText(draftKey, "typed early");
+    ensureComposerDraftsLoaded();
+    await waitForComposerDraftsLoaded();
+    await settleSentSideMessage(draftKey, attempt.ids.messageId, false);
+    expect(draft()).toMatchObject({ text: `typed early\n\n${text}`, attachments: [attachment] });
+    expect(messages()).toEqual([]);
+  });
+
+  it.each([
+    { outcome: "fails", refused: false },
+    { outcome: "is refused", refused: true },
+  ])("keeps its ids when it $outcome unless the server refused it", async ({ refused }) => {
+    write();
+    const first = await send();
+    if (refused) first.attempt.onRefused();
+    first.finish(false);
+    await first.done;
+    expect(draft()).toMatchObject({ text, attachments: [attachment] });
+    const second = await send();
+    expect(second.attempt.sentBefore).toBe(!refused);
+    if (refused) expect(second.attempt.ids.messageId).not.toBe(first.attempt.ids.messageId);
+    else expect(second.attempt.ids).toEqual(first.attempt.ids);
+  });
+
+  it("is a new message once edited, even back to the same words", async () => {
+    write();
+    const { attempt, finish, done } = await send();
+    finish(false);
+    await done;
+    updateComposerDraftSettings(draftKey, { runtimeMode: "full-access" });
+    expect(messages()).toMatchObject([attempt.ids]);
+    setComposerDraftText(draftKey, `${text}!`);
+    setComposerDraftText(draftKey, text);
+    expect(messages()).toEqual([]);
+  });
+
+  it("goes with its environment, and loads from files without it or with a damaged one", async () => {
+    write();
+    await send();
+    await clearComposerDraftsEnvironment(EnvironmentId.make("environment-1"));
+    expect(composerDraftFileMocks.getDocument()).not.toContain(text);
+    for (const sentSideMessages of [undefined, [{ messageId: 1 }]]) {
+      const { drafts } = decodePersistedComposerState({
+        schemaVersion: 1,
+        drafts: {
+          [draftKey]: { ...DRAFT, ...(sentSideMessages ? { sentSideMessages } : {}) },
+        },
+      });
+      expect(drafts[draftKey]?.text).toBe(DRAFT.text);
+      expect(drafts[draftKey]?.sentSideMessages ?? []).toEqual([]);
+    }
   });
 });

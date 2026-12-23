@@ -234,6 +234,9 @@ vi.mock("./use-composer-drafts", async () => {
     appendComposerDraftAttachments: state.appendAttachments,
     appendComposerDraftText: vi.fn(),
     mergeComposerDraftContent: state.mergeDraft,
+    composerDraftHasContent: () => true,
+    flushComposerDrafts: async () => {},
+    updateSentSideMessage: () => {},
     removeComposerDraftAttachment: vi.fn(),
     useComposerDraft: () => state.draft,
     useComposerDraftSettings: () => state.draft,
@@ -453,6 +456,7 @@ describe("mobile task permissions", () => {
       { environmentId: "secondary", threadId: "thread" },
       { text: "why does this fail?", attachments: [], titleSeed: "why does this fail?" },
       { runtimeMode: "approval-required", interactionMode: "default", modelSelection: selection },
+      expect.objectContaining({ sentBefore: false }),
     );
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).toHaveBeenCalled();
@@ -488,6 +492,7 @@ describe("mobile task permissions", () => {
         context: { version: 1, records: [{ ...imageRecord, attachmentId: "uploaded-shot" }] },
       }),
       expect.objectContaining({ interactionMode: "plan" }),
+      expect.anything(),
     );
     expect(state.clearDraft).toHaveBeenCalled();
     state.draft = { ...state.draft, context: undefined };

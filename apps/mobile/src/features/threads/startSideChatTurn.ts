@@ -5,6 +5,7 @@ import type {
 } from "@t3tools/client-runtime/operations";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type {
+  CommandId,
   EnvironmentId,
   MessageId,
   ModelSelection,
@@ -43,6 +44,7 @@ export async function startSideChatTurn<E>(input: {
   };
   readonly message: SideChatMessage;
   readonly settings: SideChatSettings;
+  readonly commandId: CommandId;
   readonly messageId: MessageId;
   readonly createdAt: string;
   readonly setRuntimeMode: Command<SetThreadRuntimeModeInput, E>;
@@ -71,6 +73,7 @@ export async function startSideChatTurn<E>(input: {
     environmentId,
     input: {
       threadId,
+      commandId: input.commandId,
       message: { messageId: input.messageId, role: "user", ...content },
       modelSelection,
       titleSeed,

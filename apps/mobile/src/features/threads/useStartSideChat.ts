@@ -10,7 +10,13 @@ import {
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import { CommandId, MessageId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  CommandId,
+  OrchestrationV2DispatchCommandError,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import * as SecureStore from "expo-secure-store";
 import { useMessages, msg, useGT } from "gt-react-native";
 
@@ -26,12 +32,17 @@ import {
   type SideChatMessage,
   type SideChatSettings,
 } from "./startSideChatTurn";
+import type { SideMessageAttempt } from "../../state/sent-side-messages";
+import { sideChatHasMessage } from "./sideChatMessages";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const deviceOnly = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 // Secure store keys allow only letters, digits, ".", "-" and "_".
 const secureKey = (key: string) => key.replace(/[^\w.-]/g, "_");
+// Anything else, such as no confirmation within a minute, can follow a message the server has.
+const isServerRefusal = Schema.is(OrchestrationV2DispatchCommandError);
+
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => ({
   getItem: (key) => SecureStore.getItem(secureKey(key), deviceOnly),
   setItem: (key, value) => SecureStore.setItem(secureKey(key), value, deviceOnly),
@@ -68,17 +79,38 @@ export function useStartSideChat() {
     source: ScopedThreadRef,
     message: SideChatMessage,
     settings: SideChatSettings,
+    attempt: SideMessageAttempt,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const readShell = (threadId: ThreadId) =>
       appAtomRegistry.get(
         environmentThreadShells.threadShellAtom(scopeThreadRef(source.environmentId, threadId)),
       );
-    const reused = reuseUnconfirmed ? unconfirmedForks.readReusable(source, readShell) : null;
+    let earlier: { targetThreadId: ThreadId; commandId: CommandId } | null = null;
+    if (reuseUnconfirmed && attempt.sentBefore) {
+      const { targetThreadId, forkCommandId } = attempt.ids;
+      const arrived = await sideChatHasMessage(source, attempt.ids);
+      if (arrived === null) {
+        Dialog.alert(gt`Side chat not started`, gt`Could not start a side chat.`);
+        return false;
+      }
+      if (arrived) {
+        openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
+        return true;
+      }
+      const shell = readShell(targetThreadId);
+      if (shell && !sideChatHasStarted(shell)) {
+        earlier = { targetThreadId, commandId: forkCommandId };
+      }
+    }
+    const reused = reuseUnconfirmed
+      ? (earlier ?? unconfirmedForks.readReusable(source, readShell))
+      : null;
     const { targetThreadId, commandId } = reused ?? {
       targetThreadId: ThreadId.make(uuidv4()),
       commandId: CommandId.make(uuidv4()),
     };
+    attempt.onTarget({ targetThreadId, forkCommandId: commandId });
     // Stored before sending so an app restart while the fork is in flight still resends it.
     unconfirmedForks.write(source, { targetThreadId, commandId });
     const fork = await forkSideChat({
@@ -109,7 +141,7 @@ export function useStartSideChat() {
     if (!(await waitForThreadShell(targetRef))) {
       discard();
       // The resent fork's side chat was deleted since; start a new one instead.
-      if (reused !== null) return start(source, message, settings, false);
+      if (reused !== null) return start(source, message, settings, attempt, false);
       Dialog.alert(
         gt`Side chat not started`,
         gt`The side chat was created, but it did not reach this device.`,
@@ -124,20 +156,24 @@ export function useStartSideChat() {
     }
     // A reused side chat not yet loaded at the retry may turn out to have its own run.
     if (reused !== null && sideChatHasStarted(sideChat)) {
-      return start(source, message, settings, false);
+      return start(source, message, settings, attempt, false);
     }
     const failed = await startSideChatTurn({
       environmentId: source.environmentId,
       sideChat,
       message,
       settings,
-      messageId: MessageId.make(uuidv4()),
+      commandId: attempt.ids.commandId,
+      messageId: attempt.ids.messageId,
       createdAt: new Date().toISOString(),
       setRuntimeMode,
       setInteractionMode,
       startTurn,
     });
     if (failed !== null) {
+      if (failed.step === "message" && isServerRefusal(squashAtomCommandFailure(failed.result))) {
+        attempt.onRefused();
+      }
       const fallback = {
         permissions: gt`Could not set the side chat's permission mode.`,
         mode: gt`Could not start a side chat.`,
@@ -157,6 +193,10 @@ export function useStartSideChat() {
     openLinkedThread({ environmentId: source.environmentId, threadId: targetThreadId });
     return true;
   };
-  return (source: ScopedThreadRef, message: SideChatMessage, settings: SideChatSettings) =>
-    start(source, message, settings);
+  return (
+    source: ScopedThreadRef,
+    message: SideChatMessage,
+    settings: SideChatSettings,
+    attempt: SideMessageAttempt,
+  ) => start(source, message, settings, attempt);
 }

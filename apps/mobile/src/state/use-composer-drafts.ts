@@ -8,7 +8,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
 
 import {
+  CommandId as CommandIdSchema,
   EnvironmentId as EnvironmentIdSchema,
+  MessageId as MessageIdSchema,
   ModelSelection as ModelSelectionSchema,
   ComposerContextId,
   ComposerContextRecord,
@@ -20,7 +22,9 @@ import {
   ProviderInteractionMode as ProviderInteractionModeSchema,
   ProviderOptionSelection as ProviderOptionSelectionSchema,
   RuntimeMode as RuntimeModeSchema,
+  ThreadId as ThreadIdSchema,
   type EnvironmentId,
+  type MessageId,
   type ModelSelection,
   type ProjectId,
   type ProviderInteractionMode,
@@ -29,6 +33,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -521,6 +526,28 @@ export interface ComposerDraft {
   readonly freshContext?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
+  /** `/side` messages sent from here that their side chats have not confirmed. */
+  readonly sentSideMessages?: ReadonlyArray<SentSideMessage>;
+}
+
+const SideMessageIds = Schema.Struct({
+  targetThreadId: ThreadIdSchema,
+  forkCommandId: CommandIdSchema,
+  commandId: CommandIdSchema,
+  messageId: MessageIdSchema,
+});
+/** The side chat a `/side` message is for, and the ids that let the server recognize it again. */
+export type SideMessageIds = typeof SideMessageIds.Type;
+
+/** Kept apart from the rest of the draft, which holds what the user typed since. */
+export interface SentSideMessage extends SideMessageIds {
+  /** The content and settings it was sent with. */
+  readonly draft: ComposerDraft;
+  /**
+   * `sending` by this run of the app, which only memory knows; `unconfirmed`, as a restart finds it;
+   * or `shown`, back in the composer unchanged.
+   */
+  readonly status: "sending" | "unconfirmed" | "shown";
 }
 
 export interface ComposerDraftProject {
@@ -593,7 +620,7 @@ const PersistedComposerContextSchema = Schema.Struct({
   records: ForwardCompatibleArray(ComposerContextRecord),
 });
 
-const ComposerDraftSchema = Schema.Struct({
+const composerDraftFields = {
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
@@ -605,6 +632,18 @@ const ComposerDraftSchema = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+};
+const ComposerDraftSchema = Schema.Struct({
+  ...composerDraftFields,
+  // Without `draft`, the message is the saved draft itself, back in the composer unchanged.
+  sentSideMessages: Schema.optional(
+    ForwardCompatibleArray(
+      Schema.Struct({
+        ...SideMessageIds.fields,
+        draft: Schema.optional(Schema.Struct(composerDraftFields)),
+      }),
+    ),
+  ),
 });
 
 const PersistedComposerDraftsSchema = Schema.Struct({
@@ -791,8 +830,51 @@ function isEmptyDraft(draft: ComposerDraft): boolean {
     draft.runtimeMode === undefined &&
     draft.interactionMode === undefined &&
     draft.freshContext !== true &&
-    draft.workspaceSelection === undefined
+    draft.workspaceSelection === undefined &&
+    !draft.sentSideMessages?.length
   );
+}
+
+export function composerDraftHasContent(draft: ComposerDraft): boolean {
+  return (
+    /\S/.test(draft.text) ||
+    draft.attachments.length > 0 ||
+    (draft.context?.records.length ?? 0) > 0
+  );
+}
+
+/** The draft's own attachments, and those of messages it still has to account for. */
+const draftOwnedAttachments = (draft: ComposerDraft): ReadonlyArray<DraftComposerAttachment> => [
+  ...draft.attachments,
+  ...(draft.sentSideMessages ?? []).flatMap((message) => message.draft.attachments),
+];
+
+const sameSideMessageContent = (a: ComposerDraft, b: ComposerDraft) =>
+  a.text === b.text &&
+  Equal.equals(a.context, b.context) &&
+  Equal.equals(
+    a.attachments.map(({ id }) => id),
+    b.attachments.map(({ id }) => id),
+  );
+
+/**
+ * Editing, sending or clearing a message that came back makes the draft a new one. Its ids go at
+ * once: the same words typed again later are another message, which the server would then ignore.
+ */
+function forgetEditedSideMessages(drafts: Record<string, ComposerDraft>) {
+  let next = drafts;
+  for (const [key, draft] of Object.entries(drafts)) {
+    const messages = draft.sentSideMessages;
+    const kept = messages?.filter(
+      (message) => message.status !== "shown" || sameSideMessageContent(message.draft, draft),
+    );
+    if (!messages || kept?.length === messages.length) continue;
+    next = withComposerDraft(next, key, {
+      ...draft,
+      sentSideMessages: kept?.length ? kept : undefined,
+    });
+  }
+  return next;
 }
 
 function withComposerDraft(
@@ -838,6 +920,22 @@ export function migrateLegacyNewTaskDraft(
   ];
 }
 
+/** What a restart knows of each message: whether the draft is that message, or it was still going. */
+function hydrateSentSideMessages({
+  sentSideMessages,
+  ...draft
+}: typeof ComposerDraftSchema.Type): ComposerDraft {
+  if (!sentSideMessages?.length) return draft;
+  return {
+    ...draft,
+    sentSideMessages: sentSideMessages.map(({ draft: sent, ...ids }) => ({
+      ...ids,
+      draft: sent ?? draft,
+      status: sent ? "unconfirmed" : "shown",
+    })),
+  };
+}
+
 export function decodePersistedComposerState(value: unknown): {
   readonly drafts: Record<string, ComposerDraft>;
   readonly stickyModelSelection: ModelSelection | null;
@@ -849,6 +947,7 @@ export function decodePersistedComposerState(value: unknown): {
   return {
     drafts: Object.fromEntries(
       Object.entries(parsed.drafts)
+        .map(([key, saved]) => [key, hydrateSentSideMessages(saved)] as const)
         .map(([key, draft]) =>
           migrateLegacyNewTaskDraft(
             key,
@@ -879,7 +978,7 @@ export function decodePersistedComposerState(value: unknown): {
           {
             drafts: Object.fromEntries(
               Object.entries(saved.drafts).map(([key, draft]) =>
-                migrateLegacyNewTaskDraft(key, draft, now),
+                migrateLegacyNewTaskDraft(key, hydrateSentSideMessages(draft), now),
               ),
             ),
             queuedMessages: saved.queuedMessages.map(decodeQueuedThreadMessage),
@@ -925,18 +1024,20 @@ async function loadPersistedComposerState(): Promise<
   }
 }
 
+const draftToSave = ({ sentSideMessages, ...draft }: ComposerDraft) => ({
+  ...draft,
+  ...(draft.restoredMessages && {
+    restoredMessages: withoutDeletedMessages(draft.restoredMessages, draft.text),
+  }),
+  ...(sentSideMessages?.length && {
+    sentSideMessages: sentSideMessages.map(({ draft: sent, status, ...ids }) =>
+      status === "shown" ? ids : { ...ids, draft: sent },
+    ),
+  }),
+});
+
 const draftsToSave = (drafts: Record<string, ComposerDraft>) =>
-  Object.fromEntries(
-    Object.entries(drafts).map(([key, draft]) => [
-      key,
-      draft.restoredMessages
-        ? {
-            ...draft,
-            restoredMessages: withoutDeletedMessages(draft.restoredMessages, draft.text),
-          }
-        : draft,
-    ]),
-  );
+  Object.fromEntries(Object.entries(drafts).map(([key, draft]) => [key, draftToSave(draft)]));
 
 async function writePersistedComposerState(
   drafts: Record<string, ComposerDraft>,
@@ -1015,9 +1116,11 @@ export async function flushComposerDrafts(): Promise<void> {
   } while (persistTimer !== null || persistRetryNeeded);
 }
 
+const draftOwner = (draft: ComposerDraft) => ({ attachments: draftOwnedAttachments(draft) });
+
 function signedOutAttachmentOwners() {
   return Object.values(appAtomRegistry.get(composerCloudDraftsAtom).signedOut).flatMap((saved) => [
-    ...Object.values(saved.drafts),
+    ...Object.values(saved.drafts).map(draftOwner),
     ...saved.queuedMessages,
   ]);
 }
@@ -1057,7 +1160,7 @@ function isComposerAttachmentFileReferenced(fileUri: string): boolean {
     return true;
   }
   const referenceKey = composerAttachmentFileReferenceKey(fileUri);
-  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
+  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom)).map(draftOwner);
   const queuedMessages = Object.values(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   ).flat();
@@ -1074,7 +1177,7 @@ function isComposerAttachmentUploadReferenced(
   environmentId: EnvironmentId,
   attachmentId: string,
 ): boolean {
-  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
+  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom)).map(draftOwner);
   const queuedMessages = Object.values(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   ).flat();
@@ -1234,10 +1337,16 @@ export function ensureComposerDraftsLoaded(): void {
     appAtomRegistry.set(composerCloudDraftsAtom, persisted.cloudDrafts);
     if (Object.keys(persisted.drafts).length > 0) {
       const current = appAtomRegistry.get(composerDraftsAtom);
-      appAtomRegistry.set(composerDraftsAtom, {
-        ...persisted.drafts,
-        ...current,
-      });
+      const next = { ...persisted.drafts, ...current };
+      // Typing before the file is read replaces the saved draft, not the messages sent from it.
+      for (const [key, draft] of Object.entries(current)) {
+        const sent = persisted.drafts[key]?.sentSideMessages?.filter(
+          ({ status }) => status !== "shown",
+        );
+        if (!sent?.length) continue;
+        next[key] = { ...draft, sentSideMessages: [...sent, ...(draft.sentSideMessages ?? [])] };
+      }
+      appAtomRegistry.set(composerDraftsAtom, next);
     }
     if (
       persisted.stickyModelSelection !== null &&
@@ -1480,7 +1589,7 @@ function updateComposerDrafts(
   update: (current: Record<string, ComposerDraft>) => Record<string, ComposerDraft>,
 ): void {
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = update(current);
+  const next = forgetEditedSideMessages(update(current));
   if (next === current) {
     return;
   }
@@ -1841,12 +1950,32 @@ export function subscribeComposerDraftModelReconciliation(input: {
   };
 }
 
+function withSentSideMessage(
+  { sentSideMessages = [], ...draft }: ComposerDraft,
+  {
+    settings,
+    ...ids
+  }: NonNullable<NonNullable<Parameters<typeof clearComposerDraftContentState>[2]>["sideMessage"]>,
+): ReadonlyArray<SentSideMessage> {
+  return [
+    ...sentSideMessages.filter(({ messageId }) => messageId !== ids.messageId),
+    { ...ids, draft: { ...draft, ...settings }, status: "sending" },
+  ];
+}
+
 export function clearComposerDraftContentState(
   current: Record<string, ComposerDraft>,
   draftKey: string,
   options?: {
     readonly clearModelSelection?: boolean;
     readonly clearWorkspaceSelection?: boolean;
+    /** Keeps the content as this message until `updateSentSideMessage` settles it. */
+    readonly sideMessage?: SideMessageIds & {
+      /** What it was sent with; the draft may leave these to its thread, which can change. */
+      readonly settings: Required<
+        Pick<ComposerDraft, "modelSelection" | "runtimeMode" | "interactionMode">
+      >;
+    };
   },
 ): Record<string, ComposerDraft> {
   const existing = current[draftKey];
@@ -1870,6 +1999,9 @@ export function clearComposerDraftContentState(
       : { workspaceSelection }),
     text: "",
     attachments: [],
+    ...(options?.sideMessage && {
+      sentSideMessages: withSentSideMessage(existing, options.sideMessage),
+    }),
   };
   if (isEmptyDraft(draft)) {
     const next = { ...current };
@@ -2013,7 +2145,7 @@ export async function mergeComposerDraftContent(
     persistTimer = null;
   }
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = mergeComposerDraftContentState(current, draftKey, content);
+  const next = forgetEditedSideMessages(mergeComposerDraftContentState(current, draftKey, content));
   const currentAttachmentIds = new Set(
     normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
   );
@@ -2045,7 +2177,8 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.runtimeMode === b.runtimeMode &&
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
-    a.workspaceSelection === b.workspaceSelection
+    a.workspaceSelection === b.workspaceSelection &&
+    a.sentSideMessages === b.sentSideMessages
   );
 }
 
@@ -2114,11 +2247,13 @@ export async function undoComposerDraftMerge(
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  const next = undoComposerDraftMergeState(
-    appAtomRegistry.get(composerDraftsAtom),
-    draftKey,
-    snapshot,
-    merged,
+  const next = forgetEditedSideMessages(
+    undoComposerDraftMergeState(
+      appAtomRegistry.get(composerDraftsAtom),
+      draftKey,
+      snapshot,
+      merged,
+    ),
   );
   appAtomRegistry.set(composerDraftsAtom, next);
   await persistenceQueue.run(() =>
@@ -2133,7 +2268,7 @@ export function clearComposerDraftContent(
     readonly clearWorkspaceSelection?: boolean;
     // Defer sweeping during enqueue; rollback can briefly remove ownership before restoring attachments.
     readonly deferAttachmentCleanup?: boolean;
-  },
+  } & Pick<NonNullable<Parameters<typeof clearComposerDraftContentState>[2]>, "sideMessage">,
 ): void {
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   markComposerDraftReset(draftKey);
@@ -2143,13 +2278,67 @@ export function clearComposerDraftContent(
   }
 }
 
+const NO_SENT_SIDE_MESSAGES: ReadonlyArray<SentSideMessage> = [];
+export const sentSideMessagesAtom = Atom.family((draftKey: string) =>
+  Atom.make((get) => get(composerDraftsAtom)[draftKey]?.sentSideMessages ?? NO_SENT_SIDE_MESSAGES),
+);
+
+/** Changes a sent `/side` message, or forgets it with null. One already gone stays gone. */
+export function updateSentSideMessage(
+  draftKey: string,
+  messageId: MessageId,
+  change: Partial<SentSideMessage> | null,
+): void {
+  updateComposerDrafts((current) => {
+    const draft = current[draftKey];
+    if (!draft?.sentSideMessages?.some((message) => message.messageId === messageId)) {
+      return current;
+    }
+    const sentSideMessages = draft.sentSideMessages.flatMap((message) => {
+      if (message.messageId !== messageId) return [message];
+      return change === null ? [] : [{ ...message, ...change }];
+    });
+    return withComposerDraft(current, draftKey, {
+      ...draft,
+      sentSideMessages: sentSideMessages.length > 0 ? sentSideMessages : undefined,
+    });
+  });
+}
+
+/**
+ * Puts a sent `/side` message back in an empty composer as it was, with its settings. False when the
+ * composer has content of its own.
+ */
+export function showSentSideMessage(draftKey: string, message: SentSideMessage): boolean {
+  const live = getComposerDraftSnapshot(draftKey);
+  if (composerDraftHasContent(live)) return false;
+  const { draft } = message;
+  // An emptied draft still knows which held messages it had, for an undo.
+  const restoredMessages = (draft.restoredMessages ?? []).reduce(
+    withRestoredHeldMessage,
+    live.restoredMessages ?? [],
+  );
+  updateComposerDrafts((current) => ({
+    ...current,
+    [draftKey]: {
+      ...live,
+      ...draft,
+      restoredMessages: restoredMessages.length > 0 ? restoredMessages : undefined,
+      sentSideMessages: live.sentSideMessages?.map((other) =>
+        other.messageId === message.messageId ? { ...other, status: "shown" as const } : other,
+      ),
+    },
+  }));
+  return true;
+}
+
 export function clearComposerDraft(
   draftKey: string,
   options?: { readonly deferAttachmentCleanup?: boolean },
 ): void {
   abortComposerDraftOperations(draftKey);
   markComposerDraftReset(draftKey);
-  const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
+  const previousAttachments = draftOwnedAttachments(getComposerDraftSnapshot(draftKey));
   updateComposerDrafts((current) => {
     if (!current[draftKey]) {
       return current;
@@ -2297,7 +2486,7 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
   const next = removeComposerDraftsForEnvironment(current, environmentId);
   const removedAttachments = Object.entries(current)
     .filter(([draftKey]) => next[draftKey] === undefined)
-    .flatMap(([, draft]) => draft.attachments);
+    .flatMap(([, draft]) => draftOwnedAttachments(draft));
   // Keys with no stored draft yet (an empty thread composer) can still have a pick running.
   const environmentPrefix = `${environmentId}:`;
   abortComposerDraftOperationsWhere(
