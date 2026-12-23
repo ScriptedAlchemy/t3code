@@ -1,6 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
@@ -41,4 +41,34 @@ it("keeps the sidebar rename input when a double-click opens another thread", as
   await screen.rerender(<ThreadProbe threadId="beta" />);
   await act(() => vi.advanceTimersToNextFrame());
   await expect.element(renameInput).toHaveFocus();
+});
+
+function RequestProbe() {
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const requestRef = useRef<HTMLButtonElement>(null);
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  // An opened request can take focus between the commit and the composer's passive effect.
+  useLayoutEffect(() => requestRef.current?.focus(), []);
+  useFocusComposerOnThreadOpen(
+    scopeThreadRef(EnvironmentId.make("request"), ThreadId.make("child")),
+    root,
+    true,
+    false,
+    () => composerRef.current?.focus(),
+  );
+  return (
+    <div ref={setRoot}>
+      <div data-runtime-request-id="request-1">
+        <button type="button" ref={requestRef}>
+          Approve
+        </button>
+      </div>
+      <textarea aria-label="Message" ref={composerRef} />
+    </div>
+  );
+}
+
+it("leaves focus on a request that was opened in the thread", async () => {
+  await using screen = await render(<RequestProbe />, { router: false });
+  await expect.element(screen.getByRole("button", { name: "Approve" })).toHaveFocus();
 });

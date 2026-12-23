@@ -43,6 +43,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -2288,6 +2289,7 @@ export const layer: Layer.Layer<
           }
           const attachments = missedHistory.flatMap((item) =>
             item.type === "user_message" &&
+            canReplayPrompt(item) &&
             item.runId !== null &&
             (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal
               ? item.attachments
@@ -2349,9 +2351,10 @@ export const layer: Layer.Layer<
           return { handoff, transferId, createdAt };
         },
       );
-      // Abandoning a native session for a replacement (a context transition) commits this
-      // thread's summary with the error status, before the replacement opens. While it waits,
-      // the abandoned session already holds that history, so it must not be resumed.
+      // A context transition commits this thread's summary with the error status before opening the
+      // replacement. The abandoned session already holds that history, so it must not be resumed.
+      // Dispatch can also summarize a thread to itself (returning with a merge-back pending), but it
+      // lists its handoffs on the provider thread. An abandonment never does.
       const abandonmentHandoff =
         providerThread.status === "error"
           ? handoffs.find(
@@ -2360,7 +2363,8 @@ export const layer: Layer.Layer<
                 handoff.delivery === undefined &&
                 handoff.toProviderThreadId === providerThread.id &&
                 handoff.fromProviderThreadIds.length === 1 &&
-                handoff.fromProviderThreadIds[0] === providerThread.id,
+                handoff.fromProviderThreadIds[0] === providerThread.id &&
+                !providerThread.handoffIds.includes(handoff.id),
             )
           : undefined;
       // A retried run reuses the summary it committed, so its history is built and sent once.

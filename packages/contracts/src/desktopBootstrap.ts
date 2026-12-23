@@ -8,6 +8,12 @@ export const SERVER_EXIT_CODE_STATE_DIR_OWNED = 78;
 export const SERVER_EXIT_CODE_MANAGED_POLICY = 77;
 // The bundled server rejected the database's migration history. Retrying the same build cannot help.
 export const SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE = 76;
+// Someone pressed Restart. A crash or a database repair never exits with it, so the desktop app can
+// load new plugin selections on request and keep the ones it started with otherwise.
+export const SERVER_EXIT_CODE_RESTART_REQUESTED = 79;
+
+/** The desktop app dispatches it on its page, and waits for the listeners, before it relaunches. */
+export const DESKTOP_RELAUNCH_EVENT = "t3code:before-relaunch";
 
 export const LocalProviderInstallPointer = Schema.Struct({
   format: Schema.Literal(1),
@@ -80,6 +86,9 @@ export const DesktopBackendBootstrap = Schema.Struct({
   providerActivation: Schema.optionalKey(
     Schema.Union([Schema.Literals(["none", "unreadable"]), ProviderInstallPointer]),
   ),
+  // Left out by an earlier server of the same app launch, so the window does not run them either.
+  // Allowing one takes effect with the relaunch, not when the server comes back after a crash.
+  heldProviderPlugins: Schema.optionalKey(Schema.Array(Schema.String)),
   // Derives rotating tokens instead of trusting desktopBootstrapToken indefinitely; see @t3tools/shared/desktopBootstrapToken.
   desktopBootstrapSecret: Schema.optionalKey(Schema.String),
   // Fresh per launch. A backend without a control channel proves it holds this before it counts as ready; see @t3tools/shared/desktopReadinessProof.

@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import { Command, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
+import { endOnRequestedRestart } from "../cloud/requestedRestart.ts";
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
@@ -54,14 +55,17 @@ const runServerCommand = Effect.fnUntraced(function* (
         "Project paths cannot end in whitespace. Rename the folder or start T3 Code from another directory.",
     });
   }
+  const startedByDesktop = config.mode === "desktop" && config.desktopBootstrapToken !== undefined;
+  const server = runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config));
   const run = Effect.raceFirst(
+    // Inside the reclaim, so a restart requested while it runs cannot cut it short.
     DatabaseMaintenance.withReclaimOnExit(
       config,
-      runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
+      startedByDesktop ? endOnRequestedRestart(server) : server,
     ),
     awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
   );
-  if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
+  if (!startedByDesktop) return yield* run;
   return yield* stopOnLauncherLoss(run).pipe(
     Effect.catchTags({
       MigrationError: (cause) =>

@@ -118,6 +118,16 @@ Publish each release at versioned artifact URLs and keep previous files availabl
 
 These commands work without contacting the publisher.
 
+Accounts are saved by provider type, so a plugin from another registry, publisher, address or local copy could otherwise use an existing account and its key. A local copy with other files counts as another one, and installing the same files again does not. T3 does not load such a plugin until the user allows it. In **Settings → Plugins** it is marked **Needs confirmation**. Open it, choose **Allow accounts** and restart. On the command line, `get`, `add`, `install`, `enable` and `rollback` refuse and change nothing until you pass `--allow-accounts`. Refusing deletes nothing. An update from the same registry and publisher asks only when it adds a provider type that already has an account. Disabling a plugin keeps its permission, and enabling it again does not ask. Only uninstalling removes it.
+
+T3 allows a source by itself while there is no account to protect. That holds for accounts added while the source runs. If another account is there at a start, such as one made while an older T3 Code ran another source, T3 asks.
+
+T3 counts the accounts in `settings.json`, those an administrator's policy adds, keys a plugin saved itself, and credentials in its environment whose names start with the provider type, such as `CURSOR_API_KEY` for `cursor`. It cannot see sign-ins kept elsewhere, such as the files of a provider's own command line tool. So it also asks whenever another source was allowed before, unless you uninstalled that one. After an uninstall it asks only if one of the accounts above remains.
+
+The permission is in `provider-account-sources.json`. If that file is damaged, or missing after T3 has used it once, nothing is allowed and T3 asks again.
+
+This protects against a changed source, not against a plugin you allowed. Provider code runs inside the server and in the page, with full access, and could send the **Allow accounts** request for another plugin itself.
+
 - `t3 plugins status` checks the saved selection and local files. It cannot confirm remote availability or tell you what a running process has loaded.
 - `t3 plugins disable <plugin-id>` pauses one local or remote plugin and all its drivers. Use the plugin ID from `t3 plugins status`, for example `t3/reference-provider`.
 - `t3 plugins enable <plugin-id>` reactivates the saved release without fetching a new descriptor. Use `add` to refresh a remote release instead.
@@ -344,10 +354,11 @@ vp run --filter @t3tools/provider-fixture build:federation
 vp run --filter @t3tools/plugin-thread-context build:policy-recovery
 vp run --filter @t3tools/plugin-thread-context build:context
 vp run --filter @t3tools/plugin-thread-context build:conversation
+vp run --filter @t3tools/plugin-thread-context build:index
 node scripts/smoke-policy-recovery.ts --executable "$APP_EXECUTABLE" --artifacts-dir policy-recovery-check
 ```
 
-A fourth launch runs one conversation through the app's own controls with three other plugins. Two add context to each prompt, and the third delegates a review and proposes follow-ups. The check compares each accepted context plan with the stored user text and the input the provider reports. It does not cover composer or index plugins.
+A fourth launch runs one conversation through the app's own controls with five other plugins, installed first. Two add context to each prompt, one delegates a review and proposes follow-ups, one adds text to the draft, and one indexes from the composer. Partway through, the index plugin loses its helper; the rest must carry on. The check compares each accepted context plan with the stored user text and the input the provider reports.
 
 The artifacts directory holds the public state compared at each stage, screenshots and the process IDs of each launch. CI includes it in `federated-provider-stock-linux`. The fixture cannot resume a session, so this does not cover turns that continue after a restart.
 
@@ -469,9 +480,19 @@ Install and enable a feature release on the server that owns the checkout. Its r
 
 Set `T3CODE_THREAD_CODE_PLUGIN=tracedecay/workspace` in the server environment (or use your plugin ID) and restart the server. Run `t3_project_code_query` with a project ID, a saved thread ID and a symbols query for a known function. Check the returned checkout path and symbol. The same selection applies to WebSocket queries with a thread ID.
 
-The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use this route. Queries for archived threads or projects fail while it is selected. A failed plugin query is never retried against the built-in index. The error names the plugin and says whether it timed out (after 18 seconds), found more than fits in 64 KB, is missing or not running, lacks the tool, cannot read the thread, or failed itself. If the selected ID cannot answer queries, the server also warns once at startup. For a refused plugin call, the server log records the plugin error code under `Thread code plugin query failed`. An answer for the wrong checkout or in the wrong shape fails as `invalid-result`. Queries without a thread ID, including draft search, still use that index. Background indexing, index events and checkpoint file history are unchanged.
+The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use this route. Queries for archived threads or projects fail while it is selected. A failed plugin query is never retried against the built-in index. The error names the plugin and says whether it timed out (after 18 seconds), found more than fits in 64 KB, is missing or not running, lacks the tool, cannot read the thread, or failed itself. If the selected ID cannot answer queries, the server also warns once at startup. For a refused plugin call, the server log records the plugin error code under `Thread code plugin query failed`. An answer for the wrong checkout or in the wrong shape fails as `invalid-result`.
+
+Queries without a thread ID, including draft search, still use the built-in project index. With a plugin selected, agent runs only build or refresh that index in registered project roots. This includes a worktree added as a project. Other worktrees skip both steps even if the plugin is unavailable or a previous index exists. Normal cache cleanup, index events and checkpoint file history are unchanged.
 
 Unset `T3CODE_THREAD_CODE_PLUGIN` and restart the server to restore built-in queries for all threads. This switch leaves both stores intact.
+
+### Open a request from a project page
+
+On web and desktop, a `navigation.page` opened for a project can take the user to a pending approval or question in any thread of that project. Call `actions.openRuntimeRequest({ kind: "runtime-request", environmentId, threadId, requestId })` with the request's canonical owning thread. The thread does not have to be loaded or appear in Activity. [Page contract](../../packages/plugin-api/src/ui.ts)
+
+`actions` is present only while the connection has `orchestration:read` and its server is running the page's exact release. Pages without a project and browser-only releases do not receive it, so handle its absence. No project worker or execution evidence is required.
+
+Before and after loading the owner, the host confirms with the server that it belongs to the page's project. A page that also has a thread scope needs that thread in the same project. The host then opens the exact request in the owner's thread or its pop-out. The promise resolves to `completed` once the request has focus, to `refused` with a reason when the host will not open it, or to `failed` if opening it throws. For example, the host refuses when the request is no longer pending, or when the page, release or connection has changed. Opening never answers the request. The user responds with the host's controls, which still require `orchestration:operate`.
 
 ### Read canonical execution evidence
 
@@ -480,6 +501,64 @@ Set the feature release manifest to `format: 29` and declare `evidence: { versio
 Use recorded identities and relationships to count actors. An execution node and a subagent record can describe the same actor, and provider background work can include commands and monitors. `activeOnly` uses a predicate for each record kind, including provider threads with pending background tasks. A completed root run can still have active descendants or pending background work. A provider thread belongs to its explicit app thread when present, or to its owner node's thread otherwise.
 
 For the same reads in a project worker, declare `evidence: { version: "2" }` on the worker in the format 29 release. Treat execution changes as coalesced hints to refresh affected owners, including previous owners after a move and owners changed by another thread's stream. Pass the returned project cursor back intact so paging preserves ties between owners at the same sequence. Changes beyond the fixed watermark arrive in the next window. On `resync-required`, such as when a cursor predates complete execution coverage, rebuild from current state before persisting the replacement cursor.
+
+### Read worktrees, plain folders and open pull requests
+
+Server plugins load into T3's own process, and workers run as the user with no file restrictions, so a plugin can open any file the user can. Hiding means T3 never hands a plugin another project's data. It is not a sandbox.
+
+Cross-project filtering for existing reads is opt-in. Without `projectFolder`, repository lists and worker inventories use Git's checkout resolution alone. A release can see another project's repository discovered inside its own folder. A listed ID does not by itself authorize a worker query. Pull request and issue reads require proof of the repository for every release. The separately declared worktree and open pull request lists have their own rules below.
+
+With `projectFolder`, the host uses the same folder decision for project operations, thread checkouts, worker inventories and processes, automatic context, workspace evidence and committed files sent to a model. T3 checks the folder and its Git directory again before delivery. A change of ownership or checkout during a read makes the answer unavailable. The browser's project symbol index can contain nested repositories and has no proof for individual files. The host therefore withholds that search and its refresh events from these releases. Each contribution on a shared surface gets the client for its own plugin. Other plugins keep search, including in new drafts.
+
+A project's own thread history stays available, including files, commands and output from work done in another project's repository. Pull requests the user linked to those threads also stay available. A page's `projectNavigation` intentionally lists project names. These records do not grant access to a live checkout.
+
+A project-scoped operation can read Git worktrees linked to the project's repositories, list the files of a project folder that is not in a Git repository, and list the project's open pull requests. Declare each capability you use in a format 29 release:
+
+```ts
+evidence: { version: "3", projectWorktrees: true, projectFolder: true, openPullRequests: true },
+```
+
+`projectWorktrees` and `projectFolder` also need a declared project worker. The host adds these members to `FeatureServiceInvocation`:
+
+```ts
+const { readProjectWorktrees, queryProjectWorktree, readProjectFolder, readOpenPullRequests } =
+  yield * FeatureServiceInvocation;
+if (readProjectWorktrees && queryProjectWorktree) {
+  const { worktrees } = yield * readProjectWorktrees;
+  for (const { id } of worktrees) yield * queryProjectWorktree("worker", "engine", input, id);
+}
+const folder = readProjectFolder ? yield * readProjectFolder : undefined;
+const open = readOpenPullRequests ? yield * readOpenPullRequests : undefined;
+```
+
+Treat a missing member as unavailable. Worktree and folder reads need the caller's `filesystem:read` scope, and linked callers get none of these. A host that predates a declaration refuses the whole release, so publish a release without it for those hosts. [Service API](../../packages/plugin-api/src/featureServices.ts)
+
+- A linked worktree and its repository must name each other. A moved worktree may need `git worktree repair`. T3 also recognizes submodules and checkouts placed by Android's `repo` tool. A separate Git directory can be reached through a Git file or a symlink. Git need not record which folder owns that directory. For scoped reads and remote lookups, set `core.worktree` to the checkout path when there is no other link back. Editing, replacing or adding files cannot establish or remove that link.
+- Worktrees T3 records under another project are left out without notice: those at or inside its registered root, its task folders or the folders it tracks. The innermost recorded folder decides, and a project's root or task folder counts before a project that only tracks the same folder. A project registered around this one therefore does not claim what sits in this project's folder. A worktree is also left out when only other projects were opened in, or track, a folder somewhere below its root, or when only other projects' threads work in it. Archived threads count and deleted threads do not. One thread of this project working there outweighs other projects' threads, but not their folders. Read the rest through their own project.
+- Another project's repository can sit in this project's folder. Its worktrees are listed only where this project's own task folders or threads work in them, unless someone added the repository to this project by hand. Opening a linked worktree of another project's repository grants that checkout and the worktrees used by this project's tasks and threads. The checkout itself appears in the repository list. Adding a repository by hand or keeping a separate clone makes it available. Saving the list of folders preserves automatic discovery. Use `trackFolders` to add one explicitly. Deleted projects claim nothing through roots, tracked folders, tasks or threads.
+- The host decides who owns each worktree before it reads one and again before it answers. If that changed, or another folder took its place, the read fails with `unavailable` and can be tried again.
+- Deleted and pruned worktrees are left out, as are main checkouts and repositories the project already registers. A locked worktree is listed while its folder exists.
+- `partial` on a worktree list means one of the project's folders is missing, has a repository Git cannot read, or has one the folder cannot prove is its own, or that a worktree this project may see could not be read. A timed-out check of a worktree the project uses also sets `partial`. A row with `branchUnknown: true` has no branch information. A null branch without that mark means detached HEAD. The list never reports worktrees withheld for another project. Any entry in a pull request list's `failures` means a repository or row is missing. In both cases, do not treat what is absent as removed. `truncated` means the host stopped at its limit.
+- Worktree IDs are opaque. An ID is refused once its checkout is removed, replaced or moved, or its repository leaves the project. List again after an `unavailable` query. Your worker receives the checkout as `repositoryRoot`, as it does for `queryProjectRepository`.
+- `queryProjectRoot`, `queryProjectRepository` and `queryProjectWorker` fail with the reason `unproven-checkout` when the check finished and the folder's repository does not name it back. The folder is the project's own root, one of its repositories or the thread's checkout. The reason lasts until someone repairs the folder, so offer to check again. Settings shows the folder and the repair in the project's **Repositories** section once a plugin has been refused. Timeouts, Git failures, folders that belong to another project and all worktree reads stay `unavailable`. With `projectFolder`, `readProjectRepositories` and the worker inventory keep the project's own main folder if Git cannot prove the link. The row has `checkoutUnavailable: true`. Its ID cannot select a checkout, even after repair. Read the list again for a usable ID. Other unproven folders are omitted. The service array carries `incomplete: true` for missing, unproven or unreadable repositories. JSON drops this array property, so copy it before serialization. Keep a default branch for reasons you do not know.
+- The host checks a checkout before your worker runs and again before returning the reply. A checkout still replaced at the second check yields nothing. The worker reads by path, so the host cannot detect a folder that is swapped and put back while it runs. Do not treat a reply as an atomic snapshot of one checkout.
+- `readProjectFolder` serves only a folder that no Git repository contains. `queryProjectRoot` still reads checkouts and nothing else, so a plugin that expects Git never receives a plain folder. The host lists the folder itself and returns names and sizes, because a worker reads by path and would see what T3 withholds. It fails with `unavailable` for a checkout, a folder with a broken or unreadable `.git`, and a folder replaced or turned into a checkout during the read. It also refuses the user's home folder, the folders around it, and hidden or application data folders inside it, however the path is spelled. It stays on the project folder's volume and leaves out other volumes without notice. The personal-folder restriction applies only to this plain folder listing. Workers and threads can use managed checkouts under `~/.t3/worktrees` and `~/.t3/scratch`.
+- A plain folder has no `.gitignore`, so hidden names, `node_modules`, links and names that look like credentials are left out without notice. This is a list of well-known names. It cannot recognize a secret in an ordinary file name.
+- Folders registered as another project's are left out of the listing without notice. The host decides who holds each folder it reads and decides again before it answers. Any change fails with `unavailable`. With `projectFolder` declared, `readProjectRepositories` also leaves out repositories found in the project folder that another project holds, whatever the project folder is.
+- Another project holds a repository through the innermost recorded folder at or around it. This project keeps one that someone added to it by hand. A worktree of it in one of this project's task folders does not make the repository this project's: `readProjectWorktrees` shows that worktree and nothing else of it. What another project opens below a repository, or its threads working there, does not take the repository away. A worker that reads the repository can still read that subfolder, because it reads by path.
+- Pull request reads use the host's credentials and rate limits. Reads with the same proven checkouts and remote repositories can share a request. `observedAt` is when the code host was read for the oldest row.
+- Repositories found in the project folder that T3 records as another project's are left out of the pull request list without notice, whether or not `projectFolder` is declared. The host does not ask the code host about them, so they add nothing to `failures` or `truncated`. A repository also stays listed when another folder of this project is a checkout of it. A project opened at a linked checkout or a subfolder tracked in Git's index can read that repository's open pull requests and issues, even if another project is registered at its root. This gives no wider file listing and no access to sibling worktrees. A surrounding checkout with no entries under the project's folder supplies no remote. A separately connected issue tracker can still answer in full, just as for a plain folder.
+- The list follows the Git remote each project folder is configured with, so whoever can edit that configuration chooses which repository is listed, within what the host's credentials can read. T3 looks the remote up again on every read. It can reuse the app's cached open list when every repository and folder matches the proof and the page has no errors. An unreadable repository of this project contributes nothing and adds `failed`. A changed proof makes the read unavailable. For a project in a subfolder, the host locates the enclosing checkout and reads the remote from its proven Git directory. Plain folders cannot resolve a Git remote. A change made and undone between the decision and the recheck can go undetected, including during a worker or generation call.
+- Every release using `readOpenIssues` must prove the repository of the project's own folder, including its enclosing checkout. If the folder cannot prove its repository, only trackers connected in Settings answer and `partial` is true. With none connected, the read fails with `unavailable`.
+- An empty pull request list with `failures` means nothing could be read. `rate-limited`, `unauthenticated` and the other named reasons come from the code host. `failed` means the cause is not known, such as being offline. The read itself fails with `unavailable` when access ended, the project changed, the code host took over 30 seconds or the project has no repository on a code host.
+- `headSha` is null when the code host's list does not report a full commit. No link to a thread or worktree is implied. A fork can reuse a branch name, so do not match a worktree on `headBranch` alone.
+
+To check these reads from an emitted plugin, run:
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:project-reads
+node apps/server/scripts/check-feature-project-reads-runtime.ts
+```
 
 ### Install a paired release
 
@@ -618,11 +697,13 @@ if (projectsStarted) yield * projectsStarted;
 
 It succeeds once this plugin's workers have begun for every project T3 had at start-up. Archived projects count for a worker that declares `includeArchived`. Projects T3 will not start are not waited for, and projects added later do not reopen the wait. "Begun" means the worker's `run` is under way, not that it has finished reading its data. A worker that began and then failed counts as begun. Let each worker report its own readiness after that.
 
-It fails with `unavailable` when a worker could not begin after all its attempts, or when start-up failed or ended. Then not everyone is there, and T3 does not say who is missing. An older host has no such member, so keep a fallback.
+A temporarily missing project folder can start with an empty repository list so the worker can still process thread history. Inventory and checkout timeouts use the worker's configured retries and backoff. A worker that exhausts those attempts counts as having given up. `projectsStarted` fails with `unavailable` when a worker could not begin after all its attempts, or when start-up failed or ended. Then not everyone is there, and T3 does not say who is missing. An older host has no such member, so keep a fallback.
 
 ### Project worker evidence
 
 Workers that declare canonical project evidence can read inactive threads without a client opening them. T3 owns the transcripts, thread relationships and linked pull requests. Keep source references in derived indexes and hydrate through scoped host reads. A move or deletion invalidates evidence selected through the old project. Use the query page’s whole-thread revision when reading all chunks of a record.
+
+With `projectFolder`, a worker's `worktrees()` page keeps the thread ID and archive state even when its checkout is missing or refused. The row has `checkoutUnavailable: true`, null path and branch, and no repositories. Keep the thread's activity when rebuilding from that row. A thread can use a plain folder or an ordinary checkout inside the project root. A plain folder, including a **No project** thread's scratch folder, keeps its path and has an empty repository list. A linked worktree can be outside the project root. A thread path alone grants no access if another project holds the folder or its common Git directory, including a separate Git directory. T3 checks the distinct folders used by the page together and checks them again before delivery. The worker's project title and archive state follow project changes.
 
 Capture the project cursor before enumerating current worktrees. When a page reports `resync-required`, rebuild derived sources before saving the replacement cursor. Drain pages through the fixed watermark, including empty intermediate pages. Once caught up, use the interruptible wake hint and resume from the last cursor. Catch-up scans bounded windows of the shared application log per worker, and coalesced wake hints may concern unrelated activity. Measure that scanning cost when choosing concurrency across many projects.
 
@@ -903,6 +984,21 @@ the current store. External vault writes and rotation would require an explicit 
 capability and separate verification.
 LastPass and Chrome extension compatibility are outside the pilot. Verify compatibility against
 the exact packaged browser and extension before claiming support.
+
+## Export the feature build inputs
+
+A plugin author can build a feature release without a T3 Code checkout. Give them the feature SDK, which holds the public contracts, the plugin API and the exact installed versions of the build tools. It has no running host, native addon or credentials, and it does not cover provider or secret-provider development.
+
+After a full `pnpm install`, run these at the repository root on the same platform the author builds on. `$OUTPUT` must be outside the checkout, and `sdk-archive` must not exist yet.
+
+```sh
+node scripts/pack-feature-sdk.ts "$OUTPUT/sdk-archive" --revision "$(git rev-parse HEAD)"
+node scripts/check-feature-sdk-archive.ts "$OUTPUT"/sdk-archive/*.tgz
+```
+
+The first command writes a tarball and `SHA256SUMS`. The second extracts the tarball, builds a remote from two different locations and fails if the results differ or an import reaches outside the SDK. CI does not run either command, so run both before you share an archive.
+
+The author checks the hash and extracts the tarball with `tar -xzf`. `npm install` drops the links it needs. For a plain directory instead of a tarball, use `node scripts/export-feature-sdk.ts "$OUTPUT/feature-sdk"`. Make a new export when the host API, runtime versions, patches or target platform change.
 
 ## Native mobile UI releases
 

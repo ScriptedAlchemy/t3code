@@ -10,12 +10,12 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../../config.ts";
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 
 // PR Lens stops waiting for a code query after 30 seconds.
@@ -74,8 +74,8 @@ export type ThreadCodeReader = (input: {
 }) => Effect.Effect<unknown, ThreadCodePluginFailed | ThreadCodePermissionDenied>;
 
 const selection = Effect.gen(function* () {
-  const pluginId = (yield* HostProcess.Environment).T3CODE_THREAD_CODE_PLUGIN?.trim();
-  if (!pluginId) return undefined;
+  const pluginId = yield* ServerConfig.threadCodePluginId;
+  if (pluginId === undefined) return undefined;
   const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime));
   return { pluginId, runtime };
 });

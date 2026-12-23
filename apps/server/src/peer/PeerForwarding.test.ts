@@ -7,6 +7,7 @@ import {
   EnvironmentId,
   EventId,
   managedPolicyDeniedMessage,
+  type ManagedPolicySummary,
   MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -525,7 +526,7 @@ const layerNamedProjectsRoot = Layer.effect(
 const serveBox = (
   seen: Ref.Ref<Seen>,
   linkSession: Ref.Ref<string>,
-  options?: { readonly failLaunchAfterWrite?: boolean },
+  options?: { readonly failLaunchAfterWrite?: boolean; readonly policy?: ManagedPolicySummary },
 ) =>
   Effect.gen(function* () {
     const layerConfig = ServerConfig.layerTest(process.cwd(), {
@@ -586,7 +587,7 @@ const serveBox = (
       Layer.provide(layerBoxCore),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
-    return yield* servePeer(box, tools);
+    return yield* servePeer(box, tools, Layer.empty, options?.policy);
   });
 
 const mcpClient = McpSchema.McpServerClient.of({
@@ -753,6 +754,7 @@ const setupLinked = (
   access: AuthMcpClientAccess = "auto",
   options?: {
     readonly failLaunchAfterWrite?: boolean;
+    readonly policy?: ManagedPolicySummary;
     readonly wrapThreads?: (
       real: ThreadManagement.ThreadManagementService["Service"],
     ) => Partial<ThreadManagement.ThreadManagementService["Service"]>;
@@ -856,6 +858,12 @@ it.effect("an agent here works on a linked environment's threads within its own 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+const linksOff = {
+  organization: "Example Corp",
+  lockedSettings: [],
+  limits: { linkedEnvironments: false },
+} satisfies ManagedPolicySummary;
+
 it.effect(
   "a policy turning links off stops existing ones from reading threads or probing peers",
   () =>
@@ -895,11 +903,6 @@ it.effect(
         );
         yield* readThread.pipe(Effect.provideContext(linking));
 
-        const policy = {
-          organization: "Example Corp",
-          lockedSettings: [],
-          limits: { linkedEnvironments: false },
-        };
         const locked = yield* Layer.build(
           layerLinkingEnvironment(
             laptop,
@@ -908,14 +911,14 @@ it.effect(
               Context.get(linking, ServerSecretStore.ServerSecretStore),
             ),
             Layer.succeed(SqlClient.SqlClient, Context.get(linking, SqlClient.SqlClient)),
-            ServerSettings.layerTest({}, policy),
+            ServerSettings.layerTest({}, linksOff),
           ),
         );
         yield* Ref.set(b.probes, 0);
         yield* Ref.set(b.bearers, []);
         const read = yield* readThread.pipe(Effect.provideContext(locked), Effect.result);
         const links = yield* Context.get(locked, PeerLinks.PeerLinks).list;
-        const message = managedPolicyDeniedMessage(policy.organization, "linked environments");
+        const message = managedPolicyDeniedMessage(linksOff.organization, "linked environments");
         expect.soft(read).toMatchObject({ _tag: "Failure", failure: { message } });
         expect
           .soft(links)
@@ -926,6 +929,23 @@ it.effect(
         expect(yield* Ref.get(b.bearers)).toHaveLength(0);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a policy turning links off refuses what an existing link sends here", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, seen } = yield* setupLinked("full-access", { policy: linksOff });
+      const target = { environmentId: box.environmentId, threadId: boxThread };
+      const sent = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        ...target,
+        message: "Carry on there.",
+      });
+      const read = yield* a.call("thread:laptop-full", "t3_thread_read", target);
+
+      expect.soft([sent.isError, read.isError]).toEqual([true, true]);
+      expect(yield* Ref.get(seen)).toEqual(nothingSeen);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("keeps a forwarded wait short and its retries scoped to the caller", () =>

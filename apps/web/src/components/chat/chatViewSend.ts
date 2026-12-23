@@ -49,7 +49,9 @@ import {
   composerFileNeedsReattach,
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
-  changeComposerDraftUnlessNewer,
+  composerTargetKey,
+  draftSync,
+  saveComposerDrafts,
   onComposerDraftsSaved,
   restoredMessageSaved,
   terminalContextDedupKey,
@@ -621,25 +623,32 @@ function unsavedCopyMessage(error: unknown) {
   );
 }
 
-const NEWER_DRAFT_MESSAGE = msg(
-  "Another tab has newer unsent text for this thread. Reload this page to pick it up, then put the message back.",
-);
-
 /**
- * Puts the message of `copy` in a draft, and removes the copy once that draft is saved with it.
- * Writes nothing when the copy is "gone", because the user put it back or discarded it elsewhere, or
- * when another tab saved a "newer" draft.
+ * Puts the message of `copy` in the composer as a version of its own, and removes the copy once that
+ * is saved. Writes nothing when the copy is gone or was put back elsewhere, and `keepsText` leaves
+ * text in the composer alone. Returns the prompt, or why the copy stays.
  */
 async function putBackCopy(
   copy: RewindCopy,
   draftTarget: ScopedThreadRef | DraftId,
-): Promise<{ readonly prompt: string } | "gone" | "newer"> {
+  keepsText: boolean,
+): Promise<{ readonly prompt: string } | "attachments" | "unsaved" | "used" | "kept"> {
   const { commandId, message, files, threadId } = copy;
-  if (!(await hasRewindCopy(commandId))) return "gone";
-  const changed = changeComposerDraftUnlessNewer(draftTarget, () =>
-    putBackMissing({ message, files, draftTarget, threadId }),
-  );
-  if (changed === null) return "newer";
+  if (!(await hasRewindCopy(commandId))) return "used";
+  const id = `rewind-${commandId}`;
+  const isUsed = draftSync.isUsed(id);
+  const { earlier, hasText } = heldMessageMissing(message, draftTarget);
+  // Words that the user changed since stay changed.
+  const isEdited = isUsed && earlier !== undefined && !hasText;
+  if (!hasText && !isEdited) {
+    const reason = isUsed
+      ? "used"
+      : draftSync.startOwn(composerTargetKey(draftTarget), id, keepsText);
+    if (reason) return reason;
+  }
+  if (!isEdited) putBackMissing({ message, files, draftTarget, threadId });
+  const prompt = useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt ?? "";
+  saveComposerDrafts();
   holdRewindCopy(commandId, true);
   let wordsSaved = false;
   const settle = () => {
@@ -654,12 +663,12 @@ async function putBackCopy(
   };
   const stop = onComposerDraftsSaved(settle);
   settle();
-  return { prompt: changed.value };
+  return { prompt };
 }
 
 /**
- * Puts a message left over from a rewind back in the thread's draft, for the user who asked for it.
- * Returns the draft's prompt, with a notice when it could not take everything, or the error to show.
+ * Puts a message left over from a rewind back in the composer, for the user who asked for it.
+ * Returns its prompt, with a notice when it could not take everything, or the error to show.
  */
 export async function putBackRewindCopy(input: {
   readonly copy: RewindCopy;
@@ -671,18 +680,15 @@ export async function putBackRewindCopy(input: {
 > {
   const m = await getMessages();
   const { copy, draftTarget } = input;
-  if (input.composerHasPendingAttachments) {
+  const placed = input.composerHasPendingAttachments
+    ? "attachments"
+    : await putBackCopy(copy, draftTarget, false);
+  if (placed === "attachments")
     return { error: m(msg("Wait for attachments to finish preparing, then try again.")) };
-  }
-  if (!hasRoomFor(copy.message, draftTarget)) {
-    return {
-      error: m(msg("Make room for this message's attachments in the composer, then try again.")),
-    };
-  }
-  const placed = await putBackCopy(copy, draftTarget);
-  if (placed === "newer") return { error: m(NEWER_DRAFT_MESSAGE) };
+  if (placed === "unsaved")
+    return { error: m(msg("Your text here is not saved yet, so it stays.")) };
   // Its card goes with the next read.
-  if (placed === "gone") return { error: null, prompt: null, notice: null };
+  if (typeof placed === "string") return { error: null, prompt: null, notice: null };
   return { error: null, ...placed, notice: leftOutNotice(m, copy.message, draftTarget) };
 }
 
@@ -741,11 +747,6 @@ export async function rewindToMessage(input: {
       ...(message.context && { context: message.context }),
       attachments: message.attachments ?? [],
     };
-    if (!hasRoomFor(restorable, draftTarget)) {
-      throw new Error(
-        m(msg("Make room for this message's attachments in the composer before rewinding.")),
-      );
-    }
     const commandId = CommandId.make(randomUUID());
     const saving = { commandId, ...input.routeThreadRef, message: restorable, files };
     holdRewindCopy(commandId, true);
@@ -814,11 +815,8 @@ export async function rewindToMessage(input: {
       unrestored === null
         ? (lostReply ?? m(msg("Timed out waiting for the thread to rewind.")))
         : null;
-    const placed = await putBackCopy(copy, draftTarget);
-    if (placed === "gone" || placed === "newer") {
-      if (placed === "newer") {
-        toastManager.add({ type: "warning", title: m(NEWER_DRAFT_MESSAGE) });
-      }
+    const placed = await putBackCopy(copy, draftTarget, true);
+    if (typeof placed === "string") {
       holdRewindCopy(commandId, false);
       return { error };
     }

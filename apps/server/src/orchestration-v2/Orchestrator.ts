@@ -206,7 +206,7 @@ import {
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
-import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
+import { notificationTurnItem, reportLabel } from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
@@ -238,6 +238,7 @@ import {
   type DelegatedStopScope,
   type PolicyWorkStopTarget,
 } from "./PolicyWorkStop.ts";
+import { personalRunIds, policyChildRuns } from "./PolicyChildRuns.ts";
 import { childNeedsStop } from "./DelegatedChildStop.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -321,6 +322,8 @@ import {
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion, threadOwnedAttachmentIds } from "./ThreadDeletion.ts";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
+import { isUnattendedPromptWake } from "./UnattendedPrompt.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { assistedLearningEffects } from "../project/knowledge/assistedLearningSchedule.ts";
@@ -624,8 +627,10 @@ type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run
   /** Closes a settled run to late tool calls when it has no provider turn left to interrupt. */
   readonly markSettled?: true;
 };
+/** Marks the commands by which a parent's Stop ends one run of a plugin's child. */
+const POLICY_STOP = ":policy-stop:";
 /** How long one Stop waits for all of its busy children together. */
-const STOP_CHILD_LOCK_WAIT_MS = 2_000;
+export const STOP_CHILD_LOCK_WAIT_MS = 2_000;
 
 /** A child that a parent's Stop reached, with its thread lock held. */
 interface StoppedChild {
@@ -671,6 +676,18 @@ export interface OrchestratorV2Shape {
     readonly stopThreadId: ThreadId;
     readonly commandId: CommandId;
     readonly target: PolicyWorkStopTarget;
+    /** What is left of the wait that this Stop's busy children share. */
+    readonly lockWaitMs: number;
+  }) => Effect.Effect<void, OrchestratorV2Error>;
+  /**
+   * Ends what stopPolicyOwnedWork leaves of a plugin's task in one child: its wakes, and runs whose
+   * ownership was released. A turn a person wrote in is named on the parent instead.
+   */
+  readonly stopPolicyChildRuns: (input: {
+    readonly stopThreadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly threadId: ThreadId;
+    readonly lockWaitMs: number;
   }) => Effect.Effect<void, OrchestratorV2Error>;
   readonly getAcceptedDelegatedStopScope: (input: {
     readonly stopThreadId: ThreadId;
@@ -1298,6 +1315,10 @@ function isLiveRun(run: OrchestrationV2Run): boolean {
   return run.status === "preparing" || run.status === "starting" || run.status === "running";
 }
 
+function runsOrWillRun(run: OrchestrationV2Run): boolean {
+  return isLiveRun(run) || (run.status === "queued" && run.queueHeld !== true);
+}
+
 function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): boolean {
   return projection.runs.some(isLiveRun);
 }
@@ -1414,7 +1435,9 @@ function delegatedCompletionWakeDetail(
         task?.status === "completed"
           ? "child run completed, assignment outcome unverified"
           : task?.status;
-      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${thread}${status === undefined ? " reached a terminal state" : ` [${status}]`}`;
+      // A follow-up inherits the child title, which may be the original multiline prompt.
+      const title = reportLabel(task?.title ?? undefined);
+      const label = `Delegated task ${taskId}${title === undefined ? "" : ` (${title})`}${thread}${status === undefined ? " reached a terminal state" : ` [${status}]`}`;
       if (task?.result != null) {
         const detail = `${label}:\n${task.result}`;
         const bytes = Buffer.byteLength(detail);
@@ -3140,6 +3163,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...queuedRun, status: "failed", queuePosition: null, completedAt: now },
       },
     ]);
+  });
+
+  /** Checked under the thread's lock, so nobody can close or stop the thread in between. */
+  const refusesUnattendedPromptWake = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    { thread, runs }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  ) {
+    if (thread.archivedAt !== null || thread.settledOverride === "settled") return true;
+    const latest = latestExecutedRun(runs);
+    return latest !== null && (yield* stopReachedRun(command, thread.id, latest.id));
   });
 
   const isStaleQuestionWake = Effect.fn("Orchestrator.isStaleQuestionWake")(function* (
@@ -8946,7 +8979,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
-    if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
+    if (
+      (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) ||
+      (isUnattendedPromptWake(command.messageId) &&
+        (yield* refusesUnattendedPromptWake(command, projection)))
+    ) {
       yield* emit(
         events,
         command,
@@ -8979,6 +9016,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
+        ((command.createdBy !== "user" || command.scheduledTaskId !== undefined) &&
+          projection.turnItems.some(
+            (item) =>
+              item.type === "user_message" &&
+              item.messageId === source.userMessageId &&
+              !canReplayPrompt(item),
+          )) ||
         (source.status !== "interrupted" &&
           !(source.status === "failed" && limited?.class === "usage_limit")) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
@@ -16352,7 +16396,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* markStoppedRun({ ...input, thread, run });
       }
       if (run.status !== "queued") continue;
-      if (bufferedMessageIds.has(run.userMessageId)) {
+      // Stop makes queued policy work ineligible to start, even if the queue is resumed.
+      if (
+        run.policyWork !== undefined ||
+        bufferedMessageIds.has(run.userMessageId) ||
+        isUnattendedPromptWake(run.userMessageId)
+      ) {
         yield* dispatchQueuedRunCancel(
           {
             type: "queued-run.cancel",
@@ -16362,6 +16411,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
           input.events,
         );
+        if (run.policyWork !== undefined)
+          yield* emitEvent(policyWorkNotRunNotice(run, "stopped", input.now));
         continue;
       }
       if (run.queueHeld === true) continue;
@@ -16468,8 +16519,115 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { ...request, unresponsiveAt: now, updatedAt: now },
       });
+      if (!command.commandId.includes(POLICY_STOP)) return;
+      const { child, tasks } = yield* readPolicyTasks(command.threadId).pipe(
+        mapDispatchError(command),
+      );
+      const task = tasks.find((candidate) =>
+        policyChildRuns(child, candidate).some((r) => r.id === run.id),
+      );
+      if (task !== undefined)
+        for (const event of yield* leftByStopNotice(
+          child.thread,
+          task.threadId,
+          "unanswered",
+          now,
+        ).pipe(mapDispatchError(command)))
+          yield* emit(events, command)(event);
     },
   );
+
+  const stopRequestOf = (threadId: ThreadId, runId: RunId) =>
+    projectionStore
+      .getTurnItem({
+        threadId,
+        itemId: idAllocator.derive.runSignalTurnItem({ runId, signal: "interrupt-request" }),
+      })
+      .pipe(
+        Effect.map((item) =>
+          item?.type === "run_interrupt_request" && item.status !== "cancelled" ? item : undefined,
+        ),
+      );
+
+  /** A child's runs, messages and local delegations, including later turns in the same thread. */
+  const readPolicyTasks = Effect.fnUntraced(function* (childThreadId: ThreadId) {
+    const child = yield* projectionStore.getThreadRecords(childThreadId, ["runs", "messages"], {
+      messageRoles: ["user"],
+    });
+    const { parentThreadId } = child.thread.lineage;
+    const tasks =
+      parentThreadId === null
+        ? []
+        : (yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"])).subagents.filter(
+            (task) => task.childThreadId === childThreadId && task.origin === "app_owned",
+          );
+    return { child, tasks };
+  });
+
+  const leftByStopNoticeId = (childThreadId: ThreadId) =>
+    TurnItemId.make(`turn-item:left-by-stop:${childThreadId}`);
+
+  /**
+   * One line on the parent for a plugin's child that its Stop did not end. It sits with the parent's
+   * latest Stop and follows the child: `ended` only changes a line that is already there.
+   */
+  const leftByStopNotice = Effect.fnUntraced(function* (
+    child: OrchestrationV2AppThread,
+    parentThreadId: ThreadId,
+    state: "unanswered" | "personal" | "ended",
+    now: DateTime.Utc,
+  ) {
+    const id = leftByStopNoticeId(child.id);
+    const existing = yield* projectionStore.getTurnItem({ threadId: parentThreadId, itemId: id });
+    if (state === "ended" && existing === null) return [];
+    const stops =
+      state === "ended"
+        ? []
+        : (yield* projectionStore.getThreadRecords(parentThreadId, ["turnItems"], {
+            turnItemTypes: ["run_interrupt_request"],
+          })).turnItems.filter((item) => item.status !== "cancelled");
+    const runId = stops.at(-1)?.runId ?? existing?.runId ?? null;
+    const event: Omit<OrchestrationV2DomainEvent, "id"> = {
+      type: "turn-item.updated",
+      threadId: parentThreadId,
+      ...(runId === null ? {} : { runId }),
+      occurredAt: now,
+      payload: {
+        id,
+        threadId: parentThreadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "system_notice",
+        ...(state === "unanswered"
+          ? {
+              title: "Work may still be running",
+              message: `"${child.title}" did not answer Stop, so it may still be running. Open it and stop it there.`,
+              level: "warning" as const,
+            }
+          : state === "personal"
+            ? {
+                title: "Work still running",
+                message: `"${child.title}" is still running because you wrote in it. Open it to stop it.`,
+                level: "info" as const,
+              }
+            : {
+                title: "Work ended",
+                message: `"${child.title}" went on after Stop and has now ended.`,
+                level: "info" as const,
+              }),
+      },
+    };
+    return [event];
+  });
 
   const dispatchBackgroundWorkSettle = Effect.fn("Orchestrator.dispatchBackgroundWorkSettle")(
     function* (
@@ -16840,6 +16998,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             now,
           })
         : Effect.gen(function* () {
+            for (const queued of projection.runs) {
+              if (queued.status === "queued" && isUnattendedPromptWake(queued.userMessageId))
+                yield* dispatchQueuedRunCancel(
+                  { ...command, type: "queued-run.cancel", runId: queued.id },
+                  events,
+                );
+            }
             for (const parentRunId of new Set([completionCohortRunId, run.id])) {
               yield* disposeStoppedCompletionCohort({
                 command,
@@ -18241,7 +18406,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       input.parentRun.routingCoordinator !== undefined ||
       input.parentProjection.thread.archivedAt !== null ||
       input.parentProjection.thread.deletedAt !== null ||
-      (cohort !== undefined && cohort.disposition !== "open")
+      (cohort !== undefined && cohort.disposition !== "open") ||
+      // Stop marks a plugin's runs at once but ends them later, so their wakes close here.
+      (input.parentProjection.thread.lineage.relationshipToParent === "subagent" &&
+        (yield* mapDelegatedCompletionError(
+          stopRequestOf(input.parentRun.threadId, input.parentRun.id),
+        ))?.stopsThread === true)
     ) {
       return {
         task: {
@@ -18625,7 +18795,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId,
         ["messages", "turnItems", "providerTurns", "attempts"],
         {
-          messageRoles: ["assistant"],
+          messageRoles: childRun.status === "interrupted" ? ["assistant", "user"] : ["assistant"],
           messageRunIds: resultRunIds,
           turnItemRunIds: resultRunIds,
           turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES, "run_interrupt_request"],
@@ -18812,7 +18982,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             } satisfies OrchestrationV2ContextHandoff)
           : undefined;
 
+      // A message still queued here runs next, so the child has not ended.
+      const leftByStop = childControls.runs.some(runsOrWillRun)
+        ? []
+        : yield* leftByStopNotice(childControls.thread, parentThreadId, "ended", now);
       const completionEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
+        ...leftByStop,
         {
           type: "subagent.updated",
           threadId: parentThreadId,
@@ -18858,6 +19033,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 occurredAt: now,
                 payload: {
                   ...parentTurnItem,
+                  ...(childResult.messages.some(
+                    (message) => message.id === childRun.userMessageId && !canReplayPrompt(message),
+                  )
+                    ? { restartCut: true as const }
+                    : {}),
                   status: terminalStatus,
                   result: result.text,
                   completedAt: now,
@@ -22278,6 +22458,57 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
+  /**
+   * Plans the ordinary interrupt for a run of a plugin's child whose thread lock the caller holds.
+   * It must not reach whichever turn is current. It can't here: the lock proves the run is still the
+   * parent's, the interrupt names that run's turn, which adapters compare, and the outbox starts no
+   * later turn of the thread until the interrupt has settled.
+   */
+  const planOrdinaryStop = Effect.fn("Orchestrator.planOrdinaryStop")(function* (input: {
+    readonly command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>;
+    readonly child: OrchestrationV2AppThread;
+    readonly run: OrchestrationV2Run;
+    readonly taskId: NodeId;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
+    readonly now: DateTime.Utc;
+  }) {
+    const { child, command, effects, events, now, run } = input;
+    const interrupted = yield* Effect.exit(
+      dispatchRunInterrupt(
+        { ...command, type: "run.interrupt", runId: run.id, reason: "Stopped with its parent." },
+        events,
+        effects,
+      ),
+    );
+    if (Exit.isSuccess(interrupted)) return interrupted.value;
+    yield* Effect.logWarning("Stop could not interrupt a plugin's child", {
+      threadId: child.id,
+      runId: run.id,
+      cause: interrupted.cause,
+    });
+    // A failed interrupt may have planned part of its writes.
+    yield* Ref.set(events, []);
+    yield* Ref.set(effects, []);
+    const emitEvent = emit(events, command);
+    const request = yield* stopRequestOf(child.id, run.id);
+    if (request !== undefined)
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: child.id,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: { ...request, unresponsiveAt: now, updatedAt: now },
+      });
+    const { tasks } = yield* readPolicyTasks(child.id);
+    const task = tasks.find((candidate) => candidate.id === input.taskId);
+    if (task !== undefined)
+      for (const event of yield* leftByStopNotice(child, task.threadId, "unanswered", now))
+        yield* emitEvent(event);
+    return undefined;
+  });
+
   const stopPolicyOwnedWork: OrchestratorV2Shape["stopPolicyOwnedWork"] = Effect.fn(
     "Orchestrator.stopPolicyOwnedWork",
   )(
@@ -22287,8 +22518,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (!scope?.policyWork.some((captured) => samePolicyWorkStopTarget(captured, target))) return;
       yield* threadDispatch.withLock(
         target.parentThreadId,
-        threadDispatch.withLock(
+        KeyedLock.withLockWithin(
+          threadDispatch,
           target.childThreadId,
+          input.lockWaitMs,
           Effect.gen(function* () {
             const child = yield* projectionStore.getThreadRecords(target.childThreadId, ["runs"], {
               runIds: [target.runId],
@@ -22304,7 +22537,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               !["queued", "preparing", "starting", "running", "waiting"].includes(run.status)
             )
               return;
-            const commandId = CommandId.make(`${input.commandId}:policy-stop:${run.id}`);
+            const { child: childRecords } = yield* readPolicyTasks(target.childThreadId);
+            // stopPolicyChildRuns tells the parent about a turn a person wrote in.
+            if (personalRunIds(childRecords).has(run.id)) return;
+            const commandId = CommandId.make(`${input.commandId}${POLICY_STOP}${run.id}`);
             const requestId = TurnItemId.make(`turn-item:policy-interrupt:${commandId}`);
             const existing = yield* projectionStore.getTurnItem({
               threadId: target.childThreadId,
@@ -22318,6 +22554,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               commandId,
               threadId: target.childThreadId,
             } as const;
+            let cancelUnsettledEffects: EffectCancellation | undefined;
             yield* refuseAboveDispatchModeLimit(command, target.childThreadId, child.thread);
             const emitEvent = emit(events, command);
             const now = yield* DateTime.now;
@@ -22385,24 +22622,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     threadId: target.childThreadId,
                     reason: "busy",
                   });
-                const turn = records.providerTurns.find((entry) =>
-                  target.providerTurnId === null ? true : entry.id === target.providerTurnId,
-                );
-                // The attempt crossed the send boundary but may still be waiting for
-                // native acknowledgement. Retain the obligation, never choose a later attempt.
-                if (turn === undefined && target.providerTurnId === null)
-                  return yield* new ThreadPolicyRefusal({
-                    threadId: target.childThreadId,
-                    reason: "busy",
-                  });
-                if (
+                const turn = records.providerTurns[0];
+                // Without a turn the provider has not answered its start. The ordinary Stop then
+                // ends the run and cancels that start, and a turn that still arrives is interrupted.
+                // A retried cleanup must not erase what this Stop's own interrupt already reported.
+                if ((yield* effectOutbox.listByCommandId(commandId)).length > 0) return;
+                const prepared = yield* (
+                  Option.isNone(policyTurnControl) ||
                   turn === undefined ||
                   target.attemptId === null ||
                   run.providerThreadId === null
-                )
-                  return;
-                const prepared = yield* (
-                  Option.isNone(policyTurnControl)
                     ? Effect.fail(
                         new ThreadPolicyRefusal({
                           threadId: target.childThreadId,
@@ -22423,35 +22652,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ).pipe(Effect.result);
                 if (Result.isFailure(prepared)) {
                   if (prepared.failure.reason === "busy") return yield* prepared.failure;
-                  if (prepared.failure.reason === "stale-decision") return;
-                  // Unsupported exact control ends this cleanup attempt observably;
-                  // it never falls back to interrupting whichever turn is current.
-                  yield* emitEvent({
-                    type: "turn-item.updated",
-                    threadId: target.childThreadId,
-                    runId: run.id,
-                    ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-                    providerInstanceId: run.providerInstanceId,
-                    occurredAt: now,
-                    payload: {
-                      id: requestId,
-                      threadId: target.childThreadId,
-                      runId: run.id,
-                      nodeId: run.rootNodeId,
-                      providerThreadId: run.providerThreadId,
-                      providerTurnId: turn.id,
-                      nativeItemRef: null,
-                      parentItemId: null,
-                      ordinal: yield* nextTurnItemOrdinal(child),
-                      status: "completed",
-                      title: "Precise stop unavailable",
-                      startedAt: now,
-                      completedAt: now,
-                      updatedAt: now,
-                      type: "system_notice",
-                      message:
-                        "The provider cannot precisely stop this owned execution. Its parent stopped; other child work was left untouched.",
-                    },
+                  cancelUnsettledEffects = yield* planOrdinaryStop({
+                    command,
+                    child: child.thread,
+                    run,
+                    taskId: target.policyWork.taskId,
+                    events,
+                    effects,
+                    now,
                   });
                 } else {
                   yield* appendPolicyInterrupt({
@@ -22476,6 +22684,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
               events: yield* Ref.get(events),
               effects: yield* Ref.get(effects),
+              ...(cancelUnsettledEffects === undefined ? {} : { cancelUnsettledEffects }),
             });
             if (!result.committed)
               return yield* new ThreadPolicyRefusal({
@@ -22483,6 +22692,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 reason: "busy",
               });
           }),
+          Effect.fail(new ThreadPolicyRefusal({ threadId: target.childThreadId, reason: "busy" })),
         ),
       );
     },
@@ -22492,6 +22702,151 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           isOrchestratorV2Error(cause)
             ? cause
             : new OrchestratorProjectionError({ threadId: input.target.childThreadId, cause }),
+        ),
+      ),
+  );
+
+  const stopPolicyChildRuns: OrchestratorV2Shape["stopPolicyChildRuns"] = Effect.fn(
+    "Orchestrator.stopPolicyChildRuns",
+  )(
+    function* (input) {
+      const { threadId } = input;
+      const scope = yield* acceptedStopScope(input);
+      const captured = scope?.threads.find((entry) => entry.threadId === threadId);
+      if (captured === undefined || threadId === input.stopThreadId) return;
+      yield* KeyedLock.withLockWithin(
+        threadDispatch,
+        threadId,
+        input.lockWaitMs,
+        Effect.gen(function* () {
+          const { child, tasks } = yield* readPolicyTasks(threadId);
+          const scoped = tasks.filter(
+            (task) =>
+              task.policyOwnership !== undefined ||
+              scope?.policyDescendantTaskIds?.includes(task.id),
+          );
+          if (scoped.length === 0) return;
+          const personal = personalRunIds(child);
+          // A person's own turn may have its own task, or no task at all.
+          const live = child.runs.find(
+            (run) =>
+              personal.has(run.id) &&
+              runsOrWillRun(run) &&
+              captured.runs.some((entry) => entry.runId === run.id),
+          );
+          if (live !== undefined) {
+            const notice = yield* leftByStopNotice(
+              child.thread,
+              scoped[0]!.threadId,
+              "personal",
+              yield* DateTime.now,
+            );
+            const { committed } = yield* eventSink.writeIfRunCurrent({
+              threadId,
+              runId: live.id,
+              activeAttemptId: live.activeAttemptId,
+              expectedStatus: live.status,
+              events: yield* Effect.forEach(notice, (event) => makeSystemEvent(event)),
+            });
+            if (!committed) return yield* new ThreadPolicyRefusal({ threadId, reason: "busy" });
+          }
+          for (const task of scoped) {
+            // Below the stopped thread, only tasks of a turn that Stop reached end with it.
+            if (
+              task.threadId !== input.stopThreadId &&
+              (task.runId === null ||
+                !(yield* projectionStore.hasRunInterruptRequest(task.threadId, task.runId)))
+            )
+              continue;
+            for (const run of policyChildRuns(child, task)) {
+              if (personal.has(run.id)) continue;
+              const before = captured.runs.find((entry) => entry.runId === run.id);
+              const live = hasLiveRun({ runs: [run] });
+              if (before === undefined || (!live && run.status !== "queued")) continue;
+              const now = yield* DateTime.now;
+              // stopPolicyOwnedWork has this one.
+              if (run.policyWork !== undefined && before.attemptId === run.activeAttemptId)
+                continue;
+              const command = {
+                type: "thread.stop",
+                commandId: CommandId.make(`${input.commandId}${POLICY_STOP}${run.id}`),
+                threadId,
+              } as const;
+              if (run.status === "queued") {
+                yield* dispatchWithReceiptEffect({
+                  ...command,
+                  type: "queued-run.cancel",
+                  runId: run.id,
+                });
+                continue;
+              }
+              if ((yield* effectOutbox.listByCommandId(command.commandId)).length > 0) continue;
+              const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+              const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+              const cancelUnsettledEffects = yield* planOrdinaryStop({
+                command,
+                child: child.thread,
+                run,
+                taskId: task.id,
+                events,
+                effects,
+                now,
+              });
+              const { committed } = yield* eventSink.writeIfRunCurrent({
+                commandId: command.commandId,
+                threadId,
+                runId: run.id,
+                activeAttemptId: run.activeAttemptId,
+                expectedStatus: run.status,
+                events: yield* Ref.get(events),
+                effects: yield* Ref.get(effects),
+                ...(cancelUnsettledEffects === undefined ? {} : { cancelUnsettledEffects }),
+              });
+              if (!committed) return yield* new ThreadPolicyRefusal({ threadId, reason: "busy" });
+            }
+          }
+          if (live !== undefined) return;
+          // A finished turn can leave a command or subagent running, which only its own Stop ends.
+          const idle = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["runs", "providerThreads", "turnItems"],
+            {
+              turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+              turnItemStatuses: ["pending", "running", "waiting"],
+            },
+          );
+          const latestRun = idle.runs.findLast((run) => run.status !== "queued");
+          if (
+            latestRun === undefined ||
+            isLiveRun(latestRun) ||
+            personal.has(latestRun.id) ||
+            !captured.runs.some((entry) => entry.runId === latestRun.id) ||
+            derivePendingBackgroundWork({
+              latestRun,
+              providerThreads: idle.providerThreads,
+              turnItems: idle.turnItems,
+              activeProviderThreadId: idle.thread.activeProviderThreadId,
+              runs: idle.runs,
+            }).length === 0
+          )
+            return;
+          yield* dispatchWithReceiptEffect({
+            type: "run.interrupt",
+            commandId: CommandId.make(`${input.commandId}${POLICY_STOP}background:${latestRun.id}`),
+            threadId,
+            runId: latestRun.id,
+            allowAlreadySettled: true,
+          });
+        }),
+        Effect.fail(new ThreadPolicyRefusal({ threadId, reason: "busy" })),
+      );
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.mapError((cause) =>
+          isOrchestratorV2Error(cause)
+            ? cause
+            : new OrchestratorProjectionError({ threadId: input.threadId, cause }),
         ),
       ),
   );
@@ -23337,6 +23692,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTasks,
     recoverDelegatedTask,
     stopPolicyOwnedWork,
+    stopPolicyChildRuns,
     getAcceptedDelegatedStopScope: acceptedStopScope,
     stopCapturedDelegatedThread,
     cancelDelegatedTask,

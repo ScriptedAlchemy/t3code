@@ -21,6 +21,7 @@ import {
   conversationIdentity,
   conversationKind,
 } from "@t3tools/plugin-thread-context/conversation-metadata";
+import { draftButton, draftText } from "@t3tools/plugin-thread-context/draft-metadata";
 import { notes, policy, setSource } from "@t3tools/plugin-thread-context/context-sources";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -31,7 +32,10 @@ import type { PolicyRecoveryClient } from "./policyRecoveryClient.ts";
 
 const threadId = ThreadId.make("plugin-conversation");
 const heldPrompt = "Work on this [fixture:hold]";
-const steerPrompt = "Keep this draft, then send it";
+const steerDraft = "Keep this draft, then send it";
+/** The composer plugin adds its text to the end of the draft. */
+const steerPrompt = `${steerDraft} ${draftText}`;
+const indexNotice = "Index complete: 3 files, 7 symbols.";
 const block = (plugin: string, contributor: string, item: string, text: string) =>
   `[Plugin context: ${plugin}/${contributor}/${item}]\n${text}`;
 /** Context starts its own line; a quoted child reply does not. */
@@ -58,10 +62,16 @@ interface Tools {
   ) => Promise<A>;
   /** Long enough for a duplicate run to appear. */
   readonly settle: () => Promise<void>;
+  /** Deletes the index plugin's installed helper, so its next run fails. */
+  readonly breakIndex: () => Promise<void>;
   readonly view: {
     readonly open: (threadId: ThreadId) => Promise<void>;
     readonly send: (text: string, action: "Submit message" | "Steer message") => Promise<void>;
     readonly draft: (text?: string) => Promise<string | null>;
+    /** Waits for the whole draft, which can appear just after its thread does. */
+    readonly showsDraft: (expected: string) => Promise<void>;
+    /** Runs the index plugin and waits for the result it shows. */
+    readonly index: (expected: string) => Promise<void>;
     readonly press: (name: string) => Promise<void>;
     readonly answer: (summary: string, decision: "Approve" | "Decline") => Promise<void>;
     readonly capture: (name: string) => Promise<unknown>;
@@ -81,7 +91,10 @@ interface ExpectedInput {
   readonly messageText: string;
 }
 
-/** Drives one conversation in which two plugins supply context and a third decides its policy. */
+/**
+ * Drives one conversation in which two plugins supply context, a third decides its policy, and two
+ * more work from the composer.
+ */
 export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray<ExpectedInput>> {
   const { client, projectId, enter, view, waitForThread } = tools;
   const expected: ExpectedInput[] = [];
@@ -146,6 +159,10 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
     );
     await view.answer(conversationSummary, decision);
   };
+  const indexNotices = (projection: OrchestrationV2ThreadProjection) =>
+    projection.visibleTurnItems.flatMap(({ item }) =>
+      item.type === "system_notice" && item.message.startsWith("Index ") ? [item.message] : [],
+    );
   const approvals = async () =>
     (await client.approvals(projectId, threadId)).map(({ summary, status }) => [summary, status]);
 
@@ -179,16 +196,27 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
     }),
   );
 
-  enter("starting a held turn with context from two plugins");
+  enter("indexing from the composer");
   await view.open(threadId);
+  await view.draft(heldPrompt);
+  await view.index("Indexed 3/3 files · 7 symbols");
+  NodeAssert.equal(await view.draft(), heldPrompt, "Indexing keeps the draft.");
+  await waitForThread(threadId, (projection) =>
+    indexNotices(projection).length > 0 ? true : undefined,
+  );
+  enter("starting a held turn with context from two plugins");
   await view.send(heldPrompt, "Submit message");
   const held = await receive(threadId, "start", bothBlocks, heldPrompt);
 
   enter("leaving and returning with an unsent draft");
-  await view.draft(steerPrompt);
+  await view.draft(steerDraft);
   await view.open(ThreadId.make("policy-recovery-decline"));
+  await view.showsDraft("");
   await view.open(threadId);
-  NodeAssert.equal(await view.draft(), steerPrompt, "Navigation keeps the draft.");
+  await view.showsDraft(steerDraft);
+  enter("adding the composer plugin's text to the draft");
+  await view.press(draftButton);
+  await view.showsDraft(steerPrompt);
 
   enter("removing one source and steering with the kept draft");
   const { featurePlugins } = await Effect.runPromise(client.rpc[WS_METHODS.serverGetConfig]({}));
@@ -224,6 +252,10 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
   // The composer also ignores Send clicks for a moment after Stop.
   await tools.settle();
   NodeAssert.deepEqual(await approvals(), [], "A stopped turn proposes no follow-up.");
+
+  enter("losing the index helper");
+  await tools.breakIndex();
+  await view.index("Index failed. Start again to retry.");
 
   enter("approving one follow-up");
   await view.send(conversationPrompts.followUp, "Submit message");
@@ -294,6 +326,11 @@ export async function runPluginConversation(tools: Tools): Promise<ReadonlyArray
         .toSorted(),
       "The provider got each message once.",
     );
+  NodeAssert.deepEqual(
+    [indexNotices(final), indexNotices(child)],
+    [[indexNotice], []],
+    "Only the finished index reports, and only in its own thread.",
+  );
   NodeAssert.equal(final.subagents.length, 1, "The conversation has one child.");
   NodeAssert.deepEqual(
     completionNotices(final),

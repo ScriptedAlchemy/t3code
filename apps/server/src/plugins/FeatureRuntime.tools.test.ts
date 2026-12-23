@@ -239,9 +239,21 @@ const services = Layer.merge(DomainCommit.layer, FeatureEvidenceHost.layer).pipe
       }),
       Layer.succeed(FeatureProjectRepositories, {
         projectInventory: () =>
-          Effect.succeed({ repositories: [], checkouts: () => Effect.succeed(new Map()) }),
+          Effect.succeed({
+            repositories: [],
+            checkouts: () => Effect.succeed(new Map()),
+            verify: Effect.void,
+            checkoutIds: [],
+          }),
+        workspaceAccess: () => Effect.die("unexpected workspace grant"),
         projectRepositories: () => Effect.succeed([]),
+        projectFolder: () =>
+          Effect.succeed({ files: [], repositories: [], truncated: false, partial: false }),
+        readableFolders: () => Effect.succeed({ folders: new Map(), complete: true }),
+        projectWorktrees: () => Effect.succeed({ worktrees: [], truncated: false, partial: false }),
         threadRepositories: () => Effect.succeed([]),
+        ownsThreadCheckout: () => Effect.succeed(true),
+        refusedFolders: () => Effect.succeed([]),
       }),
     ),
   ),

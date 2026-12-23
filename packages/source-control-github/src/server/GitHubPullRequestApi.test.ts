@@ -294,6 +294,7 @@ function rows(
       title: `Pull request ${number}`,
       url: `https://github.com/acme/web/pull/${number}`,
       headRefName: "feat/page",
+      headRefOid: "0123456789abcdef0123456789abcdef01234567",
       baseRefName: "main",
       createdAt: "2026-07-01T00:00:00Z",
       updatedAt: "2026-07-02T00:00:00Z",
@@ -494,6 +495,7 @@ function searchItem(number: number, repository: string, updatedAt: string) {
       name: null,
     },
     headRefName: "feat/page",
+    headRefOid: "0123456789abcdef0123456789abcdef01234567",
     baseRefName: "main",
     state: "OPEN",
     isDraft: false,
@@ -1618,10 +1620,20 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
 
       assert.deepStrictEqual(
-        batch.items.map((item) => [item.repository, item.number, item.author?.avatarUrl]),
+        batch.items.map((item) => [
+          item.repository,
+          item.number,
+          item.author?.avatarUrl,
+          item.headSha,
+        ]),
         [
-          ["acme/web", 7, "https://avatars/octocat"],
-          ["pingdotgg/t3code", 9, "https://avatars/octocat"],
+          ["acme/web", 7, "https://avatars/octocat", "0123456789abcdef0123456789abcdef01234567"],
+          [
+            "pingdotgg/t3code",
+            9,
+            "https://avatars/octocat",
+            "0123456789abcdef0123456789abcdef01234567",
+          ],
         ],
       );
       assert.deepStrictEqual(

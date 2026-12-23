@@ -241,6 +241,12 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     runId: RunId,
     scopeId: CheckpointScopeId,
   }),
+  // Its own `threadId` is made up, so a version that cannot read this job blocks no thread on it.
+  Schema.Struct({
+    type: Schema.Literal("unattended-prompt.report"),
+    threadId: ThreadId,
+    runId: RunId,
+  }),
   Schema.Struct({
     type: Schema.Literal("scheduled-tasks.cleanup"),
   }),
@@ -307,6 +313,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-session.detach",
   "provider-thread.rollback",
   "checkpoint.capture",
+  "unattended-prompt.report",
   "scheduled-tasks.cleanup",
   "terminal.cleanup",
   "preview.cleanup",
@@ -360,6 +367,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
+  "unattended-prompt.report": "maintenance",
   "thread-title.generate": "titles",
   "project-knowledge.extract": "maintenance",
   "project-knowledge.scrub-deliveries": "maintenance",

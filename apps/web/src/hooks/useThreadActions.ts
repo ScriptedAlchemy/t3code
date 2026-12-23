@@ -426,7 +426,9 @@ export function useThreadActions() {
   const sidebarThreadSortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const confirmThreadUnpin = useClientSettings((settings) => settings.confirmThreadUnpin);
-  const clearComposerDraftForThread = useComposerDraftStore((store) => store.clearDraftThread);
+  const clearDraftThread = useComposerDraftStore((store) => store.clearDraftThread);
+  const clearComposerDraftForThread = (ref: ScopedThreadRef) =>
+    clearDraftThread(ref, { erase: true });
   const clearProjectDraftThreadById = useComposerDraftStore(
     (store) => store.clearProjectDraftThreadById,
   );

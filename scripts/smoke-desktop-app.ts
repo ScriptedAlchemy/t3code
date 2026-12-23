@@ -57,6 +57,8 @@ const { values } = NodeUtil.parseArgs({
   allowNegative: true,
   options: {
     executable: { type: "string" },
+    // The packaging workflow knows when the mounted Intel app runs on Apple silicon.
+    rosetta: { type: "boolean", default: false },
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
     "server-entry": { type: "string" },
@@ -84,7 +86,7 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--rosetta] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
       "--isolated gives the app a mock keychain and a temporary home. This is the default on macOS and outside CI. A test build using the login keychain can block on a macOS password prompt. --no-isolated tests the real keychain. The installed and remote provider fixtures are always isolated.",
   );
 const installedFixture = values["installed-provider-fixture"];
@@ -331,7 +333,7 @@ try {
           },
         },
       );
-    await install(args);
+    await install([...args, "--allow-accounts"]);
     if (indexPin) {
       step = "installing the packaged index companion";
       const source = NodePath.join(resourcesDir, "feature-companion");
@@ -415,10 +417,13 @@ try {
   try {
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
-    await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
+    // On an M1 Pro, Rosetta took nearly four minutes to show the sidebar and
+    // over a minute more to finish navigating after the click.
+    const threadTimeout = values.rosetta ? 180_000 : STEP_TIMEOUT_MS;
+    await thread.waitFor({ timeout: values.rosetta ? 360_000 : STEP_TIMEOUT_MS });
     step = "opening the thread";
-    await thread.click();
-    await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    await thread.click({ timeout: threadTimeout });
+    await page.getByText(THREAD_MESSAGE).waitFor({ timeout: threadTimeout });
 
     if (indexPin) {
       step = "running the packaged index helper";

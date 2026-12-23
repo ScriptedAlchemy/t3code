@@ -58,6 +58,7 @@ export interface RegisteredBrowserComponent {
 }
 
 export interface RegisteredPullRequestCodeView {
+  readonly pluginId: string;
   readonly id: string;
   readonly label: string;
   readonly Component: ComponentType<PullRequestCodeViewProps>;
@@ -442,6 +443,7 @@ export function createComposerUiRegistry(
           pullRequestCodeViews.push(
             Object.freeze({
               id: entry.id,
+              pluginId: entry.release.pluginId,
               label: entry.declaration.label,
               Component: contribution.Component,
             }),

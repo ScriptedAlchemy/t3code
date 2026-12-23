@@ -54,6 +54,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { restartCutReason } from "@t3tools/provider-core/server/subagentProjection";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -1315,6 +1316,7 @@ export const layer = Layer.effect(
         );
         const error =
           latestRootProviderFailure(run, turnItems)?.message ??
+          restartCutReason(turnItems, run.id) ??
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);

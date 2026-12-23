@@ -13,6 +13,7 @@ import {
   type ModelSelection,
   type OrchestrationMessageContext,
   type OrchestrationV2ThreadProjection,
+  type ProviderInteractionMode,
   type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
@@ -37,6 +38,7 @@ const state = vi.hoisted(() => ({
     context: undefined as OrchestrationMessageContext | undefined,
     modelSelection: undefined as ModelSelection | undefined,
     runtimeMode: undefined as RuntimeMode | undefined,
+    interactionMode: undefined as ProviderInteractionMode | undefined,
   },
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
@@ -278,7 +280,9 @@ beforeEach(() => {
     context: undefined,
     modelSelection: undefined,
     runtimeMode: undefined,
+    interactionMode: undefined,
   };
+  state.thread.interactionMode = "default";
   state.freshPending = false;
   state.questionDrafts = {};
   state.compactModel = null;
@@ -438,7 +442,9 @@ describe("mobile task permissions", () => {
       text: "/side why does this fail?",
       modelSelection: selection,
       runtimeMode: "approval-required",
+      interactionMode: "default",
     };
+    state.thread.interactionMode = "plan";
     const startSideChat = vi.fn(async () => true);
     const composer = useThreadComposerState({ startSideChat });
     expect(composer.sideChatUnavailableReason).toBeNull();
@@ -446,13 +452,14 @@ describe("mobile task permissions", () => {
     expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
       { environmentId: "secondary", threadId: "thread" },
       { text: "why does this fail?", attachments: [], titleSeed: "why does this fail?" },
-      { runtimeMode: "approval-required", modelSelection: selection },
+      { runtimeMode: "approval-required", interactionMode: "default", modelSelection: selection },
     );
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).toHaveBeenCalled();
 
     // Attachments and context go to the side chat, bound to their uploaded ids.
     vi.clearAllMocks();
+    state.thread.interactionMode = "default";
     const imageRecord = {
       version: 1,
       kind: "image",
@@ -466,6 +473,7 @@ describe("mobile task permissions", () => {
     state.draft = {
       ...state.draft,
       text: "/side what is this?",
+      interactionMode: "plan",
       attachments: [
         { id: "shot", type: "image", name: "shot.png" } as DraftComposerImageAttachment,
       ],
@@ -479,7 +487,7 @@ describe("mobile task permissions", () => {
         attachments: [expect.objectContaining({ id: "uploaded-shot" })],
         context: { version: 1, records: [{ ...imageRecord, attachmentId: "uploaded-shot" }] },
       }),
-      expect.anything(),
+      expect.objectContaining({ interactionMode: "plan" }),
     );
     expect(state.clearDraft).toHaveBeenCalled();
     state.draft = { ...state.draft, context: undefined };

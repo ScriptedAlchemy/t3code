@@ -4,6 +4,7 @@ import type {
   UpdateProjectInput,
 } from "@t3tools/client-runtime/state/projects";
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
@@ -12,6 +13,7 @@ import {
   ProviderInstanceId,
   type AuthEnvironmentScope,
   type AuthSessionState,
+  type WorkspaceListFoldersResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -34,6 +36,7 @@ type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<SessionResult>>(),
   projects: [] as Project[],
+  refusedFolders: [] as string[],
   update:
     vi.fn<
       (request: {
@@ -84,6 +87,21 @@ vi.mock(import("~/state/entities"), async (original) => ({
     )) as never,
   waitForProjectRemoval: async () => true,
 }));
+vi.mock(import("~/state/filesystem"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useFilesystemReadAccess: ((id: EnvironmentId) => ({
+      ...actual.useFilesystemReadAccess(id),
+      ...(state.refusedFolders.length > 0 && { canReadFiles: true }),
+    })) as never,
+    filesystemEnvironment: {
+      ...actual.filesystemEnvironment,
+      listFolders: (() => refusedFolderListing) as never,
+      scanFolders: (() => missingProjectFile) as never,
+    },
+  };
+});
 vi.mock(import("~/state/projects"), async (original) => {
   const actual = await original();
   return {
@@ -167,6 +185,12 @@ const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState 
 });
 const writable = () => AsyncResult.success(session([AuthOrchestrationOperateScope]));
 const missingProjectFile = Atom.make(AsyncResult.initial<never, never>());
+const refusedFolderListing = Atom.make(() =>
+  AsyncResult.success<WorkspaceListFoldersResult>({
+    folders: [],
+    pluginRefusedFolders: state.refusedFolders,
+  }),
+);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -179,6 +203,7 @@ function deferred<T>() {
 function setup() {
   vi.clearAllMocks();
   state.sessions.clear();
+  state.refusedFolders = [];
   for (const id of [primaryId, remoteId])
     state.sessions.set(id, Atom.make<SessionResult>(writable()).pipe(Atom.keepAlive));
   state.projects = [primaryId, remoteId].map((environmentId) => ({
@@ -547,6 +572,25 @@ describe("project settings scope", () => {
         machine: primaryId,
       }),
     );
+  });
+
+  it("names a folder plugins were refused and how to repair it", async () => {
+    setup();
+    state.projects = state.projects.slice(0, 1);
+    state.refusedFolders = ["/work/moved"];
+    await grant(
+      primaryId,
+      AsyncResult.success(session([AuthOrchestrationOperateScope, AuthFilesystemReadScope])),
+    );
+    await using _screen = await mountPanel();
+
+    const alert = page.getByRole("alert").filter({ hasText: "/work/moved" });
+    await expect.element(alert).toBeVisible();
+    await expect
+      .element(alert)
+      .toHaveTextContent(
+        "Plugins cannot read /work/moved. Its .git points to a repository that does not name this folder. If you moved a worktree, run git worktree repair in the folder. If its Git directory is stored elsewhere, set core.worktree to the folder.",
+      );
   });
 
   it("reaches each checkout on one environment and returns to all of them", async () => {

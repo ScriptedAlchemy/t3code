@@ -443,6 +443,7 @@ export interface BrowserContributionScope {
 }
 
 interface BrowserContributionProviderProps {
+  readonly pluginId: string;
   readonly scope: BrowserContributionScope;
   /** False once this registration is withdrawn, before React unmounts the contribution. */
   readonly isCurrent: () => boolean;
@@ -486,7 +487,12 @@ function BrowserContribution(props: {
   return props.Provider && props.clientScope
     ? createElement(
         props.Provider,
-        { scope: props.clientScope, isCurrent, subscribe: registry.subscribe },
+        {
+          scope: props.clientScope,
+          pluginId: entry.pluginId,
+          isCurrent,
+          subscribe: registry.subscribe,
+        },
         contents,
       )
     : contents;

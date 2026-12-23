@@ -190,7 +190,9 @@ export class DesktopTelemetryReceiver extends Context.Service<
       enabled: boolean,
     ) => Effect.Effect<void, DesktopTelemetryControlError>;
     /** Tells the desktop parent that the server accepts requests, so it can skip readiness polling. */
-    readonly announceServerReady: Effect.Effect<void, DesktopTelemetryControlError>;
+    readonly announceServerReady: (
+      heldProviderPlugins: ReadonlyArray<string>,
+    ) => Effect.Effect<void, DesktopTelemetryControlError>;
     readonly requestDesktopUpdate: (
       requestId: string,
       target?: DesktopUpdateTarget,
@@ -745,8 +747,10 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
     health: Ref.get(health),
     subscribeHealth: subscribeBeforeSnapshotWithoutMutex(healthChanges, Ref.get(health)),
     setDiagnosticsDemand,
-    announceServerReady: sendControlMessage({ version: 1, type: "serverReady" }).pipe(
-      Effect.withSpan("DesktopTelemetryReceiver.announceServerReady"),
+    announceServerReady: Effect.fn("DesktopTelemetryReceiver.announceServerReady")(
+      function (heldProviderPlugins) {
+        return sendControlMessage({ version: 1, type: "serverReady", heldProviderPlugins });
+      },
     ),
     requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(
       function (requestId, target) {
@@ -824,7 +828,9 @@ export const layerTest = (
       setDiagnosticsDemand: Effect.fn("DesktopTelemetryReceiver.setDiagnosticsDemand")(function () {
         return Effect.void;
       }),
-      announceServerReady: Effect.void,
+      announceServerReady: Effect.fn("DesktopTelemetryReceiver.announceServerReady")(function () {
+        return Effect.void;
+      }),
       requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(function () {
         return Effect.void;
       }),

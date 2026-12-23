@@ -36,6 +36,11 @@ export const telemetryChannel: ReleaseChannel =
 
 export const DEFAULT_PORT = 3773;
 
+export const threadCodePluginId = Effect.map(
+  HostProcess.Environment,
+  (environment) => environment.T3CODE_THREAD_CODE_PLUGIN?.trim() || undefined,
+);
+
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 export type RuntimeMode = typeof RuntimeMode.Type;
 
@@ -110,6 +115,8 @@ export class ServerConfig extends Context.Service<
     readonly packagedPluginDefaults?: DesktopPackagedPluginDefaults;
     readonly featureActivation?: FeatureInstallPointer | "none" | "unreadable" | undefined;
     readonly providerActivation?: ProviderInstallPointer | "none" | "unreadable" | undefined;
+    /** Left out by an earlier server of the same desktop launch, so this one leaves them out too. */
+    readonly heldProviderPlugins?: ReadonlyArray<string>;
     readonly desktopBootstrapSecret?: string | undefined;
     readonly desktopReadinessSecret?: string | undefined;
     readonly shellEnvironmentPrepared?: boolean | undefined;

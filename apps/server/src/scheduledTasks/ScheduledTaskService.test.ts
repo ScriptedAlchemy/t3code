@@ -16,6 +16,7 @@ import {
   ThreadPolicyRefusal,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -659,6 +660,13 @@ it.effect.each([
     lateFallback: true,
   },
   { status: "interrupted", error: "The run was stopped.", mode: "queue", heldWarning: false },
+  {
+    status: "interrupted",
+    error: "T3 Code restarted while sending this prompt",
+    mode: "queue",
+    heldWarning: false,
+    cutByRestart: true,
+  },
   { status: "completed", error: null, mode: "queue", heldWarning: false },
   { status: "completed", error: null, mode: "queue", heldWarning: true },
   // Promoted to steer the active run: its own run is cancelled, its message joins run:1.
@@ -884,6 +892,43 @@ it.effect.each([
           ],
         });
       } else {
+        if ("cutByRestart" in outcome)
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("seed:quota:cut"),
+                type: "turn-item.updated",
+                threadId,
+                occurredAt: finishAt,
+                payload: {
+                  id: IdAllocator.derive.runSignalTurnItem({
+                    runId: trackedRun.id,
+                    signal: "server-recovery",
+                  }),
+                  threadId,
+                  runId: trackedRun.id,
+                  nodeId: trackedRun.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 99,
+                  status: "failed",
+                  title: "Server restarted",
+                  startedAt: finishAt,
+                  completedAt: finishAt,
+                  updatedAt: finishAt,
+                  type: "error",
+                  failure: {
+                    class: "unknown",
+                    message: outcome.error ?? "",
+                    code: null,
+                    retryable: null,
+                  },
+                },
+              },
+            ],
+          });
         yield* eventSink.write({
           events: [
             {

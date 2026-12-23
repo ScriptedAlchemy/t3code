@@ -136,8 +136,9 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
           moveToEnd,
-          // Clients drop a new item placed before the history they hold, which would hide the request.
-          ...(item.type === "system_notice" && item.policyApproval !== undefined
+          // Without a run it would sort above the first message, and clients drop a new item placed
+          // before the history they hold.
+          ...(item.type === "system_notice" && item.runId === null
             ? { placement: "thread_end" as const }
             : {}),
           ...(runOrdinal === undefined ? {} : { runOrdinal }),

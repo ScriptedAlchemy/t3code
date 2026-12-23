@@ -10,6 +10,7 @@ import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
+import { takePopoutsToReopen } from "../relaunchState";
 import type { AppRouter } from "../router";
 import {
   type CommandHandlers,
@@ -27,6 +28,7 @@ import {
 import {
   closeAllThreadPopouts,
   closeThreadPopout,
+  openThreadPopout,
   revealThreadPopout,
   useThreadPopoutStore,
   type ThreadPopout,
@@ -174,11 +176,20 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   );
 }
 
+// Outside the component, as React Compiler skips one that contains import().
+const loadThreadPopoutChat = () => import("./threadPopoutChat");
+
 /** Draws each popped-out thread into its window. */
 export function ThreadPopoutHost() {
   const popouts = useThreadPopoutStore((state) => state.popouts);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native windows when a route without the app shell, such as /connect, unmounts this host
-  useEffect(() => closeAllThreadPopouts, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reopens the native windows a desktop relaunch closed, and closes them when a route without the app shell, such as /connect, unmounts this host
+  useEffect(() => {
+    for (const threadRef of takePopoutsToReopen()) {
+      // A thread whose window does not open stays in the main window.
+      void openThreadPopout(threadRef, loadThreadPopoutChat).catch(() => {});
+    }
+    return closeAllThreadPopouts;
+  }, []);
   return popouts.map((popout) => <ThreadPopoutWindow key={popout.key} popout={popout} />);
 }
 

@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import type { PullRequestCodeViewProps } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
@@ -390,7 +391,7 @@ it("keeps the live review inside a selected layout and revokes its callbacks on 
       window.localStorage.removeItem(key);
     },
   };
-  const capture = vi.fn<(props: PullRequestCodeViewProps) => void>();
+  const capture = vi.fn<(props: PullRequestCodeViewProps, features: FeatureClient) => void>();
   registry.register(release, {
     uiPlugin: {
       ...release,
@@ -398,20 +399,24 @@ it("keeps the live review inside a selected layout and revokes its callbacks on 
       contributions: [
         {
           ...declaration,
-          Component: (props: PullRequestCodeViewProps) => (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  capture(props);
-                  void props.revealLocation("late.test.ts", { side: "right", line: 1 });
-                }}
-              >
-                Inspect later file
-              </button>
-              {props.children}
-            </>
-          ),
+          Component: function CustomReview(props: PullRequestCodeViewProps) {
+            // This pull request has no linked thread, and a layout may still ask for the client.
+            const features = useFeatureClient();
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    capture(props, features);
+                    void props.revealLocation("late.test.ts", { side: "right", line: 1 });
+                  }}
+                >
+                  Inspect later file
+                </button>
+                {props.children}
+              </>
+            );
+          },
         },
       ],
     },
@@ -425,7 +430,15 @@ it("keeps the live review inside a selected layout and revokes its callbacks on 
   await page.getByRole("menuitemradio", { name: "Custom review" }).click();
   await inspect.click();
   await expectFileHeaderShown(screen, container, "late.test.ts");
-  const [view] = capture.mock.calls[0]!;
+  const [view, features] = capture.mock.calls[0]!;
+  expect(view.featureContext).toBeUndefined();
+  expect(
+    features.availability(
+      release,
+      { localId: "query", version: "1", scope: "thread", access: "read" },
+      { environmentId: "environment", projectId: detail.projectId, threadId: "unlinked" },
+    ),
+  ).toEqual({ available: false, code: "unavailable" });
   await menu.click();
   await page.getByRole("menuitemradio", { name: "Default" }).click();
   await expect.element(inspect).not.toBeInTheDocument();

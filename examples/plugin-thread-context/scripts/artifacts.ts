@@ -19,7 +19,6 @@ const artifactDirectories = {
   "thread-policy-node": "thread-policy/node",
   "thread-routing-node": "thread-routing/node",
   "thread-continuation-node": "thread-continuation/node",
-  "conversation-node": "conversation/node",
   "policy-recovery-node": "policy-recovery/node",
   "context-notes-node": "context/notes-node",
   "context-policy-node": "context/policy-node",

@@ -1488,6 +1488,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </View>
             ) : (
               <WorkLogLabel
+                wrap={isSystemNotice && mcpSignInTarget === null}
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
               >
                 {displayText}
