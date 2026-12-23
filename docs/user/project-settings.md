@@ -18,6 +18,14 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - **Archive**: Archive finished projects in **Settings → Projects** (mobile: **Settings → Projects → Organize**). Archived projects leave pickers while keeping their threads, settings, and files; unarchive anytime from Settings.
 - Pinning or archiving a project that exists on multiple machines requires all of those machines to be connected.
 
+## Remove a project
+
+Remove a project in **Settings → Projects**, or with `t3 project remove` on the host. This cannot be undone. To keep everything, archive the project instead.
+
+- **Deleted**: The project, its threads, and any data plugins saved for it, such as saved maps. This includes plugins that are turned off or uninstalled.
+- **Kept**: Files on disk, other projects, and data a plugin saved for all of T3 Code.
+- **After a thread moves**: A thread's plugin data belongs to the project the thread is in now.
+
 ## Project icons and multi-repo projects
 
 - **Icons**: In **Settings → Projects**, set an icon, emoji, monogram, or image (applies across checkouts). Without one, T3 Code generates a two-character monogram (or single CJK character) from the project name.

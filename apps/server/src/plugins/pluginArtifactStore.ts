@@ -109,7 +109,7 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
             try: () => acquireServiceSelectionLock(activationPath),
             catch: (cause) =>
               pluginWriteError(
-                `Cannot lock ${kind} activation. Wait for other plugin changes to finish and try again.`,
+                "Another plugin change is still running. Try again when it is done.",
                 cause,
               ),
           }),

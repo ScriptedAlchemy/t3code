@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -196,4 +197,89 @@ it.effect("a call lost in a crash still counts and is never reported as unsent",
       assert.strictEqual(refusal.code, "daily-limit");
     }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open));
   }).pipe(Effect.scoped, Effect.provide(layerSettings(1))),
+);
+
+it.effect("a project deleted after the preflight gets no dispatch", () =>
+  Effect.gen(function* () {
+    const db = yield* makeScratchLedgerDatabase;
+    const fake = yield* makeFakeProvider;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* Dispatches.make;
+      const deleteProject = sql`INSERT INTO projection_projects
+        VALUES (${claim.scope.projectId}, '2026-12-01T00:00:00.000Z')
+        ON CONFLICT DO NOTHING`.pipe(Effect.orDie, Effect.asVoid);
+      const refused = yield* Effect.flip(
+        ledger.run(claim, route, deleteProject, () => fake.returns("reply")),
+      );
+      assert.strictEqual(refused.code, "stale");
+      assert.lengthOf(yield* ledger.listForTask(claim.taskId, claim.commandId), 0);
+      assert.strictEqual(yield* fake.calls, 0);
+    }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open), Effect.scoped);
+  }).pipe(Effect.scoped, Effect.provide(layerSettings())),
+);
+
+it.effect("a call whose reservation went with its project is not sent", () =>
+  Effect.gen(function* () {
+    const db = yield* makeScratchLedgerDatabase;
+    const fake = yield* makeFakeProvider;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* Dispatches.make;
+      const purge = sql`DELETE FROM t3_feature_provider_dispatches`.pipe(
+        Effect.orDie,
+        Effect.asVoid,
+      );
+      const refused = yield* Effect.flip(
+        ledger.run(claim, route, Effect.void, (gate) =>
+          gate(purge, Effect.void).pipe(Effect.andThen(fake.returns("reply"))),
+        ),
+      );
+      assert.strictEqual(refused.code, "stale");
+      assert.strictEqual(yield* fake.calls, 0);
+    }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open), Effect.scoped);
+  }).pipe(Effect.scoped, Effect.provide(layerSettings())),
+);
+
+it.effect.each(["purged", "kept"] as const)(
+  "a call recounted after midnight whose reservation was %s is not sent",
+  (reservation) =>
+    Effect.gen(function* () {
+      const db = yield* makeScratchLedgerDatabase;
+      const fake = yield* makeFakeProvider;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const ledger = yield* Dispatches.make;
+        const now = yield* DateTime.now;
+        // The limit follows the machine's own day.
+        const midnight = DateTime.startOf(
+          DateTime.setZone(DateTime.add(now, { days: 1 }), DateTime.zoneMakeLocal()),
+          "day",
+        );
+        yield* TestClock.setTime(DateTime.toEpochMillis(midnight) - 1_000);
+        // Another call already used the new day's only call.
+        const other = sql`INSERT INTO t3_feature_provider_dispatches (dispatch_id, task_id,
+            command_id, attempt_count, plugin_id, domain_id, environment_id, project_id, thread_id,
+            instance_id, model, route_revision, started_at, outcome)
+          VALUES ('other', 'other', 'other', 1, ${claim.pluginId}, '', '', 'project-2', '', '', '',
+            '', ${DateTime.formatIso(midnight)}, 'returned')`;
+        let crossed = false;
+        const recheck = Effect.suspend(() => {
+          if (crossed) return Effect.void;
+          crossed = true;
+          return Effect.gen(function* () {
+            yield* TestClock.setTime(DateTime.toEpochMillis(midnight) + 1_000);
+            if (reservation === "purged") yield* sql`DELETE FROM t3_feature_provider_dispatches`;
+            yield* other;
+          }).pipe(Effect.orDie);
+        });
+        const refused = yield* Effect.flip(
+          ledger.run(claim, route, Effect.void, (gate) =>
+            gate(Effect.void, recheck).pipe(Effect.andThen(fake.returns("reply"))),
+          ),
+        );
+        assert.strictEqual(refused.code, reservation === "purged" ? "stale" : "daily-limit");
+        assert.strictEqual(yield* fake.calls, 0);
+      }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open), Effect.scoped);
+    }).pipe(Effect.scoped, Effect.provide(layerSettings(1))),
 );
