@@ -54,6 +54,7 @@ export const appModules = {
   },
   client: { module: "@t3tools/plugin-api/client", web: "published" },
   server: { module: "@t3tools/plugin-api/server", node: "published" },
+  "usage-limit-source": { module: "@t3tools/plugin-api/usage-limit-source", node: "published" },
   sharing: { module: "@t3tools/plugin-api/sharing", node: "published" },
   "feature-release": { module: "@t3tools/plugin-api/feature-release", node: "published" },
   "feature-sharing": { module: "@t3tools/plugin-api/feature-sharing", node: "published" },

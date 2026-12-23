@@ -14,6 +14,10 @@ import {
   type ProviderPluginSelection,
 } from "@t3tools/plugin-api/release";
 import type { ServerProviderPlugin as ServerProviderContribution } from "@t3tools/plugin-api/server";
+import type {
+  UsageLimitSourceImplementation,
+  UsageLimitSourceKind,
+} from "@t3tools/plugin-api/usage-limit-source";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import * as Context from "effect/Context";
@@ -75,6 +79,15 @@ const Driver = Schema.Struct({
   ),
 });
 const decodeDriver = Schema.decodeUnknownSync(Driver);
+const decodeUsageSources = Schema.decodeUnknownSync(
+  Schema.Array(Schema.Struct({ kind: Schema.Literal("cliproxy"), make: Callable })),
+);
+
+/** A selected plugin owns its usage source kinds; `implementation` is absent while it cannot load. */
+export interface UsageLimitSourceClaim {
+  readonly pluginId: string;
+  readonly implementation?: UsageLimitSourceImplementation;
+}
 const decodePresets = Schema.decodeUnknownEffect(ProviderPreparationPresets);
 
 type ProviderRemoteLoader = (release: ProviderPluginRelease) => Promise<unknown>;
@@ -116,6 +129,12 @@ const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
       };
       for (const { driver } of providerPlugin.providers) decodeDriver(driver);
       validateProviderPreparations(providerPlugin.preparations, release);
+      const usageKinds = decodeUsageSources(providerPlugin.usageLimitSources ?? []).map(
+        ({ kind }) => kind,
+      );
+      if (usageKinds.join() !== (release.usageLimitSources ?? []).join()) {
+        throw new Error("The exported usage limit sources differ from the release.");
+      }
       return providerPlugin;
     },
     catch: (cause) => new ProviderPluginError({ stage: "exports", cause }),
@@ -177,6 +196,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
   const preparations: Array<ProviderPreparationBinding<BuiltInDriversEnv>> = [];
   const pluginSettings = new Map<string, ProviderPluginSettings.PluginSettingsRuntime>();
   const secretFields = new Map<string, ReadonlyArray<string>>();
+  const usageLimitSources = new Map<UsageLimitSourceKind, UsageLimitSourceClaim>();
 
   for (const { enabled, release } of selection.plugins) {
     const driverKinds = release.providers.map(({ driverKind }) => driverKind);
@@ -214,6 +234,14 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
         pluginId: release.pluginId,
         releaseId: release.releaseId,
         driverKinds,
+      });
+    }
+    // Like a driver slot, a claim holds while disabled or unavailable, so no reader takes its place.
+    for (const kind of waits ? [] : (release.usageLimitSources ?? [])) {
+      const implementation = contribution?.usageLimitSources?.find((item) => item.kind === kind);
+      usageLimitSources.set(kind, {
+        pluginId: release.pluginId,
+        ...(implementation ? { implementation } : {}),
       });
     }
     const preparationPresets: NonNullable<ServerProviderPlugin["preparationPresets"]>[number][] =
@@ -299,6 +327,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
     ),
     preparedInputs,
     usageDrivers: ordered(usageDrivers),
+    usageLimitSources,
     providerPlugins: Object.freeze(providerPlugins),
     // Owners carry what the loaded artifact declared, so the ledger outlives the artifact.
     owners: owners.map((owner) => {

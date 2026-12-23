@@ -276,6 +276,8 @@ Accounts that used the retired CLI proxy stay unavailable until you choose a pro
 
 Refresh models to update the selected endpoint's IDs and labels without interrupting sessions. If discovery fails or returns a different endpoint, credentials or launch settings, T3 keeps the last working catalog. To deliberately pick up a route change, disable and re-enable the account after its sessions finish.
 
+A format 2 release can also read CLIProxyAPI usage hubs. Declare `"usageLimitSources": ["cliproxy"]` and export a matching `usageLimitSources` implementation from `t3_api/usage-limit-source` on the Node `providerPlugin`. The [bundled reader](../../packages/usage-source-cliproxy/src/server.ts) is one. Saved hubs and their keys stay in **Settings → Providers → Usage providers**. The server reads the key and hands it to the reader. It also sets the deadline, refuses redirects, validates results, and withholds any result that contains the key. A disabled or unavailable plugin leaves its hubs unavailable rather than using the bundled reader. Remove the release and restart to use the bundled reader again.
+
 ## Availability, saved accounts, and release changes
 
 The server reports selected plugin identities and availability in the initial server configuration. The client compares that announcement with its loaded browser release for each connected environment, including subsequent provider updates. A mismatch parks the provider and reports **“The client and device need the same provider plugin release.”** A selected server artifact that is missing or invalid reports **“This provider's plugin is unavailable on this device.”** Other providers and existing threads remain available.
