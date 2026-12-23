@@ -62,6 +62,9 @@ export const localDistribution = Effect.fn("PluginDistribution.local")(
   Effect.mapError((cause) =>
     cause._tag === "PlatformError"
       ? pluginWriteError("Cannot save the downloaded plugin.", cause)
-      : cause,
+      : new ProviderInstallationError({
+          problem: `${cause.problem} Check for updates before retrying. If the problem persists, contact the publisher.`,
+          cause,
+        }),
   ),
 );
