@@ -171,6 +171,26 @@ it.effect("sends only completed message text from the claimed thread, oldest fir
   ),
 );
 
+it.effect("leaves a prompt cut by a restart out of a plugin's generation", () =>
+  withGeneration(
+    (generation) =>
+      Effect.gen(function* () {
+        yield* generation.generate(withHistory);
+        const [run] = yield* (yield* GenerationIsolationHarness).generatorRuns;
+        assert.include(run!.prompt, "kept answer");
+        assert.notInclude(run!.prompt, "PUBLISH_EXACTLY_ONCE");
+      }),
+    {
+      source: {
+        messages: () => [
+          { type: "user_message", text: "PUBLISH_EXACTLY_ONCE", restartCut: true } as const,
+          { type: "assistant_message", text: "kept answer", streaming: false } as const,
+        ],
+      },
+    },
+  ),
+);
+
 it.effect("refuses thread history once the thread leaves the claimed project", () =>
   withGeneration(
     (generation) =>

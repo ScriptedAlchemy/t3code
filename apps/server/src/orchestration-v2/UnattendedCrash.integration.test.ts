@@ -933,37 +933,45 @@ it.live.each(["before the report finished", "before the wake started"] as const)
     }).pipe(Effect.scoped),
 );
 
-it.live("does not resend a prompt that an older version's shutdown set back to starting", () =>
-  Effect.gen(function* () {
-    const { got, finishAll, restart } = yield* cutPrompt("agent-sent", {
-      during: Effect.gen(function* () {
-        const api = yield* Orchestrator.OrchestratorV2;
-        const run = (yield* api.getThreadProjection(targetId)).runs.at(-1)!;
-        assert.equal(run.status, "running");
-        yield* (yield* EventSink.EventSinkV2).write({
-          events: [
-            {
-              id: EventId.make("older-version:rewind"),
-              type: "run.updated",
-              threadId: targetId,
-              runId: run.id,
-              occurredAt: yield* DateTime.now,
-              payload: { ...run, status: "starting", startedAt: null },
-            },
-          ],
-        });
-      }).pipe(Effect.orDie),
-    });
-    const cut = yield* restart(
-      Effect.gen(function* () {
-        yield* finishAll;
-        return (yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(targetId)).runs.at(
-          -1,
-        );
-      }),
-    );
-    assert.equal(cut?.status, "interrupted");
-    assert.isFalse(got.some(({ to }) => to === targetId));
-    assert.lengthOf(got, 1, "the sender's wake");
-  }).pipe(Effect.scoped),
+it.live.each([false, true])(
+  "does not resend a prompt that an older version's shutdown set back to starting (damaged history: %s)",
+  (damaged) =>
+    Effect.gen(function* () {
+      const { got, finishAll, restart } = yield* cutPrompt("agent-sent", {
+        during: Effect.gen(function* () {
+          const api = yield* Orchestrator.OrchestratorV2;
+          const run = (yield* api.getThreadProjection(targetId)).runs.at(-1)!;
+          assert.equal(run.status, "running");
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("older-version:rewind"),
+                type: "run.updated",
+                threadId: targetId,
+                runId: run.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...run, status: "starting", startedAt: null },
+              },
+            ],
+          });
+          if (damaged)
+            yield* SqlClient.SqlClient.use(
+              (sql) => sql`
+            UPDATE orchestration_events SET payload_json = json_set(payload_json, '$.status', 'unknown_status')
+            WHERE event_type = 'run.updated' AND json_extract(payload_json, '$.id') = ${run.id} AND json_extract(payload_json, '$.status') = 'running'`,
+            );
+        }).pipe(Effect.orDie),
+      });
+      const cut = yield* restart(
+        Effect.gen(function* () {
+          yield* finishAll;
+          return (yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+            targetId,
+          )).runs.at(-1);
+        }),
+      );
+      assert.equal(cut?.status, "interrupted");
+      assert.isFalse(got.some(({ to }) => to === targetId));
+      assert.lengthOf(got, 1, "the sender's wake");
+    }).pipe(Effect.scoped),
 );

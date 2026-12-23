@@ -15,6 +15,7 @@ import {
   type FeatureProviderRequest,
 } from "@t3tools/plugin-api/feature-generation";
 import * as Context from "effect/Context";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
@@ -309,6 +310,7 @@ const make = Effect.gen(function* () {
         const lines: string[] = [];
         for (const { item } of page.items.toReversed()) {
           if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+          if (item.type === "user_message" && !canReplayPrompt(item)) continue;
           if (item.textOmitted || (item.type === "assistant_message" && item.streaming)) continue;
           const role = item.type === "user_message" ? "user" : "assistant";
           const line = yield* encodeJsonLine({
