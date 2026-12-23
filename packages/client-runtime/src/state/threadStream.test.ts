@@ -199,6 +199,76 @@ describe("applyThreadStreamItem text-delta", () => {
   });
 });
 
+describe("applyThreadHistoryPage beside newer updates", () => {
+  const row = (id: string, ordinal: number, text: string) => {
+    const [base] = streamingProjection(text, false).visibleTurnItems;
+    const itemId = TurnItemId.make(id);
+    const item = { ...base!.item, id: itemId, runId: null, ordinal } as OrchestrationV2TurnItem;
+    return { ...base!, sourceItemId: itemId, item };
+  };
+  const update = (
+    sequence: number,
+    text: string,
+    ordinal = 1,
+  ): OrchestrationV2ThreadStreamItem => ({
+    kind: "event",
+    sequence,
+    event: {
+      id: EventId.make(`update-${sequence}`),
+      type: "turn-item.updated",
+      threadId: v2ThreadId,
+      occurredAt: v2Now,
+      payload: row("older", ordinal, text).item,
+    },
+  });
+  const page = (snapshotSequence: number, text: string) => ({
+    snapshotSequence,
+    items: [row("older", 1, text)],
+    nextCursor: null,
+    hasMoreHistory: false,
+  });
+  const recent = row("recent", 50, "recent");
+  const opened = applyThreadStreamItem(initialThreadStreamState, {
+    kind: "snapshot",
+    snapshotSequence: 10,
+    historyCursor: "cursor-1",
+    hasMoreHistory: true,
+    latestLocalTurnOrdinal: 50,
+    projection: { ...v2Projection, turnItems: [recent.item], visibleTurnItems: [recent] },
+  });
+  const texts = (state: typeof opened) =>
+    state.projection?.visibleTurnItems.map(({ item }) => ("text" in item ? item.text : null));
+
+  it("keeps the update when the page was read before it", () => {
+    const updated = [update(11, "newer"), update(12, "newest")].reduce(
+      applyThreadStreamItem,
+      opened,
+    );
+    expect(texts(updated)).toEqual(["recent"]);
+    expect(texts(applyThreadHistoryPage(updated, "cursor-1", page(10, "old")))).toEqual([
+      "newest",
+      "recent",
+    ]);
+  });
+
+  it("keeps the page when it was read after the update", () => {
+    const updated = applyThreadStreamItem(opened, update(11, "newer"));
+    expect(texts(applyThreadHistoryPage(updated, "cursor-1", page(12, "from the page")))).toEqual([
+      "from the page",
+      "recent",
+    ]);
+  });
+
+  it("does not bring an update back over a later one that loaded the row", () => {
+    const latest = [update(11, "newer"), update(12, "latest", 60)].reduce(
+      applyThreadStreamItem,
+      opened,
+    );
+    expect(texts(latest)).toEqual(["recent", "latest"]);
+    expect(texts(applyThreadHistoryPage(latest, "cursor-1", page(10, "old")))).toContain("latest");
+  });
+});
+
 describe("makeEnvironmentThreadState text-delta resync", () => {
   const TARGET = new PrimaryConnectionTarget({
     environmentId: EnvironmentId.make("env-text-delta"),

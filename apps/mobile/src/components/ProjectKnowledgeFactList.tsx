@@ -25,7 +25,7 @@ import {
   isSupersededFact,
   knowledgeOriginLabel,
 } from "@t3tools/client-runtime/projectKnowledge";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { projectOverridesPatch, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import type { knowledgeSelectionState } from "../lib/projectKnowledgeComposer";
@@ -486,14 +486,15 @@ function AssistedLearningRow(props: {
     const result = await update({
       environmentId: props.environmentId,
       input: {
-        patch: {
-          projectSettingsOverrides: {
+        patch: projectOverridesPatch(
+          {
             [props.projectId]: {
               ...settings.projectSettingsOverrides[props.projectId],
               enableAssistedLearning: next,
             },
           },
-        },
+          ["enableAssistedLearning"],
+        ),
       },
     });
     setBusy(false);

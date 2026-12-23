@@ -96,3 +96,13 @@ describe("stepComposerPromptHistory", () => {
     expect(backward(position, "")?.position).toEqual({ entryId: "m3", recalled: "third" });
   });
 });
+
+it("leaves requests to implement a plan out of the history", () => {
+  const sent = (id: string, text: string) => ({ id, role: "user" as const, text });
+  expect(
+    buildComposerPromptHistoryEntries([
+      sent("typed", "Draft a plan"),
+      sent("plan", "PLEASE IMPLEMENT THIS PLAN:\n\nStep one"),
+    ]).map(({ prompt }) => prompt),
+  ).toEqual(["Draft a plan"]);
+});
