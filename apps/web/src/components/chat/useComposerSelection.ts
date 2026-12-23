@@ -115,14 +115,22 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   };
   const handleRuntimeModeChangeStable = useStableCallback(handleRuntimeModeChange);
 
-  const handleInteractionModeChange = (mode: ProviderInteractionMode) => {
-    if (mode === "plan" && !interactionModeEnabled) return;
-    if (mode === interactionMode) return;
+  const handleInteractionModeChange = (
+    mode: ProviderInteractionMode,
+    // `planModeAvailable` is for a provider picked since the last render.
+    options?: { focusComposer?: boolean; planModeAvailable?: boolean },
+  ) => {
+    if (mode === "plan" && !(options?.planModeAvailable ?? interactionModeEnabled)) return;
+    // Compares the stored choice too: two changes in one tick both see the last render's mode.
+    const storedMode = useComposerDraftStore
+      .getState()
+      .getComposerDraft(composerDraftTarget)?.interactionMode;
+    if (mode === interactionMode && mode === (storedMode ?? mode)) return;
     setComposerDraftInteractionMode(composerDraftTarget, mode);
     if (isLocalDraftThread) {
       setDraftThreadContext(composerDraftTarget, { interactionMode: mode });
     }
-    scheduleComposerFocus();
+    if (options?.focusComposer !== false) scheduleComposerFocus();
   };
   const handleInteractionModeChangeStable = useStableCallback(handleInteractionModeChange);
   const toggleInteractionMode = () => {

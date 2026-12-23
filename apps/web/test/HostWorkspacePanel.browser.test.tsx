@@ -6,10 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  RuntimeRequestId,
-  TurnItemId,
   WS_METHODS,
-  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type ProjectReadFileInput,
   type ThreadId,
@@ -45,6 +42,7 @@ import {
   installFakeEnvironment,
   PROJECT_ID,
   threadWithHistory,
+  withRequest,
   type FakeThread,
 } from "./fakeEnvironment";
 import { act, render } from "./render";
@@ -74,64 +72,6 @@ const advertisedPlugin = {
   generation: "server-generation",
   projectExecutionEvidence: { includeArchived: false },
 };
-
-function withRequest(
-  thread: FakeThread,
-  kind: "command" | "user_input" = "command",
-  question = "What happens next?",
-): FakeThread {
-  const id = `${thread.id}-request-${thread.runtimeRequests?.length ?? 0}`;
-  const source = thread.items.at(-1)!;
-  const request = {
-    id: RuntimeRequestId.make(id),
-    kind,
-    nodeId: NodeId.make(`${id}-node`),
-    providerTurnId: null,
-    nativeRequestRef: null,
-    status: "pending",
-    responseCapability: { type: "not_resumable", reason: "Provider session ended" },
-    createdAt: source.updatedAt,
-    resolvedAt: null,
-  } satisfies OrchestrationV2RuntimeRequest;
-  const item = {
-    threadId: thread.id,
-    runId: source.runId,
-    nodeId: request.nodeId,
-    providerThreadId: null,
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    title: null,
-    startedAt: source.updatedAt,
-    completedAt: null,
-    updatedAt: source.updatedAt,
-    id: TurnItemId.make(`${id}-item`),
-    status: "waiting" as const,
-    ordinal: source.ordinal + 1,
-    requestId: request.id,
-  };
-  return {
-    ...thread,
-    runtimeRequests: [...(thread.runtimeRequests ?? []), request],
-    items: [
-      ...thread.items,
-      kind === "user_input"
-        ? {
-            ...item,
-            type: "user_input_request",
-            questions: [
-              {
-                id: "next",
-                header: "Next",
-                question,
-                options: [{ label: "Fixture option", description: "Synthetic choice" }],
-              },
-            ],
-          }
-        : { ...item, type: "approval_request", requestKind: kind, prompt: `Approve ${thread.id}` },
-    ],
-  };
-}
 
 function requestResource(thread: FakeThread): WorkspaceResource {
   return {

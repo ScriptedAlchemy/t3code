@@ -1,4 +1,4 @@
-import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
+import type { ComposerIntent, ComposerModelChoice, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "~/state/server";
 import {
@@ -155,6 +155,7 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
   type DraftId,
   composerFileNeedsReattach,
   composerDraftHasNonPromptContent,
@@ -302,6 +303,7 @@ import {
   ComposerEditorExtensionSurface,
   ComposerExtensionSurface,
   ComposerExtensionLayout,
+  selectableComposerModels,
   useComposerExtension,
   type ComposerExtensionOrigin,
 } from "./ComposerExtensionSurface";
@@ -418,7 +420,9 @@ import {
   useComposerSendHeld,
   usePreparingComposerImages,
   useSubmitAfterPreparingImages,
+  isComposerSendHeld,
 } from "./preparingComposerImages";
+import { draftSendState } from "./chatViewSend";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
@@ -687,7 +691,10 @@ export interface ChatComposerProps {
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
   toggleInteractionMode: () => void;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
-  handleInteractionModeChange: (mode: ProviderInteractionMode) => void;
+  handleInteractionModeChange: (
+    mode: ProviderInteractionMode,
+    options?: { focusComposer?: boolean; planModeAvailable?: boolean },
+  ) => void;
 
   focusComposer: () => void;
   scheduleComposerFocus: () => void;
@@ -695,6 +702,15 @@ export interface ChatComposerProps {
   onExpandImage: (preview: ExpandedImagePreview) => void;
   onFileOpen: (attachment: ChatFileAttachment) => void;
 }
+
+const NO_EXTENSION_MODELS: ComposerSnapshot["availableModels"] = Object.freeze([]);
+// The draft settings a send reads from the last render.
+const composerChoiceKey = (draft: ComposerThreadDraftState | null) =>
+  JSON.stringify([
+    draft?.interactionMode ?? null,
+    draft?.activeProvider ?? null,
+    draft?.modelSelectionByProvider ?? {},
+  ]);
 
 const LazyComposerAddProviderDialog = lazy(() =>
   import("./ComposerAddProviderDialog").then((module) => ({
@@ -1412,6 +1428,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ),
     );
   }
+
+  // Several chosen models, or a composer with no thread, take no single model choice.
+  const extensionModels =
+    multipleModelSelections !== null || activeThread === undefined
+      ? NO_EXTENSION_MODELS
+      : selectableComposerModels({
+          entries: providerInstanceEntries,
+          modelOptionsByInstance,
+          lockedProvider,
+          lockedContinuationGroupKey,
+          getModelDisabledReason,
+        });
 
   const selectedModelForPickerWithCustomFallback = (() => {
     const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
@@ -2636,6 +2664,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (hasMessageToSend || voiceInputActive || Boolean(pendingPrimaryAction?.canAdvance)),
       disabledReason: primaryActionSendDisabledReason,
       isRunning: phase === "running" || phase === "connecting",
+      interactionMode,
+      modelSelection:
+        noProviderAvailable || multipleModelSelections !== null
+          ? null
+          : Object.freeze({ instanceId: selectedInstanceId, model: selectedModel }),
+      availableModels: extensionModels,
     });
   const editorExtensionSnapshot =
     hasComposerEditorExtension &&
@@ -4138,6 +4172,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !canOperateThread ||
       !extensionSnapshot?.canSubmit ||
       getComposerDraft(attachmentDraftTarget)?.extensionContext ||
+      // This send would still use the settings from before a choice made in the same tick.
+      composerChoiceKey(getComposerDraft(composerDraftTarget)) !==
+        composerChoiceKey(composerDraft) ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       return false;
@@ -4145,6 +4182,61 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return submitComposer() === true;
   };
   const submitComposerExtensionDraftStable = useStableCallback(submitComposerExtensionDraft);
+  // Read when asked: a send starts, or starts waiting for its images, before the next render. A
+  // waiting send stops when its settings change, and only the user may stop it.
+  const composerSendPending = () =>
+    isSendBusy ||
+    draftSendState(scopedThreadKey(routeThreadRef)).sendInFlight.current ||
+    isComposerSendHeld(composerDraftTargetKey);
+  const acceptsComposerExtensionChoice = (origin: ComposerExtensionOrigin) =>
+    origin.environmentId === environmentId &&
+    origin.draftKey === attachmentTargetKey &&
+    canOperateThread &&
+    pendingUserInputs.length === 0 &&
+    activePendingProgress === null &&
+    !composerSendPending() &&
+    readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const composerExtensionPlanModeAvailable = () => {
+    const pickedInstanceId = getComposerDraft(composerDraftTarget)?.activeProvider ?? null;
+    if (pickedInstanceId === (composerDraft?.activeProvider ?? null)) return planModeUiEnabled;
+    // A provider picked since the last render, so the rendered one no longer decides.
+    return resolveComposerInteractionMode({
+      planModeEnabled: settings.planModeEnabled,
+      provider: providerInstanceEntries.find((entry) => entry.instanceId === pickedInstanceId)
+        ?.snapshot,
+      interactionMode: requestedInteractionMode,
+    }).enabled;
+  };
+  const chooseComposerExtensionMode = (
+    origin: ComposerExtensionOrigin,
+    mode: ProviderInteractionMode,
+  ) => {
+    const planModeAvailable = composerExtensionPlanModeAvailable();
+    if (
+      !acceptsComposerExtensionChoice(origin) ||
+      !(mode === "default" || (mode === "plan" && planModeAvailable))
+    ) {
+      return false;
+    }
+    handleInteractionModeChange(mode, { focusComposer: false, planModeAvailable });
+    return true;
+  };
+  const chooseComposerExtensionModeStable = useStableCallback(chooseComposerExtensionMode);
+  const chooseComposerExtensionModel = (
+    origin: ComposerExtensionOrigin,
+    choice: ComposerModelChoice,
+  ) => {
+    if (!acceptsComposerExtensionChoice(origin)) return false;
+    const available = extensionModels.find(
+      (model) => model.instanceId === choice.instanceId && model.model === choice.model,
+    );
+    if (available === undefined) return false;
+    onProviderModelSelect(ProviderInstanceId.make(available.instanceId), available.model, {
+      focusComposer: false,
+    });
+    return true;
+  };
+  const chooseComposerExtensionModelStable = useStableCallback(chooseComposerExtensionModel);
 
   const insertComposerFolders = async (
     folders: readonly { readonly name: string; readonly path: string | null }[],
@@ -5108,6 +5200,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             snapshot={editorExtensionSnapshot}
             onEdit={editComposerExtensionDraftStable}
             onSubmit={submitComposerExtensionDraftStable}
+            onInteractionMode={chooseComposerExtensionModeStable}
+            onModel={chooseComposerExtensionModelStable}
           >
             <ComposerPromptEditor
               draftKey={composerDraftTargetKey}
@@ -5236,6 +5330,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       snapshot={extensionSnapshot}
       onEdit={editComposerExtensionDraftStable}
       onSubmit={submitComposerExtensionDraftStable}
+      onInteractionMode={chooseComposerExtensionModeStable}
+      onModel={chooseComposerExtensionModelStable}
     >
       {auxiliaryControls}
     </ComposerExtensionSurface>
@@ -5454,6 +5550,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               snapshot={layoutSnapshot}
               onEdit={editComposerExtensionDraftStable}
               onSubmit={submitComposerExtensionDraftStable}
+              onInteractionMode={chooseComposerExtensionModeStable}
+              onModel={chooseComposerExtensionModelStable}
               parts={{
                 editor: renderComposerBody(),
                 attachments: (

@@ -6,7 +6,7 @@ import {
   defineFeatureService,
   implementFeatureService,
 } from "@t3tools/plugin-api/feature-services";
-import type { ComposerIntent } from "@t3tools/plugin-api/ui";
+import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
@@ -283,7 +283,7 @@ it("runs only live validators for a draft and keeps pending input independent", 
   using _composition = { [Symbol.dispose]: installed.dispose };
   expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
   await using view = await mountServiceClient();
-  const snapshot = {
+  const snapshot: ComposerSnapshot = {
     environmentId: "environment:web-services",
     projectId: "project:services",
     threadId: "thread:services",
@@ -295,6 +295,9 @@ it("runs only live validators for a draft and keeps pending input independent", 
     canSubmit: true,
     disabledReason: null,
     isRunning: false,
+    interactionMode: "default",
+    modelSelection: null,
+    availableModels: [],
   };
   const intent: ComposerIntent = { submissionTarget: "provider-turn", snapshot };
   const validate = installed.registry.validate;
@@ -428,6 +431,9 @@ it("runs healthy extensions while another plugin's provider never starts, then r
       canSubmit: true,
       disabledReason: null,
       isRunning: false,
+      interactionMode: "default",
+      modelSelection: null,
+      availableModels: [],
     },
   };
   // `act` has flushed every update, so these need no retrying and fail at once.
