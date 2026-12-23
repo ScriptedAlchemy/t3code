@@ -153,12 +153,9 @@ const make = Effect.gen(function* () {
     }
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
-    const updateCommandId = commandId({
-      scope: retryOwner(scope),
-      threadId,
-      action: input.action,
-      requestKey,
-    });
+    const commandIdFor = (owner: McpInvocationScope) =>
+      commandId({ scope: owner, threadId, action: input.action, requestKey });
+    const updateCommandId = commandIdFor(yield* retryOwner(threadManagement, scope, commandIdFor));
     const command = metadataCommand({ commandId: updateCommandId, threadId, update: input });
     const dispatched = yield* threadManagement
       .dispatch(command)

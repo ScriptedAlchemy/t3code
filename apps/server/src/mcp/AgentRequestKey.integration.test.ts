@@ -500,6 +500,98 @@ describe("a request key for delegated work, secrets and links", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect("a used key never hides another checkout, model, mode or title", () =>
+    Effect.gen(function* () {
+      const { orchestrator, call } = yield* setup();
+      const asked = {
+        title: "Checks",
+        target: { model: "gpt-5.1-codex", options: { reasoningEffort: "high" } },
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      };
+      const others = [
+        { title: "Other" },
+        { target: { ...asked.target, model: "gpt-5.2" } },
+        { target: { ...asked.target, options: { reasoningEffort: "low" } } },
+        { runtimeMode: "full-access" },
+        { interactionMode: "default" },
+      ];
+      const delegate = (args: Record<string, unknown>) =>
+        call("delegate_task", { task: "Test", ...asked, ...args }, session1);
+      const task = yield* delegate({});
+      accepted(task);
+      refused(yield* delegate({ isolation: "worktree" }), different);
+      for (const other of others)
+        refused(
+          yield* delegate(other),
+          "title" in other || "target" in other ? different : unknown,
+        );
+      // Leaving them out follows the caller, which can change between tries.
+      const { title: _title, ...untitled } = asked;
+      refused(yield* call("delegate_task", { task: "Test", ...untitled }, session1), different);
+      accepted(yield* call("delegate_task", { task: "Test", title: "Checks" }, session1));
+      assert.equal((yield* delegate({ isolation: "shared" })).value.taskId, task.value.taskId);
+
+      const create = (args: Record<string, unknown>) =>
+        call("create_threads", { threads: [{ prompt: "Test", ...asked, ...args }] }, session1);
+      const threads = yield* create({});
+      accepted(threads);
+      for (const other of others) refused(yield* create(other), different);
+      assert.deepEqual((yield* create({})).value, threads.value);
+      assert.lengthOf((yield* orchestrator.getShellSnapshot()).threads, 4);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect.each(["completed", "interrupted"] as const)(
+    "a key from a session whose run was %s is told apart from a retry",
+    (status) =>
+      Effect.gen(function* () {
+        const { orchestrator, call, userSend, textsOf, threadId } = yield* setup();
+        const sink = yield* EventSink.EventSinkV2;
+        const session = (name: string) =>
+          Effect.map(DateTime.now, (now) => ({
+            ...threadAgent(name),
+            issuedAt: DateTime.toEpochMillis(now),
+          }));
+        const work = (scope: McpInvocationContext.McpInvocationScope) =>
+          Effect.gen(function* () {
+            const sent = yield* call("t3_thread_send", { message: "Continue" }, scope);
+            const task = yield* call("delegate_task", { task: "Run the tests" }, scope);
+            const created = yield* call("create_threads", { threads: [{ prompt: "Go" }] }, scope);
+            for (const result of [sent, task, created]) accepted(result);
+            return [sent.value.messageId, task.value.taskId, created.value.threads];
+          });
+        const first = yield* work(yield* session("a"));
+        yield* TestClock.adjust("1 minute");
+        const now = yield* DateTime.now;
+        const run = (yield* orchestrator.getThreadProjection(callerId)).runs[0]!;
+        yield* sink.write({
+          events: [
+            {
+              type: "run.updated",
+              id: EventId.make("caller-ended"),
+              threadId: callerId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status, startedAt: run.requestedAt, completedAt: now },
+            },
+          ],
+        });
+        yield* userSend("More work", { to: callerId });
+        yield* TestClock.adjust("1 minute");
+        const later = yield* session("b");
+        const second = yield* work(later);
+        // A completed run had its answers, so this is new work. A cut-off run may be retrying.
+        for (const [index, id] of second.entries())
+          (status === "completed" ? assert.notDeepEqual : assert.deepEqual)(id, first[index]);
+        assert.lengthOf(yield* textsOf(threadId), status === "completed" ? 2 : 1);
+        // Within this session, and after it is cut off, the same key is a retry again.
+        assert.deepEqual(yield* work(later), second);
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual(yield* work(yield* session("c")), second);
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("create_threads starts one thread per key and position", () =>
     Effect.gen(function* () {
       const { orchestrator, call, forget, textsOf } = yield* setup();
@@ -576,7 +668,26 @@ describe("a request key for delegated work, secrets and links", () => {
         session1,
       );
       accepted(follow);
+      // The follow-up's own task must survive a cancel that is refused.
+      const nested = yield* call(
+        "delegate_task",
+        { task: "Nested", clientRequestId: "nested" },
+        {
+          ...session1,
+          requestNamespace: "child-session",
+          thread: { ...session1.thread!, threadId: childThreadId },
+        },
+      );
+      accepted(nested);
       refused(yield* cancel(follow.value.taskId ?? one), unknown);
+      const nestedTask = (yield* orchestrator.getThreadProjection(childThreadId)).subagents.find(
+        ({ id }) => id === nested.value.taskId,
+      )!;
+      assert.equal(nestedTask.status, "running");
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(nestedTask.childThreadId!)).runs[0]!.status,
+        "starting",
+      );
       const active = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
       assert.equal(active.status, "starting");
       const fresh = yield* call(
@@ -752,6 +863,15 @@ describe("a request key for delegated work, secrets and links", () => {
         turnItems.filter((item) => item.type === "link_request"),
         1,
       );
+      // Two calls at once both find no card, and only one of them may answer for it.
+      const both = yield* Effect.forEach(
+        ["https://one.example", "https://two.example"],
+        (url) => link({ url, clientRequestId: "both" }),
+        { concurrency: 2 },
+      );
+      const failed = both.filter((result) => result.failed);
+      assert.lengthOf(failed, 1);
+      refused(failed[0]!, different);
     }).pipe(Effect.provide(makeLayer())),
   );
 

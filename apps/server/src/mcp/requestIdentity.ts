@@ -4,18 +4,43 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Hex from "effect/encoding/Hex";
 
-import { ThreadManagementRequestKeyReusedError } from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  ThreadManagementRequestKeyReusedError,
+  type ThreadManagementServiceShape,
+} from "../orchestration-v2/ThreadManagementService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
-/**
- * The scope that owns a retry. A restarted provider gets a new session, so a thread's agent retries
- * as its thread; keyed by session, the retry would do the work again. Use this only where a replay
- * is compared with its first request: an agent may pick the same key again in a later session.
- */
-export const retryOwner = <Scope extends McpInvocationScope>(scope: Scope): Scope =>
+/** A restarted provider gets a new session, so a thread's agent retries as its thread. */
+export const threadOwner = <Scope extends McpInvocationScope>(scope: Scope): Scope =>
   scope.thread === undefined
     ? scope
     : { ...scope, requestNamespace: `thread:${scope.thread.threadId}` };
+
+/**
+ * The scope that owns a retry of `commandIdFor`. An agent may pick a simple key such as "1" again in
+ * a later session, where the old answer would pass for new work. So a key its thread's agent
+ * already had answered in an earlier session counts as unused, and the next use gets its own ID.
+ */
+export const retryOwner = Effect.fn("mcp.retryOwner")(function* <Scope extends McpInvocationScope>(
+  threads: Pick<ThreadManagementServiceShape, "answeredInEarlierSession">,
+  scope: Scope,
+  commandIdFor: (owner: Scope) => CommandId,
+) {
+  if (scope.thread === undefined) return scope;
+  const first = threadOwner(scope);
+  let owner = first;
+  for (
+    let use = 2;
+    yield* threads.answeredInEarlierSession({
+      commandId: commandIdFor(owner),
+      callerThreadId: scope.thread.threadId,
+      sessionStartedAt: scope.issuedAt,
+    });
+    use += 1
+  )
+    owner = { ...first, requestNamespace: `${first.requestNamespace}:${use}` };
+  return owner;
+});
 
 /** Refuses a key whose first request is not known to have asked for this one. */
 export const requestKeyReused = (

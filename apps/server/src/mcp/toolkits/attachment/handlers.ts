@@ -23,6 +23,7 @@ import {
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { retryOwner } from "../../requestIdentity.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
@@ -35,11 +36,11 @@ const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
     const commandId = yield* newCommandId();
     return { commandId, messageId: MessageId.make(commandId) };
   }
-  const commandId = stableCommandId({
-    scope: retryOwner(scope),
-    requestKey: input.clientRequestId,
-    operation: "thread-send-attachments",
-  });
+  const requestKey = input.clientRequestId;
+  const commandIdFor = (owner: McpInvocationContext.McpInvocationScope) =>
+    stableCommandId({ scope: owner, requestKey, operation: "thread-send-attachments" });
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const commandId = commandIdFor(yield* retryOwner(threads, scope, commandIdFor));
   // A key identifies one command. Hash the request into its message id before claims replace the upload ids.
   const crypto = yield* Digest.Digest;
   const bytes = new TextEncoder().encode(

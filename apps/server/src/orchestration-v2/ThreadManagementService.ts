@@ -596,6 +596,16 @@ export interface ThreadManagementServiceShape {
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
   /** The kind of command a receipt was saved for, which a replay does not compare. */
   readonly receiptCommandType: (commandId: CommandId) => Effect.Effect<string | undefined>;
+  /**
+   * Whether the caller's agent sent this command before its present session began, in a run that
+   * then completed. It had the answer, so the same key now is new work. A run that was cut off may
+   * have lost the answer, so the same key may be its retry.
+   */
+  readonly answeredInEarlierSession: (input: {
+    readonly commandId: CommandId;
+    readonly callerThreadId: ThreadId;
+    readonly sessionStartedAt: number;
+  }) => Effect.Effect<boolean>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -822,6 +832,27 @@ const make = Effect.gen(function* () {
     receipts.getByCommandId(commandId).pipe(
       Effect.orElseSucceed(() => Option.none()),
       Effect.map((receipt) => Option.getOrUndefined(receipt)?.commandType),
+    );
+
+  const answeredInEarlierSession: ThreadManagementServiceShape["answeredInEarlierSession"] =
+    Effect.fn("ThreadManagementService.answeredInEarlierSession")(
+      function* (input) {
+        const receipt = yield* receipts.getByCommandId(input.commandId);
+        if (Option.isNone(receipt)) return false;
+        const acceptedAt = DateTime.toEpochMillis(receipt.value.acceptedAt);
+        if (acceptedAt >= input.sessionStartedAt) return false;
+        const { runs } = yield* orchestrator.getThreadRecords(input.callerThreadId, ["runs"], {
+          messageRoles: [],
+        });
+        const during = runs.filter(
+          (run) =>
+            run.startedAt !== null &&
+            DateTime.toEpochMillis(run.startedAt) <= acceptedAt &&
+            (run.completedAt === null || DateTime.toEpochMillis(run.completedAt) >= acceptedAt),
+        );
+        return during.length > 0 && during.every((run) => run.status === "completed");
+      },
+      Effect.orElseSucceed(() => false),
     );
 
   const ensureLegacyTranscript = Effect.fn(
@@ -2601,6 +2632,7 @@ const make = Effect.gen(function* () {
     isProviderInstanceEnabledForProject,
     hasReceipt,
     receiptCommandType,
+    answeredInEarlierSession,
     waitForThread,
     settleAfterRun,
     settleThread,
