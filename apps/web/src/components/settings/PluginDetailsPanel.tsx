@@ -38,7 +38,7 @@ import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
 import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
 import { PluginSettingsForm } from "./PluginSettingsForm";
-import { usePluginCatalog, usePluginSettings } from "./pluginCatalog";
+import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
 import {
   findCatalogPlugin,
   isOfficialPlugin,
@@ -52,7 +52,6 @@ import {
   SettingsSearchTarget,
   SettingsSection,
 } from "./settingsLayout";
-import { useSettingsScope } from "./SettingsScopeContext";
 import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
 import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
 
@@ -72,7 +71,7 @@ interface PluginDetailsProps {
 }
 
 export function PluginDetailsPanel(props: PluginDetailsProps) {
-  const { environment } = useSettingsScope();
+  const environment = usePluginEnvironment();
   if (!environment) {
     return (
       <SettingsPageContainer>

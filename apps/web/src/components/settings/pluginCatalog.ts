@@ -15,9 +15,20 @@ import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { deriveProviderInstanceEntry } from "../../providerInstances";
+import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { useSettingsScope } from "./SettingsScopeContext";
+
+/** Confirmations and restart notices must distinguish same-named machines just like the picker. */
+export function usePluginEnvironment() {
+  const { environment } = useSettingsScope();
+  const { environments } = useEnvironments();
+  if (!environment) return null;
+  return { ...environment, label: settingsScopeEnvironmentLabel(environment, environments) };
+}
 
 export type PluginResult<A> =
   | { readonly ok: true; readonly value: A }
