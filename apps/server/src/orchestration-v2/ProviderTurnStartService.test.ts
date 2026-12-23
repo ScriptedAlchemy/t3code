@@ -4543,6 +4543,42 @@ effectIt.effect.each(["status", "start"] as const)(
     }),
 );
 
+effectIt.effect.each(["attempt", "delivery"] as const)(
+  "does not inject a legacy reset's prefix in place after a recorded %s",
+  (record) =>
+    Effect.gen(function* () {
+      const { harness, abandoned } = yield* waitingRecovery(false);
+      const thread = abandoned.providerThreads[0]!;
+      const nativeThreadId = thread.nativeThreadRef!.nativeId!;
+      // Another account may already have used the reset session. Its contents
+      // are uncertain even though this row has no settled coverage.
+      const other = { ...thread, id: ProviderThreadId.make("other-account") };
+      harness.setProjection({
+        ...abandoned,
+        providerThreads: [{ ...thread, status: "idle", nativeHistory: null }, other],
+        attempts: abandoned.attempts.map((attempt) => ({
+          ...attempt,
+          nativeThreadId:
+            record === "attempt" && attempt.runId === abandoned.contextHandoffs[0]!.targetRunId
+              ? nativeThreadId
+              : "before-reset",
+        })),
+        contextHandoffs:
+          record === "attempt"
+            ? []
+            : abandoned.contextHandoffs.map((handoff) => ({
+                ...handoff,
+                fromProviderThreadIds: [other.id],
+                toProviderThreadId: other.id,
+                delivery: { status: "inline" as const, nativeThreadId, itemIds: [] },
+              })),
+      });
+      yield* harness.start;
+      const start = harness.startRootRun.mock.calls[0]![0];
+      expect(start.providerThread.nativeThreadRef?.nativeId).toBe("replacement-native");
+    }),
+);
+
 effectIt.effect("resumes a non-truncating replacement with the latest owed summary", () =>
   Effect.gen(function* () {
     const { harness, abandoned, legacyTransfer } = yield* waitingRecovery(false);
