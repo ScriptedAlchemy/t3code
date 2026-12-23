@@ -54,19 +54,22 @@ If a page says that plugins are set outside T3 Code, an environment variable on 
 replaces the saved list. Unset it and restart T3 Code to make changes here.
 
 If you can see plugins but not change them, your connection doesn't have permission to manage them.
+Without permission to manage providers, you see only the names of a plugin's saved servers and
+whether accounts can choose them, not their addresses or keys.
 
 ## Add another source
 
-T3 Code comes with an official source. To add another, select **Add source** and paste the address of
-its registry. You see what it lists before you confirm, and adding it doesn't install anything. T3
-Code does not review plugins from other sources.
+T3 Code comes with an official source. To add another, select **Add source** and paste its
+address. You see what it lists before you confirm, and adding it doesn't install anything. T3 Code
+does not review plugins from other sources.
 
-To install one plugin without a registry, paste its `provider.json` address instead. If the address
-has another name, select **Install it as one plugin instead** when T3 Code says it is not a registry.
-Restart T3 Code to load it. The publisher can change that code at any time.
+To install one plugin without adding a source, paste its `provider.json` address instead. If the
+address has another name, select **Install it as one plugin instead** when T3 Code says it does not
+serve a list of plugins. Restart T3 Code to load it. The publisher can change that code at any time.
 
 After you remove or turn off a source, the plugins you installed from it keep working but stop
-getting updates. You can turn off the official source, but not remove it.
+getting updates. The list marks them **Gets no updates**. You can turn off the official source, but
+not remove it.
 
 ## Use the command line
 

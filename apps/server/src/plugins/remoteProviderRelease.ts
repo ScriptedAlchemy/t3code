@@ -17,31 +17,34 @@ export const fetchRemoteRelease = Effect.fn("ProviderPluginInstaller.fetchRemote
     const source = yield* Effect.try({
       try: () => validateRemoteProviderUrl(url),
       catch: () =>
-        new ProviderInstallationError({ problem: "Invalid remote provider source URL." }),
+        new ProviderInstallationError({
+          problem: "Use the HTTPS address of a plugin, without a username, password, or # part.",
+        }),
     });
     const http = HttpClient.withScope(yield* HttpClient.HttpClient);
     const response = yield* http.get(source, { acceptJson: true }).pipe(
       Effect.mapError(
         (cause) =>
           new ProviderInstallationError({
-            problem: "Cannot fetch remote provider descriptor.",
+            problem: "Cannot download this plugin.",
             cause: cause.reason._tag,
           }),
       ),
     );
     if (response.status < 200 || response.status >= 300) {
       return yield* new ProviderInstallationError({
-        problem: `Remote provider descriptor returned HTTP ${response.status}.`,
+        problem: `The plugin's address returned HTTP ${response.status}.`,
       });
     }
     const mediaType = response.headers["content-type"]?.split(";", 1)[0]?.trim() ?? "";
     if (!/^application\/(?:json|[\w.-]+\+json)$/i.test(mediaType)) {
       return yield* new ProviderInstallationError({
-        problem: "Remote provider descriptor must be served as JSON.",
+        problem:
+          "This address does not serve a T3 Code plugin. Use the address of its provider.json file.",
       });
     }
     const tooLarge = new ProviderInstallationError({
-      problem: "Remote provider descriptor exceeds 64 KiB.",
+      problem: "The plugin's provider.json file is larger than 64 KiB.",
     });
     if (Number(response.headers["content-length"]) > MAX_DESCRIPTOR_BYTES) return yield* tooLarge;
 
@@ -51,7 +54,7 @@ export const fetchRemoteRelease = Effect.fn("ProviderPluginInstaller.fetchRemote
       Stream.mapError(
         (cause) =>
           new ProviderInstallationError({
-            problem: "Cannot read remote provider descriptor.",
+            problem: "The plugin download was interrupted. Try again.",
             cause: cause.reason._tag,
           }),
       ),
@@ -70,7 +73,7 @@ export const fetchRemoteRelease = Effect.fn("ProviderPluginInstaller.fetchRemote
       catch: () =>
         new ProviderInstallationError({
           problem:
-            "Invalid remote provider release descriptor. Use the provider.json URL for both Node and web.",
+            "This address does not serve a T3 Code plugin. Use the address of its provider.json file.",
         }),
     });
     return { source, release };
@@ -82,8 +85,6 @@ export const fetchRemoteRelease = Effect.fn("ProviderPluginInstaller.fetchRemote
   Effect.timeoutOrElse({
     duration: DESCRIPTOR_TIMEOUT,
     orElse: () =>
-      Effect.fail(
-        new ProviderInstallationError({ problem: "Remote provider descriptor timed out." }),
-      ),
+      Effect.fail(new ProviderInstallationError({ problem: "The plugin download timed out." })),
   }),
 );

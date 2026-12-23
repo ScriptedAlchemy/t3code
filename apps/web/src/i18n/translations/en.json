@@ -15700,7 +15700,22 @@
   "e62cedcbcdbafc75": "Management key",
   "f1b3d0634ec035cb": "Label (optional)",
   "b35256ca61016104": "Add source",
-  "166240ed155efa18": "Paste a registry address. This server sets provider plugins outside T3 Code.",
+  "d1d8407452f518e1": "Paste the address of a source. Provider plugins are set outside T3 Code, so you can't install one by its address.",
+  "49ceb4a91258d657": [
+    "Paste the address of a source to list its plugins on",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", or a ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    " address to install one plugin."
+  ],
   "52814dd6f7d0a15c": "Add hub",
   "27b770d3402abfa2": "Advanced",
   "2f0c483a5aea8b35": "Artwork",
@@ -17147,6 +17162,8 @@
     ]
   ],
   "fef2638aa5e797f4": "Show full error",
+  "8d86bf7e3a5a6ff7": ["Reload to use ", ["plugin"]],
+  "5a169f3764261c22": ["Try again: ", ["plugin"]],
   "c69383bdc09b36ab": "Could not start the plugin.",
   "73c2ae7a56f0cb77": "Feature companions",
   "a4969565290fdef2": "Still starting. It becomes available here when it is ready.",
@@ -17996,6 +18013,10 @@
     }
   ],
   "076351dc26d6c490": "macOS permissions",
+  "08091c72a1347fbb": "Restart T3 Code to use the Peekaboo plugin.",
+  "f3b66568cfa10452": "Enable the Peekaboo plugin and restart T3 Code to use it again.",
+  "8fbb874d4f87fe83": "Install and enable the Peekaboo plugin, then restart T3 Code.",
+  "51e008de20e6f9d0": "The Peekaboo plugin could not load. Check its installation and restart T3 Code.",
   "4f0b69908bd4d2a5": "Recheck",
   "02241e8f7740186a": "The restriction is active, but could not be saved. Retry before restarting T3 Code.",
   "17b0142941b6fd5d": "Retry save",
@@ -24887,21 +24908,6 @@
   "5e1c46705e90a3fb": "Install this plugin?",
   "025d5fcc1a524acf": "Add source",
   "e31fe3b76c386aef": "Install plugin",
-  "82359967577f11ae": [
-    "Paste the address of a registry to list its plugins on",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", or a ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "provider.json"
-    },
-    " address to install one plugin."
-  ],
   "468548206ba16551": "T3 Code does not review plugins from this source. Adding it doesn't install anything.",
   "379bf097bb0966f0": [
     "T3 Code does not review this plugin. It runs with full access to",
@@ -24927,23 +24933,6 @@
     " was removed or turned off, so this plugin doesn't get updates."
   ],
   "1d38bde35353a290": "This plugin was installed from local files, so it doesn't get updates.",
-  "4e79605e6da81c32": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " runs release ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " and this app has ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    ". Its accounts stay unavailable until both use the same release."
-  ],
   "d85842dbbf668fa3": "If this plugin has more options, they appear here after the restart.",
   "469c326076f5d2f8": "Enable this plugin to change its options. Your saved options are kept.",
   "a53a20a9cef0b2a7": "This plugin has no options.",
@@ -24957,11 +24946,11 @@
   "693ea2b78c273b2a": "Installed",
   "92ef720987bc2a06": "Search plugins",
   "723c67a0a8769dbd": "More plugin actions",
+  "7478b0aa1e5152c0": "Gets no updates",
   "a8a52e8692f662d1": "Available",
   "6bd702c37c508c45": "Loading plugins",
   "4d6cbd429ae088e7": ["Install ", ["plugin"]],
   "00046d6747744c6e": ["Remove ", ["source"], "?"],
-  "015fca913f1c4d0f": "Set where T3 Code starts",
   "016da9b44d07dce0": ["Use ", ["source"]],
   "bd35feb8c5dd0c8a": [
     "Update T3 Code on ",
@@ -24976,20 +24965,20 @@
   "75e83ec1bf2d15a1": "Roll back app plugins",
   "547f8d12b12244c7": "No plugins yet. Install one from the list below.",
   "38323dafff7d21f9": "No plugins installed.",
-  "13ac2fbb458c0977": [
-    "Some plugins may be missing because",
+  "e770bcae40165ac9": [
+    "Some plugins may be missing because T3 Code couldn't read all of",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    " couldn't be read."
+    "."
   ],
   "a8af63c457eb90df": "No other plugins match your search.",
   "24cada65426a0921": "No plugins match your search.",
   "f1a065bd59e1b9d1": "Nothing else to install from your sources.",
   "d1e66e25f20838ea": "Turn on a source below to see plugins you can install.",
-  "2c89e66a52ff2d70": "No sources are enabled.",
+  "89c9631212713bdf": "No sources are turned on.",
   "d8ad38c1c8f74552": [
     "Where ",
     {
@@ -25000,14 +24989,11 @@
   ],
   "c411d2fa39641c38": "Plugins you installed from it keep working, but they stop getting updates.",
   "d4e62c555651441d": "Its plugins no longer appear here. You can add it again later.",
-  "b4a0724e9a030e84": "Enable the Peekaboo plugin and restart this environment to use it again.",
-  "13e01c8d54e75d7b": "Install and enable the Peekaboo plugin, then restart this environment.",
-  "a7e5f31e404dd988": "The Peekaboo plugin could not load. Check its installation and restart this environment.",
   "93dd9519ec94137d": ["By ", ["publisher"]],
   "13ed190b65e4c339": "Install",
   "483a1a026a1b2a6f": "This plugin couldn't start",
   "5cb3013a87c6a4be": ["This plugin can't run on ", ["environment"]],
-  "a9c3d5c1fe99dbdf": "The files of this release changed",
+  "cd72331942b134e1": "The files of this version changed",
   "02e1dc929e434bfc": ["Version ", ["version"], " is available"],
   "80eea8bf570080ab": "Review",
   "f73336636d3a20d8": [["plugin"], " plugin settings"],
@@ -25057,6 +25043,7 @@
   "b019f1079e9ff531": "Keep the saved value",
   "5eaa72a3526a18c0": "Remove the saved value",
   "9f8b5fb5ba56ac5b": "This connection can't manage providers, so it can't see this plugin's options.",
+  "18c7294fe037be38": "This plugin isn't running. This connection can't manage providers, so it can't see this plugin's options.",
   "b25d6fd3d9160ea9": "Loading options…",
   "8021e4b9e176560d": "You can set these options after the restart.",
   "31c3ba3d269bf243": "Remove the saved value",
@@ -25138,12 +25125,12 @@
     },
     "."
   ],
-  "3076edaf9f24fedf": [
+  "63828a98df249f92": [
     {
       "i": 1,
       "v": "v"
     },
-    " changed the files of a release you already installed. Publishers normally release a new version instead. Continue only if you know why they changed."
+    " changed the files of a version you already installed. Publishers normally release a new version instead. Continue only if you know why they changed."
   ],
   "53b0e7ca997927a4": [
     "This deletes the plugin from ",
@@ -25185,6 +25172,23 @@
     },
     " runs this plugin, but this app hasn't loaded it. If reloading doesn't help, install the plugin on the machine that serves the app."
   ],
+  "5ab0a44809aa35b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " runs version ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " and this app has ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Its accounts stay unavailable until both use the same version."
+  ],
   "0eaff39ddd09585f": "Loading plugin…",
   "6aab57afadf6f153": "Before you install",
   "ecd547300ae54f58": "Restart needed",
@@ -25205,12 +25209,11 @@
     },
     ". If it has options, you set them on this page."
   ],
-  "97f2e1a8a95c7c51": "Restart this environment to use the Peekaboo plugin.",
   "bc74a5a861b9f496": "Disabling Peekaboo also turned off its access. After you enable the plugin and restart, turn access on again.",
   "345dd7e8462fbf7a": "Did not start. If it needs setup on this environment, finish that and restart T3 Code. The server log shows which step failed.",
   "1b94344a40d3b431": "This environment can't run it. The server log says why.",
   "399045ffedf327fd": "Model use",
-  "1528be0563b08f97": "Agent runs it starts in threads are not limited or counted here.",
+  "abf0a37c0bdc49e3": "Agent runs the plugin starts in threads are not limited or counted here.",
   "1cebc07daa63a1ba": "Background model calls",
   "d8aa7e66e97ef5d5": "Paused for all plugins.",
   "4470088f510e74ee": "Limits for all plugins",
@@ -25279,6 +25282,7 @@
     },
     ". Then run the same command as before."
   ],
+  "adcf49dcfadd13be": "This connection can't manage providers, so you see only names. T3 Code hasn't tested them.",
   "04aca7cb400f1bbd": ["T3 Code restarted on ", ["environment"]],
   "dc6df0a5478ff928": ["Could not restart T3 Code on ", ["environment"]],
   "6c9a987f07be0cf2": [
@@ -25299,5 +25303,21 @@
     },
     "…"
   ],
-  "6caa5104aba19026": "This page reconnects by itself."
+  "6caa5104aba19026": "This page reconnects by itself.",
+  "946697559511ef8b": "Finished checking for updates",
+  "50a7468b74bc5cd8": [["plugin"], " updated"],
+  "6585083a0de948f7": [["plugin"], " installed"],
+  "d6c173b02ef74917": ["Updating ", ["plugin"], "…"],
+  "9a62e82de1c4bf6a": ["Update ", ["plugin"]],
+  "c309a300704f2923": ["Installing ", ["plugin"], "…"],
+  "e1a37fa731a327ec": [["source"], " removed"],
+  "bcb5ac4b898ec2c4": "Set outside T3 Code",
+  "20c0c20893884858": ["Checking ", ["source"], "…"],
+  "86ba1d21ae6fd881": ["Try again: ", ["source"]],
+  "9b66d546e7aa8454": ["Test ", ["name"]],
+  "4fea3739a53a651a": [["plugin"], " enabled"],
+  "34c56b92a49c5e80": [["plugin"], " disabled"],
+  "40a5e32cb34e21b2": [["plugin"], " uninstalled"],
+  "d33fa58188bac5cb": "Plugins rolled back",
+  "fb2acb50633df0cd": "Available to accounts"
 }

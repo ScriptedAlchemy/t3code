@@ -139,7 +139,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
       },
       catch: (cause) =>
         new ProviderInstallationError({
-          problem: "Provider release requires a different host API or Effect version.",
+          problem: "This plugin was built for a different version of T3 Code.",
           cause,
         }),
     });

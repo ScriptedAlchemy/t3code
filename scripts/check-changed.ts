@@ -341,9 +341,7 @@ export const fileReaderTests = (files: ReadonlyArray<string>) => [
   ...(files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : []),
-  ...(files.some((file) => file.startsWith("tla/"))
-    ? ["packages/plugin-tla-ts/src/worker.test.ts"]
-    : []),
+  ...(files.some((file) => file.startsWith("tla/")) ? ["scripts/tla.test.ts"] : []),
 ];
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {

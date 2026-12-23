@@ -268,7 +268,7 @@ export function withProviderPreparations<R, UsageR>(
           }),
         ).pipe(
           Effect.provideService(Scope.Scope, scope),
-          Effect.mapError(() => "Provider preparation failed."),
+          Effect.mapError(() => "The connection could not be set up."),
           Effect.flatMap(decodePatch),
           Effect.timeout("10 seconds"),
         );
@@ -337,7 +337,9 @@ export function withProviderPreparations<R, UsageR>(
         );
       };
       const prepared = yield* prepare().pipe(
-        preparationError("Provider preparation failed. Refresh to retry or choose another route."),
+        preparationError(
+          "The connection could not be set up. Refresh to try again or choose another connection.",
+        ),
       );
       const { catalog, fingerprint } = prepared;
       let modelIds = catalog && new Set(catalog.models);
@@ -364,7 +366,7 @@ export function withProviderPreparations<R, UsageR>(
         const next = yield* prepare(catalog?.models).pipe(
           Effect.scoped,
           Effect.provideContext(services),
-          preparationError("Could not refresh the prepared provider catalog. Refresh to retry."),
+          preparationError("Could not refresh this connection's models. Refresh to try again."),
         );
         if (!exactModels || !next.catalog || next.fingerprint !== fingerprint) {
           return yield* fail(
