@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => {
+const mocks = rs.hoisted(() => {
   const values = new Map<string, string>();
   let preferencesJson: string | null = null;
   let preferencesUpdatedAt = 0;
@@ -24,23 +24,23 @@ const mocks = vi.hoisted(() => {
       loadPreferencesFails = load;
       savePreferencesFails = save;
     },
-    getItemAsync: vi.fn((key: string) => Promise.resolve(values.get(key) ?? null)),
-    setItemAsync: vi.fn((key: string, value: string) => {
+    getItemAsync: rs.fn((key: string) => Promise.resolve(values.get(key) ?? null)),
+    setItemAsync: rs.fn((key: string, value: string) => {
       values.set(key, value);
       return Promise.resolve();
     }),
-    deleteItemAsync: vi.fn((key: string) => {
+    deleteItemAsync: rs.fn((key: string) => {
       values.delete(key);
       return Promise.resolve();
     }),
     database: {
-      closeAsync: vi.fn(() => Promise.resolve()),
-      execAsync: vi.fn(() => Promise.resolve()),
-      withExclusiveTransactionAsync: vi.fn(
+      closeAsync: rs.fn(() => Promise.resolve()),
+      execAsync: rs.fn(() => Promise.resolve()),
+      withExclusiveTransactionAsync: rs.fn(
         (run: (transaction: { execAsync: () => Promise<void> }) => Promise<void>) =>
           run({ execAsync: () => Promise.resolve() }),
       ),
-      getFirstAsync: vi.fn((sql: string) => {
+      getFirstAsync: rs.fn((sql: string) => {
         if (sql.includes("PRAGMA user_version")) {
           return Promise.resolve({ user_version: 1 });
         }
@@ -53,7 +53,7 @@ const mocks = vi.hoisted(() => {
             : { payload: preferencesJson, updatedAt: preferencesUpdatedAt },
         );
       }),
-      runAsync: vi.fn((_sql: string, payload?: unknown, updatedAt?: unknown) => {
+      runAsync: rs.fn((_sql: string, payload?: unknown, updatedAt?: unknown) => {
         if (savePreferencesFails) {
           return Promise.reject(new Error("database unavailable"));
         }
@@ -69,32 +69,32 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("expo", () => ({
+rs.mock("expo", () => ({
   requireOptionalNativeModule: () => null,
 }));
 
-vi.mock("expo-secure-store", () => ({
+rs.mock("expo-secure-store", () => ({
   deleteItemAsync: mocks.deleteItemAsync,
   getItemAsync: mocks.getItemAsync,
   setItemAsync: mocks.setItemAsync,
 }));
 
-vi.mock("expo-sqlite", () => ({
-  openDatabaseAsync: vi.fn(() => Promise.resolve(mocks.database)),
+rs.mock("expo-sqlite", () => ({
+  openDatabaseAsync: rs.fn(() => Promise.resolve(mocks.database)),
 }));
 
-vi.mock("expo-crypto", () => ({
-  getRandomBytes: vi.fn(() => new Uint8Array(16)),
+rs.mock("expo-crypto", () => ({
+  getRandomBytes: rs.fn(() => new Uint8Array(16)),
 }));
 
-vi.mock("expo-constants", () => ({
+rs.mock("expo-constants", () => ({
   default: { expoConfig: { extra: {} } },
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   AppState: {
     currentState: "active",
-    addEventListener: vi.fn(() => ({ remove: vi.fn() })),
+    addEventListener: rs.fn(() => ({ remove: rs.fn() })),
   },
   Platform: {
     OS: "ios",
@@ -106,7 +106,7 @@ import { loadPreferences, savePreferencesPatch } from "../persistence/imperative
 describe("mobile connection storage", () => {
   beforeEach(() => {
     mocks.clear();
-    vi.clearAllMocks();
+    rs.clearAllMocks();
   });
 
   it("persists tab order locally and retains it when another preference changes", async () => {

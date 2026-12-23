@@ -50,7 +50,7 @@
     "generate:highlights": "node scripts/generate-highlights.mts",
     "generate:nitro": "cd modules/t3-highlights && nitrogen",
     "eas-build-on-success": "node scripts/upload-sourcemaps.mts build",
-    "test": "vp test run --project unit --project react"
+    "test": "rs test run --project unit --project react"
   },
   "dependencies": {
     "@babel/runtime": "7.29.7",
@@ -151,14 +151,16 @@
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
-    "@effect/vitest": "catalog:",
     "@generaltranslation/compiler": "12.0.0-samsara.21",
     "@pierre/trees": "catalog:",
+    "@react-navigation/core": "catalog:",
+    "@rstest/core": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "aws4fetch": "1.0.20",
     "babel-preset-expo": "~58.0.26",
+    "effect-rstest": "catalog:",
     "gt": "12.0.0-samsara.21",
     "jsdom": "^30.0.1",
     "metro": "0.87.1",

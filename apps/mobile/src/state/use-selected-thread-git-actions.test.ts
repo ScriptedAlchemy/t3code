@@ -3,9 +3,9 @@ import type { VcsListRefsResult } from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   scopes: new Set<string>(),
   primaryScopes: new Set<string>(),
   branch: "main",
@@ -24,53 +24,53 @@ const state = vi.hoisted(() => ({
   results: [] as { type: string; description?: string }[],
   afterGitAction: undefined as (() => void) | undefined,
   statusRefreshes: 0,
-  readRefs: vi.fn(),
+  readRefs: rs.fn(),
   cachedRefs: [] as VcsListRefsResult["refs"],
 }));
 
-vi.mock("react", () => ({
+rs.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
 }));
-vi.mock("gt-react-native", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react-native")>();
+rs.mock("gt-react-native", () => {
+  const gt = actualGtReactNative;
   return { ...gt, useMessages: () => gt.mSource };
 });
-vi.mock("@effect/atom-react", () => ({ useAtomMount: () => {} }));
-vi.mock("./session", () => ({
+rs.mock("@effect/atom-react", () => ({ useAtomMount: () => {} }));
+rs.mock("./session", () => ({
   useEnvironmentScope: (environmentId: unknown, scope: string) =>
     (environmentId === state.thread.environmentId ? state.scopes : state.primaryScopes).has(scope),
   readEnvironmentScope: (environmentId: unknown, scope: string) =>
     (environmentId === state.thread.environmentId ? state.scopes : state.primaryScopes).has(scope),
 }));
-vi.mock("./use-thread-selection", () => ({
+rs.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: state.thread,
     selectedThreadProject: { workspaceRoot: "/repo" },
   }),
 }));
-vi.mock("./use-selected-thread-worktree", () => ({
+rs.mock("./use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({
     selectedThreadCwd: "/repo",
     selectedThreadWorktreePath: null,
   }),
 }));
-vi.mock("./queries", () => ({
+rs.mock("./queries", () => ({
   useBranches: () => ({ data: { refs: state.cachedRefs }, refresh: () => {} }),
 }));
-vi.mock("./use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
-vi.mock("./atom-registry", () => ({ appAtomRegistry: {} }));
-vi.mock("./use-remote-environment-registry", () => ({
+rs.mock("./use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
+rs.mock("./atom-registry", () => ({ appAtomRegistry: {} }));
+rs.mock("./use-remote-environment-registry", () => ({
   environmentConnectedAtom: () => null,
   setPendingConnectionError: () => {},
 }));
-vi.mock("./use-vcs-action-state", () => ({
+rs.mock("./use-vcs-action-state", () => ({
   showGitActionResult: (result: { type: string; description?: string }) =>
     state.results.push(result),
   noteRepositoryGitAction: (action: { cwd: string }) => state.repositoryActions.push(action),
 }));
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "action" }));
-vi.mock("./threads", () => ({
+rs.mock("../lib/uuid", () => ({ uuidv4: () => "action" }));
+rs.mock("./threads", () => ({
   threadEnvironment: {
     updateMetadata: async ({
       environmentId,
@@ -88,7 +88,7 @@ vi.mock("./threads", () => ({
     },
   },
 }));
-vi.mock("./vcs", () => ({
+rs.mock("./vcs", () => ({
   vcsEnvironment: {
     readRefs: state.readRefs,
     refreshStatus: async () => {
@@ -135,6 +135,7 @@ vi.mock("./vcs", () => ({
 }));
 
 import { useSelectedThreadGitActions } from "./use-selected-thread-git-actions";
+import * as actualGtReactNative from "gt-react-native" with { rstest: "importActual" };
 
 describe("thread Git mutation permissions", () => {
   beforeEach(() => {

@@ -1,18 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   directories: new Set<string>(),
-  deleted: vi.fn(),
-  download: vi.fn(),
-  copy: vi.fn(),
-  share: vi.fn(),
-  shareFromSource: vi.fn(),
-  available: vi.fn(),
-  open: vi.fn(),
-  uuid: vi.fn(),
+  deleted: rs.fn(),
+  download: rs.fn(),
+  copy: rs.fn(),
+  share: rs.fn(),
+  shareFromSource: rs.fn(),
+  available: rs.fn(),
+  open: rs.fn(),
+  uuid: rs.fn(),
 }));
 
-vi.mock("expo-file-system", () => {
+rs.mock("expo-file-system", () => {
   class Directory {
     readonly uri: string;
 
@@ -61,15 +61,15 @@ vi.mock("expo-file-system", () => {
   return { Directory, File, Paths: { cache: "file:///cache" } };
 });
 
-vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+rs.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
 
-vi.mock("expo-sharing", () => ({
+rs.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
   shareAsync: mocks.share,
 }));
 
-vi.mock("./uuid", () => ({ uuidv4: mocks.uuid }));
-vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSource }));
+rs.mock("./uuid", () => ({ uuidv4: mocks.uuid }));
+rs.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSource }));
 
 import {
   downloadAndShareAttachment,
@@ -104,11 +104,11 @@ beforeEach(() => {
   mocks.uuid.mockImplementation(
     () => `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`,
   );
-  vi.spyOn(Date, "now").mockReturnValue(NOW);
+  rs.spyOn(Date, "now").mockReturnValue(NOW);
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  rs.restoreAllMocks();
   expect(isForegroundHandoffActive()).toBe(false);
 });
 

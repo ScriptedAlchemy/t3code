@@ -1,5 +1,5 @@
 import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 

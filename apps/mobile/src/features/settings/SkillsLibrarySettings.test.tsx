@@ -4,18 +4,18 @@ import * as Cause from "effect/Cause";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const { Children, mocks } = vi.hoisted(() => ({
+const { Children, mocks } = rs.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
-    update: vi.fn(),
-    refresh: vi.fn(),
-    query: vi.fn(),
-    refreshStatus: vi.fn(),
-    navigate: vi.fn(),
+    update: rs.fn(),
+    refresh: rs.fn(),
+    query: rs.fn(),
+    refreshStatus: rs.fn(),
+    navigate: rs.fn(),
     status: {
       libraryPath: "~/.agents/skills",
       linked: [],
@@ -25,26 +25,26 @@ const { Children, mocks } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("react-native", () => ({ View: Children }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("react-native", () => ({ View: Children }));
+rs.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: mocks.navigate }),
 }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
-vi.mock("../../components/ui/RowPressable", () => ({ RowPressable: Children }));
-vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
-vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
-vi.mock("../pull-requests/PullRequestSearchSheet", () => ({ PullRequestSearchSheet: () => null }));
-vi.mock("@legendapp/list/react-native", () => ({ LegendList: () => null }));
-vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
-vi.mock("../../components/ui/ListRow", () => ({
+rs.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+rs.mock("../../components/ui/RowPressable", () => ({ RowPressable: Children }));
+rs.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
+rs.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+rs.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+rs.mock("../pull-requests/PullRequestSearchSheet", () => ({ PullRequestSearchSheet: () => null }));
+rs.mock("@legendapp/list/react-native", () => ({ LegendList: () => null }));
+rs.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
+rs.mock("../../components/ui/ListRow", () => ({
   ListRow: (props: { label: string; description?: string; onPress: () => void }) => (
     <button onClick={props.onPress}>
       {props.label}: {props.description}
     </button>
   ),
 }));
-vi.mock("../../components/ui/ListActionRow", () => ({
+rs.mock("../../components/ui/ListActionRow", () => ({
   ListActionRow: ({
     label,
     disabled,
@@ -61,7 +61,7 @@ vi.mock("../../components/ui/ListActionRow", () => ({
     </button>
   ),
 }));
-vi.mock("./components/SettingsSwitchRow", () => ({
+rs.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
     subtitle,
@@ -89,10 +89,10 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </>
   ),
 }));
-vi.mock("@effect/atom-react", () => ({
+rs.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: { environmentId: string }) => !mocks.readOnly.has(atom.environmentId),
 }));
-vi.mock("../../state/server", () => ({
+rs.mock("../../state/server", () => ({
   serverEnvironment: {
     updateSettings: {
       kind: "update",
@@ -105,11 +105,11 @@ vi.mock("../../state/server", () => ({
     skillsLibraryStatus: (input: { environmentId: string }) => input,
   },
 }));
-vi.mock("../../state/use-atom-command", () => ({
+rs.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: { kind: string }) =>
     command.kind === "update" ? mocks.update : mocks.refresh,
 }));
-vi.mock("../../state/query", () => ({
+rs.mock("../../state/query", () => ({
   useEnvironmentQuery: (input: { environmentId: string }) => {
     mocks.query(input);
     return { data: mocks.status, error: null, refresh: mocks.refreshStatus };

@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { readAloudSelectionSource, readAloudTapSource } from "./readAloudTap";
 
 const markdown = "Intro **here**.\n\n> Quoted text.\n\nIntro here.";

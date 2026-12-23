@@ -1,6 +1,6 @@
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 
 function setup() {
@@ -8,7 +8,7 @@ function setup() {
   let queue: ReturnType<typeof useSubmitAfterNativeImages>;
   let generation = 0;
   let blocked = false;
-  const onSubmit = vi.fn();
+  const onSubmit = rs.fn();
   const preparations: Array<(success: boolean) => void> = [];
   const onPasteImages = () => new Promise<boolean>((resolve) => preparations.push(resolve));
   function Probe() {

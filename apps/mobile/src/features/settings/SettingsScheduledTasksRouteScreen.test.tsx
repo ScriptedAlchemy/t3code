@@ -9,13 +9,13 @@ import {
 import { Atom } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const { Children, mocks } = vi.hoisted(() => ({
+const { Children, mocks } = rs.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
   mocks: {
-    upsert: vi.fn(),
-    alert: vi.fn(),
+    upsert: rs.fn(),
+    alert: rs.fn(),
     tasks: [] as ScheduledTask[],
     timePicker: null as {
       value: Date;
@@ -23,7 +23,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     } | null,
   },
 }));
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: Children,
   TextInput: () => null,
@@ -31,25 +31,25 @@ vi.mock("react-native", () => ({
     <button onClick={onPress}>{children}</button>
   ),
 }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ isFocused: () => false }),
   usePreventRemove: () => {},
 }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-vi.mock("@expo/ui/community/datetime-picker", () => ({
+rs.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+rs.mock("@expo/ui/community/datetime-picker", () => ({
   DateTimePicker: (props: NonNullable<typeof mocks.timePicker>) => {
     mocks.timePicker = props;
     return null;
   },
 }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
-vi.mock("../../components/ui/AppText", () => ({ AppText: Children }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../components/EnvironmentMachineSymbol", () => ({
+rs.mock("../../components/ui/Dialog", () => ({ alert: mocks.alert }));
+rs.mock("../../components/ui/AppText", () => ({ AppText: Children }));
+rs.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+rs.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
   ENVIRONMENT_MACHINE_SYMBOLS: {},
 }));
-vi.mock("../../components/ui/Menu", () => ({
+rs.mock("../../components/ui/Menu", () => ({
   Menu: ({
     actions,
     onPressAction,
@@ -63,27 +63,27 @@ vi.mock("../../components/ui/Menu", () => ({
       </button>
     )),
 }));
-vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
-vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
-vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
-vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
+rs.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
+rs.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
+rs.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
+rs.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   useSettingsEnvironmentMenu: () => null,
 }));
-vi.mock("./components/ScheduledTaskPromptField", () => ({ ScheduledTaskPromptField: () => null }));
-vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
-  useSelectWorkspaceDetail: () => vi.fn(),
+rs.mock("./components/ScheduledTaskPromptField", () => ({ ScheduledTaskPromptField: () => null }));
+rs.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
+  useSelectWorkspaceDetail: () => rs.fn(),
 }));
-vi.mock("../../state/threads", () => ({ threadFamilies: {} }));
-vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
-vi.mock("../voice-input/useVoiceInputController", () => ({
+rs.mock("../../state/threads", () => ({ threadFamilies: {} }));
+rs.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: rs.fn() }));
+rs.mock("../voice-input/useVoiceInputController", () => ({
   useVoiceInputController: () => ({ blocksSubmission: false }),
 }));
-vi.mock("../../components/ui/Button", () => ({
+rs.mock("../../components/ui/Button", () => ({
   Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
     <button onClick={onPress}>{label}</button>
   ),
 }));
-vi.mock("../../components/ui/SegmentedControl", () => ({
+rs.mock("../../components/ui/SegmentedControl", () => ({
   SegmentedControl: ({
     options,
     onSelect,
@@ -97,7 +97,7 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
       </button>
     )),
 }));
-vi.mock("../../components/ui/ThemedSwitch", () => ({
+rs.mock("../../components/ui/ThemedSwitch", () => ({
   ThemedSwitch: ({
     value,
     onValueChange,
@@ -106,7 +106,7 @@ vi.mock("../../components/ui/ThemedSwitch", () => ({
     onValueChange: (value: boolean) => void;
   }) => <button onClick={() => onValueChange(!value)}>Toggle enabled</button>,
 }));
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   useProjects: () => [
     { environmentId: "environment", id: "project", title: "Project" },
     { environmentId: "target", id: "target-project", title: "Target project" },
@@ -115,7 +115,7 @@ vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => null,
   useQuietThreadShell: () => null,
 }));
-vi.mock("./settings-environment-filter", () => ({
+rs.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: [{ environmentId: "environment", label: "Environment" }],
     availableTargets: [
@@ -126,26 +126,26 @@ vi.mock("./settings-environment-filter", () => ({
     projectGroups: [],
   }),
 }));
-vi.mock("../../lib/modelOptions", () => ({
+rs.mock("../../lib/modelOptions", () => ({
   buildModelOptions: () => [],
   resolveDefaultableModelSelection: () => null,
   resolveNewTaskModelSelection: () => null,
 }));
-vi.mock("../../state/session", () => ({
+rs.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "None" }),
 }));
-vi.mock("../../state/server", () => ({
+rs.mock("../../state/server", () => ({
   serverEnvironment: {
     scheduledTasksLive: () => ({}),
     upsertScheduledTask: { permissionAtom: () => Atom.make(true) },
   },
 }));
-vi.mock("../../state/query", () => ({
+rs.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ data: { tasks: mocks.tasks, threads: [] } }),
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.upsert }));
-vi.mock("../../state/queries", () => ({
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.upsert }));
+rs.mock("../../state/queries", () => ({
   usePaginatedBranches: () => ({ refs: [], data: null, error: null }),
 }));
 
@@ -240,9 +240,9 @@ describe("scheduled task batched edits", () => {
     if (!editor) throw new Error("Missing editor");
     const previousZone = process.env.TZ;
     process.env.TZ = "America/New_York";
-    vi.useFakeTimers({ toFake: ["Date"] });
+    rs.useFakeTimers({ toFake: ["Date"] });
     // 02:00 to 02:59 does not exist in New York on this day.
-    vi.setSystemTime(new Date("2026-03-08T12:00:00-04:00"));
+    rs.setSystemTime(new Date("2026-03-08T12:00:00-04:00"));
     try {
       act(() =>
         startScheduledTaskEditor({
@@ -277,7 +277,7 @@ describe("scheduled task batched edits", () => {
         saved: "02:30",
       });
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
       if (previousZone === undefined) delete process.env.TZ;
       else process.env.TZ = previousZone;
     }

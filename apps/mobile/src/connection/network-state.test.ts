@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { Connectivity } from "@t3tools/client-runtime/connection";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

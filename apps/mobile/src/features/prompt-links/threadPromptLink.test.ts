@@ -1,30 +1,32 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as effectOption from "effect/Option" with { rstest: "importActual" };
 
-const fixture = vi.hoisted(() => ({
+const fixture = rs.hoisted(() => ({
   applied: [] as { draftKey: string; text: string }[],
   root: undefined as NavigationState | undefined,
   detailOpens: 0,
 }));
 
-vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
-vi.mock("./prompt-link-actions", () => ({
+rs.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
+rs.mock("./prompt-link-actions", () => ({
   applyLinkedPromptToThreadDraft: async (draftKey: string, prompt: { text: string }) => {
     fixture.applied.push({ draftKey, text: prompt.text });
   },
 }));
-vi.mock("../../lib/rootNavigation", () => ({
+rs.mock("../../lib/rootNavigation", () => ({
   rootNavigationRef: { getRootState: () => fixture.root },
 }));
-vi.mock("../../state/atom-registry", async () => {
-  const { AtomRegistry } = await import("effect/reactivity");
+rs.mock("../../state/atom-registry", () => {
+  const { AtomRegistry } = effectReactivity;
   return { appAtomRegistry: AtomRegistry.make() };
 });
-vi.mock("../../state/threads", async () => {
-  const { AsyncResult, Atom } = await import("effect/reactivity");
-  const Option = await import("effect/Option");
+rs.mock("../../state/threads", () => {
+  const { AsyncResult, Atom } = effectReactivity;
+  const Option = effectOption;
   const shell = Atom.make<object | null>(null);
   const detailSource = Atom.make(AsyncResult.success({ data: Option.none() }));
   // Computing the real detail atom opens the thread's server stream.

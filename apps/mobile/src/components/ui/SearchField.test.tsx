@@ -1,15 +1,15 @@
 import { act, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const nativeInput = vi.hoisted(() => ({
+const nativeInput = rs.hoisted(() => ({
   text: "",
   type: (_text: string) => {},
 }));
 // Mirrors React Native's TextInput: a commit whose `value` differs from the last native text
 // writes that value to the native field.
-vi.mock("react-native", async () => {
-  const { useLayoutEffect, useState } = await import("react");
+rs.mock("react-native", () => {
+  const { useLayoutEffect, useState } = react2;
   return {
     View: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     Pressable: ({ children, onPress }: { children: React.ReactNode; onPress: () => void }) => (
@@ -32,15 +32,16 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("./AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("./useAndroidControlSizing", () => ({
+rs.mock("./AppSymbol", () => ({ SymbolView: () => null }));
+rs.mock("./useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ scale: 1, mediumIconSize: 24 }),
 }));
 
 import { SearchField } from "./SearchField";
+import * as react2 from "react" with { rstest: "importActual" };
 
 it("keeps typed text while late query commits catch up, and applies outside changes", () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const emitted: string[] = [];
   let commitQuery: (query: string) => void = () => {};
   // The workspace header receives the query only after the slow screen commits.

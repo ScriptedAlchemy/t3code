@@ -1,61 +1,61 @@
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const { Children, harness } = vi.hoisted(() => ({
+const { Children, harness } = rs.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => <>{children}</>,
   harness: {
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
-    connectPress: vi.fn(),
+    connectPress: rs.fn(),
     isFocused: true,
     navigation: {
       canGoBack: () => true,
-      goBack: vi.fn(),
-      dispatch: vi.fn(),
+      goBack: rs.fn(),
+      dispatch: rs.fn(),
       isFocused: () => harness.isFocused,
     },
-    leaveSettingsPage: vi.fn(),
-    haptics: vi.fn(async () => {}),
+    leaveSettingsPage: rs.fn(),
+    haptics: rs.fn(async () => {}),
   },
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   ActivityIndicator: () => null,
   View: Children,
   Pressable: Children,
-  Linking: { openSettings: vi.fn() },
+  Linking: { openSettings: rs.fn() },
   StyleSheet: { absoluteFill: {} },
 }));
-vi.mock("react-native-svg", () => ({
+rs.mock("react-native-svg", () => ({
   default: Children,
   Defs: Children,
   RadialGradient: Children,
   Rect: () => null,
   Stop: () => null,
 }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-vi.mock("@react-navigation/native", () => ({
-  StackActions: { replace: vi.fn() },
+rs.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
+rs.mock("@react-navigation/native", () => ({
+  StackActions: { replace: rs.fn() },
   useIsFocused: () => harness.isFocused,
   useNavigation: () => harness.navigation,
   useRoute: () => ({ name: "ConnectionsNew" }),
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
-vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
-vi.mock("expo-camera", () => ({
+rs.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
+rs.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
+rs.mock("expo-camera", () => ({
   CameraView: () => null,
-  useCameraPermissions: () => [null, vi.fn()],
+  useCameraPermissions: () => [null, rs.fn()],
 }));
-vi.mock("expo-haptics", () => ({
+rs.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
   NotificationFeedbackType: { Success: "success", Error: "error" },
 }));
-vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
+rs.mock("../../components/ui/Dialog", () => ({ alert: rs.fn() }));
+rs.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   AppTextInput: ({
     accessibilityLabel,
@@ -73,13 +73,13 @@ vi.mock("../../components/ui/AppText", () => ({
     />
   ),
 }));
-vi.mock("../../components/ui/FrostedCutout", () => ({ FrostedCutout: () => null }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
-vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("../../components/ui/FrostedCutout", () => ({ FrostedCutout: () => null }));
+rs.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+rs.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+rs.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "dark" }),
 }));
-vi.mock("../settings/components/SettingsScreen", () => ({
+rs.mock("../settings/components/SettingsScreen", () => ({
   SettingsScreen: ({
     children,
     actions,
@@ -97,25 +97,25 @@ vi.mock("../settings/components/SettingsScreen", () => ({
     </>
   ),
 }));
-vi.mock("../settings/settings-navigation", () => ({
+rs.mock("../settings/settings-navigation", () => ({
   leaveSettingsPage: harness.leaveSettingsPage,
-  openSettings: vi.fn(),
+  openSettings: rs.fn(),
 }));
-vi.mock("../layout/workspace/workspace-selection-store", () => ({
+rs.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => false,
 }));
-vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
-vi.mock("../layout/account-presentation", () => ({ openAccount: vi.fn() }));
-vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
-vi.mock("./environmentSections", () => ({
+rs.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
+rs.mock("../layout/account-presentation", () => ({ openAccount: rs.fn() }));
+rs.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
+rs.mock("./environmentSections", () => ({
   splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),
 }));
-vi.mock("./devAutoConnect", () => ({
+rs.mock("./devAutoConnect", () => ({
   autoConnectReport: () => ({ connecting: false, error: null }),
   devAutoConnectAttemptAtom: {},
   pairingLinksAllowed: () => __DEV__,
 }));
-vi.mock("../../state/use-remote-environment-registry", () => ({
+rs.mock("../../state/use-remote-environment-registry", () => ({
   setPendingConnectionError: (message: string | null) => {
     harness.pendingConnectionError = message;
   },
@@ -123,10 +123,10 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
     connectionPairingUrl: "",
     connectedEnvironments: [],
     pairingConnectionError: harness.pendingConnectionError,
-    onChangeConnectionPairingUrl: vi.fn(),
+    onChangeConnectionPairingUrl: rs.fn(),
     onConnectPress: harness.connectPress,
-    onSetEnvironmentEnabled: vi.fn(),
-    onRemoveEnvironmentPress: vi.fn(),
+    onSetEnvironmentEnabled: rs.fn(),
+    onRemoveEnvironmentPress: rs.fn(),
   }),
 }));
 
@@ -134,7 +134,7 @@ import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
 
 it("splits a pasted pairing link and preserves the code during address edits", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.stubGlobal("__DEV__", false);
+  rs.stubGlobal("__DEV__", false);
   harness.pendingConnectionError = null;
   const container = document.createElement("div");
   const root = createRoot(container);

@@ -4,7 +4,7 @@ import type {
 } from "@t3tools/client-runtime/state/vcs";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 type PressProps = {
   label?: string;
@@ -17,7 +17,7 @@ type InputProps = {
   value?: string;
   onChangeText?: (text: string) => void;
 };
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   refName: "main" as string | null,
   cwd: "/repo",
   files: [
@@ -52,7 +52,7 @@ const state = vi.hoisted(() => ({
   waitBeforeProgress: null as Promise<void> | null,
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   ActivityIndicator: () => {
     state.loading = true;
     return null;
@@ -63,14 +63,14 @@ vi.mock("react-native", () => ({
     return null;
   },
 }));
-vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: () => {} }) }));
-vi.mock("../../../components/ui/SheetHeader", () => ({
+rs.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: () => {} }) }));
+rs.mock("../../../components/ui/SheetHeader", () => ({
   SheetHeader: ({ subtitle }: { readonly subtitle?: string }) => {
     state.headerSubtitle = subtitle;
     return null;
   },
 }));
-vi.mock("../../../components/ui/FitSheet", () => ({
+rs.mock("../../../components/ui/FitSheet", () => ({
   FitSheet: ({
     header,
     children,
@@ -84,8 +84,8 @@ vi.mock("../../../components/ui/FitSheet", () => ({
     </>
   ),
 }));
-vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../../components/ui/AppText", () => ({
+rs.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+rs.mock("../../../components/ui/AppText", () => ({
   AppText: (props: { readonly accessibilityRole?: string; readonly children?: ReactNode }) => {
     state.texts.push(props);
     return <span role={props.accessibilityRole}>{props.children}</span>;
@@ -95,13 +95,13 @@ vi.mock("../../../components/ui/AppText", () => ({
     return null;
   },
 }));
-vi.mock("../../../components/ui/Button", () => ({
+rs.mock("../../../components/ui/Button", () => ({
   Button: (props: PressProps & { readonly disabled?: boolean }) => {
     state.buttons.push(props);
     return null;
   },
 }));
-vi.mock("../../../state/query", () => ({
+rs.mock("../../../state/query", () => ({
   useEnvironmentQuery: (target: {
     readonly input?: { readonly omitWorkingTreeFiles?: boolean };
   }) => {
@@ -135,16 +135,16 @@ vi.mock("../../../state/query", () => ({
     };
   },
 }));
-vi.mock("../../../state/use-thread-selection", () => ({
+rs.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: { environmentId: "environment" } }),
 }));
-vi.mock("../../../state/use-selected-thread-worktree", () => ({
+rs.mock("../../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: state.cwd }),
 }));
-vi.mock("../../../state/use-selected-thread-git-state", () => ({
+rs.mock("../../../state/use-selected-thread-git-state", () => ({
   useSelectedThreadGitState: () => ({ gitOperationLabel: null }),
 }));
-vi.mock("../../../state/use-selected-thread-git-actions", () => ({
+rs.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
     canWriteSourceControl: true,
     canCreateFeatureBranch: true,
@@ -169,7 +169,7 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
     },
   }),
 }));
-vi.mock("../../../state/vcs", () => ({
+rs.mock("../../../state/vcs", () => ({
   vcsEnvironment: { status: (target: unknown) => target },
 }));
 
@@ -255,7 +255,7 @@ it("keeps excluded files and commit message after a failed commit until a commit
   afterSuccess.close();
 });
 it("shows full-file subscription errors with retry for initial and refresh failures without exposing stale files", () => {
-  const retry = vi.fn();
+  const retry = rs.fn();
   state.cwd = "/repo/full-file-error";
   state.slimStatus = {
     data: {

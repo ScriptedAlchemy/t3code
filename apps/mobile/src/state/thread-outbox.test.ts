@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { EnvironmentNotRegisteredError } from "@t3tools/client-runtime/connection";
 import { isTransportConnectionErrorMessage } from "@t3tools/client-runtime/errors";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
@@ -16,11 +16,11 @@ import { mSource } from "gt-react-native";
 import { AtomRegistry } from "effect/reactivity";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
-import { onTestFinished, vi } from "vite-plus/test";
+import { onTestFinished, rs } from "@rstest/core";
 
-const outboxFiles = vi.hoisted(() => new Map<string, string | Error>());
+const outboxFiles = rs.hoisted(() => new Map<string, string | Error>());
 
-vi.mock("expo-file-system", () => {
+rs.mock("expo-file-system", () => {
   class Directory {
     create() {}
 

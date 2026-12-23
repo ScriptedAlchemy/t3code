@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 type InputProps = {
   accessibilityLabel: string;
@@ -8,7 +8,7 @@ type InputProps = {
   onChangeText: (value: string) => void;
 };
 type ActionProps = { label: string; disabled: boolean; onPress: () => void };
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   refName: null as string | null,
   branch: null as string | null,
   inputs: new Map<string, InputProps>(),
@@ -19,60 +19,60 @@ const state = vi.hoisted(() => ({
   gitResult: Promise.resolve<object | null>(null),
 }));
 
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useFocusEffect: () => {},
   useNavigation: () => ({
     goBack: () => state.goBackCalls++,
     isFocused: () => state.focused,
   }),
 }));
-vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
-vi.mock("../../../components/ui/FitSheet", () => ({
+rs.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+rs.mock("../../../components/ui/FitSheet", () => ({
   FitSheet: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
-vi.mock("../../../components/ui/FormSection", () => ({
+rs.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+rs.mock("../../../components/ui/FormSection", () => ({
   FormSection: ({ children }: { children: ReactNode }) => children,
   FormField: (props: InputProps) => {
     state.inputs.set(props.accessibilityLabel, props);
     return null;
   },
 }));
-vi.mock("../../../components/ui/ListSection", () => ({
+rs.mock("../../../components/ui/ListSection", () => ({
   ListSection: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("../../../components/ui/ListChoiceRow", () => ({
+rs.mock("../../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: (props: ActionProps) => {
     state.actions.set(props.label, props);
     return null;
   },
 }));
-vi.mock("../../../state/query", () => ({
+rs.mock("../../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: state.refName === null ? undefined : { refName: state.refName },
   }),
 }));
-vi.mock("../../../state/use-thread-selection", () => ({
+rs.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: { environmentId: "environment", branch: state.branch },
   }),
 }));
-vi.mock("../../../state/use-selected-thread-worktree", () => ({
+rs.mock("../../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({
     selectedThreadCwd: "/repo",
     selectedThreadWorktreePath: null,
   }),
 }));
-vi.mock("../../../state/use-selected-thread-git-state", () => ({
+rs.mock("../../../state/use-selected-thread-git-state", () => ({
   useSelectedThreadGitState: () => ({
     selectedThreadBranches: [{ name: "release/stable", worktreePath: null }],
     gitOperationLabel: null,
   }),
 }));
-vi.mock("../../../state/queries", () => ({
+rs.mock("../../../state/queries", () => ({
   usePaginatedBranches: () => ({ data: null, refs: [], isPending: false }),
 }));
-vi.mock("../../../state/use-selected-thread-git-actions", () => ({
+rs.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
     canChangeThreadBranch: true,
     onCreateSelectedThreadBranch: () => state.gitResult,
@@ -83,8 +83,8 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
     },
   }),
 }));
-vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { branch: () => null } }));
-vi.mock("./gitSheetComponents", () => ({
+rs.mock("../../../state/vcs", () => ({ vcsEnvironment: { branch: () => null } }));
+rs.mock("./gitSheetComponents", () => ({
   SheetActionButton: (props: ActionProps) => {
     state.actions.set(props.label, props);
     return null;

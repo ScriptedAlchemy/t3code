@@ -1,10 +1,10 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const harness = vi.hoisted(() => ({
-  pair: vi.fn(),
-  goBack: vi.fn(),
-  dispatch: vi.fn(),
+const harness = rs.hoisted(() => ({
+  pair: rs.fn(),
+  goBack: rs.fn(),
+  dispatch: rs.fn(),
   columns: false,
   // The root stack the form sits on when pairing succeeds.
   rootState: {
@@ -20,19 +20,19 @@ const harness = vi.hoisted(() => ({
   deferred: null as Array<() => void> | null,
 }));
 
-vi.mock("@react-navigation/native", () => ({
-  StackActions: { replace: vi.fn() },
+rs.mock("@react-navigation/native", () => ({
+  StackActions: { replace: rs.fn() },
   CommonActions: {
     replaceParams: (params: object) => ({ type: "REPLACE_PARAMS", payload: { params } }),
   },
 }));
-vi.mock("../../state/use-remote-environment-registry", () => ({
+rs.mock("../../state/use-remote-environment-registry", () => ({
   pairEnvironment: harness.pair,
 }));
-vi.mock("../layout/workspace/workspace-selection-store", () => ({
+rs.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => harness.columns,
 }));
-vi.mock("../../lib/rootNavigation", () => ({
+rs.mock("../../lib/rootNavigation", () => ({
   rootNavigationRef: {
     getCurrentRoute: () => harness.rootState.routes[harness.rootState.index],
     getRootState: () => harness.rootState,
@@ -62,9 +62,9 @@ function settingsLink(params: object): PartialState<NavigationState> {
 
 it("only prefills without the flag, and ignores the flag in production builds", () => {
   harness.pair.mockClear();
-  vi.stubGlobal("__DEV__", true);
+  rs.stubGlobal("__DEV__", true);
   startDevAutoConnect(settingsLink({ pairingUrl: PAIRING_URL }));
-  vi.stubGlobal("__DEV__", false);
+  rs.stubGlobal("__DEV__", false);
   startDevAutoConnect(settingsLink({ pairingUrl: PAIRING_URL, autoConnect: "1" }));
   expect(harness.pair).not.toHaveBeenCalled();
 });

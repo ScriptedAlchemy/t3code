@@ -1,16 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({
-  impactAsync: vi.fn(),
-  selectionAsync: vi.fn(),
-  setStringAsync: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  impactAsync: rs.fn(),
+  selectionAsync: rs.fn(),
+  setStringAsync: rs.fn(),
 }));
 
-vi.mock("expo-clipboard", () => ({
+rs.mock("expo-clipboard", () => ({
   setStringAsync: mocks.setStringAsync,
 }));
 
-vi.mock("expo-haptics", () => ({
+rs.mock("expo-haptics", () => ({
   ImpactFeedbackStyle: {
     Light: "light",
   },
@@ -23,21 +23,21 @@ import { tryCopyTextWithHaptic } from "./copyTextWithHaptic";
 
 describe("copyTextWithHaptic", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    rs.clearAllMocks();
     mocks.setStringAsync.mockReturnValue(new Promise<void>(() => undefined));
     mocks.impactAsync.mockResolvedValue(undefined);
     mocks.selectionAsync.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
+    rs.restoreAllMocks();
   });
 
   it("reports structured failures without including clipboard contents", async () => {
     const content = "https://accounts.google.com/auth?state=private-state&code=private-code";
     const clipboardCause = new Error(`Cannot copy ${content}`);
     const hapticCause = new Error(`Native failure for ${content}`);
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const consoleError = rs.spyOn(console, "error").mockImplementation(() => undefined);
     mocks.setStringAsync.mockRejectedValueOnce(clipboardCause);
     mocks.impactAsync.mockRejectedValueOnce(hapticCause);
 

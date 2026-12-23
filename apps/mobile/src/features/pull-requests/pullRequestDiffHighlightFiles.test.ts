@@ -1,7 +1,7 @@
 import { highlightCode } from "../../lib/highlights";
 
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { AsyncResult } from "effect/reactivity";
 
 import { highlightNativeReviewDiffVisibleRows } from "../diffs/nativeReviewDiffHighlighter";
@@ -13,9 +13,12 @@ import {
   createPullRequestDiffHighlightCache,
   createPullRequestDiffHighlightFiles,
 } from "./pullRequestDiffHighlightFiles";
+import * as libHighlightsTesting from "../../lib/highlights.testing" with {
+  rstest: "importActual",
+};
 
-vi.mock("react-native-nitro-modules", async () => {
-  const { createWasmHighlightsModule } = await import("../../lib/highlights.testing");
+rs.mock("react-native-nitro-modules", () => {
+  const { createWasmHighlightsModule } = libHighlightsTesting;
   const highlights = createWasmHighlightsModule();
   return { NitroModules: { hasHybridObject: () => true, createHybridObject: () => highlights } };
 });
@@ -71,7 +74,7 @@ it("loads only the selected PR file using its remote target, commit, and rename 
     oldContents: "/* Previous renderer\nconst removed = 1;\n*/",
     newContents: "const heading = `Current renderer\nWelcome to the workspace.\n`;",
   };
-  const fetch = vi.fn(async () => AsyncResult.success(contents));
+  const fetch = rs.fn(async () => AsyncResult.success(contents));
   const loaded = createPullRequestDiffHighlightFiles(
     { target, commit: "abc123" },
     parsed,
@@ -147,7 +150,7 @@ it.each([["characters", 2, 4_500_000]])(
     const { parsed, files } = setup();
     const cache = createPullRequestDiffHighlightCache();
     const contents = { oldContents: "", newContents: "x".repeat(size) };
-    const fetch = vi.fn(async () => AsyncResult.success(contents));
+    const fetch = rs.fn(async () => AsyncResult.success(contents));
     const first = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch, cache);
     expect(await first[0]!.loadContents!()).toBe(contents);
     let next = first;
@@ -190,7 +193,7 @@ function loadPatch(patch: string, truncated = false) {
     deletions: file.deletions,
   }));
   const authoritative = { oldContents: "provider old", newContents: "provider new" };
-  const fetch = vi.fn(async () => AsyncResult.success(authoritative));
+  const fetch = rs.fn(async () => AsyncResult.success(authoritative));
   const loaded = createPullRequestDiffHighlightFiles({ target }, parsed, files, fetch);
   return { loaded, fetch, authoritative };
 }

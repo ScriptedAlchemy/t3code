@@ -1,12 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 const files = new Map<string, { text: string; deleted: boolean }>();
-const failMode = vi.hoisted(() => ({
+const failMode = rs.hoisted(() => ({
   current: "none" as "none" | "write" | "move",
   cleanupFails: false,
 }));
 
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   File: class {
     readonly uri: string;
     readonly name: string;

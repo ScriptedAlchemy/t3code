@@ -11,45 +11,45 @@ import type { VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   sessionAtom: {},
   searchEntriesAtom: {},
   pendingSearchAtom: {},
   pullRequestListAtom: {},
-  searchEntries: vi.fn((): unknown => mocks.searchEntriesAtom),
-  pullRequestList: vi.fn((): unknown => mocks.pullRequestListAtom),
-  listRefs: vi.fn(),
-  threadSearch: vi.fn(),
-  refresh: vi.fn(),
+  searchEntries: rs.fn((): unknown => mocks.searchEntriesAtom),
+  pullRequestList: rs.fn((): unknown => mocks.pullRequestListAtom),
+  listRefs: rs.fn(),
+  threadSearch: rs.fn(),
+  refresh: rs.fn(),
 }));
 
-vi.mock("./session", () => ({
+rs.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => mocks.sessionAtom },
 }));
-vi.mock("./presentation", () => ({
+rs.mock("./presentation", () => ({
   useEnvironmentPresentation: () => ({
     isReady: true,
     presentation: { connection: { phase: "connected", error: null } },
   }),
 }));
-vi.mock("./pull-requests", () => ({
+rs.mock("./pull-requests", () => ({
   composerPullRequests: { list: mocks.pullRequestList },
 }));
-vi.mock("./projects", () => ({
+rs.mock("./projects", () => ({
   projectEnvironment: { searchEntries: mocks.searchEntries },
 }));
-vi.mock("./atom-registry", () => ({ appAtomRegistry: { refresh: mocks.refresh } }));
-vi.mock("./orchestration", () => ({
+rs.mock("./atom-registry", () => ({ appAtomRegistry: { refresh: mocks.refresh } }));
+rs.mock("./orchestration", () => ({
   orchestrationEnvironment: { threadSearch: mocks.threadSearch },
 }));
-vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
-vi.mock("./threads", () => ({
+rs.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
+rs.mock("./threads", () => ({
   olderSettledThreads: { olderSettledAtom: () => Atom.make(null) },
   threadFamilies: { mountRows: () => () => {} },
 }));
-vi.mock("./query", () => ({
+rs.mock("./query", () => ({
   useEnvironmentQuery: (atom: unknown) => ({
     data:
       atom === mocks.sessionAtom
@@ -108,7 +108,7 @@ import {
 
 function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   mocks.searchEntries.mockReset();
   mocks.searchEntries.mockImplementation((): unknown => mocks.searchEntriesAtom);
   const root = createRoot(document.createElement("div"));
@@ -127,7 +127,7 @@ function setup() {
     },
     [Symbol.dispose]() {
       act(() => root.unmount());
-      vi.useRealTimers();
+      rs.useRealTimers();
     },
   };
 }
@@ -144,12 +144,12 @@ it.each([{ query: "src", expected: "src" }])(
     using harness = setup();
     harness.render({ ...target, query: null });
     harness.render({ ...target, query: ` ${query} ` });
-    act(() => vi.advanceTimersByTime(100));
+    act(() => rs.advanceTimersByTime(100));
     harness.render({ ...target, query });
-    act(() => vi.advanceTimersByTime(99));
+    act(() => rs.advanceTimersByTime(99));
     expect(mocks.searchEntries).not.toHaveBeenCalled();
 
-    act(() => vi.advanceTimersByTime(1));
+    act(() => rs.advanceTimersByTime(1));
     expect(mocks.searchEntries).toHaveBeenLastCalledWith({
       environmentId: target.environmentId,
       input: { cwd: target.cwd, query: expected, limit: 20 },
@@ -170,15 +170,15 @@ it.each([
   using harness = setup();
   harness.render({ ...target, query: null });
   harness.render(initial);
-  act(() => vi.advanceTimersByTime(100));
+  act(() => rs.advanceTimersByTime(100));
   harness.render(changed);
 
-  act(() => vi.advanceTimersByTime(100));
+  act(() => rs.advanceTimersByTime(100));
   expect(mocks.searchEntries).not.toHaveBeenCalled();
-  act(() => vi.advanceTimersByTime(99));
+  act(() => rs.advanceTimersByTime(99));
   expect(mocks.searchEntries).not.toHaveBeenCalled();
 
-  act(() => vi.advanceTimersByTime(1));
+  act(() => rs.advanceTimersByTime(1));
   expect(mocks.searchEntries).toHaveBeenLastCalledWith({
     environmentId: changed.environmentId,
     input: { cwd: changed.cwd, query: changed.query.slice(0, 256), limit: 20 },
@@ -275,7 +275,7 @@ it("keeps compiled branch results stable and resets pagination for a new target 
 
 it("keeps ordering unlocked through the final environment response and resets after clearing", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   const registry = AtomRegistry.make();
   const envA = EnvironmentId.make("env-a");
   const envB = EnvironmentId.make("env-b");
@@ -305,7 +305,7 @@ it("keeps ordering unlocked through the final environment response and resets af
     [Symbol.dispose]() {
       act(() => root.unmount());
       registry.dispose();
-      vi.useRealTimers();
+      rs.useRealTimers();
     },
   };
   let latestSearch: ReturnType<typeof useThreadSearch> | null = null;
@@ -339,13 +339,13 @@ it("keeps ordering unlocked through the final environment response and resets af
   // Mount empty, then type "redis": after the 180ms multi-env debounce, Env A answers while Env B is still loading.
   render("");
   render("redis");
-  act(() => vi.advanceTimersByTime(180));
+  act(() => rs.advanceTimersByTime(180));
   expect(latestSearch!.isSettled).toBe(false);
   expect(latestOrder!.keys.slice(0, latestOrder!.shown)).toEqual(["env-a:a-weak"]);
 
   // Env B answers 80ms later (inside the 250ms settle window, flipping isLoading -> false):
   // final render stays unlocked so Env B takes slot 0.
-  act(() => vi.advanceTimersByTime(80));
+  act(() => rs.advanceTimersByTime(80));
   act(() => {
     registry.set(
       atomB,
@@ -364,7 +364,7 @@ it("keeps ordering unlocked through the final environment response and resets af
   });
   expect(latestOrder!.keys.slice(0, latestOrder!.shown)).toEqual(["env-b:b-strong"]);
   // One macrotask later, order locks.
-  act(() => vi.advanceTimersByTime(0));
+  act(() => rs.advanceTimersByTime(0));
   expect(latestSearch!.isSettled).toBe(true);
 
   // Clearing and retyping the exact same query starts unlocked again and locks after the 250ms settle window.
@@ -373,8 +373,8 @@ it("keeps ordering unlocked through the final environment response and resets af
   });
   render("");
   render("redis");
-  act(() => vi.advanceTimersByTime(180));
+  act(() => rs.advanceTimersByTime(180));
   expect(latestSearch!.isSettled).toBe(false);
-  act(() => vi.advanceTimersByTime(250));
+  act(() => rs.advanceTimersByTime(250));
   expect(latestSearch!.isSettled).toBe(true);
 });

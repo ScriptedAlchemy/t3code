@@ -5,10 +5,10 @@ import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { act, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({ diff: vi.fn() }));
-vi.mock("../../state/pull-requests", () => ({ composerPullRequests: { diff: mocks.diff } }));
+const mocks = rs.hoisted(() => ({ diff: rs.fn() }));
+rs.mock("../../state/pull-requests", () => ({ composerPullRequests: { diff: mocks.diff } }));
 
 import { usePullRequestDiff, usePullRequestDiffEntry } from "./usePullRequestDiff";
 import * as reviewModel from "../review/reviewModel";
@@ -110,17 +110,17 @@ function setup() {
 }
 
 function setupEntry() {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const frames = new Map<number, FrameRequestCallback>();
   let frameId = 0;
-  const requestFrame = vi
+  const requestFrame = rs
     .spyOn(globalThis, "requestAnimationFrame")
     .mockImplementation((callback) => {
       frames.set(++frameId, callback);
       return frameId;
     });
-  const cancelFrame = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation((id) => {
+  const cancelFrame = rs.spyOn(globalThis, "cancelAnimationFrame").mockImplementation((id) => {
     if (id != null) frames.delete(id);
   });
   const listeners = new Map<string, (event: { data: { closing: boolean } }) => void>();
@@ -136,7 +136,7 @@ function setupEntry() {
     },
   };
   const events: string[] = [];
-  const prepare = vi.fn(() => {
+  const prepare = rs.fn(() => {
     events.push("prepare");
     return getCachedNativeReviewDiffData({
       parsedDiff: reviewModel.buildReviewParsedDiff(
@@ -174,13 +174,13 @@ function setupEntry() {
       act(() => listeners.get(type)?.({ data: { closing } }));
     },
     fallback() {
-      act(() => vi.runAllTimers());
+      act(() => rs.runAllTimers());
     },
     [Symbol.dispose]() {
       act(() => root.unmount());
       requestFrame.mockRestore();
       cancelFrame.mockRestore();
-      vi.useRealTimers();
+      rs.useRealTimers();
     },
   };
 }

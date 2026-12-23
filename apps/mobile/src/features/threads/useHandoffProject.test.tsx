@@ -1,14 +1,14 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const dispatch = vi.fn();
-vi.mock("@react-navigation/native", () => ({
+const dispatch = rs.fn();
+rs.mock("@react-navigation/native", () => ({
   StackActions: { push: (name: string, params: unknown) => ({ name, params }) },
   useNavigation: () => ({ dispatch }),
 }));
-vi.mock("../../state/entities", () => ({
+rs.mock("../../state/entities", () => ({
   useThreadShell: () => ({ projectId: "project-source" }),
   useProject: () => ({
     title: "web",
@@ -21,9 +21,9 @@ vi.mock("../../state/entities", () => ({
   }),
   useProjects: () => [],
 }));
-vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
-vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
-vi.mock("../settings/components/SettingsSection", () => ({ SettingsSection: () => null }));
+rs.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
+rs.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
+rs.mock("../settings/components/SettingsSection", () => ({ SettingsSection: () => null }));
 
 const { useHandoffProject } = await import("./useHandoffProject");
 

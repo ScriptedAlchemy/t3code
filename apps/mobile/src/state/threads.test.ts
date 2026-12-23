@@ -6,21 +6,25 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadOutboxManager } from "./thread-outbox";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import { startOpeningEnvironmentThread } from "./threads";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as actualT3toolsClientRuntimeStateThreads from "@t3tools/client-runtime/state/threads" with {
+  rstest: "importActual",
+};
 
-const loads = vi.hoisted(() => [] as string[]);
+const loads = rs.hoisted(() => [] as string[]);
 
-vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
-vi.mock("./shell", () => ({ environmentShell: {} }));
-vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+rs.mock("../connection/catalog", () => ({ environmentCatalog: {} }));
+rs.mock("./shell", () => ({ environmentShell: {} }));
+rs.mock("@t3tools/client-runtime/state/threads", () => {
+  const { Atom } = effectReactivity;
   const stateAtom = Atom.family((key: string) =>
     Atom.make(() => {
       loads.push(key);
@@ -28,7 +32,7 @@ vi.mock("@t3tools/client-runtime/state/threads", async (importOriginal) => {
     }),
   );
   return {
-    ...(await importOriginal<object>()),
+    ...actualT3toolsClientRuntimeStateThreads,
     createThreadFamilyAtoms: () => ({}),
     createOlderSettledThreadAtoms: () => ({}),
     createThreadEnvironmentAtoms: () => ({}),
@@ -63,12 +67,12 @@ const creation: QueuedThreadMessage = {
 
 describe("startOpeningEnvironmentThread", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
   });
 
   afterEach(() => {
-    vi.runAllTimers();
-    vi.useRealTimers();
+    rs.runAllTimers();
+    rs.useRealTimers();
     loads.length = 0;
     appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
     appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});

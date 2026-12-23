@@ -1,6 +1,6 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import {
   EnvironmentId,
   ProjectId,
@@ -10,11 +10,11 @@ import {
   type ProjectCodeSymbol,
 } from "@t3tools/contracts";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   queries: [] as ProjectCodeQueryInput[],
   results: new Map<string, unknown>(),
 }));
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   Pressable: ({
@@ -31,16 +31,16 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: (value: unknown) => value }));
-vi.mock("../../state/server", () => ({
+rs.mock("@effect/atom-react", () => ({ useAtomValue: (value: unknown) => value }));
+rs.mock("../../state/server", () => ({
   serverEnvironment: {
     configValueAtom: () => ({ environment: { capabilities: { projectCode: true } } }),
   },
 }));
-vi.mock("../../state/projectCode", () => ({
+rs.mock("../../state/projectCode", () => ({
   projectCode: {
     query: Object.assign(
       ({ input }: { input: ProjectCodeQueryInput }) => {
@@ -51,7 +51,7 @@ vi.mock("../../state/projectCode", () => ({
     ),
   },
 }));
-vi.mock("../../state/query", () => ({
+rs.mock("../../state/query", () => ({
   useEnvironmentQuery: (data: unknown) => ({ data, error: null, refresh: () => {} }),
 }));
 
@@ -126,7 +126,7 @@ function setup() {
     result({ nodes: [greet, caller, spec], edges: [edge(caller.id, 12), edge(spec.id, 5)] }),
   );
   const opened: Array<[string, number]> = [];
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
   act(() =>
@@ -153,7 +153,7 @@ function setup() {
     press: async (text: string) => act(async () => button(text).click()),
     [Symbol.dispose]: () => {
       act(() => root.unmount());
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     },
   };
 }

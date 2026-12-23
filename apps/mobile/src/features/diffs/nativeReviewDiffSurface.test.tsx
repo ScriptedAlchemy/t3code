@@ -8,14 +8,14 @@ import {
   type ReactNode,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import type { HighlightNativeReviewDiffVisibleRowsInput } from "./nativeReviewDiffHighlighter";
 import type { NativeReviewDiffViewProps } from "./nativeReviewDiffSurface";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   registrationFailures: 0,
   tokenAccepted: true as boolean | undefined,
   tokenCompletion: null as Promise<boolean> | null,
@@ -23,9 +23,9 @@ const mocks = vi.hoisted(() => ({
   autoViewport: false,
   contentResetKeyLandsLate: false,
   nativeMounts: 0,
-  rows: vi.fn(),
-  tokens: vi.fn(),
-  highlight: vi.fn(),
+  rows: rs.fn(),
+  tokens: rs.fn(),
+  highlight: rs.fn(),
 }));
 
 function RawView({
@@ -97,15 +97,15 @@ function RawView({
   );
 }
 
-vi.mock("expo", () => ({ requireNativeView: () => RawView }));
-vi.mock("react-native", () => ({
+rs.mock("expo", () => ({ requireNativeView: () => RawView }));
+rs.mock("react-native", () => ({
   StyleSheet: { absoluteFill: {} },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("../../components/ui/AppActivityIndicator", () => ({
+rs.mock("../../components/ui/AppActivityIndicator", () => ({
   AppActivityIndicator: () => <div data-testid="default-loading" />,
 }));
-vi.mock("../../components/ui/EmptyState", () => ({
+rs.mock("../../components/ui/EmptyState", () => ({
   EmptyState: ({
     title,
     actionLabel,
@@ -121,10 +121,10 @@ vi.mock("../../components/ui/EmptyState", () => ({
     </div>
   ),
 }));
-vi.mock("./nativeReviewDiffHighlighter", () => ({
+rs.mock("./nativeReviewDiffHighlighter", () => ({
   highlightNativeReviewDiffVisibleRows: mocks.highlight,
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
   settlePromise: async (execute: () => Promise<unknown>) => {
     try {
       return AsyncResult.success(await execute());
@@ -134,14 +134,14 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   },
   squashAtomCommandFailure: () => "tokenization failed",
 }));
-vi.mock("../review/nativeReviewDiffAdapter", () => ({ createNativeReviewDiffTheme: () => ({}) }));
-vi.mock("../settings/appearance/useAppearanceCodeSurface", () => ({
+rs.mock("../review/nativeReviewDiffAdapter", () => ({ createNativeReviewDiffTheme: () => ({}) }));
+rs.mock("../settings/appearance/useAppearanceCodeSurface", () => ({
   useAppearanceCodeSurface: () => ({ nativeReviewDiffStyle: {} }),
 }));
-vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeAppearance: "light", themeId: "test" }),
 }));
-vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+rs.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 
 import { resolveNativeReviewDiffView } from "./nativeReviewDiffSurface";
 import { useNativeReviewDiffBridge } from "../review/useNativeReviewDiffBridge";
@@ -151,7 +151,7 @@ import {
 } from "../pull-requests/pullRequestDiffDebug";
 
 function setup(integrated = false) {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.registrationFailures = 0;
   mocks.tokenAccepted = true;
@@ -178,16 +178,16 @@ function setup(integrated = false) {
     });
   const frames = new Map<number, FrameRequestCallback>();
   let nextFrame = 0;
-  const requestFrame = vi
+  const requestFrame = rs
     .spyOn(globalThis, "requestAnimationFrame")
     .mockImplementation((callback) => {
       frames.set(++nextFrame, callback);
       return nextFrame;
     });
-  const cancelFrame = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation((id) => {
+  const cancelFrame = rs.spyOn(globalThis, "cancelAnimationFrame").mockImplementation((id) => {
     if (id != null) frames.delete(id);
   });
-  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const errors = rs.spyOn(console, "error").mockImplementation(() => {});
   const expo = Object.getOwnPropertyDescriptor(globalThis, "expo");
   Object.defineProperty(globalThis, "expo", {
     configurable: true,
@@ -315,7 +315,7 @@ function setup(integrated = false) {
             totalRows,
           },
         } as unknown as Parameters<NonNullable<NativeReviewDiffViewProps["onDebug"]>>[0]);
-        await vi.runOnlyPendingTimersAsync();
+        await rs.runOnlyPendingTimersAsync();
       });
     },
     async deliverPayloads() {
@@ -323,7 +323,7 @@ function setup(integrated = false) {
       frames.clear();
       await act(async () => {
         for (const callback of callbacks) callback(0);
-        await vi.runOnlyPendingTimersAsync();
+        await rs.runOnlyPendingTimersAsync();
       });
     },
     retry() {
@@ -350,7 +350,7 @@ function setup(integrated = false) {
       requestFrame.mockRestore();
       cancelFrame.mockRestore();
       errors.mockRestore();
-      vi.useRealTimers();
+      rs.useRealTimers();
       if (expo) Object.defineProperty(globalThis, "expo", expo);
       else Reflect.deleteProperty(globalThis, "expo");
     },

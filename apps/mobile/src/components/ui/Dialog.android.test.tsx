@@ -1,12 +1,12 @@
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, rs } from "@rstest/core";
 
 // Every click handler a button was rendered with, so a test can deliver a
 // native event that was dispatched against an older render.
-const renderedClicks = vi.hoisted(() => [] as Array<() => void>);
+const renderedClicks = rs.hoisted(() => [] as Array<() => void>);
 
-vi.mock("@expo/ui/jetpack-compose", () => {
+rs.mock("@expo/ui/jetpack-compose", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
   const Button = (props: { readonly children?: ReactNode; readonly onClick?: () => void }) => {
     if (props.onClick) renderedClicks.push(props.onClick);
@@ -29,23 +29,23 @@ vi.mock("@expo/ui/jetpack-compose", () => {
     useNativeState: (value: unknown) => ({ get: () => value }),
   };
 });
-vi.mock("./NativeThemeHost.android", () => ({
+rs.mock("./NativeThemeHost.android", () => ({
   NativeThemeHost: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
 }));
-vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
-vi.mock("../../features/settings/appearance/useScaledTextRole", () => ({
+rs.mock("../../features/settings/appearance/useScaledTextRole", () => ({
   useScaledTextRole: () => ({}),
 }));
-vi.mock("../../lib/mobileTheme", () => ({ themeColorWithContrast: () => "#ffffff" }));
+rs.mock("../../lib/mobileTheme", () => ({ themeColorWithContrast: () => "#ffffff" }));
 
 import * as Dialog from "./Dialog.android";
 
 const roots: Root[] = [];
 
 function mountHost() {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);

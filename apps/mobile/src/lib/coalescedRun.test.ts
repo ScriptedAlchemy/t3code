@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { coalescedRun } from "./coalescedRun";
 
@@ -25,7 +25,7 @@ describe("coalescedRun", () => {
 
     runs[0]!.resolve();
     await first;
-    await vi.waitFor(() => expect(runs).toHaveLength(2));
+    await rs.waitFor(() => expect(runs).toHaveLength(2));
 
     runs[1]!.resolve();
     await second;

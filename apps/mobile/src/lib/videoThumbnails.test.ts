@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({ createPlayer: vi.fn() }));
-vi.mock("expo-video", () => ({ createVideoPlayer: mocks.createPlayer }));
+const mocks = rs.hoisted(() => ({ createPlayer: rs.fn() }));
+rs.mock("expo-video", () => ({ createVideoPlayer: mocks.createPlayer }));
 
 let thumbnails: typeof import("./videoThumbnails");
 const frame = { width: 480, height: 270 };
@@ -10,24 +10,26 @@ const player = () => {
   const attach = () => listeners.forEach((listener) => listener({ source: {} }));
   return {
     attach,
-    addListener: vi.fn((_event: string, listener: (event: { source: unknown }) => void) => {
+    addListener: rs.fn((_event: string, listener: (event: { source: unknown }) => void) => {
       listeners.add(listener);
       return { remove: () => listeners.delete(listener) };
     }),
-    replaceAsync: vi.fn(async (): Promise<void> => queueMicrotask(attach)),
-    generateThumbnailsAsync: vi.fn(async () => [frame]),
-    release: vi.fn(),
+    replaceAsync: rs.fn(async (): Promise<void> => queueMicrotask(attach)),
+    generateThumbnailsAsync: rs.fn(async () => [frame]),
+    release: rs.fn(),
   };
 };
-const source = () => ({ uri: "file:///clip.mp4", dispose: vi.fn() });
+const source = () => ({ uri: "file:///clip.mp4", dispose: rs.fn() });
 
 beforeEach(async () => {
-  vi.resetModules();
+  rs.resetModules();
   mocks.createPlayer.mockReset().mockImplementation(player);
   thumbnails = await import("./videoThumbnails");
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  rs.useRealTimers();
+});
 
 describe("video thumbnails", () => {
   it("serializes decoding and skips queued requests that scroll out of view", async () => {
@@ -46,9 +48,9 @@ describe("video thumbnails", () => {
     );
     await started.promise;
     const removed = new AbortController();
-    const skipped = vi.fn(async () => source());
+    const skipped = rs.fn(async () => source());
     const queued = thumbnails.loadVideoThumbnail("removed", skipped, removed.signal);
-    const next = vi.fn(async () => source());
+    const next = rs.fn(async () => source());
     const nextRequest = thumbnails.loadVideoThumbnail("next", next, new AbortController().signal);
     expect(next).not.toHaveBeenCalled();
     removed.abort();
@@ -61,11 +63,11 @@ describe("video thumbnails", () => {
   });
 
   it("gives up on an item that never attaches without holding up the next request", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     const first = player();
-    const subscriptions: Array<{ remove: ReturnType<typeof vi.fn> }> = [];
+    const subscriptions: Array<{ remove: ReturnType<typeof rs.fn> }> = [];
     first.addListener.mockImplementation(() => {
-      const subscription = { remove: vi.fn() };
+      const subscription = { remove: rs.fn() };
       subscriptions.push(subscription);
       return subscription;
     });
@@ -82,7 +84,7 @@ describe("video thumbnails", () => {
       async () => source(),
       new AbortController().signal,
     );
-    await vi.advanceTimersByTimeAsync(15_000);
+    await rs.advanceTimersByTimeAsync(15_000);
     expect(await stuck).toBeNull();
     expect(first.generateThumbnailsAsync).not.toHaveBeenCalled();
     expect(subscriptions[0]!.remove).toHaveBeenCalledTimes(1);

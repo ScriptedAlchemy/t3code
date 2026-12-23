@@ -1,27 +1,27 @@
 import { RegistryContext } from "@effect/atom-react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 
-vi.mock("./atom-registry", () => ({ appAtomRegistry: AtomRegistry.make() }));
-vi.mock("./orchestration", () => ({
+rs.mock("./atom-registry", () => ({ appAtomRegistry: AtomRegistry.make() }));
+rs.mock("./orchestration", () => ({
   orchestrationEnvironment: {
     threadLinkMetadata: () => Atom.make(AsyncResult.success({})),
   },
 }));
-vi.mock("./projects", () => ({ environmentProjects: {} }));
-vi.mock("./server", () => ({
+rs.mock("./projects", () => ({ environmentProjects: {} }));
+rs.mock("./server", () => ({
   environmentServerConfigsAtom: Atom.make(new Map()),
   serverEnvironment: {},
 }));
-vi.mock("./assets", () => ({ projectFaviconUrlAtom: vi.fn() }));
-vi.mock("../native/ProjectChipIconImages", () => ({
-  projectGlyphImageAtom: vi.fn(),
-  projectGlyphKey: vi.fn(),
+rs.mock("./assets", () => ({ projectFaviconUrlAtom: rs.fn() }));
+rs.mock("../native/ProjectChipIconImages", () => ({
+  projectGlyphImageAtom: rs.fn(),
+  projectGlyphKey: rs.fn(),
 }));
-vi.mock("./threads", () => {
+rs.mock("./threads", () => {
   const shell = Atom.make<{ title: string } | null>(null);
   const absent = Atom.make(null);
   const threadShellAtom = (ref: ScopedThreadRef) => (ref.threadId === childId ? shell : absent);

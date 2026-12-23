@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it, rs } from "effect-rstest";
 import type { SharePayload } from "expo-sharing";
 
 import type { IncomingShareDraft } from "./incoming-share-model";
@@ -57,11 +57,11 @@ function createHarness(overrides: Partial<IncomingShareInboxDependencies> = {}) 
 
 describe("IncomingShareInbox", () => {
   it("coalesces a replay of an already-persisted native handoff", async () => {
-    const buildDraft = vi.fn(async ({ id, createdAt }) => ({
+    const buildDraft = rs.fn(async ({ id, createdAt }) => ({
       draft: draft(id, createdAt),
       cleanup: async () => undefined,
     }));
-    const cleanupReplayedPayloads = vi.fn(async () => undefined);
+    const cleanupReplayedPayloads = rs.fn(async () => undefined);
     const { inbox, persisted } = createHarness({ buildDraft, cleanupReplayedPayloads });
     persisted.set("share-stable", draft("share-stable"));
 
@@ -96,7 +96,7 @@ describe("IncomingShareInbox", () => {
 
   it("keeps the persisted share when native payload acknowledgement throws", async () => {
     const clearError = new Error("clear failed");
-    const onClearError = vi.fn();
+    const onClearError = rs.fn();
     const { inbox, persisted } = createHarness({
       clearPayloads: () => {
         throw clearError;
@@ -111,7 +111,7 @@ describe("IncomingShareInbox", () => {
 
   it("reads the stored drafts again only for a native handoff or after a failure", async () => {
     let failLoad = false;
-    const loadDrafts = vi.fn(async () => {
+    const loadDrafts = rs.fn(async () => {
       if (failLoad) throw new Error("disk busy");
       return [draft("share-stable")];
     });
@@ -130,7 +130,7 @@ describe("IncomingShareInbox", () => {
 
   it("serializes concurrent refreshes so one native payload creates one inbox item", async () => {
     const building = deferred();
-    const buildDraft = vi.fn(async ({ id, createdAt }) => {
+    const buildDraft = rs.fn(async ({ id, createdAt }) => {
       await building.promise;
       return { draft: draft(id, createdAt), cleanup: async () => undefined };
     });

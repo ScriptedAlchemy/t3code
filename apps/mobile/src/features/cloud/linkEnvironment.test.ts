@@ -1,5 +1,5 @@
-import { beforeEach, vi } from "vite-plus/test";
-import { describe, expect, it } from "@effect/vitest";
+import { beforeEach, rs } from "@rstest/core";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -20,7 +20,7 @@ import * as MobileStorage from "../../persistence/mobile-storage";
 
 import { linkEnvironmentToCloudWithPreference } from "./linkEnvironment";
 
-vi.mock("expo-constants", () => ({
+rs.mock("expo-constants", () => ({
   default: {
     expoConfig: {
       extra: {
@@ -32,7 +32,7 @@ vi.mock("expo-constants", () => ({
   },
 }));
 
-vi.mock("expo-device", () => ({
+rs.mock("expo-device", () => ({
   deviceType: 1,
   DeviceType: {
     UNKNOWN: 0,
@@ -45,16 +45,16 @@ vi.mock("expo-device", () => ({
   modelName: "iPhone 15 Pro",
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   Platform: {
     OS: "ios",
   },
 }));
 
-vi.mock("expo-secure-store", () => ({
-  deleteItemAsync: vi.fn(),
-  getItemAsync: vi.fn(),
-  setItemAsync: vi.fn(),
+rs.mock("expo-secure-store", () => ({
+  deleteItemAsync: rs.fn(),
+  getItemAsync: rs.fn(),
+  setItemAsync: rs.fn(),
 }));
 
 const savedConnection = {
@@ -67,7 +67,7 @@ const savedConnection = {
   bearerToken: "local-bearer",
 };
 
-const createProofMock = vi.fn(
+const createProofMock = rs.fn(
   (input: { readonly method: string; readonly url: string; readonly accessToken?: string }) =>
     Effect.succeed(`dpop:${input.method}:${input.url}`),
 );
@@ -196,7 +196,7 @@ function requestBodyText(body: BodyInit | null | undefined): string {
 
 describe("mobile cloud link environment client", () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
+    rs.restoreAllMocks();
     createProofMock.mockClear();
   });
 
@@ -204,7 +204,7 @@ describe("mobile cloud link environment client", () => {
     "rejects relay link credentials for a different environment before persisting relay config",
     () =>
       Effect.gen(function* () {
-        const fetchMock = vi.fn((url: string | URL) => {
+        const fetchMock = rs.fn((url: string | URL) => {
           if (String(url).endsWith("/api/connect/preferences")) {
             return Promise.resolve(Response.json(linkStateResponse()));
           }
@@ -216,7 +216,7 @@ describe("mobile cloud link environment client", () => {
           }
           return Promise.resolve(Response.json(validLinkResponse("env-other")));
         });
-        vi.stubGlobal("fetch", fetchMock);
+        rs.stubGlobal("fetch", fetchMock);
 
         const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
         expect(error).toMatchObject({
@@ -229,7 +229,7 @@ describe("mobile cloud link environment client", () => {
 
   it.effect("rejects relay link credentials for a different managed endpoint provider", () =>
     Effect.gen(function* () {
-      const fetchMock = vi.fn((url: string | URL) => {
+      const fetchMock = rs.fn((url: string | URL) => {
         if (String(url).endsWith("/api/connect/preferences")) {
           return Promise.resolve(Response.json(linkStateResponse()));
         }
@@ -249,7 +249,7 @@ describe("mobile cloud link environment client", () => {
           }),
         );
       });
-      vi.stubGlobal("fetch", fetchMock);
+      rs.stubGlobal("fetch", fetchMock);
 
       const error = yield* linkPreparedEnvironment(true).pipe(Effect.flip);
       expect(error).toMatchObject({
@@ -263,7 +263,7 @@ describe("mobile cloud link environment client", () => {
   it.effect("preserves disabled Live Activity preferences when linking an environment", () =>
     Effect.gen(function* () {
       const bodies: Array<unknown> = [];
-      const fetchMock = vi.fn((url: string | URL, init?: RequestInit) => {
+      const fetchMock = rs.fn((url: string | URL, init?: RequestInit) => {
         if (init?.body) {
           bodies.push(JSON.parse(requestBodyText(init.body)));
         }
@@ -283,7 +283,7 @@ describe("mobile cloud link environment client", () => {
           Response.json({ ok: true, endpointRuntimeStatus: { status: "configured" } }),
         );
       });
-      vi.stubGlobal("fetch", fetchMock);
+      rs.stubGlobal("fetch", fetchMock);
 
       yield* linkPreparedEnvironment(false);
 

@@ -46,9 +46,10 @@
     "react": "catalog:"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
     "@pierre/icons": "catalog:",
+    "@rstest/core": "catalog:",
     "@types/react": "catalog:",
+    "effect-rstest": "catalog:",
     "vite-plus": "catalog:"
   }
 }

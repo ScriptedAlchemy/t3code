@@ -1,5 +1,5 @@
 import * as NodeModule from "node:module";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import type { NavigationState } from "@react-navigation/native";
 import {
@@ -32,8 +32,8 @@ describe("shouldHandleAppLink", () => {
 describe("consumeInitialAppURL", () => {
   it("clears a handled Android launch URL once consumed so a later reload does not reopen it", async () => {
     let activityUrl: string | null = "t3code://threads/env-1/settled-thread";
-    const clearInitialURL = vi.fn();
-    const consumeNativeLaunchIntent = vi.fn(async () => {
+    const clearInitialURL = rs.fn();
+    const consumeNativeLaunchIntent = rs.fn(async () => {
       if (activityUrl === null) return false;
       activityUrl = null;
       return true;
@@ -57,8 +57,8 @@ describe("consumeInitialAppURL", () => {
   });
 
   it("leaves non-Android, dev-client, and expo-sharing launch URLs untouched", async () => {
-    const clearInitialURL = vi.fn();
-    const consumeNativeLaunchIntent = vi.fn(async () => true);
+    const clearInitialURL = rs.fn();
+    const consumeNativeLaunchIntent = rs.fn(async () => true);
 
     await expect(
       consumeInitialAppURL({
@@ -96,11 +96,11 @@ describe("consumeInitialAppURL", () => {
   });
 
   it("still returns a valid cold-start link when cleanup hooks throw", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const clearInitialURL = vi.fn(() => {
+    const warn = rs.spyOn(console, "warn").mockImplementation(() => {});
+    const clearInitialURL = rs.fn(() => {
       throw new Error("clear failed");
     });
-    const consumeNativeLaunchIntent = vi.fn(async () => {
+    const consumeNativeLaunchIntent = rs.fn(async () => {
       throw new Error("native consume failed");
     });
 

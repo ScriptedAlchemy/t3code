@@ -6,12 +6,12 @@ import {
 } from "@t3tools/contracts";
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
 import { AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-vi.mock("../platform/native.ts", () => ({
+rs.mock("../platform/native.ts", () => ({
   randomUUID: () => "00000000-0000-4000-8000-000000000000",
 }));
-vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
+rs.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const { appAtomRegistry } = await import("./registry.ts");
 const { addReviewComment, pendingReviewCommentsAtom } = await import("./reviewComments.ts");

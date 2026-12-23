@@ -1,16 +1,16 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({
-  checkAvailability: vi.fn<() => Promise<boolean>>(),
-  prepare: vi.fn<(id: number) => Promise<{ locale: string; mode: number }>>(),
-  transcribe: vi.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
-  cancel: vi.fn<(id: number) => Promise<void>>(),
+const mocks = rs.hoisted(() => ({
+  checkAvailability: rs.fn<() => Promise<boolean>>(),
+  prepare: rs.fn<(id: number) => Promise<{ locale: string; mode: number }>>(),
+  transcribe: rs.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
+  cancel: rs.fn<(id: number) => Promise<void>>(),
   LiveVoiceRecorder: class {
     readonly uri = "file:///live.pcm";
   },
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   Platform: {
     get Version() {
       return 31;
@@ -18,7 +18,7 @@ vi.mock("react-native", () => ({
   },
 }));
 
-vi.mock("expo", () => ({
+rs.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ isAvailable: () => true, ...mocks }),
 }));
 
@@ -32,7 +32,7 @@ import { getLocalVoiceTranscriber } from "./voiceTranscription.android";
 it.each([false, true])(
   "waits for device support before offering a transcriber (%s)",
   async (supported) => {
-    vi.resetAllMocks();
+    rs.resetAllMocks();
     const probe = Promise.withResolvers<boolean>();
     mocks.checkAvailability.mockReturnValue(probe.promise);
     let settled = false;
@@ -51,7 +51,7 @@ it.each([
   ["preparation", "storage", /disk|storage|space/i],
   ["transcription", "storage", /disk|storage|space/i],
 ] as const)("preserves an actionable %s error: %s", async (phase, code, expected) => {
-  vi.resetAllMocks();
+  rs.resetAllMocks();
   resetVoiceInputGlobalsForTests();
   mocks.checkAvailability.mockResolvedValue(true);
   mocks.prepare.mockResolvedValue({ locale: "en-US", mode: 0 });
@@ -60,14 +60,14 @@ it.each([
   const rejection = Object.assign(new Error("Native SDK failure"), { code });
   (phase === "preparation" ? mocks.prepare : mocks.transcribe).mockRejectedValue(rejection);
   const transcriber = await getLocalVoiceTranscriber();
-  const commit = vi.fn();
+  const commit = rs.fn();
   const draft = {
     ownerKey: "acceptance:dictation",
     text: "Preserved draft.",
     selection: { start: 16, end: 16 },
     revision: 1,
   };
-  const prepareToRecordAsync = vi.fn(async () => {});
+  const prepareToRecordAsync = rs.fn(async () => {});
   const controller = new VoiceInputController({
     recorder: {
       uri: "file:///acceptance.m4a",

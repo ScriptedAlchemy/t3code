@@ -1,7 +1,7 @@
 import * as NodeModule from "node:module";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, rs } from "@rstest/core";
 
-vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+rs.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 const native = {
   localeCompare: String.prototype.localeCompare,
