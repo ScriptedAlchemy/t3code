@@ -4294,11 +4294,12 @@ const expectCanonicalReplacementStart = (harness: ReturnType<typeof transitionHa
       expect(prompt.split(text)).toHaveLength(2);
     expect(JSON.stringify(harness.events)).not.toContain("PRIVATE_TRANSITION_SUMMARY");
     const handoffs = harness.projection().contextHandoffs;
-    for (const handoff of handoffs)
-      expect(handoff.delivery).toMatchObject({
-        status: "inline",
-        nativeThreadId: "replacement-native",
-      });
+    const ready = handoffs.filter((entry) => entry.status === "ready");
+    expect(ready).toHaveLength(1);
+    expect(ready[0]!.delivery).toMatchObject({
+      status: "inline",
+      nativeThreadId: "replacement-native",
+    });
     return handoffs;
   });
 
@@ -4368,7 +4369,9 @@ effectIt.effect(
 
       yield* harness.start;
       const handoffs = yield* expectCanonicalReplacementStart(harness);
-      expect(handoffs.map((handoff) => handoff.id)).toContain(abandoned.contextHandoffs[0]!.id);
+      expect(
+        handoffs.find((handoff) => handoff.id === abandoned.contextHandoffs[0]!.id)?.status,
+      ).toBe("superseded");
       expect(
         harness.nativeStart.mock.calls[0]![0].message.text.split("UNANSWERED_USER_TEXT"),
       ).toHaveLength(2);
@@ -4400,6 +4403,7 @@ effectIt.effect("resumes a native session marked broken without an abandonment s
 // Each case differs from an abandoned session in one way, so replacing it would drop a live conversation.
 effectIt.effect.each([
   "a healthy session whose summary still waits",
+  "a different native generation on the same provider row",
   "a broken session that already received its summary",
   "a broken session summarized from another thread",
   // Switching back with a merge-back pending summarizes every provider's runs.
@@ -4426,6 +4430,20 @@ effectIt.effect.each([
         reason === "a healthy session whose summary still waits"
           ? { ...thread, status: "idle" as const }
           : thread,
+      ),
+      contextTransfers: abandoned.contextTransfers.map((transfer) =>
+        reason === "a different native generation on the same provider row"
+          ? {
+              ...transfer,
+              sourcePoint: {
+                ...transfer.sourcePoint,
+                providerThreadRef: {
+                  ...abandoned.providerThreads[0]!.nativeThreadRef!,
+                  nativeId: "previous-generation",
+                },
+              },
+            }
+          : transfer,
       ),
       contextHandoffs: abandoned.contextHandoffs.map((handoff) => ({
         ...handoff,

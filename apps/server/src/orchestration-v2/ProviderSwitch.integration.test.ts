@@ -2740,155 +2740,208 @@ describe("orchestration v2 provider switching", () => {
     ),
   );
 
-  // The server dies between storing a run's summary and starting it, and another message runs first.
-  it.live.each([
-    ["a newer message", false],
-    ["a message that was already held", true],
-  ] as const)("retells the whole conversation when %s ran before a held run", ([, alreadyHeld]) =>
+  // Main persisted neither native reference and left the transfer open on success.
+  const legacyReplacementEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+    events.flatMap((event): OrchestrationV2DomainEvent[] => {
+      if (
+        event.type !== "context-transfer.updated" ||
+        event.payload.resolution?.strategy !== "portable_context"
+      )
+        return [event];
+      if (event.payload.status === "consumed") return [];
+      return [
+        {
+          ...event,
+          payload: {
+            ...event.payload,
+            sourcePoint: { threadId },
+            resolution: {
+              strategy: "portable_context",
+              contextHandoffId: event.payload.resolution.contextHandoffId,
+            },
+          },
+        },
+      ];
+    });
+
+  const secondAccount = {
+    ...CLAUDE_MODEL_SELECTION,
+    instanceId: ProviderInstanceId.make("claude-second-account"),
+  };
+  const replacementFixture = Effect.fnUntraced(function* (
+    name: string,
+    failResumeOnce: Ref.Ref<boolean>,
+    capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>,
+  ) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+    const read = orchestrator.getThreadProjection(threadId);
+    const send = (text: string, modelSelection: ModelSelection = CLAUDE_MODEL_SELECTION) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${name}:${text}`),
+        threadId,
+        messageId: MessageId.make(`${name}:${text}`),
+        createdBy: "user",
+        creationSource: "web",
+        text,
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${name}:create`),
+      threadId,
+      projectId,
+      createdBy: "user",
+      creationSource: "web",
+      title: name,
+      modelSelection: CLAUDE_MODEL_SELECTION,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+
+    const complete = (text: string) =>
+      Effect.gen(function* () {
+        yield* send(text);
+        yield* worker.drain();
+        yield* waitForIdle(threadId);
+        yield* worker.drain();
+      });
+    yield* complete("Request first");
+    const hold = (text: string, selection?: ModelSelection) =>
+      send(text, selection).pipe(Effect.andThen(recovery.recover));
+    const interrupt = Effect.fnUntraced(function* (point: "stored" | "committed" | "legacy") {
+      const { providerThreads } = yield* read;
+      yield* orchestrator.dispatch({
+        type: "provider-session.detach",
+        commandId: CommandId.make(`${name}:detach`),
+        threadId,
+        providerSessionId: providerThreads[0]!.providerSessionId!,
+      });
+      yield* worker.drain();
+
+      yield* send("Request held");
+      const heldRunId = (yield* read).runs.at(-1)!.id;
+      yield* Ref.set(failResumeOnce, true);
+      const stopped = yield* Deferred.make<void>();
+      const write = eventSink.writeIfRunCurrent;
+      using _intercept = vi.spyOn(eventSink, "writeIfRunCurrent").mockImplementation((input) => {
+        const halt = input.events.some((e) =>
+          point === "stored"
+            ? e.type === "context-handoff.updated"
+            : e.type === "run.updated" && e.payload.status === "running",
+        );
+        const events = point === "legacy" ? legacyReplacementEvents(input.events) : input.events;
+        const commit = write({ ...input, events });
+        return halt
+          ? commit.pipe(
+              Effect.andThen(Deferred.succeed(stopped, undefined)),
+              Effect.andThen(Effect.never),
+            )
+          : commit;
+      });
+      const dying = yield* worker.drain().pipe(Effect.forkScoped);
+      yield* Deferred.await(stopped);
+      yield* Fiber.interrupt(dying);
+      yield* recovery.recover;
+      const held = yield* read;
+      assert.equal(held.runs.find((r) => r.id === heldRunId)?.status, "queued");
+      return held;
+    });
+    const startWorker = EffectWorker.runDaemon.pipe(Effect.forkScoped);
+    const resume = orchestrator.dispatch({
+      type: "queue.resume",
+      commandId: CommandId.make(name + ":resume"),
+      threadId,
+    });
+    const startQueued = Effect.fnUntraced(function* (runId: RunId) {
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make(name + ":" + runId),
+        threadId,
+        runId,
+      });
+      yield* orchestrator.streamStoredEvents.pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === runId &&
+            event.payload.status === "completed",
+        ),
+        Stream.runHead,
+      );
+    });
+    const turns = waitForIdle(threadId).pipe(Effect.andThen(Ref.get(capturedTurns)));
+    return {
+      read,
+      send,
+      complete,
+      hold,
+      interrupt,
+      startWorker,
+      resume,
+      startQueued,
+      turns,
+      worker,
+      orchestrator,
+      eventSink,
+    };
+  });
+  const withReplacement = <E, R>(
+    name: string,
+    body: (
+      fixture: Effect.Success<ReturnType<typeof replacementFixture>>,
+    ) => Effect.Effect<void, E, R>,
+    brokenRun?: number,
+    resumesBrokenThreads?: true,
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const name = `stored-summary-${alreadyHeld ? "held" : "newer"}`;
         const cwd = yield* checkpointWorkspace(name);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const failResumeOnce = yield* Ref.make(false);
-        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
-          makeTestAdapter({
-            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-            driver: CLAUDE_DRIVER,
-            capabilities: ClaudeProviderCapabilities,
-            modelSelection: CLAUDE_MODEL_SELECTION,
-            responseByRunOrdinal: {},
-            capturedTurns,
-            failResumeOnce,
-            nativeThreadGeneration: yield* Ref.make(0),
-            // The other message's session breaks, so the held run needs a fresh one.
-            brokenRunOrdinals: new Set([alreadyHeld ? 2 : 3]),
-          }),
-        ]);
-        yield* Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          const eventSink = yield* EventSink.EventSinkV2;
-          const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
-          const read = orchestrator.getThreadProjection(threadId);
-          const send = (text: string) =>
-            orchestrator.dispatch({
-              type: "message.dispatch",
-              commandId: CommandId.make(`${name}:${text}`),
-              threadId,
-              messageId: MessageId.make(`${name}:${text}`),
-              createdBy: "user",
-              creationSource: "web",
-              text,
-              attachments: [],
-              modelSelection: CLAUDE_MODEL_SELECTION,
-              dispatchMode: { type: "start_immediately" },
-            });
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            commandId: CommandId.make(`${name}:create`),
-            threadId,
-            projectId,
-            createdBy: "user",
-            creationSource: "web",
-            title: name,
-            modelSelection: CLAUDE_MODEL_SELECTION,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-          });
-          yield* send("Request first");
-          yield* worker.drain();
-          const { providerThreads } = yield* waitForIdle(threadId);
-          yield* worker.drain();
-          yield* orchestrator.dispatch({
-            type: "provider-session.detach",
-            commandId: CommandId.make(`${name}:detach`),
-            threadId,
-            providerSessionId: providerThreads[0]!.providerSessionId!,
-          });
-          yield* worker.drain();
-          if (alreadyHeld) {
-            yield* send("Request other");
-            yield* recovery.recover;
-          }
-
-          // The held run cannot resume, stores its summary, and then the server dies.
-          yield* send("Request held");
-          const heldRunId = (yield* read).runs.at(-1)!.id;
-          yield* Ref.set(failResumeOnce, true);
-          const stored = yield* Deferred.make<void>();
-          const write = eventSink.writeIfRunCurrent;
-          const dies = vi
-            .spyOn(eventSink, "writeIfRunCurrent")
-            .mockImplementation((input) =>
-              input.events.some(({ type }) => type === "context-handoff.updated")
-                ? write(input).pipe(
-                    Effect.andThen(Deferred.succeed(stored, undefined)),
-                    Effect.andThen(Effect.never),
-                  )
-                : write(input),
-            );
-          const dying = yield* worker.drain().pipe(Effect.forkScoped);
-          yield* Deferred.await(stored);
-          yield* Fiber.interrupt(dying);
-          dies.mockRestore();
-          yield* recovery.recover;
-          assert.equal((yield* read).runs.find(({ id }) => id === heldRunId)!.status, "queued");
-
-          yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
-          if (alreadyHeld) {
-            yield* orchestrator.dispatch({
-              type: "queued-run.start",
-              commandId: CommandId.make(`${name}:start`),
-              threadId,
-              runId: (yield* read).runs[1]!.id,
-            });
-          } else {
-            yield* send("Request other");
-          }
-          // Sending releases a held queue; starting one message from it does not.
-          yield* orchestrator.streamStoredEvents.pipe(
-            Stream.filter(
-              ({ event }) =>
-                event.type === "run.updated" &&
-                event.payload.id !== heldRunId &&
-                event.payload.ordinal > 1 &&
-                event.payload.status === "completed",
+        const nativeThreadGeneration = yield* Ref.make(0);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(
+          [
+            ...[CLAUDE_MODEL_SELECTION, secondAccount].map((modelSelection) =>
+              makeTestAdapter({
+                instanceId: modelSelection.instanceId,
+                driver: CLAUDE_DRIVER,
+                capabilities: ClaudeProviderCapabilities,
+                modelSelection,
+                responseByRunOrdinal: {},
+                capturedTurns,
+                failResumeOnce,
+                nativeThreadGeneration,
+                rollback: "truncates",
+                ...(brokenRun === undefined ? {} : { brokenRunOrdinals: new Set([brokenRun]) }),
+                ...(resumesBrokenThreads ? { resumesBrokenThreads } : {}),
+              }),
             ),
-            Stream.runHead,
-          );
-          if (alreadyHeld)
-            yield* orchestrator.dispatch({
-              type: "queue.resume",
-              commandId: CommandId.make(`${name}:resume`),
-              threadId,
-            });
-          yield* waitForIdle(threadId);
-
-          const turns = yield* Ref.get(capturedTurns);
-          assert.deepEqual(
-            turns.map(({ text }) => text.split("\n").at(-1)),
-            ["Request first", "Request other", "Request held"],
-          );
-          const { text } = turns[2]!;
-          assert.notEqual(turns[2]!.nativeThreadId, turns[1]!.nativeThreadId);
-          assert.deepEqual(text.match(/^(?:Request \w+|claudeAgent response for run \d)$/gm), [
-            "Request first",
-            "claudeAgent response for run 1",
-            "Request other",
-            `claudeAgent response for run ${alreadyHeld ? 2 : 3}`,
-            "Request held",
-          ]);
-          const summaries = (yield* read).contextHandoffs.filter(
-            ({ targetRunId }) => targetRunId === heldRunId,
-          );
-          assert.deepEqual(
-            summaries.map(({ status }) => status),
-            ["superseded", "ready"],
-          );
-        }).pipe(
+            makeTestAdapter({
+              instanceId: CODEX_MODEL_SELECTION.instanceId,
+              driver: CODEX_DRIVER,
+              capabilities: CodexProviderCapabilities,
+              modelSelection: CODEX_MODEL_SELECTION,
+              responseByRunOrdinal: {},
+              capturedTurns,
+            }),
+          ],
+          {
+            continuationKeys: {
+              [CLAUDE_MODEL_SELECTION.instanceId]: "shared",
+              [secondAccount.instanceId]: "shared",
+            },
+          },
+        );
+        yield* replacementFixture(name, failResumeOnce, capturedTurns).pipe(
+          Effect.flatMap(body),
           Effect.scoped,
           Effect.provide(
             ProviderRuntimeRecoveryService.layer.pipe(
@@ -2912,17 +2965,251 @@ describe("orchestration v2 provider switching", () => {
           ),
         );
       }),
+    );
+
+  it.live.each([
+    ["a newer message", false],
+    ["a message that was already held", true],
+  ] as const)("retells the whole conversation when %s ran before a held run", ([, alreadyHeld]) =>
+    withReplacement(
+      `stored-summary-${alreadyHeld ? "held" : "newer"}`,
+      ({ hold, interrupt, startWorker, startQueued, resume, send, turns: settled, read }) =>
+        Effect.gen(function* () {
+          if (alreadyHeld) yield* hold("Request other");
+          const held = yield* interrupt("stored");
+          const heldRunId = held.runs.at(-1)!.id;
+          yield* startWorker;
+          if (alreadyHeld) {
+            yield* startQueued(held.runs[1]!.id);
+            yield* resume;
+          } else yield* send("Request other");
+          const turns = yield* settled;
+          assert.deepEqual(
+            turns.map(({ text }) => text.split("\n").at(-1)),
+            ["Request first", "Request other", "Request held"],
+          );
+          const { text } = turns[2]!;
+          assert.notEqual(turns[2]!.nativeThreadId, turns[1]!.nativeThreadId);
+          assert.deepEqual(text.match(/^(?:Request \w+|claudeAgent response for run \d)$/gm), [
+            "Request first",
+            "claudeAgent response for run 1",
+            "Request other",
+            `claudeAgent response for run ${alreadyHeld ? 2 : 3}`,
+            "Request held",
+          ]);
+          const summaries = (yield* read).contextHandoffs.filter(
+            ({ targetRunId }) => targetRunId === heldRunId,
+          );
+          assert.deepEqual(
+            summaries.map(({ status }) => status),
+            ["superseded", "ready"],
+          );
+        }),
+      alreadyHeld ? 2 : 3,
+    ),
+  );
+
+  it.live.each([
+    ["another message", "committed", CLAUDE_MODEL_SELECTION],
+    ["a provider switch and return", "committed", CODEX_MODEL_SELECTION],
+    ["a compatible account move", "stored", secondAccount],
+    ["a compatible account move after commit", "committed", secondAccount],
+  ] as const)("delivers replacement history exactly once across %s", ([name, point, selection]) =>
+    withReplacement(name, ({ interrupt, startWorker, send, turns }) =>
+      Effect.gen(function* () {
+        yield* interrupt(point);
+        yield* startWorker;
+        yield* send("Request other", selection);
+        const [first, other, held] = yield* turns;
+        assert.equal(other!.modelSelection.instanceId, selection.instanceId);
+        assert.notEqual(first!.nativeThreadId, other!.nativeThreadId);
+        assert.equal(held!.modelSelection.instanceId, CLAUDE_MODEL_SELECTION.instanceId);
+        const switched = selection === CODEX_MODEL_SELECTION;
+        if (switched) assert.include(held!.text, "codex response for run 3");
+        else assert.equal(other!.nativeThreadId, held!.nativeThreadId);
+        for (const text of ["Request first", "claudeAgent response for run 1"]) {
+          assert.lengthOf(other!.text.split(text), 2);
+          assert.lengthOf(held!.text.split(text), switched ? 2 : 1);
+        }
+        assert.notInclude(other!.text, "Request held");
+        assert.lengthOf(held!.text.split("Request held"), 2);
+      }),
+    ),
+  );
+
+  it.live(
+    "delivers deferred history when a compatible account moves back after a slash command",
+    () =>
+      withReplacement(
+        "deferred-account",
+        ({ hold, interrupt, read, startWorker, startQueued, resume, turns }) =>
+          Effect.gen(function* () {
+            yield* hold("Request ahead");
+            const before = yield* interrupt("committed");
+            yield* hold("/goal ship it", secondAccount);
+            const slashRunId = (yield* read).runs.at(-1)!.id;
+            yield* startWorker;
+            yield* startQueued(slashRunId);
+            yield* startQueued(before.runs[1]!.id);
+            yield* resume;
+            const [first, slash, ahead, held] = yield* turns;
+            assert.notEqual(slash!.nativeThreadId, first!.nativeThreadId);
+            assert.equal(slash!.nativeThreadId, held!.nativeThreadId);
+            assert.equal(slash!.text, "/goal ship it");
+            assert.equal(ahead!.nativeThreadId, slash!.nativeThreadId);
+            assert.lengthOf(ahead!.text.split("Request first"), 2);
+            assert.notInclude(held!.text, "Request first");
+          }),
+      ),
+  );
+
+  it.live("resumes a legacy replacement after another queued run breaks it", () =>
+    withReplacement(
+      "legacy-replacement",
+      ({ hold, interrupt, startWorker, startQueued, resume, turns, read }) =>
+        Effect.gen(function* () {
+          yield* hold("Request other");
+          yield* hold("Request separate");
+          const before = yield* interrupt("legacy");
+          assert.equal(before.contextTransfers[0]!.status, "resolved_portable");
+          yield* startWorker;
+          yield* startQueued(before.runs[1]!.id);
+          assert.equal((yield* read).providerThreads[0]!.status, "error");
+          yield* startQueued(before.runs[2]!.id);
+          yield* resume;
+          const [, other, separate, held] = yield* turns;
+          assert.equal(other!.nativeThreadId, separate!.nativeThreadId);
+          assert.equal(other!.nativeThreadId, held!.nativeThreadId);
+          assert.include(other!.text, "Request first");
+          assert.notInclude(held!.text, "Request first");
+        }),
+      2,
+      true,
+    ),
+  );
+
+  it.live.each([
+    ["equal", "stored", 0],
+    ["backward", "stored", -5000],
+    ["equal", "committed", 0],
+    ["backward", "committed", -5000],
+  ] as const)(
+    "excludes rewound messages with %s timestamps after history was %s",
+    ([name, point, delta]) =>
+      withReplacement(
+        "rewind-" + name + point,
+        ({ complete, interrupt, worker, orchestrator, read, startWorker, resume, turns }) =>
+          Effect.gen(function* () {
+            yield* complete("Request discard");
+            const instant = DateTime.toEpochMillis(yield* DateTime.now);
+            using clock = vi.spyOn(Date, "now").mockReturnValue(instant);
+            const before = yield* interrupt(point);
+            clock.mockReturnValue(instant + delta);
+            const checkpoint = before.checkpoints.find(
+              (c) => c.appRunOrdinal === 1 && c.status === "ready",
+            )!;
+            yield* orchestrator.dispatch({
+              type: "checkpoint.rollback",
+              threadId,
+              commandId: CommandId.make("rewind-held"),
+              scopeId: checkpoint.scopeId,
+              checkpointId: checkpoint.id,
+              restoreFiles: false,
+            });
+            yield* worker.drain();
+            assert.equal((yield* read).runs[1]!.status, "rolled_back");
+            yield* startWorker;
+            yield* resume;
+            const [original, , retried] = yield* turns;
+            const text = retried!.text;
+            // Truncation may restore the checkpoint's original session, which still holds run 1.
+            if (retried!.nativeThreadId === original!.nativeThreadId)
+              assert.notInclude(text, "Request first");
+            else assert.include(text, "Request first");
+            assert.notInclude(text, "Request discard");
+            assert.notInclude(text, "response for run 2");
+          }),
+      ),
+  );
+
+  it.live("keeps owed history when the clock moved back before replacement", () =>
+    withReplacement("replacement-clock", ({ interrupt, startWorker, resume, turns }) =>
+      Effect.gen(function* () {
+        using _clock = vi.spyOn(Date, "now").mockReturnValue(0);
+        yield* interrupt("committed");
+        yield* startWorker;
+        yield* resume;
+        assert.include((yield* turns)[1]!.text, "Request first");
+      }),
+    ),
+  );
+
+  it.live("refreshes a stored summary when a steer arrives for an earlier run", () =>
+    withReplacement("replacement-steer", ({ interrupt, eventSink, startWorker, resume, turns }) =>
+      Effect.gen(function* () {
+        const before = yield* interrupt("stored");
+        const original = before.turnItems.find(
+          (item) => item.type === "user_message" && item.runId === before.runs[0]!.id,
+        );
+        if (original?.type !== "user_message") return yield* Effect.die("Missing original prompt");
+        const now = yield* DateTime.now;
+        // Late ingestion changes the earlier run's history without changing either run timestamp.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("late-steer"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...original,
+                id: TurnItemId.make("late-steer"),
+                messageId: MessageId.make("late-steer"),
+                ordinal: original.ordinal + 1,
+                inputIntent: "steer",
+                text: "Late steer",
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        yield* startWorker;
+        yield* resume;
+        assert.lengthOf((yield* turns)[1]!.text.split("Late steer"), 2);
+      }),
+    ),
+  );
+
+  it.live("refuses to compact a replacement still waiting for the held run's history", () =>
+    withReplacement("replacement-compact", ({ interrupt, startWorker, send, turns, read }) =>
+      Effect.gen(function* () {
+        yield* interrupt("committed");
+        yield* startWorker;
+        yield* send("/compact");
+        const captured = yield* turns;
+        assert.lengthOf(captured, 2);
+        assert.include(captured[1]!.text, "Request first");
+        assert.include(captured[1]!.text, "Request held");
+        assert.isTrue(
+          (yield* read).turnItems.some(
+            (item) => item.type === "compaction" && item.status === "failed",
+          ),
+        );
+      }),
     ),
   );
 
   // A slash command leaves its fresh session's summary for the next prompt, so that session waits
   // for history without having been abandoned.
   it.live.each([
-    ["breaks", true],
-    ["fails to resume and to be replaced once", false],
-  ] as const)("resumes a slash command's fresh session after it %s", ([, breaks]) =>
+    ["breaks", true, false, false],
+    ["breaks before upgrading", true, false, true],
+    ["is lost during start", true, true, false],
+    ["fails to resume and to be replaced once", false, false, false],
+  ] as const)("resumes a slash command's fresh session after it %s", ([, breaks, lost, legacy]) =>
     Effect.gen(function* () {
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const loseNativeSessionOnce = yield* Ref.make(false);
       const failResumeOnce = yield* Ref.make(false);
       const failForcedNativeThreadOnce = yield* Ref.make(false);
       yield* unverifiedReplacementHarness(
@@ -2936,6 +3223,7 @@ describe("orchestration v2 provider switching", () => {
             responseByRunOrdinal: {},
             capturedTurns,
             failResumeOnce,
+            loseNativeSessionOnce,
             failForcedNativeThreadOnce,
             nativeThreadGeneration: yield* Ref.make(0),
             ...(breaks
@@ -2960,8 +3248,18 @@ describe("orchestration v2 provider switching", () => {
               yield* worker.drain();
             });
             yield* dispatchRequest(1, CLAUDE_MODEL_SELECTION);
-            yield* closeSession;
-            yield* Ref.set(failResumeOnce, true);
+            if (lost) yield* settle;
+            else yield* closeSession;
+            yield* Ref.set(lost ? loseNativeSessionOnce : failResumeOnce, true);
+            const sink = yield* EventSink.EventSinkV2;
+            const write = sink.writeIfRunCurrent;
+            const old = legacy
+              ? vi
+                  .spyOn(sink, "writeIfRunCurrent")
+                  .mockImplementation((input) =>
+                    write({ ...input, events: legacyReplacementEvents(input.events) }),
+                  )
+              : undefined;
             yield* orchestrator.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make("slash-session:command"),
@@ -2975,7 +3273,12 @@ describe("orchestration v2 provider switching", () => {
               dispatchMode: { type: "start_immediately" },
             });
             const waiting = yield* settle;
+            old?.mockRestore();
             assert.equal(waiting.providerThreads[0]!.status, breaks ? "error" : "idle");
+            assert.equal(
+              waiting.contextTransfers[0]!.status,
+              legacy ? "resolved_portable" : "consumed",
+            );
             assert.isUndefined(waiting.contextHandoffs[0]!.delivery);
             yield* closeSession;
             if (!breaks) {

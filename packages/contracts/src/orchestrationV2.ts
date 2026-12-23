@@ -300,6 +300,12 @@ export const OrchestrationV2ContextTransferResolution = Schema.Union([
   Schema.Struct({
     strategy: Schema.Literal("portable_context"),
     contextHandoffId: ContextHandoffId,
+    recovery: Schema.optional(
+      Schema.Struct({
+        historyRevision: Schema.String,
+        nativeThreadId: Schema.optional(Schema.String),
+      }),
+    ),
   }),
   Schema.Struct({
     strategy: Schema.Literal("delta_context"),
