@@ -475,8 +475,9 @@ export const make = (
               },
             )
             .pipe(Effect.provideService(DomainCommit.DomainCommit, commits), Effect.result);
-          // Revoking a session is how its permission ends. The command may be saved, and the same
-          // command ID returns its answer to a caller who is signed in.
+          // Revoking a session is how its permission ends. The command may be saved. The same command
+          // ID returns its answer to a T3 thread's next session, but an outside client that signs in
+          // again is a new caller, so the ID runs the command again.
           if (invocation.isSessionCurrent && !(yield* invocation.isSessionCurrent))
             return yield* callerRequired;
           return yield* Effect.fromResult(answer);
