@@ -252,6 +252,7 @@ const make = Effect.gen(function* () {
     stillRefused,
   } = yield* CheckoutOwnership.CheckoutOwnership;
   const worktreeGit = yield* Semaphore.make(WORKTREE_GIT_CONCURRENCY);
+  const checkoutGit = yield* Semaphore.make(4);
   const plainFolder = yield* makeProjectFolderListing(directory);
   const folderReads = yield* Semaphore.make(1);
 
@@ -720,6 +721,40 @@ const make = Effect.gen(function* () {
     return { visible, repositories, signature };
   };
 
+  // Git is needed once for an ordinary checkout. A fresh identity and configuration
+  // check can confirm that proof. Follow Git files and includes through Git every time.
+  const ordinaryCheckout = Effect.fnUntraced(
+    function* (root: string) {
+      const dotGit = path.join(root, ".git");
+      const git = yield* directory(dotGit);
+      if (git.path !== dotGit) return undefined;
+      for (const file of ["commondir", "config.worktree"]) {
+        if (
+          yield* fs.lstat(path.join(dotGit, file)).pipe(
+            Effect.as(true),
+            Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+          )
+        )
+          return undefined;
+      }
+      const files: string[] = [];
+      for (const name of ["refs", "objects"]) {
+        if ((yield* fs.lstat(path.join(dotGit, name))).type !== "Directory") return undefined;
+      }
+      for (const name of ["config", "HEAD"]) {
+        const file = path.join(dotGit, name);
+        const stat = yield* fs.lstat(file);
+        if (stat.type !== "File" || stat.size > 65536n) return undefined;
+        const content = yield* fs.readFileString(file);
+        if (name === "config" && /include|worktreeconfig/i.test(content)) return undefined;
+        files.push(content);
+      }
+      return { git, digest: hash(files) };
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
+  type Proof = { checkout: Checkout; digest: string };
   const projectAccess = Effect.fn("FeatureProjectRepositories.projectAccess")(function* (
     project: ProjectStore.ProjectRow,
     projectFolder: boolean,
@@ -729,6 +764,7 @@ const make = Effect.gen(function* () {
       readonly select?: string;
       readonly worktrees?: boolean;
     } = {},
+    previous?: ReadonlyMap<string, Proof>,
   ) {
     if (!path.isAbsolute(project.workspaceRoot) || project.deletedAt !== null)
       return yield* unavailable();
@@ -783,6 +819,7 @@ const make = Effect.gen(function* () {
           !options.select ||
           options.select.startsWith(projectRepositoryKey(project, entry.original)),
       );
+    const proofs = new Map<string, Proof>();
     const observed = yield* Effect.forEach(
       selected,
       Effect.fnUntraced(function* (item) {
@@ -808,7 +845,22 @@ const make = Effect.gen(function* () {
             : undefined;
         if (enclosing === undefined) return empty;
         const own = enclosing === root.value.path;
-        const proof = yield* worktreeGit
+        const prior = previous?.get(enclosing);
+        const stamp =
+          own && projectFolder && !options.enclosing
+            ? yield* ordinaryCheckout(enclosing)
+            : undefined;
+        if (prior) {
+          if (
+            !stamp ||
+            prior.checkout.root.identity !== identity ||
+            prior.checkout.common.identity !== stamp.git.identity ||
+            prior.digest !== stamp.digest
+          )
+            return yield* unavailable();
+          return { ...empty, source: prior.checkout, enclosing: prior.checkout };
+        }
+        const proof = yield* checkoutGit
           .withPermit(resolveOwnCheckout(enclosing))
           .pipe(Effect.result);
         if (proof._tag === "Failure")
@@ -816,6 +868,8 @@ const make = Effect.gen(function* () {
         const source = proof.success;
         if (own && source.root.identity !== identity) return yield* unavailable();
         const linked = source.common.identity !== source.gitDirectory.identity;
+        if (stamp && !linked && stamp.git.identity === source.common.identity)
+          proofs.set(enclosing, { checkout: source, digest: stamp.digest });
         const foreignCommon = !!(
           others &&
           entry.primary &&
@@ -828,6 +882,7 @@ const make = Effect.gen(function* () {
     );
     return {
       ...decideProjectAccess(projectFolder, project, observed),
+      proofs,
       hidden: observed.filter((entry) => entry.foreign),
       startsAt: (identity: string) => others?.startsAt(identity) ?? false,
       withheldCount: others?.withheldCount ?? 0,
@@ -850,7 +905,7 @@ const make = Effect.gen(function* () {
       (!includeArchived && latest.value.archivedAt !== project.archivedAt)
     )
       return yield* unavailable();
-    const now = yield* projectAccess(latest.value, true, options);
+    const now = yield* projectAccess(latest.value, true, options, before.proofs);
     if (now.signature !== before.signature) return yield* unavailable();
     return now;
   });

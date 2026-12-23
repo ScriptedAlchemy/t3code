@@ -271,6 +271,22 @@ it.live("refuses checkouts, folders inside one, and any .git it cannot rule out"
   ),
 );
 
+it.live("checks Git configuration again after listing the plain folder", () =>
+  withFixture(({ root, fs, path, read, hook }) =>
+    Effect.gen(function* () {
+      const project = yield* makeProject(root);
+      hook.path = path.join(root, "notes.md");
+      hook.run = fs
+        .writeFileString(
+          path.join(root, "alpha", ".git", "config"),
+          "[core]\nworktree = " + path.join(root, "beta") + "\n",
+        )
+        .pipe(Effect.orDie);
+      expect(yield* Effect.flip(read(project))).toMatchObject({ reason: "unavailable" });
+    }),
+  ),
+);
+
 it.live("counts a project's plain folder as readable, not as a missing repository", () =>
   withFixture(({ fs, path, repositories, root }) =>
     Effect.gen(function* () {

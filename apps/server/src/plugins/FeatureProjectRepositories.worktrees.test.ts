@@ -609,6 +609,38 @@ it.live.each(["branch", "checkout"] as const)("marks a timeout resolving a used 
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.live("proves each ordinary repository once per folder listing", () =>
+  Effect.gen(function* () {
+    const { at, fs } = yield* fixture;
+    const plain = at("plain");
+    const folders = Array.from({ length: 4 }, (_, i) => at("plain", "repo-" + i));
+    yield* fs.makeDirectory(plain);
+    yield* Effect.forEach(folders, init, { concurrency: 4 });
+    const project = yield* makeProject(plain);
+    const vcs = yield* VcsProcess.VcsProcess;
+    let calls = 0;
+    const scoped = yield* FeatureProjectRepositories.FeatureProjectRepositories.pipe(
+      Effect.provide(
+        Layer.fresh(FeatureProjectRepositories.layer).pipe(
+          Layer.provide(
+            Layer.succeed(
+              VcsProcess.VcsProcess,
+              VcsProcess.VcsProcess.of({
+                run: (input) => {
+                  if (input.operation === "CheckoutOwnership.resolveCheckout") calls++;
+                  return vcs.run(input);
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect((yield* scoped.projectFolder(project)).repositories).toHaveLength(folders.length);
+    expect(calls).toBe(folders.length);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.live("never asks Git to list an unrelated hidden repository", () =>
   Effect.gen(function* () {
     const listed: string[] = [];
