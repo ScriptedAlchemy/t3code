@@ -11007,6 +11007,7 @@
   "bec1ad1f8e0c8823": "Your edit is still in the composer.",
   "6523120a122f473a": "Too much context",
   "13e193600720c760": "Side chat not started",
+  "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "Ask a side question",
   "a2d531704cf91055": ["Type the question after ", ["command"], ", then send it."],
   "52149553c01146a9": ["Start a ", ["provider"], " thread first"],

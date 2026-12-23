@@ -10520,6 +10520,7 @@
   "bec1ad1f8e0c8823": "편집 내용은 입력창에 그대로 있습니다.",
   "6523120a122f473a": "컨텍스트가 너무 많습니다",
   "13e193600720c760": "사이드 채팅이 시작되지 않음",
+  "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "곁가지 질문하기",
   "a2d531704cf91055": [["command"], " 뒤에 질문을 입력한 뒤 보내세요."],
   "52149553c01146a9": ["먼저 ", ["provider"], " 스레드를 시작하세요"],

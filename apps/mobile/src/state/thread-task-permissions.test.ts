@@ -218,12 +218,17 @@ vi.mock("./composer-attachment-uploads", async () => {
   };
 });
 vi.mock("./use-composer-drafts", async (importOriginal) => {
-  const { composerDraftsAtom, useComposerDraftSettings, sideMessageRuntimeMode } =
-    await importOriginal<typeof import("./use-composer-drafts")>();
+  const {
+    composerDraftsAtom,
+    useComposerDraftSettings,
+    sideMessageRuntimeMode,
+    resolveComposerDraftSettings,
+  } = await importOriginal<typeof import("./use-composer-drafts")>();
   const { Atom } = await import("effect/reactivity");
   return {
     composerDraftsAtom,
     sideMessageRuntimeMode,
+    resolveComposerDraftSettings,
     composerContextImportsAtom: Atom.make({}),
     getComposerDraftSnapshot: () => state.draft,
     isFreshSessionPending: () => state.freshPending,
@@ -327,7 +332,7 @@ describe("mobile task permissions", () => {
     ["full-access", "approval-required"],
     ["approval-required", "full-access"],
   ] as const)(
-    "redirects the displayed question and prefix with its settings (thread %s, saved %s)",
+    "sending a side question never answers a pending approval (thread %s, saved %s)",
     async (threadMode, savedMode) => {
       state.grantedEnvironments.add("secondary");
       state.thread.runtimeMode = threadMode;
@@ -356,8 +361,12 @@ describe("mobile task permissions", () => {
       const composer = useThreadComposerState(NO_SIDE_CHATS);
       const shown = { modelSelection, interactionMode: "plan", runtimeMode: "approval-required" };
       expect(composer).toMatchObject(shown);
-      expect(await composer.onSendMessage(undefined, async () => true)).toBe("message");
-      expect(state.enqueue).toHaveBeenCalledWith(expect.objectContaining({ ...shown, text }));
+      const beforeDispatch = vi.fn(async () => true);
+      expect(await composer.onSendMessage(undefined, beforeDispatch)).toBeNull();
+      expect(beforeDispatch).not.toHaveBeenCalled();
+      expect(state.approve).not.toHaveBeenCalled();
+      expect(state.enqueue).not.toHaveBeenCalled();
+      expect(state.clearDraft).not.toHaveBeenCalled();
     },
   );
 
