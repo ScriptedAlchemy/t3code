@@ -5,6 +5,7 @@
 const CLAIM_BEFORE_SEND: boolean = true;
 const RECHECK_ACTIVE_ATTEMPT: boolean = true;
 const REQUIRE_UNSENT_PROOF: boolean = true;
+const HONOR_REPORTED_READ: boolean = true;
 const REQUIRE_READ_RECEIPT: boolean = true;
 const PROTECT_TURN_END: boolean = true;
 const SETTLE_STOP: boolean = true;
@@ -18,14 +19,18 @@ const CLOSE_WITH_NOTICE: boolean = true;
 const RETRY_ONLY_BEFORE_START: boolean = true;
 const PROTECT_PROMPT_HANDOVER: boolean = true;
 // An item stored by the previous version starts completed, with no claim field.
-// Its outbox effect still decides whether it was sent. Off mirrors the current code.
-const MIGRATE_LEGACY: boolean = false;
+// Its outbox effect still decides whether it was sent. Off mirrors 2b8444d5a3.
+const MIGRATE_LEGACY: boolean = true;
+const KEEP_REPLACEMENT: boolean = true;
+const REQUEUE_DROPPED: boolean = true;
+const CURRENT_ATTEMPT_ACK: boolean = true;
 
 let run: "starting" | "stoppedBeforeStart" | "running" | "stopped" | "archived" | "ended" =
   "starting";
 let item: (
   | "new"
   | "waiting"
+  | "replacement"
   | "offered"
   | "accepted"
   | "read"
@@ -36,14 +41,22 @@ let item: (
   | "lost"
   | "legacy"
 )[] = ["new", "new"];
-let copy: ("none" | "held" | "read")[] = ["none", "none"];
+let copy: ("none" | "held" | "replacement" | "dropped" | "read" | "reportedRead")[] = [
+  "none",
+  "none",
+];
 let attempts: [number, number] = [0, 0];
 let notices: [number, number] = [0, 0];
 let stopped = [false, false];
 let duplicate = false;
 
 function pending(i: 0 | 1) {
-  return item[i] === "waiting" || item[i] === "offered" || item[i] === "accepted";
+  return (
+    item[i] === "waiting" ||
+    item[i] === "offered" ||
+    item[i] === "accepted" ||
+    item[i] === "replacement"
+  );
 }
 
 function report(i: 0 | 1) {
@@ -78,9 +91,23 @@ export function oldServerAccepts(i: 0 | 1, handedOver: boolean) {
   } else item[i] = "legacy";
 }
 
-// The upgraded worker runs a policy-held legacy effect: the offer finds no pending item.
-export function legacyWorker(i: 0 | 1) {
-  if (item[i] !== "legacy") return;
+// The restart prompt carries a proven-unsent steer. A worker from the superseded
+// attempt cannot close it, and only a confirmed drop permits another handover.
+export function replace(i: 0 | 1) {
+  if (item[i] !== "waiting") return;
+  item[i] = "replacement";
+  copy[i] = "replacement";
+}
+
+export function staleFollowUp(i: 0 | 1) {
+  if (!KEEP_REPLACEMENT && item[i] === "replacement") report(i);
+}
+
+export function dropReplacement(i: 0 | 1) {
+  if (item[i] !== "replacement" || copy[i] !== "replacement") return;
+  copy[i] = "dropped";
+  if (REQUEUE_DROPPED) item[i] = "next";
+  else report(i);
 }
 
 export function offer(i: 0 | 1) {
@@ -97,7 +124,15 @@ export function transmit(i: 0 | 1) {
 }
 
 export function agentReads(i: 0 | 1) {
-  if (copy[i] === "held") copy[i] = "read";
+  if (copy[i] === "held" || copy[i] === "replacement") copy[i] = "read";
+}
+
+// For a provider that reliably reports consumption before the turn can end,
+// test the receipt and its read as one action. agentReads covers a lossy channel.
+export function reportedRead(i: 0 | 1) {
+  if ((copy[i] !== "held" && copy[i] !== "replacement") || !pending(i)) return;
+  copy[i] = "reportedRead";
+  if (HONOR_REPORTED_READ) item[i] = "read";
 }
 
 export function accept(i: 0 | 1) {
@@ -182,18 +217,20 @@ export function endTurn() {
   finish(1);
 }
 
-function recover(i: 0 | 1) {
+function recover(i: 0 | 1, previousAck: boolean) {
   if (item[i] === "handedOver") {
-    if (PROTECT_PROMPT_HANDOVER) report(i);
+    // Acknowledgement of an earlier prompt cannot stand in for the current one.
+    if (previousAck && !CURRENT_ATTEMPT_ACK) item[i] = "lost";
+    else if (PROTECT_PROMPT_HANDOVER) report(i);
     else item[i] = "next";
   } else if (pending(i) && !RECOVER_OFFERS) item[i] = "lost";
   else finish(i);
 }
 
-export function restartOrQuit() {
+export function restartOrQuit(previousAck: boolean) {
   if (run !== "archived") run = "ended";
-  recover(0);
-  recover(1);
+  recover(0, previousAck);
+  recover(1, previousAck);
 }
 
 // A worker finished preparing the original offer after the turn ended. The queue
@@ -205,7 +242,7 @@ export function staleOffer(i: 0 | 1) {
 
 export function startNext(i: 0 | 1) {
   if (item[i] !== "next" || run !== "ended") return;
-  if (copy[i] !== "none") duplicate = true;
+  if (copy[i] !== "none" && copy[i] !== "dropped") duplicate = true;
   item[i] = "handedOver";
   copy[i] = "held";
 }
@@ -216,9 +253,11 @@ export function acknowledgeNext(i: 0 | 1) {
 
 function safe(i: 0 | 1) {
   if (item[i] === "lost") return false;
+  if (copy[i] === "replacement" && run === "running" && item[i] !== "replacement") return false;
+  if (copy[i] === "dropped" && run !== "archived" && item[i] !== "next") return false;
   // An old-format message nobody sent is unaccounted for once its turn is over.
   if (item[i] === "legacy" && run !== "running") return false;
-  if (item[i] === "read" && copy[i] !== "read") return false;
+  if (item[i] === "read" && copy[i] !== "read" && copy[i] !== "reportedRead") return false;
   if (item[i] === "reported" ? notices[i] !== 1 : notices[i] !== 0) return false;
   if (stopped[i] && item[i] !== "reported") return false;
   return !pending(i) || run === "running";
@@ -230,4 +269,11 @@ export function accountedFor() {
 
 export function neverSentTwice() {
   return !duplicate;
+}
+
+export function noNoticeAfterReportedRead() {
+  return (
+    (copy[0] !== "reportedRead" || notices[0] === 0) &&
+    (copy[1] !== "reportedRead" || notices[1] === 0)
+  );
 }
