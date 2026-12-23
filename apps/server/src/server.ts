@@ -264,7 +264,7 @@ import {
 import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
 import * as CloudCliState from "./cloud/CliState.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
-import { holdOtherAddress } from "./desktopPort.ts";
+import { holdOtherAddress, refuseAnsweredPort } from "./desktopPort.ts";
 import * as DesktopAppUpdate from "./desktopUpdate/DesktopAppUpdate.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
@@ -462,9 +462,18 @@ const layerHttpServer = Layer.unwrap(
       tailscaleServeEnabled: config.tailscaleServeEnabled,
       privateNetworkOnly: config.privateNetworkOnly,
     });
-    yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
-    const releaseOtherAddress =
-      config.mode === "desktop" ? yield* holdOtherAddress(bindHost, config.port) : Effect.void;
+    const desktop = config.mode === "desktop";
+    let releaseOtherAddress: Effect.Effect<void> = Effect.void;
+    if (desktop && ManagedLimits.allowsRemoteClients(policy)) {
+      releaseOtherAddress = yield* holdOtherAddress(bindHost, config.port);
+    } else if (desktop) {
+      yield* refuseAnsweredPort(config.port);
+    }
+    yield* ManagedLimits.closeTailscaleServeTo(policy, {
+      host: bindHost,
+      port: config.port,
+      desktop,
+    });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
     return NodeHttpServer.layer(
       () => {

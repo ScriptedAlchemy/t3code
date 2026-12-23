@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as NetService from "@t3tools/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
+import { PortInUseError } from "../desktopPort.ts";
 
 type PolicyDocument = { readonly document: ManagedPolicyDocument | undefined };
 
@@ -111,12 +112,18 @@ const NOTHING_TO_CLOSE: ReadonlySet<TailscaleStderrDiagnostic | undefined> = new
  */
 export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServeTo")(function* (
   policy: PolicyDocument,
-  target: { readonly host: string; readonly port: number },
+  target: {
+    readonly host: string;
+    readonly port: number;
+    /** The desktop app started this server and can choose another port for it. */
+    readonly desktop?: boolean;
+  },
 ) {
   if (allowsRemoteClients(policy)) return;
   // Another app holds the port, so its routes are not ours to remove. It could let go before the
   // bind, which would then take over those routes, so the server does not start.
   if (!(yield* (yield* NetService.NetService).canListenOnHost(target.port, target.host))) {
+    if (target.desktop) return yield* new PortInUseError({ port: target.port });
     return yield* refuseRemoteClients(
       policy,
       `so the server does not start while it cannot bind ${target.host}:${target.port}; if another app holds that port, the server would take over its Tailscale Serve routes`,

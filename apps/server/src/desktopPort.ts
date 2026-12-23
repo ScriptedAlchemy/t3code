@@ -1,6 +1,7 @@
 import * as NodeNet from "node:net";
 import { SERVER_EXIT_CODE_PORT_IN_USE } from "@t3tools/contracts";
 import { isWildcardHost } from "@t3tools/shared/hostClassification";
+import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Runtime from "effect/Runtime";
@@ -17,6 +18,19 @@ export class PortInUseError extends Schema.TaggedError<PortInUseError>()("PortIn
     return `Port ${this.port} is already in use.`;
   }
 }
+
+/**
+ * For a policy without remote clients, which forbids listening on 0.0.0.0 at all. The policy covers
+ * the whole machine, so two T3 servers both use 127.0.0.1 and cannot share a port; this finds an
+ * app on 0.0.0.0 that is already there.
+ */
+export const refuseAnsweredPort = Effect.fn("desktopPort.refuseAnsweredPort")(function* (
+  port: number,
+) {
+  if (yield* (yield* NetService.NetService).hasListenerOnHost(port, "127.0.0.1")) {
+    return yield* new PortInUseError({ port });
+  }
+});
 
 const listen = (host: string, port: number) =>
   Effect.acquireRelease(

@@ -410,9 +410,16 @@ describe("DesktopBackendPool", () => {
 
   it.effect.each([
     { name: "moves to the next free port", configured: undefined, taken: 1, used: [3774, 3776] },
+    {
+      name: "leaves the WSL backend's port alone",
+      configured: undefined,
+      taken: 1,
+      reserved: 3776,
+      used: [3774, 3777],
+    },
     { name: "gives up after five moves", configured: undefined, taken: Infinity, used: 6 },
     { name: "keeps a configured port and says it is taken", configured: "3774", taken: 1, used: 1 },
-  ])("when another app takes its port, $name", ({ configured, taken, used }) =>
+  ])("when another app takes its port, $name", ({ configured, taken, reserved, used }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const portRef = yield* Ref.make(3774);
@@ -482,7 +489,16 @@ describe("DesktopBackendPool", () => {
           ),
         });
         yield* Effect.gen(function* () {
-          const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+          const pool = yield* DesktopBackendPool.DesktopBackendPool;
+          const primary = yield* pool.primary;
+          if (reserved !== undefined) {
+            yield* pool.register({
+              id: DesktopBackendPool.BackendInstanceId("wsl:Ubuntu"),
+              label: Effect.succeed("WSL"),
+              port: reserved,
+              configResolve: Effect.never,
+            });
+          }
           const { primaryBackendStartup } = yield* DesktopState.DesktopState;
           yield* primary.start;
           assert.isFalse((yield* primary.snapshot).ready);
@@ -492,7 +508,7 @@ describe("DesktopBackendPool", () => {
             // The main window read the old address while it loaded.
             yield* Deferred.await(reloaded);
             const config = Option.getOrThrow(yield* primary.currentConfig);
-            assert.equal(config.httpBaseUrl.port, "3776");
+            assert.equal(config.httpBaseUrl.port, String(used.at(-1)));
             return;
           }
           const failure = yield* SubscriptionRef.changes(primaryBackendStartup).pipe(

@@ -131,6 +131,7 @@ export type BackendInstanceFactoryRequirements =
 
 interface ActiveRegisteredInstance {
   readonly _tag: "Active";
+  readonly port?: number;
   readonly instance: DesktopBackendInstance;
   readonly scope: Option.Option<Scope.Closeable>;
 }
@@ -303,7 +304,9 @@ export const layer = Layer.effect(
       const step = (yield* serverExposure.backendConfig).bindHost === "127.0.0.1" ? 1 : 2;
       const next =
         portMoves < MAX_PORT_MOVES
-          ? yield* DesktopBackendPort.findFreePort(port + step).pipe(Effect.option)
+          ? yield* DesktopBackendPort.findFreePort(port + step, yield* reservedPorts).pipe(
+              Effect.option,
+            )
           : Option.none();
       if (Option.isNone(next)) {
         return m(
@@ -383,6 +386,20 @@ export const layer = Layer.effect(
       ]),
     );
 
+    // A WSL backend keeps the port it was given, and does not listen on it at once.
+    const reservedPorts: Effect.Effect<ReadonlySet<number>> = SynchronizedRef.get(
+      instancesRef,
+    ).pipe(
+      Effect.map(
+        (instances) =>
+          new Set(
+            [...instances.values()].flatMap((entry) =>
+              entry._tag === "Active" && entry.port !== undefined ? [entry.port] : [],
+            ),
+          ),
+      ),
+    );
+
     const register: DesktopBackendPool["Service"]["register"] = (spec) =>
       Effect.suspend(() =>
         SynchronizedRef.modifyEffect(
@@ -416,6 +433,7 @@ export const layer = Layer.effect(
               next.set(spec.id, {
                 _tag: "Active",
                 instance,
+                ...(spec.port !== undefined && { port: spec.port }),
                 scope: Option.some(instanceScope),
               });
               return [
