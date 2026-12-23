@@ -573,8 +573,36 @@ const make = Effect.gen(function* () {
           Effect.map(freezeDecodedInput),
         );
 
+    // The live thread payload also contains the branch and worktree path. Protect both its
+    // chunks and their reported lengths, while leaving messages and tool history available.
+    const readWorkspaceRecord = <A, E>(
+      allowDeleted: boolean,
+      callback: (snapshot: Snapshot) => Effect.Effect<A, E>,
+    ) => {
+      if (!workspaceAccess) return read(allowDeleted, callback);
+      return Effect.gen(function* () {
+        const { snapshot, value } = yield* read(false, (snapshot) =>
+          callback(snapshot).pipe(Effect.map((value) => ({ snapshot, value }))),
+        );
+        const grant = yield* workspaceAccess(scope.projectId, snapshot.worktreePath).pipe(
+          Effect.mapError(checkoutUnavailable),
+        );
+        yield* grant.verify.pipe(Effect.mapError(checkoutUnavailable));
+        yield* read(false, (latest) =>
+          latest.revision === snapshot.revision &&
+          latest.cwd === snapshot.cwd &&
+          latest.workspaceRoot === snapshot.workspaceRoot
+            ? Effect.void
+            : Effect.fail(checkoutUnavailable()),
+        );
+        return value;
+      });
+    };
+    const readEvidence = (kind: FeatureEvidenceKind) =>
+      kind === "thread" ? readWorkspaceRecord : read;
+
     return FeatureEvidence.of({
-      readWorkspace: read(!workspaceAccess, (snapshot) =>
+      readWorkspace: readWorkspaceRecord(true, (snapshot) =>
         Effect.gen(function* () {
           const {
             prunedThrough: _prunedThrough,
@@ -588,23 +616,6 @@ const make = Effect.gen(function* () {
           );
           return yield* decodeWorkspace({ ...workspace, linkedPullRequestRevision });
         }),
-      ).pipe(
-        Effect.tap((snapshot) =>
-          Effect.gen(function* () {
-            if (!workspaceAccess) return;
-            const grant = yield* workspaceAccess(scope.projectId, snapshot.worktreePath).pipe(
-              Effect.mapError(checkoutUnavailable),
-            );
-            yield* grant.verify.pipe(Effect.mapError(checkoutUnavailable));
-            yield* read(false, (latest) =>
-              latest.revision === snapshot.revision &&
-              latest.cwd === snapshot.cwd &&
-              latest.workspaceRoot === snapshot.workspaceRoot
-                ? Effect.void
-                : Effect.fail(checkoutUnavailable()),
-            );
-          }),
-        ),
       ),
       readCheckoutIdentity: Effect.fn("FeatureEvidence.readCheckoutIdentity")(function* (input) {
         const revision = yield* decodeRevision(input).pipe(asInvalidEvidence("invalid-input"));
@@ -875,7 +886,7 @@ const make = Effect.gen(function* () {
             (query.revision !== undefined && query.revision !== cursor.revision))
         )
           return yield* new FeatureEvidenceError({ reason: "invalid-input" });
-        return yield* read(false, (snapshot) =>
+        return yield* readEvidence(query.kind)(false, (snapshot) =>
           Effect.gen(function* () {
             if (
               (cursor?.revision ?? query.revision ?? snapshot.revision) !== snapshot.revision ||
@@ -937,7 +948,7 @@ const make = Effect.gen(function* () {
           (executionKinds.has(query.kind) && version !== "3")
         )
           return yield* new FeatureEvidenceError({ reason: "undeclared" });
-        return yield* read(false, (snapshot) =>
+        return yield* readEvidence(query.kind)(false, (snapshot) =>
           Effect.gen(function* () {
             if (query.revision !== snapshot.revision)
               return yield* new FeatureEvidenceError({ reason: "stale" });

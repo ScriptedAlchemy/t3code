@@ -18,6 +18,10 @@ import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
 } from "@t3tools/plugin-api/feature-release";
+import type {
+  FeatureDomainValidationInput,
+  FeatureTaskContext,
+} from "@t3tools/plugin-api/feature-domain";
 import type { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
 import type { FeatureEvidence, FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 import type { FeatureGeneration } from "@t3tools/plugin-api/feature-generation";
@@ -273,8 +277,23 @@ type Surfaces = {
   changes: FeatureProjectEvidence["Service"];
   context: FeatureContextInvocation["Service"];
   generation: FeatureGeneration["Service"];
+  validation: FeatureDomainValidationInput;
+  task: FeatureTaskContext["Service"];
 };
 const access = {
+  validation: {
+    command: "invocation",
+    queryProjectWorker: "workspaceAccess",
+    readProjectRecord: "plugin state",
+  },
+  task: {
+    claim: "invocation",
+    snapshot: "plugin state",
+    logicalTime: "invocation",
+    allocatedIds: "invocation",
+    queryProjectWorker: "workspaceAccess",
+    beginThreadRevalidation: "thread history",
+  },
   project: {
     scope: "invocation",
     principal: "invocation",
@@ -306,8 +325,9 @@ const access = {
     readWorkspace: "workspaceAccess",
     readWorkspaceWithRepositories: "threadRepositories",
     readCheckoutIdentity: "workspaceAccess",
-    query: "thread history",
-    readRecord: "thread history",
+    // Only the live thread row includes a current checkout. Other record kinds are history.
+    query: "workspaceAccess",
+    readRecord: "workspaceAccess",
     readChanges: "thread history",
     readLinkedPullRequest: "thread history",
   },
