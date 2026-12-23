@@ -36,6 +36,7 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import * as ContextHandoffService from "../../orchestration-v2/ContextHandoffService.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -479,62 +480,55 @@ const make = Effect.gen(function* () {
   };
 
   const conversation = (threadId: ThreadId, reports: ReadonlyArray<string>) =>
-    threads
-      .getThreadRecords(threadId, ["messages"], {
-        messageRoles: ["user", "assistant"],
-        recentMessageLimit: 2_000,
-      })
-      .pipe(
-        Effect.flatMap((records) =>
-          DateTime.now.pipe(
-            Effect.map((now) => {
-              const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
-                role: "assistant",
-                text,
-                createdAt: DateTime.formatIso(now),
-              }));
-              const messages: Array<OrchestratorMcpImportedMessage> = [];
-              let bytes = chunks.reduce(
-                (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
-                0,
-              );
-              for (const message of records.messages.toReversed()) {
-                if (messages.length + chunks.length === 2_000) break;
-                if (
-                  message.streaming ||
-                  message.notification !== undefined ||
-                  message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
-                )
-                  continue;
-                const imported = {
-                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
-                  createdAt: DateTime.formatIso(message.createdAt),
-                };
-                bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-                if (bytes > 4 * 1024 * 1024) break;
-                messages.push(imported);
-              }
-              if (chunks.length > 0) {
-                // Both import budgets favor recent messages. Keep the last exchange after the reports.
-                const user = messages.findIndex((message) => message.role === "user");
-                const assistant = messages.findIndex((message) => message.role === "assistant");
-                messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
-              }
-              return messages.reverse();
-            }),
-          ),
+    ContextHandoffService.readThreadHistoryMessages(projections, threadId).pipe(
+      Effect.flatMap((history) =>
+        DateTime.now.pipe(
+          Effect.map((now) => {
+            const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+              role: "assistant",
+              text,
+              createdAt: DateTime.formatIso(now),
+            }));
+            const messages: Array<OrchestratorMcpImportedMessage> = [];
+            let bytes = chunks.reduce(
+              (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
+              0,
+            );
+            for (const message of history.toReversed()) {
+              if (messages.length + chunks.length === 2_000) break;
+              if (
+                (message.type === "assistant_message" && message.streaming) ||
+                message.text.trim() === ""
+              )
+                continue;
+              const imported = {
+                role: message.type === "user_message" ? ("user" as const) : ("assistant" as const),
+                text: message.text.slice(0, 200_000),
+                createdAt: DateTime.formatIso(message.startedAt ?? message.updatedAt),
+              };
+              bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+              if (bytes > 4 * 1024 * 1024) break;
+              messages.push(imported);
+            }
+            if (chunks.length > 0) {
+              // Both import budgets favor recent messages. Keep the last exchange after the reports.
+              const user = messages.findIndex((message) => message.role === "user");
+              const assistant = messages.findIndex((message) => message.role === "assistant");
+              messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
+            }
+            return messages.reverse();
+          }),
         ),
-        Effect.mapError(
-          (cause) =>
-            new ThreadHandoffError({
-              reason: "failed",
-              message: "The conversation could not be read.",
-              cause,
-            }),
-        ),
-      );
+      ),
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "The conversation could not be read.",
+            cause,
+          }),
+      ),
+    );
 
   /** Uploads the bundle there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
@@ -1100,14 +1094,14 @@ const make = Effect.gen(function* () {
         projectHint,
       );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
-      const busy = records.runs.some(
+      const inTurn = records.runs.some(
         (run) =>
           run.status === "running" ||
           run.status === "starting" ||
           run.status === "waiting" ||
-          run.status === "queued" ||
           run.status === "preparing",
       );
+      const busy = inTurn || records.runs.some((run) => run.status === "queued");
       const base = {
         handoffId,
         environmentId: input.environmentId,
@@ -1124,7 +1118,9 @@ const make = Effect.gen(function* () {
           if (request === undefined) {
             return yield* new ThreadHandoffError({
               reason: "refused",
-              message: "The thread is running a turn. Stop it, then move it.",
+              message: inTurn
+                ? "The thread is running a turn. Stop it, then move it."
+                : "A message is still waiting in this thread's queue. Send or remove it, then move the thread.",
             });
           }
           const pending: OrchestrationV2ThreadHandoff = {
