@@ -1705,17 +1705,6 @@ export const FeatureCompanionManagementResult = Schema.Struct({
       unavailable: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
-  /** Enabled features that run a companion's files. Older servers omit it. */
-  dependents: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        pluginId: FeaturePluginId,
-        companionPluginId: FeaturePluginId,
-        /** The override states report the variables of the process that runs the server. */
-        state: Schema.Literals(["ready", "missing", "invalid", "override", "partial-override"]),
-      }),
-    ),
-  ),
   canRollback: Schema.Boolean,
   /** Absent from hosts that can only disable a companion. */
   canUninstall: Schema.optionalKey(Schema.Literal(true)),

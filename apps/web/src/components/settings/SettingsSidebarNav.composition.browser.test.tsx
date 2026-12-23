@@ -168,7 +168,7 @@ it("navigates from a section label in the compact search overlay and closes on b
   expect(documentEscapes).toBe(1);
 });
 
-it("opens Tools and jumps to the companion and Peekaboo sections without MCP", async () => {
+it("finds plugins under their old names and opens Peekaboo on its own page", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
@@ -183,10 +183,8 @@ it("opens Tools and jumps to the companion and Peekaboo sections without MCP", a
       canManageLocalBackend: false,
       isWslSettingsRowVisible: false,
       hasThreadAutoSettlement: false,
-      tools: new Map([
-        ["feature-companions", [mac]],
-        ["peekaboo-access", [mac]],
-      ]),
+      hasPlugins: true,
+      tools: new Map([["peekaboo-access", [mac]]]),
     }),
   );
   await using screen = await render(
@@ -195,17 +193,19 @@ it("opens Tools and jumps to the companion and Peekaboo sections without MCP", a
     </SidebarProvider>,
     { router: "/settings/general" },
   );
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
-  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/tools"));
+  await expect
+    .element(page.getByRole("button", { name: "Tools", exact: true }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/plugins"));
   const search = page.getByRole("combobox", { name: "Search settings" });
-  for (const [query, name, hash] of [
-    ["computer use", /Peekaboo/, "peekaboo-access"],
-    ["feature companions", /Feature companions/, "feature-companions"],
+  for (const [query, name, pathname] of [
+    ["computer use", /Peekaboo/, "/settings/plugins/t3/peekaboo"],
+    ["feature companions", /^Plugins/, "/settings/plugins"],
+    ["extensions", /^Plugins/, "/settings/plugins"],
   ] as const) {
     await search.fill(query);
     await page.getByRole("option", { name }).click();
-    await vi.waitFor(() =>
-      expect(screen.router?.state.location).toMatchObject({ pathname: "/settings/tools", hash }),
-    );
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(pathname));
   }
 });

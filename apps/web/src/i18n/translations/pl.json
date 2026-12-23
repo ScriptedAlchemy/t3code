@@ -7613,7 +7613,6 @@
   "f844c41fac2d339c": "Bieżący",
   "69154433587763c0": "Brak pasujących akcji.",
   "90c3a382ecefa0ce": "Brak pasujących poleceń, projektów ani wątków.",
-  "7d5e182467672d61": "Rozszerzenia",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Jasny",
   "cfa1cbe98de1978a": "Ciemny",
@@ -18793,49 +18792,15 @@
     ]
   ],
   "fef2638aa5e797f4": "Pokaż pełny błąd",
-  "81f4297940e2e3fa": "Nie udało się odczytać rozszerzeń funkcji.",
   "c69383bdc09b36ab": "Nie udało się uruchomić wtyczki.",
-  "ffc76c9049e315ab": "Nie udało się zmienić rozszerzeń funkcji.",
-  "3597eb24bddf2376": [
-    "Odinstalować ",
-    ["pluginId"],
-    " z ",
-    ["environmentLabel"],
-    "? Pliki zostaną usunięte, a przywrócenie poprzedniego wyboru ich nie odzyska. Zapisane dane funkcji pozostaną."
-  ],
   "73c2ae7a56f0cb77": "Rozszerzenia funkcji",
-  "f035cb826ddb9cae": "Wersje na hoście",
-  "98ce1a5adaeaf401": "Włącz, wyłącz lub odinstaluj zweryfikowane rozszerzenia w tym środowisku albo przywróć poprzedni wybór.",
   "a4969565290fdef2": "Wtyczka nadal się uruchamia. Będzie tu dostępna, gdy będzie gotowa.",
   "78945b092c503d2d": "Oczekiwanie na inną wtyczkę, od której zależy.",
   "9dddf2448abea6b7": "Nie uruchomiono. Dziennik serwera pokazuje, który krok się nie powiódł.",
   "8629b6a1f81cbaa5": "Nie uruchomiono. Uruchom ponownie T3 Code, aby spróbować jeszcze raz.",
   "35f731166a75fa9f": "Wtyczka zmieniła się podczas uruchamiania. Uruchom ponownie T3 Code, aby zastosować zmianę.",
   "02219ce936e20269": "Gotowe. Odśwież, aby użyć tutaj.",
-  "de0d06f057459f58": "Zarządzaj rozszerzeniami",
-  "ea92a5fc43bd4333": "Rozszerzenia funkcji",
-  "701aa1b1d2d4a0d4": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " weryfikuje i instaluje wersje zatwierdzone przez operatora."
-  ],
-  "77495bfe493865bf": "Na tym hoście nie ma zatwierdzonych wersji rozszerzeń.",
-  "df0b13d74a5eae90": "Włącz",
-  "298ff7a5cf4e2568": "Niedostępne",
-  "1c1ddbbd4567f2ab": "Wyłączone",
   "cc0e82d6578ff61e": "Odinstaluj",
-  "ee01c9f48207db74": "Host zastępuje zapisany wybór funkcji.",
-  "a4ada5b9652d6b6c": [
-    "Zapisano. Uruchom ponownie T3 Code na hoście ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " i odśwież przeglądarkę, aby zastosować zmiany."
-  ],
-  "c07c52ddef919371": "Przywróć poprzedni wybór funkcji",
   "66900542779613c5": ["Czcionka \"", ["font"], "\" nie jest o stałej szerokości"],
   "dda62607690bac8e": "Kod i terminal wymagają czcionki o stałej szerokości, dlatego bieżąca czcionka została zachowana.",
   "6a328224de0502b9": "domyślna",
@@ -19694,9 +19659,6 @@
       "v": "v"
     }
   ],
-  "38a1e3c26121346b": "Włącz dodatek Peekaboo i uruchom ponownie to środowisko, aby znów z niego korzystać.",
-  "82dd58b0011a4f96": "Zainstaluj i włącz Peekaboo w sekcji „Rozszerzenia funkcji”, a następnie uruchom ponownie to środowisko.",
-  "6de04c202611851f": "Nie udało się wczytać rozszerzenia Peekaboo. Sprawdź instalację i uruchom ponownie to środowisko.",
   "076351dc26d6c490": "Uprawnienia macOS",
   "4f0b69908bd4d2a5": "Sprawdź ponownie",
   "02241e8f7740186a": "Ograniczenie działa, ale nie udało się go zapisać. Spróbuj ponownie przed ponownym uruchomieniem T3 Code.",
@@ -19923,10 +19885,6 @@
   "f3208165e06efd92": "Przenieś w dół",
   "b6ad307ba765d6f4": "Edytuj nazwę i opcje",
   "082c6baa31baf1c7": "Usuń model niestandardowy",
-  "cc414146917ed7c7": "Nie udało się zarządzać wtyczkami dostawców.",
-  "d5e1d01a22c1ab3e": "Dodaj wtyczkę",
-  "417b4e40bd246bae": "Brak zainstalowanych wtyczek.",
-  "9d05421baf6e6d4b": "Lokalnie",
   "6dd647ab5f06aad0": "Argumenty uruchamiania",
   "1133859d617c8eea": "Ścieżka CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Automatyczne kompaktowanie po",
@@ -20193,25 +20151,6 @@
   "964dfac8128e3c84": "Tryb oszczędzania energii",
   "d5042c871aa6729a": "Włączone",
   "e42fd25c651cf773": "Wyłączone",
-  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS zastępuje zapisane wtyczki.",
-  "bd64e6f625c24880": [
-    "Zapisano. Uruchom ponownie T3 Code na urządzeniu ",
-    ["environment"],
-    ", aby zastosować zmiany."
-  ],
-  "ebf33274ee2bbd52": "Wtyczki",
-  "b445a8ca9bd88315": "Wtyczki dostawców",
-  "16008e20062791f0": [
-    "Dodawaj tylko zaufanych wydawców. Ich kod działa na urządzeniu ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " i w jego aplikacji i może się zmienić w dowolnym momencie."
-  ],
-  "882c47d65a295ee5": "Adres URL wtyczki",
-  "2c1bb648943fa4fb": "Wyłącz wszystkie",
-  "7193ce455921f6a8": "Przywróć poprzednie",
   "8d60a0a27c146cab": "Bezczynny",
   "2cca418a60f63106": "Aktywny",
   "e55b6868eba798d4": "Sesja",
@@ -21201,7 +21140,6 @@
   "9576ed9e37ba8a78": "Wyczyść wyszukiwanie ustawień",
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
   "be82bbfef472ab44": "Nie znaleziono ustawień",
-  "3ee00b25e193ba8a": "Rozszerzenia",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
   "e164e8883d084536": "Wybierz linki widoczne na pasku bocznym. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
@@ -23120,7 +23058,6 @@
   "4789486105d5b4aa": "model api klucz api openai openrouter anthropic ollama lm studio własny punkt końcowy bazowy url tytuły wątków komunikaty commitów",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
-  "89afc1f641c1d9c9": "wtyczki instalacja włączanie wyłączanie przywracanie wersje hosta",
   "f66824287d59f629": "obsługa komputera pełny dostęp obserwacja okna kliknięcie nagrywanie ekranu dostępność",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
   "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
@@ -26953,37 +26890,289 @@
   "a2c460d09df7da77": "Układ przeglądu",
   "558a5467eef0a94e": "Instrukcje dla wtyczek, które o nie proszą (opcjonalnie)",
   "00ea67059da272e6": "Wysłano do witryny, ale mogło nie zostać przyjęte",
-  "24fedc173d78b4da": [
-    "Rozszerzenie ",
+  "c5190c6aab78cb81": "Dodaj źródło wtyczek",
+  "347b75e1c27de3c0": ["Dodać ", ["source"], "?"],
+  "5e1c46705e90a3fb": "Zainstalować tę wtyczkę?",
+  "025d5fcc1a524acf": "Dodaj źródło",
+  "e31fe3b76c386aef": "Zainstaluj wtyczkę",
+  "82359967577f11ae": [
+    "Wklej adres rejestru, aby wyświetlić jego wtyczki na ",
     {
       "i": 1,
       "v": "v"
     },
-    " jest skonfigurowane i zweryfikowane."
-  ],
-  "790bdf78f059f17c": [
-    "Wymaga rozszerzenia ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Uruchom ",
+    ", albo adres ",
     {
       "t": "code",
       "i": 2,
-      "c": "t3 plugins feature companion"
+      "c": "provider.json"
     },
-    " na tym hoście, a następnie wybierz „Spróbuj ponownie” lub uruchom ponownie T3 Code. Jeśli jest na liście powyżej, możesz je zamiast tego włączyć i uruchomić ponownie T3 Code."
+    ", aby zainstalować jedną wtyczkę."
   ],
-  "dfdc66141d3d22f1": [
-    "Wymagane rozszerzenie jest uszkodzone lub brakuje jego plików. Aby je naprawić, uruchom ",
+  "468548206ba16551": "T3 Code nie sprawdza wtyczek z tego źródła. Dodanie go niczego nie instaluje.",
+  "379bf097bb0966f0": [
+    "T3 Code nie sprawdza tej wtyczki. Działa ona z pełnym dostępem do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", więc instaluj ją tylko, jeśli ufasz wydawcy."
+  ],
+  "04c9b04e05ce666b": "Adres",
+  "a22b4e25f2822b35": "To źródło nie zawiera jeszcze żadnych wtyczek.",
+  "e65fc53e9e371d24": "Zainstaluj jako pojedynczą wtyczkę",
+  "629e0684e3976090": "Źródła wtyczek",
+  "047f51103f063f76": "rejestr url provider.json dodaj oficjalne źródło",
+  "7fe384fd8f9668a1": "Źródło oferuje teraz inne pliki pod zainstalowaną wersją. Twoja kopia się nie zmieniła.",
+  "4b015f16e602ca4e": "Dodano z adresu. Wydawca może w każdej chwili zmienić tam kod.",
+  "9f02a4e5de8a6620": [
+    "Źródło ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " usunięto lub wyłączono, więc ta wtyczka nie dostaje aktualizacji."
+  ],
+  "1d38bde35353a290": "Tę wtyczkę zainstalowano z plików lokalnych, więc nie dostaje aktualizacji.",
+  "9bf319ae7073bfff": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " używa tej wtyczki, ale ta aplikacja jej nie wczytała. Wczytaj aplikację ponownie. Jeśli to nie pomoże, zainstaluj wtyczkę na komputerze, który udostępnia aplikację."
+  ],
+  "4e79605e6da81c32": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " używa wydania ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", a ta aplikacja ma ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Konta będą niedostępne, dopóki oba nie użyją tego samego wydania."
+  ],
+  "d85842dbbf668fa3": "Jeśli ta wtyczka ma więcej opcji, pojawią się tu po ponownym uruchomieniu.",
+  "469c326076f5d2f8": "Włącz tę wtyczkę, aby zmienić jej opcje. Zapisane opcje są zachowane.",
+  "a53a20a9cef0b2a7": "Ta wtyczka nie ma opcji.",
+  "4bf10b8a10601b52": "Połącz konto",
+  "f6ce0f90b214fab8": "Otwórz Dostawców",
+  "eb978404dcdd2e14": "Żadne konto nie używa tej wtyczki.",
+  "2df471e6150380a4": "Najpierw uzupełnij opcje powyżej, a potem połącz konto.",
+  "6e5e003ec06a5bdb": "Konta połączysz po ponownym uruchomieniu.",
+  "92b833fd1d6c924e": "Żadne konto nie używa jeszcze tej wtyczki.",
+  "62fe78f40530ddd8": "Otwórz Wtyczki",
+  "693ea2b78c273b2a": "Zainstalowane",
+  "92ef720987bc2a06": "Szukaj wtyczek",
+  "723c67a0a8769dbd": "Więcej działań na wtyczkach",
+  "a8a52e8692f662d1": "Dostępne",
+  "6bd702c37c508c45": "Wczytywanie wtyczek",
+  "4d6cbd429ae088e7": ["Zainstaluj ", ["plugin"]],
+  "00046d6747744c6e": ["Usunąć ", ["source"], "?"],
+  "015fca913f1c4d0f": "Ustawione przy uruchamianiu T3 Code",
+  "016da9b44d07dce0": ["Używaj ", ["source"]],
+  "bd35feb8c5dd0c8a": [
+    "Zaktualizuj T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", aby zarządzać tu wtyczkami."
+  ],
+  "cb7e37cc5c7f83de": "Sprawdź aktualizacje",
+  "bd2be494b5da8bae": "Przywróć poprzednie wtyczki dostawców",
+  "75e83ec1bf2d15a1": "Przywróć poprzednie wtyczki aplikacji",
+  "547f8d12b12244c7": "Brak wtyczek. Zainstaluj jakąś z listy poniżej.",
+  "13ac2fbb458c0977": [
+    "Może brakować niektórych wtyczek, ponieważ nie udało się odczytać ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "a8af63c457eb90df": "Żadne inne wtyczki nie pasują do wyszukiwania.",
+  "24cada65426a0921": "Żadne wtyczki nie pasują do wyszukiwania.",
+  "f1a065bd59e1b9d1": "Twoje źródła nie mają nic więcej do zainstalowania.",
+  "d1e66e25f20838ea": "Włącz źródło poniżej, aby zobaczyć wtyczki do zainstalowania.",
+  "d8ad38c1c8f74552": [
+    "Skąd ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " pobiera wtyczki i aktualizacje."
+  ],
+  "c411d2fa39641c38": "Zainstalowane z niego wtyczki nadal działają, ale nie dostają już aktualizacji.",
+  "d4e62c555651441d": "Jego wtyczki przestaną się tu pojawiać. Możesz dodać je ponownie później.",
+  "b4a0724e9a030e84": "Włącz wtyczkę Peekaboo i uruchom ponownie to środowisko, aby znów jej używać.",
+  "13e01c8d54e75d7b": "Zainstaluj i włącz wtyczkę Peekaboo, a potem uruchom ponownie to środowisko.",
+  "a7e5f31e404dd988": "Nie udało się wczytać wtyczki Peekaboo. Sprawdź jej instalację i uruchom ponownie to środowisko.",
+  "93dd9519ec94137d": ["Autor: ", ["publisher"]],
+  "13ed190b65e4c339": "Zainstaluj",
+  "483a1a026a1b2a6f": "Nie udało się uruchomić tej wtyczki",
+  "5cb3013a87c6a4be": ["Ta wtyczka nie może działać na ", ["environment"]],
+  "a9c3d5c1fe99dbdf": "Pliki tego wydania się zmieniły",
+  "02e1dc929e434bfc": ["Dostępna jest wersja ", ["version"]],
+  "80eea8bf570080ab": "Sprawdź",
+  "f73336636d3a20d8": ["Ustawienia wtyczki ", ["plugin"]],
+  "aff3c973435ee0c8": "Wtyczki mogą dodawać kolejnych dostawców i połączenia.",
+  "0b03bc2c5d351a8e": "Pliki zmienione",
+  "2536009bae96fdac": [
+    "Uruchom ponownie T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", aby zakończyć"
+  ],
+  "2d23211033f92df6": "Zmiany wtyczek zaczną działać po ponownym uruchomieniu. Zatrzymuje ono działających agentów.",
+  "2324ba2b5457fce4": "Wtyczki dostawców są ustawione poza T3 Code",
+  "2517dab3e0e80993": "Wtyczki aplikacji są ustawione poza T3 Code",
+  "6bf133e5b806bd4f": [
     {
       "t": "code",
       "i": 1,
-      "c": "t3 plugins feature companion"
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
     },
-    " na tym hoście, a następnie wybierz „Spróbuj ponownie” lub uruchom ponownie T3 Code."
+    " zastępuje zapisane tu wtyczki. Usuń tę zmienną na ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ", aby je zmienić."
   ],
-  "fcf1ff9d3971a6ba": "Używa rozszerzenia wybranego przy uruchamianiu T3 Code na tym hoście.",
-  "f7fc8db5c329ebab": "Na tym hoście ustawiono tylko niektóre zmienne środowiskowe rozszerzenia. Ustaw wszystkie albo żadną, a następnie uruchom ponownie T3 Code."
+  "9cbd213977cb5ccc": [
+    "Widzisz wtyczki na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ale to połączenie nie może ich zmieniać."
+  ],
+  "b7b7d22c19959f82": "Oficjalne",
+  "b16a0fa60a1ce747": "Nie udało się zapisać tej opcji",
+  "2c21739e2683ac5c": "Zmiany działają bez ponownego uruchamiania. Trwające sesje zachowują ustawienia, z którymi się zaczęły.",
+  "3d82e47755a19e14": ["Usunąć ", ["name"], "?"],
+  "ecea0195303bda42": "Testowanie…",
+  "5fca58d0700744a3": ["Dodaj do: ", ["list"]],
+  "b019f1079e9ff531": "Zachowaj zapisaną wartość",
+  "5eaa72a3526a18c0": "Usuń zapisaną wartość",
+  "9f8b5fb5ba56ac5b": "To połączenie nie może zarządzać dostawcami, więc nie widzi opcji tej wtyczki.",
+  "b25d6fd3d9160ea9": "Wczytywanie opcji…",
+  "8021e4b9e176560d": "Te opcje ustawisz po ponownym uruchomieniu.",
+  "31c3ba3d269bf243": "Usuń zapisaną wartość",
+  "6e42e145376d55d4": "Dodaj",
+  "e4fadfb523ff5708": "Nic tu jeszcze nie ma. Dodaj pozycję, aby zacząć używać tej wtyczki.",
+  "0863bd3e6f0a3123": [
+    "Te konta przestaną działać: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d1313da978887c8e": "Nie używa tego żadne konto.",
+  "a1c7b2fa9750843d": [
+    "Używane przez: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c34332a1e7a3c9f6": "Testuj",
+  "3c8e21f3f4d4908d": ["Ta aplikacja i ", ["environment"], " do siebie nie pasują"],
+  "3a75efb959ba0044": "Używaj edytora tej wtyczki",
+  "110d9fd444230a9b": [["editor"], " zastępuje wbudowany edytor wiadomości."],
+  "6bc328c8a4ced96e": "Zastępuje wbudowany edytor wiadomości.",
+  "99dc2bc33b72657d": "Konta",
+  "0b44371e5853ce19": "Te konta dodajesz i zmieniasz w sekcji Dostawcy.",
+  "1453b02a6b39e44e": "Każde konto wybiera własne połączenie w sekcji Dostawcy.",
+  "9ae7dc472548fd0b": "Połącz środowisko, aby zobaczyć jego wtyczki.",
+  "8c56199a15cd9899": "Wczytywanie wtyczki…",
+  "2cde15126a347782": [
+    "Ta wtyczka nie jest zainstalowana na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i nie ma jej w żadnym źródle."
+  ],
+  "d972f4d966a38f75": "Strona internetowa",
+  "068d8b5061f5fac5": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Wtyczki na"
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "170aa460e42f54f1": "Szukasz rozszerzeń funkcji lub Peekaboo? Są w sekcji Wtyczki.",
+  "60b330d6c0b5f65c": "Wtyczki",
+  "705245fa7ef8e6e2": "rozszerzenia dodatki dodaj zainstaluj zaktualizuj włącz wyłącz odinstaluj przywróć",
+  "3ad82ee73b178040": "Nie udało się zmienić wtyczek",
+  "011ec6561fdca1e6": ["Zainstalować ", ["plugin"], "?"],
+  "463f6c6ab57bfbd2": ["Zastąpić ", ["plugin"], "?"],
+  "e04e10736f2fda85": "Zastąp pliki",
+  "4cc53425d8859700": ["Wyłączyć ", ["plugin"], "?"],
+  "285dcdebf50c6b9c": ["Odinstalować ", ["plugin"], "?"],
+  "07b773573e17e28a": "Odinstaluj",
+  "5a1324598e13a988": "Przywrócić poprzednie wtyczki dostawców?",
+  "1df64832e93084ca": "Przywrócić poprzednie wtyczki aplikacji?",
+  "6bb464666d35beac": "Przywróć",
+  "f577c5888cf9e8aa": "Te konta przestaną działać. Ich ustawienia zostaną zachowane.",
+  "afce69cc836f7912": [
+    "Wydawca: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Źródło: ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ". Wtyczka działa z pełnym dostępem do ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "3076edaf9f24fedf": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zmienia pliki wydania, które masz już zainstalowane. Zwykle wydawcy publikują wtedy nową wersję. Kontynuuj tylko, jeśli wiesz, skąd ta zmiana."
+  ],
+  "53b0e7ca997927a4": [
+    "Spowoduje to usunięcie wtyczki z ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Przywrócenie poprzedniego stanu jej nie odzyska."
+  ],
+  "0152673b88ac0a7a": "T3 Code zapomina też, na co jej pozwolono. Zapisane przez nią dane zostają.",
+  "83dc4859006a554c": [
+    "Spowoduje to cofnięcie ostatniej zmiany na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", na przykład instalacji lub aktualizacji. Nie przywróci odinstalowanej wtyczki."
+  ]
 }

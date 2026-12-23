@@ -249,7 +249,7 @@ const featureCompanion = Command.make("companion", {
   ...companionFlags,
 }).pipe(
   Command.withDescription(
-    "Verify and keep a trusted companion for one installed feature without enabling the companion itself. To load it, restart T3 Code, or choose Try again in Settings if the feature did not start.",
+    "Verify and keep a trusted companion for one installed feature without enabling the companion itself. To load it, restart T3 Code, or choose Try again under Settings → Plugins if the feature did not start.",
   ),
   Command.withHandler((input) =>
     withCompanion(input, (installer, source) =>

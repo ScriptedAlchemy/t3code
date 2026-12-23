@@ -32,7 +32,7 @@ Pass the paired **search feature** to `plugins feature add` and the **native com
 
 If the TraceDecay workspace is already enabled as a feature on this host, search uses its verified files and needs no separate setup. A digest saved with `plugins feature companion` takes priority.
 
-`plugins feature status` shows whether the companion is verified, not set up or damaged. Run `plugins feature companion` again to repair or replace it, and `plugins feature forget-companion example/tracedecay-search` to stop using it. If search did not start, you can then choose **Try again** in **Settings → Tools → Feature companions** instead of restarting. Replacing the companion of a running search needs a restart.
+`plugins feature status` shows whether the companion is verified, not set up or damaged. Run `plugins feature companion` again to repair or replace it, and `plugins feature forget-companion example/tracedecay-search` to stop using it. If search did not start, you can then choose **Try again** in **Settings → Plugins** instead of restarting. Replacing the companion of a running search needs a restart.
 
 Updating search from the same source or disabling it keeps the saved companion. T3 forgets it whenever search leaves or joins the feature selection, including through `install`, `rollback` and `uninstall`, and when search is replaced from another source. Set it up again afterwards.
 

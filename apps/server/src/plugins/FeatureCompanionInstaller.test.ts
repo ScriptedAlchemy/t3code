@@ -1408,7 +1408,6 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           expect(yield* service.manageCompanions({ action: "status" })).toEqual({
             releases: [{ title: "Example companion", manifestSha256: pin }],
             companions: [],
-            dependents: [],
             canRollback: false,
             canUninstall: true,
             overridden: false,
