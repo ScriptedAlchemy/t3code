@@ -41975,13 +41975,6 @@
     " entfernen?"
   ],
   "ecea0195303bda42": "Wird getestet…",
-  "5fca58d0700744a3": [
-    "Zu ",
-    [
-      "list"
-    ],
-    " hinzufügen"
-  ],
   "b019f1079e9ff531": "Gespeicherten Wert behalten",
   "5eaa72a3526a18c0": "Gespeicherten Wert entfernen",
   "9f8b5fb5ba56ac5b": "Diese Verbindung darf keine Anbieter verwalten und kann die Optionen dieses Plugins daher nicht sehen.",
@@ -42019,7 +42012,6 @@
   "0b44371e5853ce19": "Du fügst diese Konten unter „Anbieter“ hinzu und änderst sie dort.",
   "1453b02a6b39e44e": "Jedes Konto wählt seine Verbindung unter „Anbieter“.",
   "9ae7dc472548fd0b": "Verbinde eine Umgebung, um ihre Plugins zu sehen.",
-  "8c56199a15cd9899": "Plugin wird geladen…",
   "2cde15126a347782": [
     "Dieses Plugin ist auf ",
     {
@@ -42148,5 +42140,25 @@
     },
     " führt dieses Plugin aus, aber diese App hat es nicht geladen. Wenn Neuladen nicht hilft, installiere das Plugin auf dem Rechner, der die App bereitstellt."
   ],
-  "99d0664a2e0b92a1": "Plugin-Änderungen gelten nach dem Neustart. Beende die T3-Code-App auf diesem Rechner und öffne sie wieder, oder starte den Server neu, wenn er ohne die App läuft. Ein Neustart stoppt laufende Agenten."
+  "99d0664a2e0b92a1": "Plugin-Änderungen gelten nach dem Neustart. Beende die T3-Code-App auf diesem Rechner und öffne sie wieder, oder starte den Server neu, wenn er ohne die App läuft. Ein Neustart stoppt laufende Agenten.",
+  "0eaff39ddd09585f": "Plugin wird geladen…",
+  "6aab57afadf6f153": "Vor der Installation",
+  "ecd547300ae54f58": "Neustart erforderlich",
+  "24217a4efe22ecb1": "Neuer Eintrag",
+  "0cca44fa7b306a41": [
+    "Plugins können alles lesen, ändern und ausführen, was T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kann. Installiere nur Plugins von Herausgebern, denen du vertraust."
+  ],
+  "2445c58bd3dfb945": [
+    "Das Plugin startet, nachdem du T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " neu gestartet hast. Falls es Optionen hat, legst du sie auf dieser Seite fest."
+  ]
 }

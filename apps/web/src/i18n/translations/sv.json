@@ -41915,12 +41915,6 @@
     "?"
   ],
   "ecea0195303bda42": "Testar…",
-  "5fca58d0700744a3": [
-    "Lägg till i ",
-    [
-      "list"
-    ]
-  ],
   "b019f1079e9ff531": "Behåll det sparade värdet",
   "5eaa72a3526a18c0": "Ta bort det sparade värdet",
   "9f8b5fb5ba56ac5b": "Den här anslutningen kan inte hantera leverantörer och kan därför inte se pluginets alternativ.",
@@ -41958,7 +41952,6 @@
   "0b44371e5853ce19": "Du lägger till och ändrar de här kontona under Leverantörer.",
   "1453b02a6b39e44e": "Varje konto väljer sin egen anslutning under Leverantörer.",
   "9ae7dc472548fd0b": "Anslut en miljö för att se dess plugins.",
-  "8c56199a15cd9899": "Läser in plugin…",
   "2cde15126a347782": [
     "Det här pluginet är inte installerat på ",
     {
@@ -42091,5 +42084,25 @@
     },
     " kör pluginet, men den här appen har inte läst in det. Om det inte hjälper att läsa in igen installerar du pluginet på datorn som tillhandahåller appen."
   ],
-  "99d0664a2e0b92a1": "Pluginändringar börjar gälla efter omstarten. Avsluta T3 Code-appen på den datorn och öppna den igen, eller starta om servern om den körs utan appen. En omstart stoppar agenter som körs."
+  "99d0664a2e0b92a1": "Pluginändringar börjar gälla efter omstarten. Avsluta T3 Code-appen på den datorn och öppna den igen, eller starta om servern om den körs utan appen. En omstart stoppar agenter som körs.",
+  "0eaff39ddd09585f": "Läser in plugin…",
+  "6aab57afadf6f153": "Innan du installerar",
+  "ecd547300ae54f58": "Omstart krävs",
+  "24217a4efe22ecb1": "Ny post",
+  "0cca44fa7b306a41": [
+    "Plugin kan läsa, ändra och köra allt som T3 Code kan på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Installera bara från utgivare du litar på."
+  ],
+  "2445c58bd3dfb945": [
+    "Pluginet startar när du har startat om T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Om det har alternativ ställer du in dem på den här sidan."
+  ]
 }

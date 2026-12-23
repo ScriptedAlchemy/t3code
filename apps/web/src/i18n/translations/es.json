@@ -42009,12 +42009,6 @@
     "?"
   ],
   "ecea0195303bda42": "Probando…",
-  "5fca58d0700744a3": [
-    "Añadir a ",
-    [
-      "list"
-    ]
-  ],
   "b019f1079e9ff531": "Conservar el valor guardado",
   "5eaa72a3526a18c0": "Quitar el valor guardado",
   "9f8b5fb5ba56ac5b": "Esta conexión no puede gestionar proveedores, así que no puede ver las opciones de este plugin.",
@@ -42052,7 +42046,6 @@
   "0b44371e5853ce19": "Estas cuentas se añaden y se cambian en Proveedores.",
   "1453b02a6b39e44e": "Cada cuenta elige su propia conexión en Proveedores.",
   "9ae7dc472548fd0b": "Conecta un entorno para ver sus plugins.",
-  "8c56199a15cd9899": "Cargando plugin…",
   "2cde15126a347782": [
     "Este plugin no está instalado en ",
     {
@@ -42185,5 +42178,25 @@
     },
     " ejecuta este plugin, pero esta app no lo ha cargado. Si recargar no funciona, instala el plugin en el equipo que sirve la app."
   ],
-  "99d0664a2e0b92a1": "Los cambios en los plugins se aplican tras el reinicio. Cierra por completo la app de T3 Code en ese equipo y vuelve a abrirla, o reinicia su servidor si funciona sin la app. Reiniciar detiene los agentes en ejecución."
+  "99d0664a2e0b92a1": "Los cambios en los plugins se aplican tras el reinicio. Cierra por completo la app de T3 Code en ese equipo y vuelve a abrirla, o reinicia su servidor si funciona sin la app. Reiniciar detiene los agentes en ejecución.",
+  "0eaff39ddd09585f": "Cargando plugin…",
+  "6aab57afadf6f153": "Antes de instalar",
+  "ecd547300ae54f58": "Reinicio necesario",
+  "24217a4efe22ecb1": "Nueva entrada",
+  "0cca44fa7b306a41": [
+    "Los plugins pueden leer, cambiar y ejecutar todo lo que T3 Code puede en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Instala solo los de quienes confíes."
+  ],
+  "2445c58bd3dfb945": [
+    "El plugin se inicia después de reiniciar T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Si tiene opciones, se configuran en esta página."
+  ]
 }

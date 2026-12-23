@@ -42018,12 +42018,6 @@
     "?"
   ],
   "ecea0195303bda42": "Testing…",
-  "5fca58d0700744a3": [
-    "Add to ",
-    [
-      "list"
-    ]
-  ],
   "b019f1079e9ff531": "Keep the saved value",
   "5eaa72a3526a18c0": "Remove the saved value",
   "9f8b5fb5ba56ac5b": "This connection can't manage providers, so it can't see this plugin's options.",
@@ -42061,7 +42055,6 @@
   "0b44371e5853ce19": "You add and change these accounts in Providers.",
   "1453b02a6b39e44e": "Each account chooses its own connection in Providers.",
   "9ae7dc472548fd0b": "Connect an environment to see its plugins.",
-  "8c56199a15cd9899": "Loading plugin…",
   "2cde15126a347782": [
     "This plugin isn't installed on ",
     {
@@ -42194,5 +42187,25 @@
     },
     " runs this plugin, but this app hasn't loaded it. If reloading doesn't help, install the plugin on the machine that serves the app."
   ],
-  "99d0664a2e0b92a1": "Plugin changes start after the restart. Quit and reopen the T3 Code app on that machine, or restart its server if it runs without the app. Restarting stops running agents."
+  "99d0664a2e0b92a1": "Plugin changes start after the restart. Quit and reopen the T3 Code app on that machine, or restart its server if it runs without the app. Restarting stops running agents.",
+  "0eaff39ddd09585f": "Loading plugin…",
+  "6aab57afadf6f153": "Before you install",
+  "ecd547300ae54f58": "Restart needed",
+  "24217a4efe22ecb1": "New entry",
+  "0cca44fa7b306a41": [
+    "Plugins can read, change and run anything T3 Code can on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Install only from publishers you trust."
+  ],
+  "2445c58bd3dfb945": [
+    "The plugin starts after you restart T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". If it has options, you set them on this page."
+  ]
 }

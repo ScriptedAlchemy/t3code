@@ -16,10 +16,11 @@ import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { deriveProviderInstanceEntry } from "../../providerInstances";
-import { useEnvironments } from "../../state/environments";
+import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSettingsPages } from "../plugins/pluginPageSettings";
 import { findCatalogPlugin, pluginDisplayText } from "./pluginCatalog.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -113,6 +114,25 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
     change: (input: PluginChangeInput, key?: string) =>
       run(key ?? input.action, change({ environmentId, input })),
   };
+}
+
+/** A plugin's name for page chrome, or null until something on this environment names it. */
+export function usePluginTitle(
+  environment: EnvironmentPresentation | null,
+  pluginId: string,
+  source: string | undefined,
+) {
+  const listed = environment?.serverConfig?.environment.capabilities.pluginCatalog === true;
+  const { data } = useEnvironmentQuery(
+    environment && listed
+      ? serverEnvironment.pluginCatalog({
+          environmentId: environment.environmentId,
+          input: PLUGIN_LIST_INPUT,
+        })
+      : null,
+  );
+  const page = useSettingsPages().find((entry) => entry.pluginId === pluginId);
+  return (data && findCatalogPlugin(data, pluginId, source)?.title) ?? page?.title ?? null;
 }
 
 type WithoutPlugin<Input> = Input extends unknown ? Omit<Input, "pluginId"> : never;

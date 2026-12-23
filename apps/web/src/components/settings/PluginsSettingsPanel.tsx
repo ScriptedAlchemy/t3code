@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   PluginCatalog,
   PluginCatalogEntry,
+  PluginKind,
   PluginRegistryStatus,
 } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -19,7 +20,13 @@ import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
 import { FeatureStartupSection } from "./FeatureStartupRows";
-import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
+import {
+  OfficialBadge,
+  PluginIcon,
+  PluginLoadError,
+  PluginNotices,
+  PluginStateBadge,
+} from "./PluginNotices";
 import { usePluginCatalog, usePluginEnvironment } from "./pluginCatalog";
 import { isOfficialPlugin, pluginLists, pluginOrigin, pluginSource } from "./pluginCatalog.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -64,7 +71,7 @@ function UnmanagedPlugins({ environmentLabel }: { readonly environmentLabel: str
       {pages.length > 0 ? (
         <SettingsSection title={gt`Installed`}>
           {pages.map((page) => (
-            <PluginRow key={page.id} pluginId={page.pluginId} title={page.title} />
+            <PluginRow key={page.id} pluginId={page.pluginId} kind="feature" title={page.title} />
           ))}
         </SettingsSection>
       ) : null}
@@ -74,6 +81,7 @@ function UnmanagedPlugins({ environmentLabel }: { readonly environmentLabel: str
 
 function PluginRow({
   pluginId,
+  kind,
   source,
   title,
   badge,
@@ -82,6 +90,7 @@ function PluginRow({
   children,
 }: {
   readonly pluginId: string;
+  readonly kind: PluginKind;
   /** The registry of this listing. An installed plugin keeps it for when it is uninstalled. */
   readonly source?: string | undefined;
   readonly title: string;
@@ -94,7 +103,8 @@ function PluginRow({
     <SettingsRow
       className="relative hover:bg-accent/30"
       title={
-        <span className="flex flex-wrap items-center gap-1.5">
+        <span className="flex flex-wrap items-center gap-2">
+          <PluginIcon kind={kind} />
           <Link
             to="/settings/plugins/$"
             params={{ _splat: pluginId }}
@@ -238,6 +248,7 @@ function PluginList({
               <PluginRow
                 key={plugin.pluginId}
                 pluginId={plugin.pluginId}
+                kind={plugin.kind}
                 source={plugin.registryId}
                 title={plugin.title}
                 badge={<PluginStateBadge plugin={plugin} />}
@@ -374,6 +385,7 @@ const AvailableRow = memo(function AvailableRow({
   return (
     <PluginRow
       pluginId={plugin.pluginId}
+      kind={plugin.kind}
       source={plugin.registryId}
       title={plugin.title}
       badge={

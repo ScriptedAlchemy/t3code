@@ -49472,12 +49472,6 @@
     "?"
   ],
   "ecea0195303bda42": "Testowanie…",
-  "5fca58d0700744a3": [
-    "Dodaj do: ",
-    [
-      "list"
-    ]
-  ],
   "b019f1079e9ff531": "Zachowaj zapisaną wartość",
   "5eaa72a3526a18c0": "Usuń zapisaną wartość",
   "9f8b5fb5ba56ac5b": "To połączenie nie może zarządzać dostawcami, więc nie widzi opcji tej wtyczki.",
@@ -49515,7 +49509,6 @@
   "0b44371e5853ce19": "Te konta dodajesz i zmieniasz w sekcji Dostawcy.",
   "1453b02a6b39e44e": "Każde konto wybiera własne połączenie w sekcji Dostawcy.",
   "9ae7dc472548fd0b": "Połącz środowisko, aby zobaczyć jego wtyczki.",
-  "8c56199a15cd9899": "Wczytywanie wtyczki…",
   "2cde15126a347782": [
     "Ta wtyczka nie jest zainstalowana na ",
     {
@@ -49649,5 +49642,25 @@
     },
     " używa tej wtyczki, ale ta aplikacja jej nie wczytała. Jeśli ponowne wczytanie nie pomoże, zainstaluj wtyczkę na komputerze, który udostępnia aplikację."
   ],
-  "99d0664a2e0b92a1": "Zmiany wtyczek zaczną działać po ponownym uruchomieniu. Zamknij aplikację T3 Code na tym komputerze i otwórz ją ponownie albo uruchom ponownie jej serwer, jeśli działa bez aplikacji. Ponowne uruchomienie zatrzymuje działających agentów."
+  "99d0664a2e0b92a1": "Zmiany wtyczek zaczną działać po ponownym uruchomieniu. Zamknij aplikację T3 Code na tym komputerze i otwórz ją ponownie albo uruchom ponownie jej serwer, jeśli działa bez aplikacji. Ponowne uruchomienie zatrzymuje działających agentów.",
+  "0eaff39ddd09585f": "Wczytywanie wtyczki…",
+  "6aab57afadf6f153": "Przed instalacją",
+  "ecd547300ae54f58": "Wymagane ponowne uruchomienie",
+  "24217a4efe22ecb1": "Nowy wpis",
+  "0cca44fa7b306a41": [
+    "Wtyczki mogą odczytywać, zmieniać i uruchamiać wszystko to, co T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Instaluj tylko wtyczki zaufanych wydawców."
+  ],
+  "2445c58bd3dfb945": [
+    "Wtyczka zacznie działać po ponownym uruchomieniu T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Jeśli ma opcje, ustawisz je na tej stronie."
+  ]
 }
