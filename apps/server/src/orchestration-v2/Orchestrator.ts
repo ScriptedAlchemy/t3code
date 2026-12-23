@@ -5201,6 +5201,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ownerNodeId: null,
           nativeThreadRef: command.importedNativeThread.ref,
           nativeConversationHeadRef: null,
+          nativeHistory: null,
           status: "not_loaded",
           firstRunOrdinal: null,
           lastRunOrdinal: null,

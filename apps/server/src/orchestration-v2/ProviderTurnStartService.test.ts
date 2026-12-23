@@ -3623,6 +3623,52 @@ effectIt.effect.each(["not_loaded"] as const)(
     }),
 );
 
+effectIt.effect("keeps the stored native history marker when signing out", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "/logout", previousNativeSession: true });
+    const initial = harness.projection();
+    const targetId = ProviderThreadId.make("new-provider-thread");
+    const oldMarker = { origin: "source-session", replacing: "source-session" };
+    const storedMarker = { origin: "source-session" };
+    harness.setProjection({
+      ...initial,
+      providerThreads: initial.providerThreads.map((thread) =>
+        thread.id === targetId
+          ? {
+              ...thread,
+              nativeThreadRef: {
+                driver: thread.driver,
+                nativeId: "replacement-session",
+                strength: "strong" as const,
+              },
+              nativeHistory: oldMarker,
+            }
+          : thread,
+      ),
+    });
+    // Another write commits the replacement while sign-out is being handled.
+    harness.tryHandlePromptCommand.mockImplementation(() => {
+      const current = harness.projection();
+      harness.setProjection({
+        ...current,
+        providerThreads: current.providerThreads.map((thread) =>
+          thread.id === targetId ? { ...thread, nativeHistory: storedMarker } : thread,
+        ),
+      });
+      return Effect.succeed(true);
+    });
+
+    yield* harness.start;
+
+    const row = harness.projection().providerThreads.find((thread) => thread.id === targetId);
+    expect(row?.nativeHistory).toEqual(storedMarker);
+    expect(
+      row?.nativeHistory?.replacing !== undefined &&
+        row.nativeHistory.replacing !== row.nativeThreadRef?.nativeId,
+    ).toBe(false);
+  }),
+);
+
 effectIt.effect.each([
   { name: "an agent", createdBy: "agent" as const },
   // A scheduled delivery keeps its task author's createdBy.
