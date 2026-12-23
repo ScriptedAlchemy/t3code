@@ -3508,7 +3508,8 @@
   "d4c2ae84e841347e": ["Dadurch werden ", ["count"], " gruppierte Projekteinträge entfernt."],
   "883dcb0264d65bf1": "Diese Threads und alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
   "f8991a490732b907": "Alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
-  "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
+  "f0f93e6377406b2d": "Von Plugins für dieses Projekt gespeicherte Daten werden ebenfalls gelöscht. Dateien auf der Festplatte bleiben erhalten.",
+  "4fa595c89e45eb46": "Von Plugins für diesen Checkout gespeicherte Daten werden ebenfalls gelöscht. Dateien auf der Festplatte bleiben erhalten.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
   "fc2ffe5f298d89fa": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende T3 Code und öffne es erneut.",
@@ -3658,7 +3659,21 @@
   "0a4087a49999bc9d": "Integrierter Chat",
   "a7cf1b9a8ae7570b": "Startet neue Threads als normale Chats.",
   "e924b08b4c9577cc": "Standard der Distribution",
-  "d491007c7a99a079": "Standard der Distribution (von diesem Server nicht deklariert)",
+  "245d86d821ce389b": [
+    "Der Standard der Distribution kann hier nicht ausgeführt werden: ",
+    ["environments"],
+    ". Neue Threads, die ihn verwenden, werden dort abgelehnt."
+  ],
+  "f4e0ab0625ab5237": [
+    "Hier ist kein Standard der Distribution deklariert: ",
+    ["environments"],
+    ". Neue Threads, die ihn verwenden, werden dort abgelehnt."
+  ],
+  "c16414475330f80b": [
+    "Es ist nicht bekannt, ob hier ein Standard der Distribution deklariert ist: ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Startet",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " in ", ["elapsed"]],
@@ -18228,8 +18243,8 @@
   "49acdb7e15af8e7b": "Gefahrenzone",
   "a7e28cc09bb85621": "Checkout entfernen",
   "728196a992e71c49": "Dieses Projekt überall entfernen",
-  "d58cd2a76b084587": "Löscht die Checkout-Einträge des ausgewählten Rechners und ihre Threads. Andere Rechner und Dateien auf der Festplatte bleiben unberührt.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Löscht die Checkout-Einträge des ausgewählten Rechners, ihre Threads und zugehörige Plugin-Daten. Andere Rechner und Dateien auf der Festplatte bleiben unberührt.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
@@ -18237,17 +18252,17 @@
         "one": [
           "Löscht ",
           ["count"],
-          " Checkout-Eintrag und seine Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."
+          " Checkout-Eintrag, seine Threads und zugehörige Plugin-Daten auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."
         ],
         "other": [
           "Löscht alle ",
           ["count"],
-          " Checkout-Einträge und ihre Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."
+          " Checkout-Einträge, ihre Threads und zugehörige Plugin-Daten auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Löscht den Projekteintrag und seine Threads. Dateien auf der Festplatte bleiben unberührt.",
+  "e02c97ba72a92cc5": "Löscht den Projekteintrag, seine Threads und zugehörige Plugin-Daten. Dateien auf der Festplatte bleiben unberührt.",
   "c10045b02d70533f": "Alle Einträge entfernen",
   "49336f518559291d": "Globalen Standard verwenden",
   "fc1af5f5b59bca35": "Dieser Checkout ist im ausgewählten Projekt und in der ausgewählten Umgebung nicht mehr verfügbar.",

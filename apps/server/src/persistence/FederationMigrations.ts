@@ -167,6 +167,13 @@ export const federationEntries = [
     () => import("./FederationMigrations/156_TurnItemEvidenceRevisions.ts"),
     [],
   ],
+  [
+    157,
+    "AttachmentRemovals",
+    () => import("./FederationMigrations/157_AttachmentRemovals.ts"),
+    ["orchestration_v2_attachment_removals"],
+    ["orchestration_v2_projection_messages_files_idx"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);
