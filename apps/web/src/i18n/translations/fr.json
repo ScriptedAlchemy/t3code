@@ -25515,6 +25515,14 @@
   "1453b02a6b39e44e": "Chaque compte choisit sa propre connexion dans Fournisseurs.",
   "9ae7dc472548fd0b": "Connectez un environnement pour voir ses plugins.",
   "8c56199a15cd9899": "Chargement du plugin…",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’obtient pas ce plugin de la source indiquée dans ce lien, mais une autre source le propose."
+  ],
+  "772b45760857f50f": "Afficher l’autre entrée",
   "2cde15126a347782": [
     "Ce plugin n’est pas installé sur ",
     {

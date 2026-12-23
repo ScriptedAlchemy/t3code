@@ -25394,6 +25394,14 @@
   "1453b02a6b39e44e": "Cada conta escolhe a própria conexão em Provedores.",
   "9ae7dc472548fd0b": "Conecte um ambiente para ver os plugins dele.",
   "8c56199a15cd9899": "Carregando plugin…",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não obtém este plugin da fonte deste link, mas outra fonte o lista."
+  ],
+  "772b45760857f50f": "Mostrar a outra entrada",
   "2cde15126a347782": [
     "Este plugin não está instalado em ",
     {

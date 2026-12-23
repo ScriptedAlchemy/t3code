@@ -27099,6 +27099,15 @@
   "1453b02a6b39e44e": "Każde konto wybiera własne połączenie w sekcji Dostawcy.",
   "9ae7dc472548fd0b": "Połącz środowisko, aby zobaczyć jego wtyczki.",
   "8c56199a15cd9899": "Wczytywanie wtyczki…",
+  "324994b59ffaf94f": [
+    "Na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ta wtyczka nie jest dostępna ze źródła podanego w tym linku, ale jest w innym źródle."
+  ],
+  "772b45760857f50f": "Pokaż drugi wpis",
   "2cde15126a347782": [
     "Ta wtyczka nie jest zainstalowana na ",
     {

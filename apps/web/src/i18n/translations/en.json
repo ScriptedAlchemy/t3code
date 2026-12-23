@@ -25083,6 +25083,14 @@
   "1453b02a6b39e44e": "Each account chooses its own connection in Providers.",
   "9ae7dc472548fd0b": "Connect an environment to see its plugins.",
   "8c56199a15cd9899": "Loading plugin…",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " doesn't get this plugin from the source in this link, but another source lists it."
+  ],
+  "772b45760857f50f": "Show the other listing",
   "2cde15126a347782": [
     "This plugin isn't installed on ",
     {

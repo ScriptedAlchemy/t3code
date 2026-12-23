@@ -25222,6 +25222,14 @@
   "1453b02a6b39e44e": "Varje konto väljer sin egen anslutning under Leverantörer.",
   "9ae7dc472548fd0b": "Anslut en miljö för att se dess plugins.",
   "8c56199a15cd9899": "Läser in plugin…",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " får inte det här pluginet från källan i länken, men en annan källa har det."
+  ],
+  "772b45760857f50f": "Visa den andra posten",
   "2cde15126a347782": [
     "Det här pluginet är inte installerat på ",
     {

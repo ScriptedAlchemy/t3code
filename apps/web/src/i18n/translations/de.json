@@ -25454,6 +25454,14 @@
   "1453b02a6b39e44e": "Jedes Konto wählt seine Verbindung unter „Anbieter“.",
   "9ae7dc472548fd0b": "Verbinde eine Umgebung, um ihre Plugins zu sehen.",
   "8c56199a15cd9899": "Plugin wird geladen…",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bezieht dieses Plugin nicht aus der Quelle in diesem Link, aber eine andere Quelle führt es auf."
+  ],
+  "772b45760857f50f": "Anderen Eintrag anzeigen",
   "2cde15126a347782": [
     "Dieses Plugin ist auf ",
     {
