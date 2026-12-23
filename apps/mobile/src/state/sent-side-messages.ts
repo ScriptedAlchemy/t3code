@@ -14,6 +14,7 @@ import {
   type SentSideMessage,
   type SideMessageIds,
 } from "./use-composer-drafts";
+import { sameSideQuestionContent, splitSideQuestionDraft } from "./side-question";
 
 export interface SideMessageAttempt {
   readonly ids: SideMessageIds;
@@ -30,15 +31,25 @@ export function sideSendDraft(
   threadMode?: RuntimeMode,
   content: "question" | "composer" = "question",
 ): ComposerDraft {
-  const saved = shownMessage(draft)?.draft;
-  if (!saved) return draft;
+  const shown = shownMessage(draft);
+  const saved = shown?.draft;
   const current = draft.runtimeMode ?? threadMode;
-  return {
-    ...(content === "composer" ? draft : saved),
-    modelSelection: saved.modelSelection,
-    interactionMode: saved.interactionMode,
-    runtimeMode: sideMessageRuntimeMode(saved.runtimeMode, current),
+  const withSideSettings = (base: ComposerDraft): ComposerDraft => {
+    const settings = saved ?? draft;
+    const runtimeMode = sideMessageRuntimeMode(settings.runtimeMode, current);
+    return {
+      ...base,
+      ...(settings.modelSelection ? { modelSelection: settings.modelSelection } : {}),
+      ...(settings.interactionMode ? { interactionMode: settings.interactionMode } : {}),
+      ...(runtimeMode ? { runtimeMode } : {}),
+    };
   };
+  if (content === "composer") {
+    return saved ? withSideSettings(draft) : draft;
+  }
+  const parts = splitSideQuestionDraft(draft, shown);
+  if (!parts) return draft;
+  return withSideSettings(parts.question);
 }
 
 const SAVE_TIMEOUT_MS = 5_000;
@@ -70,14 +81,16 @@ export async function sendSideMessage(input: {
   const { draftKey, settings, reusable } = input;
   const live = getComposerDraftSnapshot(draftKey);
   const shown = shownMessage(live);
-  const makeIds = (shown?: SentSideMessage, reusable?: UnconfirmedSideChatFork | null) => ({
-    targetThreadId: shown?.targetThreadId ?? reusable?.targetThreadId ?? ThreadId.make(uuidv4()),
-    forkCommandId: shown?.forkCommandId ?? reusable?.commandId ?? CommandId.make(uuidv4()),
-    commandId: shown?.commandId ?? CommandId.make(uuidv4()),
-    messageId: shown?.messageId ?? MessageId.make(uuidv4()),
+  const makeIds = (saved?: SentSideMessage, fork?: UnconfirmedSideChatFork | null) => ({
+    targetThreadId: saved?.targetThreadId ?? fork?.targetThreadId ?? ThreadId.make(uuidv4()),
+    forkCommandId: saved?.forkCommandId ?? fork?.commandId ?? CommandId.make(uuidv4()),
+    commandId: saved?.commandId ?? CommandId.make(uuidv4()),
+    messageId: saved?.messageId ?? MessageId.make(uuidv4()),
   });
   const { sentSideMessages: _messages, freshContext: _clear, ...draft } = sideSendDraft(live);
-  let ids = makeIds(shown, reusable);
+  const sameQuestion = shown !== undefined && sameSideQuestionContent(draft, shown.draft);
+  const reusableFork = shown === undefined ? reusable : null;
+  let ids = makeIds(sameQuestion ? shown : undefined, reusableFork);
   let message: SentSideMessage = { ...ids, status: "sending", draft: { ...draft, ...settings } };
   if (!(await saveBeforeSending(draftKey, message).catch(() => false))) {
     settleSentSideMessage(draftKey, ids.messageId, false, message);
@@ -88,7 +101,7 @@ export async function sendSideMessage(input: {
       get ids() {
         return ids;
       },
-      sentBefore: shown !== undefined || reusable != null,
+      sentBefore: sameQuestion || reusableFork != null,
       replaceIds: async () => {
         const previous = message;
         ids = makeIds();

@@ -35,8 +35,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
-import { parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import { parseSideChatCommand, splitSideQuestion } from "@t3tools/shared/composerTrigger";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -51,6 +50,12 @@ import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
 import { discardAfterSideMessageLookup } from "./side-message-lookup";
+import {
+  hasInlineSideMarker,
+  sameSideQuestionContent,
+  savedQuestionStillInText,
+  splitSideQuestionDraft,
+} from "./side-question";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
@@ -779,13 +784,19 @@ function restoreMissingComposerFileReferences(
   const context = changed ? referencedComposerContext(text, draft.context) : draft.context;
   const records = [...(context?.records ?? [])];
   const usedIds = new Set<string>(records.map((record) => record.contextId));
+  const occurrences = collectComposerContextReferences(text);
   const referenced = new Set(
-    collectComposerContextReferences(text).map(
-      (reference) => `${reference.kind}:${reference.contextId}`,
+    occurrences.map((reference) => `${reference.kind}:${reference.contextId}`),
+  );
+  const referencedIds = new Set(occurrences.map((reference) => reference.contextId));
+  const savedSideAttachmentIds = new Set(
+    (draft.sentSideMessages ?? []).flatMap((message) =>
+      message.draft.attachments.map((attachment) => attachment.id),
     ),
   );
   for (const attachment of attachments) {
     if (
+      savedSideAttachmentIds.has(attachment.id) ||
       attachment.type === "image" ||
       imageMimeType(attachment) !== null ||
       videoMimeType(attachment) !== null ||
@@ -808,7 +819,7 @@ function restoreMissingComposerFileReferences(
       changed = true;
     }
     const key = `${record.kind}:${record.contextId}`;
-    if (referenced.has(key)) continue;
+    if (referenced.has(key) || referencedIds.has(record.contextId)) continue;
     text += `${text.length > 0 && !/\s$/.test(text) ? " " : ""}${formatComposerContextReference(record)} `;
     referenced.add(key);
     changed = true;
@@ -870,66 +881,13 @@ function appendSideContent(
   };
 }
 
-/**
- * Editing, sending or clearing a message that came back makes the draft a new one. Its ids go at
- * once: the same words typed again later are another message, which the server would then ignore.
- */
-function forgetEditedSideMessages(drafts: Record<string, ComposerDraft>) {
-  let next = drafts;
-  for (const [key, draft] of Object.entries(drafts)) {
-    const messages = draft.sentSideMessages;
-    const shown = messages?.find(({ status }) => status === "shown");
-    if (!messages || !shown?.before) continue;
-    const before = shown.before;
-    const sent = shown.draft;
-    const displayed = appendSideContent(before, sent);
-    if (
-      draft.text === displayed.text &&
-      Equal.equals(displayed.context, draft.context) &&
-      displayed.attachments.length === draft.attachments.length &&
-      displayed.attachments.every((file, i) => file === draft.attachments[i])
-    )
-      continue;
-    // Removing or editing the prefix alone must not authorize a second run of the same question.
-    const suffix = `\n\n${shown.draft.text}`;
-    const prefix =
-      draft.text === shown.draft.text
-        ? ""
-        : draft.text.endsWith(suffix)
-          ? draft.text.slice(0, -suffix.length)
-          : null;
-    const sentIds = new Set(sent.attachments.map(({ id }) => id));
-    const attachments = draft.attachments.filter(({ id }) => sentIds.has(id));
-    const newer = draft.attachments.filter(({ id }) => !sentIds.has(id));
-    const updated =
-      prefix === null
-        ? null
-        : {
-            text: prefix,
-            context: referencedComposerContext(prefix, draft.context),
-            attachments: newer,
-          };
-    const unchanged =
-      updated &&
-      attachments.length === sent.attachments.length &&
-      (updated.text.length > 0 ||
-        newer.every(({ id }) => before.attachments.some((file) => file.id === id))) &&
-      Equal.equals(appendSideContent(updated, sent).context, draft.context);
-    const kept = unchanged
-      ? messages.map((entry) =>
-          entry === shown ? { ...entry, before: updated, draft: { ...sent, attachments } } : entry,
-        )
-      : messages.filter((entry) => entry !== shown);
-    if (!unchanged) {
-      if (shown.onDiscard) shown.onDiscard();
-      else discardAfterSideMessageLookup(key, shown.messageId);
-    }
-    next = withComposerDraft(next, key, {
-      ...draft,
-      sentSideMessages: kept.length ? kept : undefined,
-    });
-  }
-  return next;
+function shownSideMessage(draft: ComposerDraft): SentSideMessage | undefined {
+  return draft.sentSideMessages?.find(({ status }) => status === "shown");
+}
+
+function retireSideMessage(draftKey: string, message: SentSideMessage): void {
+  if (message.onDiscard) message.onDiscard();
+  else discardAfterSideMessageLookup(draftKey, message.messageId);
 }
 
 function withComposerDraft(
@@ -975,19 +933,50 @@ export function migrateLegacyNewTaskDraft(
   ];
 }
 
-/** After a restart only the server knows which attempts arrived. */
+/** After a restart the server still knows which attempts arrived; shown text stays on screen. */
 function hydrateSentSideMessages({
   sentSideMessages,
   ...draft
 }: typeof ComposerDraftSchema.Type): ComposerDraft {
   if (!sentSideMessages?.length) return draft;
+  const restored: SentSideMessage[] = sentSideMessages.map(({ draft: sent, ...ids }) => ({
+    ...ids,
+    draft: sent,
+    status: "unconfirmed",
+  }));
+  const baseDraft: ComposerDraft = { ...draft, sentSideMessages: restored };
+  const split = splitSideQuestion(draft.text);
+  let shownIndex = -1;
+  for (let index = restored.length - 1; index >= 0; index -= 1) {
+    const entry = restored[index]!;
+    const parts = split ? splitSideQuestionDraft(baseDraft, entry) : null;
+    if (parts && sameSideQuestionContent(parts.question, entry.draft)) {
+      shownIndex = index;
+      break;
+    }
+  }
+  if (shownIndex < 0 && hasInlineSideMarker(draft.text)) {
+    for (let index = restored.length - 1; index >= 0; index -= 1) {
+      if (savedQuestionStillInText(draft.text, restored[index]!)) {
+        shownIndex = index;
+        break;
+      }
+    }
+  }
+  if (shownIndex < 0 && split) shownIndex = restored.length - 1;
+  if (shownIndex < 0) return baseDraft;
+  const entry = restored[shownIndex]!;
+  const parts = splitSideQuestionDraft(baseDraft, entry);
+  const shown: SentSideMessage = {
+    ...entry,
+    status: "shown",
+    ...(parts ? { before: parts.note } : {}),
+  };
   return {
     ...draft,
-    sentSideMessages: sentSideMessages.map(({ draft: sent, ...ids }) => ({
-      ...ids,
-      draft: sent,
-      status: "unconfirmed",
-    })),
+    sentSideMessages: restored.map((candidate, index) =>
+      index === shownIndex ? shown : candidate,
+    ),
   };
 }
 
@@ -1085,16 +1074,20 @@ const pendingSideDrafts = new WeakMap<ComposerDraft, ComposerDraft>();
 const returnDraft = (draft: ComposerDraft) => pendingSideDrafts.get(draft) ?? draft;
 
 function draftToSave({ sentSideMessages, ...draft }: ComposerDraft) {
-  // The display is a projection. Persist each part once, so a kill never separates text from IDs.
-  const before = sentSideMessages?.find(({ status }) => status === "shown")?.before;
-  const content = before ? { ...draft, ...before } : draft;
+  // Keep the text on screen in the draft itself; every stored question still parses as a command.
+  const messages = sentSideMessages?.filter(
+    (message) =>
+      message.status !== "shown" ||
+      splitSideQuestion(draft.text) !== null ||
+      (hasInlineSideMarker(draft.text) && savedQuestionStillInText(draft.text, message)),
+  );
   return {
-    ...content,
-    ...(content.restoredMessages && {
-      restoredMessages: withoutDeletedMessages(content.restoredMessages, content.text),
+    ...draft,
+    ...(draft.restoredMessages && {
+      restoredMessages: withoutDeletedMessages(draft.restoredMessages, draft.text),
     }),
-    ...(sentSideMessages?.length && {
-      sentSideMessages: sentSideMessages.map(
+    ...(messages?.length && {
+      sentSideMessages: messages.map(
         ({ status: _status, before: _before, onDiscard: _onDiscard, ...message }) => ({
           ...message,
           draft: returnDraft(message.draft),
@@ -1472,7 +1465,6 @@ function suspendSideMessages(draft: ComposerDraft, keepActive = false): Composer
   if (!messages?.length) return draft;
   return {
     ...draft,
-    ...messages.find((entry) => entry.status === "shown")?.before,
     sentSideMessages: messages.map((message) => {
       if (keepActive && message.status === "sending") return message;
       const { before: _before, onDiscard: _discard, ...entry } = message;
@@ -1640,6 +1632,38 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
           : live;
         const ids = new Set(existing?.sentSideMessages?.map((entry) => entry.messageId));
         const attachmentIds = new Set(existing?.attachments.map((attachment) => attachment.id));
+        const existingSide = existing
+          ? (shownSideMessage(existing) ?? existing.sentSideMessages?.[0])
+          : undefined;
+        const existingParts =
+          existing && existingSide ? splitSideQuestionDraft(existing, existingSide) : null;
+        const mergedText = existing
+          ? existingParts
+            ? (() => {
+                const note = mergeComposerDraftText(existingParts.note.text, draft.text);
+                return note
+                  ? `${note}\n\n${existingParts.question.text}`
+                  : existingParts.question.text;
+              })()
+            : mergeComposerDraftText(existing.text, draft.text)
+          : draft.text;
+        const mergedAttachments = (
+          existingParts
+            ? [
+                ...existingParts.note.attachments,
+                ...draft.attachments.filter((attachment) => !attachmentIds.has(attachment.id)),
+                ...existingParts.question.attachments,
+              ]
+            : existing
+              ? [
+                  ...existing.attachments,
+                  ...draft.attachments.filter((attachment) => !attachmentIds.has(attachment.id)),
+                ]
+              : draft.attachments
+        ).filter(
+          (attachment, index, all) =>
+            all.findIndex((entry) => entry.id === attachment.id) === index,
+        );
         restored[key] = existing
           ? {
               ...draft,
@@ -1650,17 +1674,15 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
                   ...draft.sentSideMessages.filter((entry) => !ids.has(entry.messageId)),
                 ],
               }),
-              text: mergeComposerDraftText(existing.text, draft.text),
+              text: mergedText,
               context: mergeReferencedComposerContext(
-                mergeComposerDraftText(existing.text, draft.text),
+                mergedText,
+                existingParts?.note.context,
                 draft.context,
-                existing.context,
+                existingParts?.question.context,
               ),
               // A concurrent import must not lose files, even above the send limit.
-              attachments: [
-                ...existing.attachments,
-                ...draft.attachments.filter((attachment) => !attachmentIds.has(attachment.id)),
-              ],
+              attachments: mergedAttachments,
               importedShareIds: [
                 ...new Set([
                   ...(existing.importedShareIds ?? []),
@@ -1684,7 +1706,7 @@ function updateComposerDrafts(
   update: (current: Record<string, ComposerDraft>) => Record<string, ComposerDraft>,
 ): void {
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = forgetEditedSideMessages(update(current));
+  const next = update(current);
   if (next === current) {
     return;
   }
@@ -2146,11 +2168,12 @@ function mergeComposerDraftText(existing: string, incoming: string): string {
 
 function mergeReferencedComposerContext(
   text: string,
-  first?: OrchestrationMessageContext,
-  second?: OrchestrationMessageContext,
+  ...contexts: ReadonlyArray<OrchestrationMessageContext | undefined>
 ) {
-  const records = new Map((first?.records ?? []).map((record) => [record.contextId, record]));
-  for (const record of second?.records ?? []) records.set(record.contextId, record);
+  const records = new Map<string, OrchestrationMessageContext["records"][number]>();
+  for (const context of contexts) {
+    for (const record of context?.records ?? []) records.set(record.contextId, record);
+  }
   if (records.size === 0) return undefined;
   return referencedComposerContext(text, { version: 1, records: [...records.values()] });
 }
@@ -2241,7 +2264,7 @@ export async function mergeComposerDraftContent(
     persistTimer = null;
   }
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = forgetEditedSideMessages(mergeComposerDraftContentState(current, draftKey, content));
+  const next = mergeComposerDraftContentState(current, draftKey, content);
   const currentAttachmentIds = new Set(
     normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
   );
@@ -2343,13 +2366,11 @@ export async function undoComposerDraftMerge(
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  const next = forgetEditedSideMessages(
-    undoComposerDraftMergeState(
-      appAtomRegistry.get(composerDraftsAtom),
-      draftKey,
-      snapshot,
-      merged,
-    ),
+  const next = undoComposerDraftMergeState(
+    appAtomRegistry.get(composerDraftsAtom),
+    draftKey,
+    snapshot,
+    merged,
   );
   appAtomRegistry.set(composerDraftsAtom, next);
   await persistenceQueue.run(() =>
@@ -2366,9 +2387,21 @@ export function clearComposerDraftContent(
     readonly deferAttachmentCleanup?: boolean;
   },
 ): void {
-  const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
+  const previous = getComposerDraftSnapshot(draftKey);
+  const previousAttachments = previous.attachments;
+  const shown = shownSideMessage(previous);
   markComposerDraftReset(draftKey);
-  updateComposerDrafts((current) => clearComposerDraftContentState(current, draftKey, options));
+  updateComposerDrafts((current) => {
+    const cleared = clearComposerDraftContentState(current, draftKey, options);
+    const draft = cleared[draftKey];
+    if (!draft || !shown || !draft.sentSideMessages?.includes(shown)) return cleared;
+    const remaining = draft.sentSideMessages.filter((entry) => entry !== shown);
+    return withComposerDraft(cleared, draftKey, {
+      ...draft,
+      sentSideMessages: remaining.length ? remaining : undefined,
+    });
+  });
+  if (shown) retireSideMessage(draftKey, shown);
   if (!options?.deferAttachmentCleanup) {
     scheduleUnusedComposerAttachmentCleanup(previousAttachments);
   }
@@ -2396,9 +2429,9 @@ export async function saveSideMessage(
   previous?: SentSideMessage,
 ): Promise<boolean> {
   if (!previous) markComposerDraftReset(draftKey);
+  let retired: SentSideMessage | undefined;
   updateComposerDrafts((current) => {
     const draft = normalizeDraft(current[draftKey]);
-    const shown = draft.sentSideMessages?.find(({ status }) => status === "shown");
     if (previous) {
       if (!draft.sentSideMessages?.includes(previous)) return current;
       return {
@@ -2411,22 +2444,26 @@ export async function saveSideMessage(
         },
       };
     }
-    const next = shown
-      ? { ...draft, ...shown.before }
-      : (clearComposerDraftContentState(current, draftKey)[draftKey] ?? EMPTY_DRAFT);
+    const shown = shownSideMessage(draft);
+    const parts = splitSideQuestionDraft(draft, shown);
+    const note = parts?.note ?? { text: "", attachments: [] };
+    const sent = (draft.sentSideMessages ?? []).filter(
+      (entry) => entry !== shown && entry.messageId !== message.messageId,
+    );
+    if (shown && shown.messageId !== message.messageId) retired = shown;
+    const { context: _context, ...withoutContext } = draft;
     return {
       ...current,
       [draftKey]: {
-        ...next,
-        sentSideMessages: [
-          ...(draft.sentSideMessages ?? []).filter(
-            ({ messageId }) => messageId !== message.messageId,
-          ),
-          message,
-        ],
+        ...withoutContext,
+        text: note.text,
+        ...(note.context ? { context: note.context } : {}),
+        attachments: note.attachments,
+        sentSideMessages: [...sent, message],
       },
     };
   });
+  if (retired) retireSideMessage(draftKey, retired);
   const ownsAttempt = () =>
     getComposerDraftSnapshot(draftKey).sentSideMessages?.includes(message) === true;
   return persistenceQueue.run(async () => {
@@ -2438,6 +2475,16 @@ export async function saveSideMessage(
     );
     return ownsAttempt();
   });
+}
+
+function withoutSideQuestion(draft: ComposerDraft, note: ComposerDraftContent): ComposerDraft {
+  const { context: _context, ...withoutContext } = draft;
+  return {
+    ...withoutContext,
+    text: note.text,
+    ...(note.context ? { context: note.context } : {}),
+    attachments: note.attachments,
+  };
 }
 
 /** A stale screen or a late write cannot complete a newer attempt, even with the same IDs. */
@@ -2455,14 +2502,21 @@ export function settleSentSideMessage(
     return;
   if (arrived) {
     if (message.status === "shown") markComposerDraftReset(draftKey);
-    const remaining = messages.filter((entry) => entry !== message);
-    updateComposerDrafts((current) =>
-      withComposerDraft(current, draftKey, {
-        ...draft,
-        ...message.before,
+    updateComposerDrafts((current) => {
+      const liveDraft = normalizeDraft(current[draftKey]);
+      let kept = liveDraft;
+      if (message.status === "shown") {
+        const parts = splitSideQuestionDraft(liveDraft, message);
+        if (parts && sameSideQuestionContent(parts.question, message.draft)) {
+          kept = withoutSideQuestion(liveDraft, parts.note);
+        }
+      }
+      const remaining = (liveDraft.sentSideMessages ?? []).filter((entry) => entry !== message);
+      return withComposerDraft(current, draftKey, {
+        ...kept,
         sentSideMessages: remaining.length ? remaining : undefined,
-      }),
-    );
+      });
+    });
     scheduleUnusedComposerAttachmentCleanup(message.draft.attachments);
     return;
   }
@@ -2481,6 +2535,23 @@ export function settleSentSideMessage(
   }
   const busy = messages.some((other) => other !== message && other.status === "shown");
   if (busy && !attempt) return;
+  const parts = splitSideQuestionDraft(draft, message);
+  if (!busy && parts && sameSideQuestionContent(parts.question, message.draft)) {
+    const restored: SentSideMessage = {
+      ...message,
+      status: "shown",
+      before: parts.note,
+      ...(onDiscard ? { onDiscard } : {}),
+    };
+    updateComposerDrafts((current) => ({
+      ...current,
+      [draftKey]: {
+        ...draft,
+        sentSideMessages: messages.map((entry) => (entry === message ? restored : entry)),
+      },
+    }));
+    return;
+  }
   const before = { text: draft.text, context: draft.context, attachments: draft.attachments };
   if (!busy) markComposerDraftReset(draftKey);
   const returned = { ...message, draft: returnDraft(message.draft) };
@@ -2503,7 +2574,9 @@ export function clearComposerDraft(
 ): void {
   abortComposerDraftOperations(draftKey);
   markComposerDraftReset(draftKey);
-  const previousAttachments = draftOwnedAttachments(getComposerDraftSnapshot(draftKey));
+  const previous = getComposerDraftSnapshot(draftKey);
+  const previousAttachments = draftOwnedAttachments(previous);
+  const shown = shownSideMessage(previous);
   updateComposerDrafts((current) => {
     if (!current[draftKey]) {
       return current;
@@ -2512,6 +2585,7 @@ export function clearComposerDraft(
     delete next[draftKey];
     return next;
   });
+  if (shown) retireSideMessage(draftKey, shown);
   if (!options?.deferAttachmentCleanup) {
     scheduleUnusedComposerAttachmentCleanup(previousAttachments);
   }

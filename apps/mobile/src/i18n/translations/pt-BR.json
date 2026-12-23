@@ -11184,6 +11184,7 @@
   "bec1ad1f8e0c8823": "Sua edição continua no editor de mensagens.",
   "6523120a122f473a": "Contexto demais",
   "13e193600720c760": "Chat paralelo não iniciado",
+  "81a6721028d4c921": "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
   "41eefa9664feb838": "Fazer uma pergunta paralela",
   "a2d531704cf91055": ["Digite a pergunta depois de ", ["command"], " e envie."],
   "52149553c01146a9": ["Inicie uma thread do ", ["provider"], " primeiro"],

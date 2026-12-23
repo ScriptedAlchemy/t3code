@@ -2405,7 +2405,7 @@ describe("a /side message while its side chat starts", () => {
     settleSentSideMessage(draftKey, first.attempt.ids.messageId, false);
     expect(draft().text).toBe("archived\n\n" + text);
     await mergeComposerDraftContent(draftKey, { text: "share", attachments: [] });
-    expect(messages()).toEqual([]);
+    expect(messages()).toMatchObject([{ ...first.attempt.ids }]);
     await kill();
     expect(draft().text).toContain("share");
   });
@@ -2458,7 +2458,7 @@ describe("a /side message while its side chat starts", () => {
   });
 
   it.each([false, true, null])(
-    "an edit during a shared check discards once only on explicit absence (%s)",
+    "an edit during a shared check keeps the entry and its check (%s)",
     async (arrived) => {
       const { watch, discard } = await returnedQuestion();
       const answer = Promise.withResolvers<boolean | null>();
@@ -2468,17 +2468,17 @@ describe("a /side message while its side chat starts", () => {
       setComposerDraftText(draftKey, "edited");
       first();
       second();
-      expect(read.mock.calls[0]![0].signal.aborted).toBe(false);
+      expect(read.mock.calls[0]![0].signal.aborted).toBe(true);
       expect(discard).not.toHaveBeenCalled();
       answer.resolve(arrived);
       await answer.promise;
-      expect(discard).toHaveBeenCalledTimes(arrived === false ? 1 : 0);
+      expect(discard).not.toHaveBeenCalled();
       expect(draft().text).toBe("edited");
-      expect(messages()).toEqual([]);
+      expect(messages()).toHaveLength(1);
     },
   );
 
-  it("discards a verified empty side chat only when its question is edited", async () => {
+  it("discards a verified empty side chat only when its question is replaced or dropped", async () => {
     write();
     const first = await send();
     first.finish(false);
@@ -2488,7 +2488,12 @@ describe("a /side message while its side chat starts", () => {
     setComposerDraftText(draftKey, "later\n\n" + text);
     expect(discard).not.toHaveBeenCalled();
     setComposerDraftText(draftKey, text + "!");
+    expect(discard).not.toHaveBeenCalled();
+    const retry = await send();
+    expect(retry.attempt.ids.messageId).not.toBe(first.attempt.ids.messageId);
     expect(discard).toHaveBeenCalledOnce();
+    retry.finish(true);
+    await retry.done;
   });
 
   it("never treats a recovered outbox message as a picker change", async () => {
@@ -2603,7 +2608,9 @@ describe("a /side message while its side chat starts", () => {
     first.finish(false);
     await first.done;
     setComposerDraftText(draftKey, text + " edited");
-    expect(sideSendDraft(draft(), "full-access")).toMatchObject(choices);
+    expect(sideSendDraft(draft(), "full-access")).toMatchObject(settings);
+    expect(sideSendDraft(draft(), "full-access").freshContext).toBeUndefined();
+    expect(draft().freshContext).toBe(true);
     const retry = await send();
     retry.finish(true);
     await retry.done;
@@ -2825,7 +2832,7 @@ describe("a /side message while its side chat starts", () => {
     await flushComposerDrafts();
   });
 
-  it("is a new message once edited, even back to the same words", async () => {
+  it("is the same message once edited and changed back", async () => {
     write();
     const { attempt, finish, done } = await send();
     finish(false);
@@ -2833,8 +2840,13 @@ describe("a /side message while its side chat starts", () => {
     updateComposerDraftSettings(draftKey, { runtimeMode: "full-access" });
     expect(messages()).toMatchObject([attempt.ids]);
     setComposerDraftText(draftKey, `${text}!`);
+    expect(messages()).toMatchObject([attempt.ids]);
     setComposerDraftText(draftKey, text);
-    expect(messages()).toEqual([]);
+    expect(messages()).toMatchObject([attempt.ids]);
+    const retry = await send();
+    expect(retry.attempt.ids).toEqual(attempt.ids);
+    retry.finish(true);
+    await retry.done;
   });
 
   it("goes with its environment, and loads from files without it or with a damaged one", async () => {

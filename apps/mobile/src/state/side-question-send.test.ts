@@ -1,0 +1,1218 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- Exercises the real composer store and send path with native storage, React and React Native mocked.
+// Real composer store + real send code; only I/O is mocked.
+import {
+  AuthOrchestrationOperateScope,
+  ComposerContextId,
+  EnvironmentId,
+  ThreadId,
+  type ServerConfig,
+} from "@t3tools/contracts";
+import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
+import { AsyncResult, type Atom } from "effect/reactivity";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+const fileMocks = vi.hoisted(() => {
+  let document = JSON.stringify({ schemaVersion: 1, drafts: {} });
+  return {
+    getDocument: () => document,
+    setDocument: (value: unknown) => {
+      document = typeof value === "string" ? value : JSON.stringify(value);
+    },
+    Directory: class {
+      create() {}
+      list() {
+        return [];
+      }
+    },
+    File: class {
+      exists = true;
+      size = 3;
+      parentDirectory = null;
+      uri = "file:///documents/attachment.png";
+      create() {}
+      async copy() {}
+      moveSync() {}
+      async text() {
+        return document;
+      }
+      async base64() {
+        return "YWJj";
+      }
+      write(value: string) {
+        document = value;
+      }
+    },
+  };
+});
+vi.mock("expo-file-system", () => ({
+  Directory: fileMocks.Directory,
+  File: fileMocks.File,
+  FileMode: {},
+  Paths: { document: { uri: "file:///documents" } },
+}));
+
+const state = vi.hoisted(() => ({
+  serverConfig: null as unknown,
+  pendingRequests: { approvals: [], userInputs: [] } as unknown,
+  enqueue: vi.fn(async (_input: unknown) => undefined),
+  approve: vi.fn(),
+  thread: {
+    id: "thread",
+    environmentId: "secondary",
+    lineage: { rootThreadId: "thread", parentThreadId: null, relationshipToParent: null },
+    projectId: "project",
+    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    runtime: null,
+    latestRun: null as unknown,
+  },
+  uuid: 0,
+}));
+
+vi.mock("react", () => ({
+  useCallback: <A>(callback: A) => callback,
+  useEffect: () => {},
+  useLayoutEffect: () => {},
+  useRef: <A>(current: A) => ({ current }),
+  useMemo: <A>(factory: () => A) => factory(),
+  useState: <A>(initial: A | (() => A)) => [
+    typeof initial === "function" ? (initial as () => A)() : initial,
+    vi.fn(),
+  ],
+}));
+vi.mock("expo-crypto", () => ({ randomUUID: () => `crypto-${state.uuid++}` }));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useLocale: () => "en", useMessages: () => gt.mSource };
+});
+vi.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
+vi.mock("../lib/attachmentUpload", async () => {
+  const { Effect } = await import("effect");
+  return {
+    releasePendingAttachmentUploads: vi.fn(async () => undefined),
+    prepareTurnAttachments: vi.fn(
+      (input: { readonly attachments: ReadonlyArray<{ readonly id: string }> }) =>
+        Effect.succeed({
+          status: "ready",
+          attachments: input.attachments.map((attachment) => ({
+            type: "image",
+            id: `uploaded-${attachment.id}`,
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+          })),
+        }),
+    ),
+  };
+});
+vi.mock("../lib/uuid", () => ({ uuidv4: () => `u${state.uuid++}` }));
+vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
+  registerComposerAttachmentUnusedHandler: () => {},
+  retainComposerAttachmentFileForPreview: () => () => {},
+}));
+vi.mock("../lib/composerImages", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/composerImages")>()),
+  removePersistedComposerAttachmentFile: vi.fn(async () => undefined),
+}));
+vi.mock("./assets", () => ({ assetEnvironment: {} }));
+vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
+vi.mock("./queued-run-edit", async () => ({
+  ...(await import("./queued-edit-draft-key")),
+  useQueuedRunEdit: () => null,
+  getQueuedRunEdit: () => null,
+  keptQueuedEditAttachments: () => [],
+  startQueuedRunEditSave: () => () => true,
+  resolveQueuedEditPayload: () => ({ attachments: [] }),
+}));
+vi.mock("./preferences", async () => {
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
+});
+vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("@effect/atom-react", async () => {
+  const { appAtomRegistry } = await import("./atom-registry");
+  return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
+});
+vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
+vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
+vi.mock("./session", () => ({
+  environmentSession: {},
+  readEnvironmentScope: (_environmentId: string, scope: string) =>
+    scope === AuthOrchestrationOperateScope,
+}));
+vi.mock("./use-thread-selection", () => ({
+  useThreadSelection: () => ({
+    selectedThread: state.thread,
+    selectedThreadCreation: null,
+    selectedEnvironmentRuntime: { connectionState: "connected", serverConfig: state.serverConfig },
+  }),
+}));
+vi.mock("./use-thread-detail", () => ({
+  useSelectedThreadProjection: () => null,
+  useSelectedQuietThreadStructure: () => null,
+  useSelectedThreadVisibleTurnItems: () => [],
+  useSelectedQuietVisibleTurnItems: () => [],
+  useSelectedThreadPendingRequests: () => state.pendingRequests,
+}));
+vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
+vi.mock("./threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentThreadDetails: {
+      queueWorkflowAtom: () => Atom.make(null),
+      checkpointSummariesAtom: () => Atom.make([]),
+      sequenceAtom: () => Atom.make(0),
+      pendingRequestsAtom: () => Atom.make(state.pendingRequests),
+    },
+    threadEnvironment: {
+      respondToApproval: state.approve,
+      respondToUserInput: vi.fn(),
+      uploadFeedback: vi.fn(),
+      editQueuedRun: vi.fn(),
+    },
+  };
+});
+vi.mock("./use-thread-outbox", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { dispatchingQueuedMessageIdsAtom: Atom.make({}), useThreadOutboxMessages: () => ({}) };
+});
+vi.mock("./thread-outbox", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    enqueueThreadOutboxMessage: state.enqueue,
+    flushThreadOutbox: async () => undefined,
+    threadOutboxManager: { load: async () => true, queuedMessagesByThreadKeyAtom: Atom.make({}) },
+  };
+});
+vi.mock("./composer-attachment-uploads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    composerAttachmentUploadsAtom: Atom.make({}),
+    composerAttachmentUploadBlockReason: () => null,
+    composerAttachmentsStillUploading: () => false,
+    uploadComposerAttachmentShared: vi.fn(),
+  };
+});
+vi.mock("../lib/commandMetadata", () => ({
+  makeQueuedMessageMetadata: () => ({
+    messageId: `main-${state.uuid++}`,
+    commandId: `maincmd-${state.uuid++}`,
+    createdAt: "2026-09-05T00:00:00.000Z",
+  }),
+}));
+vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
+vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
+
+import { Alert } from "react-native";
+import { parseSideChatCommand, splitSideQuestion } from "@t3tools/shared/composerTrigger";
+import {
+  collectComposerContextReferences,
+  formatComposerContextReference,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
+import { trimMessageText } from "@t3tools/shared/model";
+import type { DraftComposerAttachment } from "../lib/composerImages";
+import { appAtomRegistry } from "./atom-registry";
+import { useThreadComposerState } from "./use-thread-composer-state";
+import * as Drafts from "./use-composer-drafts";
+
+const KEY = "secondary:thread";
+
+function resetWorld() {
+  Drafts.resetComposerDraftsLoadState();
+  fileMocks.setDocument({ schemaVersion: 1, drafts: {} });
+  appAtomRegistry.set(Drafts.composerDraftsAtom, {});
+  appAtomRegistry.set(Drafts.stickyComposerModelSelectionAtom, null);
+  state.thread.runtimeMode = "full-access";
+  state.thread.interactionMode = "default";
+  state.serverConfig = {
+    providers: [{ instanceId: "codex", driver: "codex", enabled: true, models: [] }],
+    environment: { capabilities: { sideChats: true } },
+  } as unknown as ServerConfig;
+  state.pendingRequests = { approvals: [], userInputs: [] } as PendingThreadRequests;
+  state.enqueue.mockClear();
+  state.approve.mockReset();
+  state.approve.mockResolvedValue(AsyncResult.success(undefined));
+  vi.mocked(Alert.alert).mockClear();
+}
+
+const live = () => Drafts.getComposerDraftSnapshot(KEY);
+const messages = () => live().sentSideMessages ?? [];
+
+function file(id: string): DraftComposerAttachment {
+  return {
+    type: "file",
+    id,
+    name: `${id}.log`,
+    mimeType: "text/plain",
+    sizeBytes: 3,
+    fileUri: `file:///documents/${id}`,
+  } as DraftComposerAttachment;
+}
+
+/** Server model: dedupes by messageId; records every run. */
+type Outcome = "ok" | "fail" | "lostAck" | "hold";
+interface SideCall {
+  ids: { messageId: string; commandId: string; targetThreadId: string; forkCommandId: string };
+  sentBefore: boolean;
+  text: string;
+  attachments: string[];
+  context: string[];
+  settings: unknown;
+}
+function makeServer() {
+  const ran = new Map<string, string>();
+  const ignored: SideCall[] = [];
+  const calls: SideCall[] = [];
+  const callWaiters: Array<{ count: number; resolve: () => void }> = [];
+  let next: Outcome = "ok";
+  const holds: Array<(o: Outcome) => void> = [];
+  const startSideChat = vi.fn(
+    async (
+      _ref: unknown,
+      message: {
+        text: string;
+        attachments: ReadonlyArray<{ id: string }>;
+        context?: { records: ReadonlyArray<{ contextId: string }> };
+      },
+      settings: unknown,
+      attempt: { ids: SideCall["ids"]; sentBefore: boolean },
+    ) => {
+      const call: SideCall = {
+        ids: { ...attempt.ids },
+        sentBefore: attempt.sentBefore,
+        text: message.text,
+        attachments: message.attachments.map((a) => a.id),
+        context: message.context?.records.map((a) => a.contextId) ?? [],
+        settings,
+      };
+      calls.push(call);
+      for (let index = callWaiters.length - 1; index >= 0; index -= 1) {
+        const waiter = callWaiters[index]!;
+        if (calls.length >= waiter.count) {
+          callWaiters.splice(index, 1);
+          waiter.resolve();
+        }
+      }
+      const outcome = next;
+      next = "ok";
+      if (outcome === "hold") {
+        const held = Promise.withResolvers<Outcome>();
+        holds.push(held.resolve);
+        const finalOutcome = await held.promise;
+        if (finalOutcome === "fail") return false;
+        const prior = ran.get(attempt.ids.messageId);
+        if (prior !== undefined && prior !== message.text) ignored.push(call);
+        if (prior === undefined) ran.set(attempt.ids.messageId, message.text);
+        return finalOutcome === "ok";
+      }
+      if (outcome === "fail") return false;
+      const prior = ran.get(attempt.ids.messageId);
+      if (prior !== undefined && prior !== message.text) ignored.push(call);
+      if (prior === undefined) ran.set(attempt.ids.messageId, message.text);
+      return outcome === "ok";
+    },
+  );
+  return {
+    ran,
+    ignored,
+    calls,
+    startSideChat,
+    setNext(o: Outcome) {
+      next = o;
+    },
+    waitForCall(count: number) {
+      if (calls.length >= count) return Promise.resolve();
+      return new Promise<void>((resolve) => callWaiters.push({ count, resolve }));
+    },
+    release(o: Outcome) {
+      holds.shift()?.(o);
+    },
+  };
+}
+
+async function realSend(
+  server: ReturnType<typeof makeServer>,
+  beforeDispatch?: (text: string, hasAttachmentsOrContext: boolean) => Promise<boolean>,
+) {
+  const composer = useThreadComposerState({ startSideChat: server.startSideChat } as never);
+  const sideBefore = server.calls.length;
+  const mainBefore = state.enqueue.mock.calls.length;
+  const result = await composer.onSendMessage(undefined, beforeDispatch);
+  const side = server.calls.slice(sideBefore);
+  const main = state.enqueue.mock.calls.slice(mainBefore).map(
+    (c) =>
+      c[0] as {
+        text: string;
+        attachments: ReadonlyArray<{ id: string }>;
+        runtimeMode: string;
+        modelSelection: unknown;
+        interactionMode: string;
+      },
+  );
+  return { result, side, main };
+}
+
+const Q = "/side secret question";
+const NOTE = "note for later";
+async function returned(
+  server: ReturnType<typeof makeServer>,
+  note: string,
+  outcome: Outcome,
+  qFile?: DraftComposerAttachment,
+) {
+  Drafts.setComposerDraftText(KEY, Q);
+  if (qFile) attachAtCaret([qFile], live().text.length);
+  server.setNext("hold");
+  const n = server.calls.length;
+  const pending = realSend(server);
+  await server.waitForCall(n + 1);
+  if (note) Drafts.setComposerDraftText(KEY, note);
+  server.release(outcome);
+  await pending;
+  return server.calls[n]!;
+}
+/** What the attach button does: the chip goes in at the caret. */
+function attachAtCaret(files: DraftComposerAttachment[], at: number) {
+  const text = live().text;
+  Drafts.appendComposerDraftAttachments(KEY, files, {
+    appendReference: true,
+    skipImageReferencesWithoutText: true,
+    insertion: { text, start: at, end: at },
+  });
+}
+
+beforeEach(async () => {
+  await Drafts.flushComposerDrafts().catch(() => undefined);
+  resetWorld();
+  await Drafts.waitForComposerDraftsLoaded();
+});
+
+describe("a side question line in the phone composer", () => {
+  it("F1 a file attached inside the returned question goes to the side chat, not the main draft", async () => {
+    const s = makeServer();
+    await returned(s, NOTE, "fail");
+    attachAtCaret([file("added")], live().text.length);
+    const r = await realSend(s);
+    expect(r.side[0]!.attachments).toEqual(["uploaded-added"]);
+    expect(r.main).toEqual([]);
+    expect(live().attachments.map((a) => a.id)).toEqual([]);
+    expect(live().text).toBe(NOTE);
+  });
+
+  it("F2 attaching a file to the note leaves an unchanged question on its IDs (no second run)", async () => {
+    const s = makeServer();
+    const original = await returned(s, NOTE, "lostAck", file("qf"));
+    attachAtCaret([file("nf")], NOTE.length);
+    const r = await realSend(s);
+    expect(r.side[0]!.ids.messageId).toBe(original.ids.messageId);
+    expect([...s.ran.values()]).toHaveLength(1);
+    expect(live().attachments.map((a) => a.id)).toEqual(["nf"]);
+  });
+
+  it("F3 a note that mentions /side is the safety stop while the saved question is still there", async () => {
+    const s = makeServer();
+    await returned(s, "see /side secret question", "fail");
+    Drafts.setComposerDraftText(KEY, "see /side secret question");
+    const r = await realSend(s);
+    expect(r.side).toEqual([]);
+    expect(r.main).toEqual([]);
+    expect(live().text).toBe("see /side secret question");
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "Side chat not started",
+      "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
+    );
+  });
+
+  it("F4 select-all paste with a mid-line /side is ordinary text for the main thread", async () => {
+    const s = makeServer();
+    await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, "please review the /side command docs");
+    const r = await realSend(s);
+    expect(r.side).toEqual([]);
+    expect(r.main.map((m) => m.text)).toEqual(["please review the /side command docs"]);
+    expect(messages()).toEqual([]);
+  });
+
+  it("F5 note text never goes to the side chat when a rewrite changes note and question", async () => {
+    const s = makeServer();
+    const original = await returned(s, "use /side for that", "fail");
+    Drafts.setComposerDraftText(KEY, "use /side for this\n\n/side secret question?");
+    const r = await realSend(s);
+    expect(r.side.map((c) => c.text)).toEqual(["secret question?"]);
+    expect(r.main).toEqual([]);
+    expect(live().text).toBe("use /side for this");
+    expect(r.side[0]!.ids.messageId).not.toBe(original.ids.messageId);
+  });
+
+  it("F6 the returned question never reaches main after its marker is broken and restored", async () => {
+    const s = makeServer();
+    const original = await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/sid secret question`);
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/side secret question`);
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side.map((c) => c.text)).toEqual(["secret question"]);
+    expect(r.side[0]!.ids.messageId).toBe(original.ids.messageId);
+  });
+
+  it("F7 an edited, ambiguous question survives a reload and an older app reading the drafts", async () => {
+    const s = makeServer();
+    await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/sidesecret question`);
+    await Drafts.flushComposerDrafts();
+    const saved = JSON.parse(fileMocks.getDocument()).drafts[KEY];
+    const recoverableByOlderApp =
+      saved.text.includes("secret question") ||
+      saved.sentSideMessages.some(
+        (m: { draft: { text: string } }) => parseSideChatCommand(m.draft.text) !== null,
+      );
+    expect(recoverableByOlderApp).toBe(true);
+    Drafts.resetComposerDraftsLoadState();
+    appAtomRegistry.set(Drafts.composerDraftsAtom, {});
+    Drafts.ensureComposerDraftsLoaded();
+    await Drafts.waitForComposerDraftsLoaded();
+    expect(live().text).toBe(`${NOTE}\n\n/sidesecret question`);
+  });
+
+  it("F8 glued marker edits are refused, not retried (spec: glue is ambiguous)", async () => {
+    const s = makeServer();
+    await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\napps/side secret question`);
+    const r = await realSend(s);
+    expect(r.side).toEqual([]);
+    expect(r.main).toEqual([]);
+    expect(live().text).toBe(`${NOTE}\n\napps/side secret question`);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "Side chat not started",
+      "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
+    );
+  });
+
+  it("sends a freshly typed question privately and leaves its note in the composer", async () => {
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/side fresh question`);
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side.map((c) => c.text)).toEqual(["fresh question"]);
+    expect(live().text).toBe(NOTE);
+    expect(messages()).toEqual([]);
+  });
+
+  it("uses saved IDs for a note-only edit, a retry, and an edit that is undone", async () => {
+    const s = makeServer();
+    const original = await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, `${NOTE} edited\n\n${Q}`);
+    s.setNext("fail");
+    let r = await realSend(s);
+    expect(r.side[0]!.ids).toEqual(original.ids);
+    expect(live().text).toBe(`${NOTE} edited\n\n${Q}`);
+    await Drafts.flushComposerDrafts();
+    Drafts.resetComposerDraftsLoadState();
+    appAtomRegistry.set(Drafts.composerDraftsAtom, {});
+    Drafts.ensureComposerDraftsLoaded();
+    await Drafts.waitForComposerDraftsLoaded();
+    expect(live().text).toBe(`${NOTE} edited\n\n${Q}`);
+    Drafts.setComposerDraftText(KEY, `${NOTE} edited\n\n${Q}!`);
+    Drafts.setComposerDraftText(KEY, `${NOTE} edited\n\n${Q}`);
+    r = await realSend(s);
+    expect(r.side[0]!.ids.messageId).toBe(original.ids.messageId);
+    expect(r.side[0]!.sentBefore).toBe(true);
+  });
+
+  it("gives an edited question new IDs and never puts its note on the side chat", async () => {
+    const s = makeServer();
+    const original = await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n${Q} edited`);
+    const r = await realSend(s);
+    expect(r.side[0]!.text).toBe("secret question edited");
+    expect(r.side[0]!.sentBefore).toBe(false);
+    for (const key of ["messageId", "commandId", "targetThreadId", "forkCommandId"] as const)
+      expect(r.side[0]!.ids[key]).not.toBe(original.ids[key]);
+    expect(live().text).toBe(NOTE);
+  });
+
+  it("removes an unchanged question on a late arrival but keeps an edited one", async () => {
+    const s = makeServer();
+    const original = await returned(s, NOTE, "lostAck");
+    Drafts.settleSentSideMessage(KEY, original.ids.messageId as never, true);
+    expect(live().text).toBe(NOTE);
+    expect(messages()).toEqual([]);
+
+    const second = makeServer();
+    const again = await returned(second, NOTE, "lostAck");
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n${Q} edited`);
+    Drafts.settleSentSideMessage(KEY, again.ids.messageId as never, true);
+    expect(live().text).toBe(`${NOTE}\n\n${Q} edited`);
+    expect(messages()).toEqual([]);
+    const r = await realSend(second);
+    expect(r.side[0]!.text).toBe("secret question edited");
+    expect(r.side[0]!.ids.messageId).not.toBe(again.ids.messageId);
+  });
+
+  it("never answers or declines a pending approval when sending a question", async () => {
+    const s = makeServer();
+    const beforeDispatch = vi.fn(async () => true);
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/side secret question`);
+    const r = await realSend(s, beforeDispatch);
+    expect(beforeDispatch).not.toHaveBeenCalled();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(r.side.map((c) => c.text)).toEqual(["secret question"]);
+    expect(live().text).toBe(NOTE);
+  });
+
+  it("classifies context chips by the part whose text contains them", async () => {
+    const s = makeServer();
+    const record = {
+      version: 1 as const,
+      kind: "thread" as const,
+      contextId: ComposerContextId.make("thread-ctx"),
+      label: "Other thread",
+      environmentId: EnvironmentId.make("e"),
+      threadId: ThreadId.make("t"),
+      title: "Other thread",
+    };
+    const chip = formatComposerContextReference(record);
+    Drafts.setComposerDraftText(KEY, `${NOTE} ${chip}\n\n/side secret question`);
+    Drafts.setComposerDraftContext(KEY, { version: 1, records: [record] });
+    let r = await realSend(s);
+    expect(r.side[0]!.context).toEqual([]);
+    expect(r.side[0]!.text).toBe("secret question");
+    expect(live().context?.records.map((entry) => entry.contextId)).toEqual(["thread-ctx"]);
+
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/side secret question ${chip}`);
+    Drafts.setComposerDraftContext(KEY, { version: 1, records: [record] });
+    r = await realSend(s);
+    expect(r.side[0]!.context).toEqual(["thread-ctx"]);
+    expect(live().context).toBeUndefined();
+    expect(live().text).toBe(NOTE);
+  });
+
+  it("assigns an unreferenced attachment to the note when there is one", async () => {
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/side secret question`);
+    Drafts.appendComposerDraftAttachments(KEY, [file("note-file")]);
+    const r = await realSend(s);
+    expect(r.side[0]!.attachments).toEqual([]);
+    expect(live().attachments.map((a) => a.id)).toEqual(["note-file"]);
+  });
+
+  it("assigns an unreferenced attachment to the question when there is no note", async () => {
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, "/side secret question");
+    Drafts.appendComposerDraftAttachments(KEY, [file("question-file")]);
+    const r = await realSend(s);
+    expect(r.side[0]!.attachments).toEqual(["uploaded-question-file"]);
+    expect(live().attachments).toEqual([]);
+  });
+
+  it("stops a glued marker when the saved prompt is only a context chip", async () => {
+    const s = makeServer();
+    Drafts.setComposerDraftText(KEY, "/side");
+    attachAtCaret([file("q")], live().text.length);
+    s.setNext("fail");
+    const first = await realSend(s);
+    expect(first.side).toHaveLength(1);
+    attachAtCaret([file("n")], 0);
+    const text = live().text;
+    expect(splitSideQuestion(text)).toBeNull();
+    const r = await realSend(s);
+    expect(r.side).toEqual([]);
+    expect(r.main).toEqual([]);
+    expect(live().text).toBe(text);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "Side chat not started",
+      "Put /side at the start of a line to ask privately, or remove it to send this to the main thread.",
+    );
+  });
+
+  it("keeps a file chip with an edited kind across a reload", async () => {
+    Drafts.setComposerDraftText(KEY, "note");
+    attachAtCaret([file("f")], live().text.length);
+    const corrupted = live().text.replace("t3-context://v1/file/f", "t3-context://v1/sidebar/f");
+    Drafts.setComposerDraftText(KEY, corrupted);
+    expect(live().attachments.map((attachment) => attachment.id)).toEqual(["f"]);
+    await reloadDrafts();
+    expect(live().text).toBe(corrupted);
+    expect(live().attachments.map((attachment) => attachment.id)).toEqual(["f"]);
+  });
+
+  it("does not restore a saved question removed from the composer across a reload", async () => {
+    const s = makeServer();
+    await returned(s, NOTE, "fail");
+    const text = `${NOTE}\n\nsecret question`;
+    Drafts.setComposerDraftText(KEY, text);
+    await reloadDrafts();
+    expect(live().text).toBe(text);
+    expect(messages()).toEqual([]);
+  });
+
+  it("keeps the safety stop and the edited text across a reload", async () => {
+    const s = makeServer();
+    await returned(s, NOTE, "fail");
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\napps/side secret question`);
+    await Drafts.flushComposerDrafts();
+    Drafts.resetComposerDraftsLoadState();
+    appAtomRegistry.set(Drafts.composerDraftsAtom, {});
+    Drafts.ensureComposerDraftsLoaded();
+    await Drafts.waitForComposerDraftsLoaded();
+    const r = await realSend(s);
+    expect(r.side).toEqual([]);
+    expect(r.main).toEqual([]);
+    expect(live().text).toBe(`${NOTE}\n\napps/side secret question`);
+  });
+});
+
+function mulberry32(seed: number) {
+  let a = seed;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+async function reloadDrafts() {
+  await Drafts.flushComposerDrafts();
+  Drafts.resetComposerDraftsLoadState();
+  appAtomRegistry.set(Drafts.composerDraftsAtom, {});
+  Drafts.ensureComposerDraftsLoaded();
+  await Drafts.waitForComposerDraftsLoaded();
+}
+
+const HISTORY_SEED = Number(process.env.SIDE_HISTORY_SEED ?? 1);
+const HISTORY_COUNT = Number(process.env.SIDE_HISTORY_COUNT ?? 250);
+
+function plainText(text: string) {
+  return replaceComposerContextReferences(text, () => " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function referenceAttachmentIds(text: string, draft: Drafts.ComposerDraft): ReadonlySet<string> {
+  const records = new Map(
+    (draft.context?.records ?? []).map((record) => [record.contextId, record]),
+  );
+  const ids = new Set<string>();
+  for (const reference of collectComposerContextReferences(text)) {
+    const record = records.get(reference.contextId);
+    if (record && "attachmentId" in record) ids.add(record.attachmentId);
+    else if (draft.attachments.some((attachment) => attachment.id === reference.contextId))
+      ids.add(reference.contextId);
+  }
+  return ids;
+}
+
+describe("random side-question histories", () => {
+  // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- The seeded history sweep's size comes from SIDE_HISTORY_COUNT and can exceed the default per-test timeout.
+  it(`seed ${HISTORY_SEED} x ${HISTORY_COUNT}`, { timeout: 900_000 }, async () => {
+    const rnd = mulberry32(HISTORY_SEED);
+    const pick = <A>(items: ReadonlyArray<A>): A => items[Math.floor(rnd() * items.length)]!;
+    const int = (limit: number) => Math.floor(rnd() * limit);
+
+    const NOTES = [
+      "note for later",
+      "check src/sidebar.tsx",
+      "apps/side-panel is broken",
+      "explain /side to me",
+      "remember /btw later",
+      "שלום עולם",
+      "emoji 😀 here",
+      "line one\nline two",
+      "/review this",
+      "fix lib/btwHelpers.ts",
+      "",
+    ];
+    const INSERTS = [
+      " more",
+      "x",
+      " ",
+      "\n",
+      "\n\n",
+      "/side",
+      "/btw",
+      "/side ",
+      " /side x",
+      "/sidebar",
+      "src/side.ts",
+      "😀",
+      "שלום",
+      "?",
+      "/review",
+      "\n\n/side other",
+      "SIDE",
+      "/SIDE ",
+    ];
+    const MARKERS = ["/side", "/btw", "/SIDE", "/Btw"];
+
+    for (let history = 0; history < HISTORY_COUNT; history += 1) {
+      resetWorld();
+      await Drafts.waitForComposerDraftsLoaded();
+      const server = makeServer();
+      const trace: string[] = [];
+      let tokenN = 0;
+      let fileN = 0;
+      const tokens = new Set<string>();
+      const textHistory: string[] = [];
+      const fail = (kind: string, detail: unknown): never => {
+        throw new Error(
+          `history ${history} (seed ${HISTORY_SEED}): ${kind}: ${JSON.stringify(
+            detail,
+          )}\n${trace.join("\n")}`,
+        );
+      };
+      const nextToken = (prefix: string) => {
+        const token = `${prefix}${tokenN++}`;
+        tokens.add(token);
+        return token;
+      };
+      const visible = (token: string) =>
+        live().text.includes(token) ||
+        messages().some(
+          (message) => message.status !== "shown" && message.draft.text.includes(token),
+        ) ||
+        [...server.ran.values()].some((text) => text.includes(token)) ||
+        state.enqueue.mock.calls.some((call) => (call[0] as { text: string }).text.includes(token));
+      const fileAccounted = (id: string) =>
+        live().attachments.some((attachment) => attachment.id === id) ||
+        messages().some(
+          (message) =>
+            message.status !== "shown" &&
+            message.draft.attachments.some((attachment) => attachment.id === id),
+        ) ||
+        server.calls.some((call) => call.attachments.includes(`uploaded-${id}`)) ||
+        state.enqueue.mock.calls.some((call) =>
+          (call[0] as { attachments: ReadonlyArray<{ id: string }> }).attachments.some(
+            (attachment) => attachment.id === id,
+          ),
+        );
+      const uiAttach = (files: DraftComposerAttachment[], at: number) => {
+        const text = live().text;
+        Drafts.appendComposerDraftAttachments(KEY, files, {
+          appendReference: true,
+          skipImageReferencesWithoutText: true,
+          insertion: { text, start: at, end: at },
+        });
+      };
+      const safetyStopExpected = (draft: Drafts.ComposerDraft) => {
+        const split = splitSideQuestion(draft.text);
+        const shown = draft.sentSideMessages?.find((entry) => entry.status === "shown");
+        if (split || !shown) return false;
+        const prompt = parseSideChatCommand(shown.draft.text)?.prompt ?? "";
+        const plainPrompt = plainText(prompt);
+        return (
+          /\/(?:side|btw)(?=\s|$)/i.test(draft.text) &&
+          prompt.length > 0 &&
+          (draft.text.includes(prompt) ||
+            (plainPrompt.length > 0 &&
+              (plainText(draft.text).includes(plainPrompt) || draft.text.includes(plainPrompt))))
+        );
+      };
+
+      const verifySend = (
+        before: Drafts.ComposerDraft,
+        sideBefore: number,
+        mainBefore: number,
+        outcome: Outcome,
+        beforeDispatch?: ReturnType<typeof vi.fn>,
+        typedDuring = false,
+      ) => {
+        const after = live();
+        const side = server.calls.slice(sideBefore);
+        const main = state.enqueue.mock.calls
+          .slice(mainBefore)
+          .map((call) => call[0] as { text: string; attachments: ReadonlyArray<{ id: string }> });
+        const split = splitSideQuestion(before.text);
+        const shownBefore = before.sentSideMessages?.find((entry) => entry.status === "shown");
+        if (server.ignored.length > 0) fail("ignored-edited-under-old-id", server.ignored);
+        if (split) {
+          if (main.length > 0) fail("question-line-reached-main", { before: before.text, main });
+          if (side.length > 1) fail("more-than-one-side-send", side);
+          if (beforeDispatch?.mock.calls.length)
+            fail("side-question-answered-approval", beforeDispatch.mock.calls);
+          if (side.length === 1) {
+            const call = side[0]!;
+            const prompt = parseSideChatCommand(split.question)?.prompt ?? "";
+            const qRefs = referenceAttachmentIds(split.question, before);
+            const nRefs = referenceAttachmentIds(split.note, before);
+            const savedIds = new Set(
+              shownBefore?.draft.attachments.map((attachment) => attachment.id) ?? [],
+            );
+            const hasNote = split.note.trim().length > 0;
+            const expectedQ = before.attachments
+              .filter(
+                (attachment) =>
+                  qRefs.has(attachment.id) ||
+                  (!nRefs.has(attachment.id) && (savedIds.has(attachment.id) || !hasNote)),
+              )
+              .map((attachment) => `uploaded-${attachment.id}`)
+              .sort();
+            const expectedN = before.attachments
+              .filter(
+                (attachment) =>
+                  nRefs.has(attachment.id) ||
+                  (!qRefs.has(attachment.id) && !savedIds.has(attachment.id) && hasNote),
+              )
+              .map((attachment) => attachment.id)
+              .sort();
+            if (prompt.length > 0 && call.text !== prompt)
+              fail("side-text-not-shown-question", { before: before.text, prompt, call });
+            if (JSON.stringify([...call.attachments].sort()) !== JSON.stringify(expectedQ))
+              fail("side-attachments-wrong-part", {
+                before: before.text,
+                call: call.attachments,
+                expectedQ,
+              });
+            const qContext = new Set(
+              collectComposerContextReferences(split.question)
+                .map((reference) => reference.contextId)
+                .filter((id) => before.context?.records.some((record) => record.contextId === id)),
+            );
+            for (const id of qContext)
+              if (!call.context.includes(id))
+                fail("question-context-missing", { id, before: before.text, call });
+            const nOnly = new Set(
+              collectComposerContextReferences(split.note)
+                .map((reference) => reference.contextId)
+                .filter(
+                  (id) =>
+                    !qContext.has(id) &&
+                    before.context?.records.some((record) => record.contextId === id),
+                ),
+            );
+            for (const id of nOnly)
+              if (call.context.includes(id))
+                fail("note-context-on-side", { id, before: before.text, call });
+            if (!typedDuring && outcome === "ok") {
+              if (after.text !== split.note)
+                fail("composer-after-side-send", { before: before.text, after: after.text });
+              if (
+                JSON.stringify(after.attachments.map((a) => a.id).sort()) !==
+                JSON.stringify(expectedN)
+              )
+                fail("composer-note-attachments", {
+                  after: after.attachments.map((a) => a.id),
+                  expectedN,
+                });
+            }
+            if (!typedDuring && (outcome === "fail" || outcome === "lostAck")) {
+              const returned = split.note ? `${split.note}\n\n${split.question}` : split.question;
+              if (after.text !== returned)
+                fail("returned-question-text", {
+                  before: before.text,
+                  after: after.text,
+                  returned,
+                  messages: messages().map((entry) => [
+                    entry.status,
+                    entry.messageId,
+                    entry.draft.text,
+                  ]),
+                  call: side[0],
+                });
+              const afterIds = after.attachments.map((a) => a.id).sort();
+              const beforeIds = before.attachments.map((a) => a.id).sort();
+              if (JSON.stringify(afterIds) !== JSON.stringify(beforeIds))
+                fail("returned-question-files", { afterIds, beforeIds });
+            }
+          } else if (side.length === 0) {
+            if (outcome !== "fail" && outcome !== "lostAck" && outcome !== "ok")
+              fail("no-side-send-for-question", { before: before.text });
+            if (after.text !== before.text && !typedDuring)
+              fail("refused-question-changed-text", { before: before.text, after: after.text });
+          }
+        } else {
+          if (side.length > 0)
+            fail("side-send-without-question-line", { before: before.text, side });
+          const safety = safetyStopExpected(before);
+          if (safety) {
+            if (main.length > 0) fail("safety-stop-reached-main", { before: before.text, main });
+            if (beforeDispatch?.mock.calls.length)
+              fail("safety-stop-answered-approval", beforeDispatch.mock.calls);
+            if (after.text !== before.text)
+              fail("safety-stop-changed-text", { before: before.text, after: after.text });
+            if (vi.mocked(Alert.alert).mock.calls.length === 0)
+              fail("safety-stop-without-alert", before.text);
+          } else if (before.text.trim().length > 0 || before.attachments.length > 0) {
+            if (!typedDuring && main.length !== 1)
+              fail("ordinary-send-not-main", { before: before.text, main });
+            if (main.length === 1) {
+              const sent = main[0]!;
+              if (sent.text !== trimMessageText(before.text))
+                fail("main-text-not-shown", { before: before.text, sent });
+              if (splitSideQuestion(sent.text) !== null) fail("main-text-has-question-line", sent);
+              const sentIds = sent.attachments.map((a) => a.id).sort();
+              const beforeIds = before.attachments.map((a) => a.id).sort();
+              if (JSON.stringify(sentIds) !== JSON.stringify(beforeIds))
+                fail("main-attachments-not-shown", { sentIds, beforeIds });
+              if (
+                shownBefore &&
+                messages().some((entry) => entry.messageId === shownBefore.messageId)
+              )
+                fail("saved-entry-kept-after-main-send", {
+                  before: before.text,
+                  messages: messages().map((entry) => entry.messageId),
+                });
+              if (
+                beforeDispatch &&
+                beforeDispatch.mock.calls.length !== 1 &&
+                before.text.trim().length > 0
+              )
+                fail("approval-callback-not-called", {
+                  before: before.text,
+                  calls: beforeDispatch.mock.calls,
+                });
+            }
+          } else if (main.length > 0) {
+            if (main[0]!.text !== "" || main[0]!.attachments.length !== 0)
+              fail("empty-send-not-empty", main[0]);
+          }
+        }
+        if (main.length > 0 && splitSideQuestion(main[0]!.text) !== null)
+          fail("main-text-has-question-line", main[0]!.text);
+      };
+
+      try {
+        const steps = 6 + int(10);
+        for (let step = 0; step < steps; step += 1) {
+          const before = live();
+          const splitBefore = splitSideQuestion(before.text);
+          const texts = [...tokens].filter(visible);
+          const filesBefore = [
+            ...new Set([
+              ...before.attachments.map((a) => a.id),
+              ...messages()
+                .filter((message) => message.status !== "shown")
+                .flatMap((message) => message.draft.attachments.map((a) => a.id)),
+            ]),
+          ];
+          const sideBefore = server.calls.length;
+          const mainBefore = state.enqueue.mock.calls.length;
+          vi.mocked(Alert.alert).mockClear();
+          const roll = rnd();
+          let kind = "";
+
+          if (roll < 0.17) {
+            kind = "newQuestion";
+            const token = nextToken("Q");
+            const noteToken = rnd() < 0.75 ? nextToken("N") : null;
+            const note = noteToken
+              ? pick([
+                  `note ${noteToken}`,
+                  `check src/sidebar.tsx ${noteToken}`,
+                  `apps/side-panel ${noteToken}`,
+                  `remember /side ${noteToken}`,
+                  `line one\nline two ${noteToken}`,
+                ])
+              : rnd() < 0.2
+                ? pick(NOTES)
+                : "";
+            const body = `${token} ${pick([
+              "why",
+              "what about src/sidebar.tsx",
+              "is /btw ok",
+              "multi\nline",
+              "😀 עברית",
+            ])}`;
+            const question = `${pick(MARKERS)} ${body}`;
+            const nextText = note ? `${note}\n\n${question}` : question;
+            textHistory.push(before.text);
+            Drafts.setComposerDraftText(KEY, nextText);
+            if (rnd() < 0.3) {
+              const id = `q${fileN++}`;
+              const at = !note || rnd() < 0.5 ? live().text.length : note.length;
+              uiAttach([file(id)], Math.min(at, live().text.length));
+            }
+            const beforeSend = live();
+            const sideN = server.calls.length;
+            const mainN = state.enqueue.mock.calls.length;
+            const outcome = pick(["fail", "fail", "lostAck", "ok"] as const);
+            if (rnd() < 0.35) {
+              server.setNext("hold");
+              const n = server.calls.length;
+              const pending = realSend(server);
+              await server.waitForCall(n + 1);
+              const during = pick(["none", "note", "edit"]);
+              let mutatedDuring = during !== "none";
+              if (during === "note") {
+                const typed = nextToken("T");
+                const current = live().text;
+                Drafts.setComposerDraftText(KEY, current ? `${current} ${typed}` : typed);
+              } else if (during === "edit") {
+                const current = live().text;
+                Drafts.setComposerDraftText(KEY, `${current} more`);
+              }
+              if (rnd() < 0.25) {
+                const id = `d${fileN++}`;
+                uiAttach([file(id)], live().text.length);
+                mutatedDuring = true;
+              }
+              server.release(outcome);
+              await pending;
+              trace.push(
+                `newQuestion ${JSON.stringify(nextText)} note=${JSON.stringify(
+                  Drafts.getComposerDraftSnapshot(KEY).text,
+                )} -> ${outcome}`,
+              );
+              verifySend(beforeSend, sideN, mainN, outcome, undefined, mutatedDuring);
+            } else {
+              server.setNext(outcome);
+              await realSend(server);
+              trace.push(
+                `newQuestion ${JSON.stringify(nextText)} -> ${outcome} after=${JSON.stringify(
+                  live().text,
+                )}`,
+              );
+              verifySend(beforeSend, sideN, mainN, outcome);
+            }
+          } else if (roll < 0.37) {
+            kind = "send";
+            const outcome = pick(["fail", "lostAck", "ok", "ok"] as const);
+            server.setNext(outcome);
+            await realSend(server);
+            trace.push(
+              `send before=${JSON.stringify(before.text)} outcome=${outcome} after=${JSON.stringify(
+                live().text,
+              )}`,
+            );
+            verifySend(before, sideBefore, mainBefore, outcome);
+          } else if (roll < 0.46 && splitBefore) {
+            kind = "noteEdit";
+            const token = nextToken("M");
+            const note = splitBefore.note ? `${splitBefore.note} ${token}` : `edited note ${token}`;
+            const next = `${note}\n\n${splitBefore.question}`;
+            textHistory.push(before.text);
+            Drafts.setComposerDraftText(KEY, next);
+            trace.push(`noteEdit -> ${JSON.stringify(next)}`);
+            const shown = before.sentSideMessages?.find((entry) => entry.status === "shown");
+            if (shown) {
+              const kept = messages().find((entry) => entry.messageId === shown.messageId);
+              if (!kept || kept.status !== "shown")
+                fail("note-only-edit-lost-ids", {
+                  before: before.text,
+                  next,
+                  messages: messages().map((entry) => [entry.messageId, entry.status]),
+                });
+            }
+          } else if (roll < 0.62) {
+            kind = "edit";
+            const text = live().text;
+            const editRoll = rnd();
+            let next: string;
+            if (editRoll < 0.1) {
+              next = pick([
+                text,
+                text.toUpperCase(),
+                "hello /side world",
+                "plain note",
+                "/side brand new",
+                "",
+                `${NOTE}\n\nsecret question`,
+                `${NOTE}\n\n/sidesecret question`,
+              ]);
+            } else {
+              const start = int(text.length + 1);
+              const end = Math.min(text.length, start + (rnd() < 0.5 ? 0 : int(6)));
+              const insert = rnd() < 0.3 ? "" : pick(INSERTS);
+              next = text.slice(0, start) + insert + text.slice(end);
+            }
+            textHistory.push(live().text);
+            Drafts.setComposerDraftText(KEY, next);
+            trace.push(`edit -> ${JSON.stringify(next)}`);
+          } else if (roll < 0.69) {
+            kind = "paste";
+            const token = nextToken("P");
+            const pasted = pick([
+              `${NOTE}\n\n/side ${token} pasted question`,
+              `${NOTE} see /side ${token} docs`,
+              `/btw ${token} pasted`,
+              `plain text ${token}`,
+              `${NOTE}\n\n${token} secret question`,
+              `${NOTE}\n\napps/side ${token} question`,
+              `${NOTE}\n\n${MARKERS[0]} ${token} question`,
+            ]);
+            textHistory.push(live().text);
+            Drafts.setComposerDraftText(KEY, pasted);
+            trace.push(`paste -> ${JSON.stringify(pasted)}`);
+          } else if (roll < 0.75 && textHistory.length) {
+            kind = "undo";
+            const previous = textHistory[Math.max(0, textHistory.length - 1 - int(3))]!;
+            Drafts.setComposerDraftText(KEY, previous);
+            trace.push(`undo -> ${JSON.stringify(previous)}`);
+          } else if (roll < 0.83 && live().attachments.length < 6) {
+            kind = "attach";
+            const id = `f${fileN++}`;
+            const text = live().text;
+            const references = collectComposerContextReferences(text);
+            const positions = [0, text.length];
+            let offset = 0;
+            for (const line of text.split("\n")) {
+              positions.push(offset, offset + line.length);
+              offset += line.length + 1;
+            }
+            const safePositions = positions.filter(
+              (position) => !references.some((ref) => position > ref.start && position < ref.end),
+            );
+            const caret = pick(safePositions);
+            uiAttach([file(id)], caret);
+            trace.push(`attach ${id} at ${caret} -> ${JSON.stringify(live().text)}`);
+          } else if (roll < 0.89) {
+            kind = "reload";
+            const textBefore = live().text;
+            await reloadDrafts();
+            if (live().text !== textBefore)
+              fail("reload-changed-text", { textBefore, after: live().text });
+            trace.push(`reload -> ${JSON.stringify(live().text)}`);
+          } else if (roll < 0.95 && messages().length > 0) {
+            kind = "lateArrival";
+            const entry =
+              messages().find((message) => message.status === "shown") ?? messages()[0]!;
+            const arrived = server.ran.has(entry.messageId) ? true : pick([false, null] as const);
+            Drafts.settleSentSideMessage(KEY, entry.messageId, arrived);
+            trace.push(
+              `lateArrival ${entry.messageId} arrived=${arrived} after=${JSON.stringify(live().text)}`,
+            );
+            if (!messages().some((message) => message.messageId === entry.messageId))
+              trace.push("lateArrival removed entry");
+          } else {
+            kind = "approval";
+            const outcome = pick(["fail", "ok", "lostAck"] as const);
+            const beforeDispatch = vi.fn(async () => true);
+            server.setNext(outcome);
+            await realSend(server, beforeDispatch);
+            trace.push(
+              `approval before=${JSON.stringify(before.text)} outcome=${outcome} calls=${
+                beforeDispatch.mock.calls.length
+              } after=${JSON.stringify(live().text)}`,
+            );
+            verifySend(before, sideBefore, mainBefore, outcome, beforeDispatch);
+          }
+
+          if (kind !== "edit" && kind !== "paste" && kind !== "undo" && kind !== "newQuestion") {
+            for (const token of texts)
+              if (!visible(token)) fail("lost-token", { token, kind, text: live().text });
+            for (const id of filesBefore)
+              if (!fileAccounted(id)) fail("lost-file", { id, kind, text: live().text });
+          }
+          const callTexts = new Map<string, string>();
+          for (const call of server.calls) {
+            const prior = callTexts.get(call.ids.messageId);
+            if (prior !== undefined && prior !== call.text)
+              fail("edited-question-under-old-id", {
+                messageId: call.ids.messageId,
+                prior,
+                text: call.text,
+              });
+            callTexts.set(call.ids.messageId, call.text);
+          }
+        }
+      } finally {
+        await Drafts.flushComposerDrafts().catch(() => undefined);
+      }
+    }
+  });
+});
