@@ -1,22 +1,25 @@
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import type { FeatureClient } from "@t3tools/plugin-api/feature-client";
+import { FEATURE_PLUGIN_STARTUP_TIMEOUT_MS } from "@t3tools/contracts";
+import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   defineFeatureService,
   implementFeatureService,
 } from "@t3tools/plugin-api/feature-services";
-import type { ComposerIntent } from "@t3tools/plugin-api/ui";
+import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { expect, it } from "vite-plus/test";
+import { useLayoutEffect, type ComponentProps } from "react";
+import { expect, it, vi } from "vite-plus/test";
 
 import { mountServiceClient, setSession } from "../../test/feature-service-client";
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { UnavailableExtensionsNotice } from "../components/chat/ComposerExtensionNotice";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { HostFeatureClientProvider } from "./featureClient";
 import { installUiComposition } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
 import { createWebServiceContainer } from "./webServices";
@@ -280,7 +283,7 @@ it("runs only live validators for a draft and keeps pending input independent", 
   using _composition = { [Symbol.dispose]: installed.dispose };
   expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
   await using view = await mountServiceClient();
-  const snapshot = {
+  const snapshot: ComposerSnapshot = {
     environmentId: "environment:web-services",
     projectId: "project:services",
     threadId: "thread:services",
@@ -292,6 +295,9 @@ it("runs only live validators for a draft and keeps pending input independent", 
     canSubmit: true,
     disabledReason: null,
     isRunning: false,
+    interactionMode: "default",
+    modelSelection: null,
+    availableModels: [],
   };
   const intent: ComposerIntent = { submissionTarget: "provider-turn", snapshot };
   const validate = installed.registry.validate;
@@ -313,6 +319,201 @@ it("runs only live validators for a draft and keeps pending input independent", 
   await setSession(null);
   expect(validate(intent).decision).toBe("reject");
   expect(events).toEqual([other.pluginId]);
+});
+
+it("runs healthy extensions while another plugin's provider never starts, then reports that one", async () => {
+  const events: string[] = [];
+  const ui = (pluginId: string) => ({
+    format: 1 as const,
+    pluginId,
+    releaseId: "v1",
+    ...uiHostCompatibility,
+    artifacts: { web: { entry: `/federation/${pluginId}/mf-manifest.json`, expose: "./ui" } },
+  });
+  const check = { localId: "policy", kind: "composer.intent.validate" as const };
+  const pair = (name: string, order: number) => {
+    const own = { ...token, id: `example/${name}` };
+    return [
+      {
+        ...ui(`example/${name}-provider`),
+        contributions: [],
+        providedServices: [{ localId: "label", token: own }],
+      },
+      {
+        ...ui(`example/${name}`),
+        contributions: [
+          { localId: "action", kind: "toolbar" as const, order },
+          { ...check, order, required: true },
+        ],
+        requiredServices: [
+          { localId: "label", token: own, providers: [`example/${name}-provider`] },
+        ],
+      },
+    ];
+  };
+  const installed = await initializeFederatedUiPlugins(
+    {
+      format: 1,
+      plugins: [...pair("healthy", 0), ...pair("stuck", 1)].map((release) => ({
+        enabled: true,
+        release,
+      })),
+    },
+    async (release) => ({
+      uiPlugin: {
+        ...release,
+        target: "web",
+        contributions:
+          release.contributions.length === 0
+            ? []
+            : [
+                {
+                  localId: "action",
+                  kind: "toolbar",
+                  Component: () => <span>{release.pluginId}</span>,
+                },
+                {
+                  ...check,
+                  validate() {
+                    events.push(release.pluginId);
+                    return { decision: "allow" };
+                  },
+                },
+              ],
+        ...(release.providedServices && {
+          providedServices: [
+            implementFeatureService({
+              localId: "label",
+              definition: { ...label, id: release.providedServices[0]!.token.id },
+              acquire: release.pluginId.includes("stuck")
+                ? Effect.never
+                : Effect.succeed((text: string) => Effect.succeed(text)),
+            }),
+          ],
+        }),
+      },
+    }),
+  );
+  using _composition = { [Symbol.dispose]: installed.dispose };
+  expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
+  await using _view = await mountServiceClient();
+  const scope = {
+    environmentId: "environment:web-services",
+    projectId: "project:services",
+    threadId: "thread:services",
+  };
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <HostFeatureClientProvider scope={scope}>
+        {installed.registry.getSnapshot().toolbar.map(({ id, Component }) => (
+          <Component key={id} {...({} as ComponentProps<typeof Component>)} />
+        ))}
+      </HostFeatureClientProvider>
+      <UnavailableExtensionsNotice scope={scope} />
+    </AppAtomRegistryProvider>,
+    { router: false },
+  );
+  using _timers = fakeTimers();
+  await setSession(Object.freeze({}) as RpcSession);
+  const refusal = {
+    decision: "reject",
+    message: expect.stringMatching(/^Required composer validation '.*stuck.*' is unavailable\.$/),
+  };
+  const intent: ComposerIntent = {
+    submissionTarget: "provider-turn",
+    snapshot: {
+      ...scope,
+      draftKey: "test",
+      text: "plain",
+      revision: 1,
+      attachmentCount: 0,
+      canEdit: true,
+      canSubmit: true,
+      disabledReason: null,
+      isRunning: false,
+      interactionMode: "default",
+      modelSelection: null,
+      availableModels: [],
+    },
+  };
+  // `act` has flushed every update, so these need no retrying and fail at once.
+  expect(screen.getByText("example/healthy").elements()).toHaveLength(1);
+  expect(screen.getByText("example/stuck").elements()).toHaveLength(0);
+  expect(installed.registry.validate(intent)).toMatchObject(refusal);
+  expect(events).toEqual(["example/healthy"]);
+  expect(screen.getByRole("status").elements()).toHaveLength(0);
+
+  await act(() => vi.advanceTimersByTimeAsync(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
+  expect(
+    screen
+      .getByRole("status")
+      .elements()
+      .map((element) => element.textContent),
+  ).toEqual([
+    "The example/stuck extension is unavailable because a plugin providing a service it needs is unavailable.",
+  ]);
+  expect(screen.getByText("example/healthy", { exact: true }).elements()).toHaveLength(1);
+  expect(installed.registry.validate(intent)).toMatchObject(refusal);
+});
+
+it("answers an optional service called from a layout effect, on mount and after a session change", async () => {
+  const { requiredServices, ...rest } = consumer;
+  const optional: UiPluginRelease = { ...rest, optionalServices: requiredServices! };
+  const results: unknown[] = [];
+  // Child layout effects run before the host's own, which is where it retains the owner.
+  function Contribution() {
+    const client = useFeatureClient();
+    useLayoutEffect(() => {
+      void call(client).then((result) => results.push(result));
+    }, [client]);
+    return null;
+  }
+  const installed = await initializeFederatedUiPlugins(
+    { format: 1, plugins: [provider, optional].map((release) => ({ enabled: true, release })) },
+    async (release) => ({
+      uiPlugin: {
+        ...release,
+        target: "web",
+        contributions:
+          release.pluginId === provider.pluginId
+            ? []
+            : [{ localId: "action", kind: "toolbar", Component: Contribution }],
+        ...(release.pluginId === provider.pluginId && {
+          providedServices: [
+            implementFeatureService({
+              localId: "label",
+              definition: label,
+              acquire: Effect.succeed((text: string) => Effect.succeed(text)),
+            }),
+          ],
+        }),
+      },
+    }),
+  );
+  using _composition = { [Symbol.dispose]: installed.dispose };
+  await using _connection = await mountServiceClient();
+  await setSession(Object.freeze({}) as RpcSession);
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <HostFeatureClientProvider
+        scope={{
+          environmentId: "environment:web-services",
+          projectId: "project:services",
+          // The connection helper holds the default thread, which would hide an early call.
+          threadId: "thread:early",
+        }}
+      >
+        {installed.registry.getSnapshot().toolbar.map(({ id, Component }) => (
+          <Component key={id} {...({} as ComponentProps<typeof Component>)} />
+        ))}
+      </HostFeatureClientProvider>
+    </AppAtomRegistryProvider>,
+    { router: false },
+  );
+  const answered = { ok: true, value: "probe" };
+  await vi.waitFor(() => expect(results).toEqual([answered]));
+  await setSession(Object.freeze({}) as RpcSession);
+  await vi.waitFor(() => expect(results).toEqual([answered, answered]));
 });
 
 it("replaces the service container for a mounted owner without changing the session", async () => {

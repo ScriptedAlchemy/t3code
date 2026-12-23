@@ -994,6 +994,88 @@ describe("sidebar settled pagination", () => {
     await act(routedPolicy);
     expect(headerCount()).toBe("210");
   });
+
+  it("applies a sidebar collection policy's order before it pages settled threads", async () => {
+    using stack = new DisposableStack();
+    const activeProject = project("ordered");
+    const threads = Array.from({ length: 70 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`ordered-${String(index).padStart(2, "0")}`),
+        title: `Ordered thread ${index}`,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    const isHidden = (id: string) => Number(id.split("-")[1]) % 2 === 1;
+    // Hidden by the policy, but open.
+    const routed = threads[69]!;
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(routed.environmentId, routed.id),
+    });
+    stack.defer(() => {
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+    const collection = {
+      kind: "sidebar.collection",
+      localId: "ordered",
+      order: 0,
+      fields: ["visibility", "order"],
+    } as const;
+    const release = {
+      format: 1,
+      pluginId: "example/ordered-collection",
+      releaseId: "v1",
+      ...uiHostCompatibility,
+      contributions: [collection],
+      artifacts: { web: { entry: "/plugin/mf-manifest.json", expose: "./ui" } },
+    } as const;
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    const select = ({ threads: listed }: SidebarCollectionInput): SidebarCollectionPatch => ({
+      hiddenKeys: listed.filter(({ threadId }) => isHidden(threadId)).map(({ key }) => key),
+      orderedKeys: listed
+        .toSorted((left, right) => right.threadId.localeCompare(left.threadId))
+        .map(({ key }) => key),
+    });
+    registry.register(release, {
+      uiPlugin: { ...release, target: "web", contributions: [{ ...collection, select }] },
+    });
+    stack.defer(installUiComposition(registry));
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const shelf = () =>
+      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
+    await expect.poll(shelf).not.toBeNull();
+    if (shelf()!.getAttribute("aria-expanded") === "false") await act(() => shelf()!.click());
+    const rows = () =>
+      Array.from(
+        screen.container.querySelectorAll<HTMLElement>(
+          '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
+        ),
+        (row) => row.dataset.sidebarRow,
+      );
+    const expected = threads
+      .filter((thread) => thread === routed || !isHidden(thread.id))
+      .toReversed()
+      .map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
+    await expect.poll(rows).toEqual(expected.slice(0, 10));
+    await act(() =>
+      screen.container
+        .querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]')!
+        .click(),
+    );
+    await expect.poll(rows).toEqual(expected.slice(0, 35));
+  });
 });
 
 describe("sidebar settled placement", () => {

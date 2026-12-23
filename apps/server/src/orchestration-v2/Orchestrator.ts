@@ -20878,6 +20878,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
     }
 
+    // Routing saves its plugin receipt under this ID, beside the receipts of that plugin's tools.
+    if (
+      routingMessage !== undefined &&
+      policyPins.get(routingMessage.threadId)?.routing !== undefined &&
+      DomainPlanner.isStableId(routingMessage.commandId)
+    )
+      return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
     if (
       approvalStore !== undefined &&
       command.type === "message.dispatch" &&

@@ -57,11 +57,15 @@ import { canReuseCodexContextUsage } from "./Adapters/CodexAdapter.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ServerSettings from "../serverSettings.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
@@ -6335,6 +6339,220 @@ describe("orchestration v2 provider switching", () => {
           ),
         );
       }),
+  );
+
+  // A held message keeps its history item while its run waits or after it is deleted. A run stopped
+  // after it started can be stored as cancelled too, but the agent worked in it, so it must stay.
+  it.live.each([
+    ["deleted from the queue", "a fresh session"],
+    ["deleted after a restart held it", "a fresh session"],
+    ["deleted after a restart held it", "another provider the running turn is moved to"],
+    ["waiting after a restart held it", "a fresh session"],
+    ["waiting after a restart held it", "another provider the running turn is moved to"],
+  ] as const)("keeps a message %s out of the history for %s", ([fate, destination]) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const held = fate !== "deleted from the queue";
+        const waiting = fate === "waiting after a restart held it";
+        const moved = destination !== "a fresh session";
+        const name = `unsent-${waiting ? "waiting" : held ? "held" : "queued"}-${moved ? "moved" : "fresh"}`;
+        const cwd = yield* checkpointWorkspace(name);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const failResumeOnce = yield* Ref.make(false);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilities,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: { 3: "WORK_BEFORE_THE_STOP" },
+            capturedTurns,
+            failResumeOnce,
+            nativeThreadGeneration: yield* Ref.make(0),
+            ...(held && !moved ? {} : { holdFirstTurn: started, releaseFirstTurn: release }),
+            ...(moved ? { holdRunOrdinal: 3 } : {}),
+            ...(held ? {} : { cancelledRunOrdinals: new Set([3]) }),
+            ...(moved
+              ? {
+                  heldRunningToolCall: {
+                    id: TurnItemId.make(`${name}:tool`),
+                    toolName: "Read",
+                  },
+                }
+              : {}),
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilities,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const send = (
+            text: string,
+            modelSelection: ModelSelection,
+            dispatchMode: Extract<
+              Parameters<typeof orchestrator.dispatch>[0],
+              { readonly type: "message.dispatch" }
+            >["dispatchMode"],
+          ) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${name}:${text}`),
+              threadId,
+              messageId: MessageId.make(`${name}:${text}`),
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              modelSelection,
+              dispatchMode,
+            });
+          const deleteNewest = Effect.gen(function* () {
+            const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+            assert.equal(run.status, "queued");
+            yield* orchestrator.dispatch({
+              type: "queued-run.cancel",
+              commandId: CommandId.make(`${name}:delete`),
+              threadId,
+              runId: run.id,
+            });
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`${name}:create`),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: name,
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          const now = { type: "start_immediately" } as const;
+          const queue = { type: "queue_after_active" } as const;
+          if (held) {
+            yield* send("FIRST_REQUEST", CODEX_MODEL_SELECTION, now);
+            yield* worker.drain();
+            yield* waitForIdle(threadId);
+            yield* worker.drain();
+            // No worker is running, so the restart finds this message unstarted.
+            yield* send("UNSENT_REQUEST", CODEX_MODEL_SELECTION, now);
+            yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService.use(
+              (recovery) => recovery.recover,
+            );
+            if (!waiting) yield* deleteNewest;
+            yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+            if (moved) {
+              yield* send("MOVED_REQUEST", CODEX_MODEL_SELECTION, now);
+              // The turn can only be moved once its provider turn is stored.
+              yield* orchestrator.streamStoredEvents.pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    event.type === "turn-item.updated" && event.payload.type === "dynamic_tool",
+                ),
+                Stream.runHead,
+              );
+            }
+          } else {
+            yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+            yield* send("FIRST_REQUEST", CODEX_MODEL_SELECTION, now);
+            yield* Deferred.await(started);
+            yield* send("UNSENT_REQUEST", CODEX_MODEL_SELECTION, queue);
+            yield* deleteNewest;
+            yield* send("STOPPED_REQUEST", CODEX_MODEL_SELECTION, queue);
+            yield* Deferred.succeed(release, undefined);
+            yield* waitForIdle(threadId);
+          }
+
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          const loseSession = Effect.gen(function* () {
+            yield* worker.drain();
+            yield* orchestrator.dispatch({
+              type: "provider-session.detach",
+              commandId: CommandId.make(`${name}:detach:${(yield* Ref.get(capturedTurns)).length}`),
+              threadId,
+              providerSessionId: before.providerThreads[0]!.providerSessionId!,
+            });
+            yield* worker.drain();
+            yield* Ref.set(failResumeOnce, true);
+          });
+          if (moved) {
+            yield* send("NEXT_REQUEST", CLAUDE_MODEL_SELECTION, {
+              type: "restart_active",
+              targetRunId: before.runs[2]!.id,
+            });
+            yield* Deferred.succeed(release, undefined);
+          } else {
+            yield* loseSession;
+            yield* send("NEXT_REQUEST", CODEX_MODEL_SELECTION, now);
+          }
+          yield* waitForIdle(threadId);
+
+          const turns = yield* Ref.get(capturedTurns);
+          const prompt = turns.find((turn) => turn.text.endsWith("NEXT_REQUEST"))!;
+          assert.include(prompt.text, "Context handoff (full_thread_summary)");
+          assert.include(prompt.text, "NEXT_REQUEST");
+          assert.lengthOf(prompt.text.split("\nFIRST_REQUEST"), 2);
+          if (!held) {
+            assert.lengthOf(prompt.text.split("\nSTOPPED_REQUEST"), 2);
+            assert.lengthOf(prompt.text.split("WORK_BEFORE_THE_STOP"), 2);
+          }
+          // Neither its text nor its item ID, which the agent could read back.
+          assert.notInclude(prompt.text, "UNSENT_REQUEST");
+
+          // A waiting message is sent once as its own turn, and is history from then on.
+          assert.lengthOf(
+            turns.filter((turn) => turn.text.endsWith("UNSENT_REQUEST")),
+            waiting ? 1 : 0,
+          );
+          if (waiting && !moved) yield* loseSession;
+          yield* send("LATER_REQUEST", prompt.modelSelection, now);
+          yield* waitForIdle(threadId);
+          const later = (yield* Ref.get(capturedTurns)).at(-1)!;
+          if (waiting) {
+            assert.lengthOf(later.text.split("\nUNSENT_REQUEST"), 2);
+            if (!moved) assert.lengthOf(later.text.split("\nNEXT_REQUEST"), 2);
+          } else {
+            assert.equal(later.nativeThreadId, prompt.nativeThreadId);
+            assert.equal(later.text, "LATER_REQUEST");
+          }
+        }).pipe(
+          // Stops the effect worker before the layer removes the workspace it writes to.
+          Effect.scoped,
+          Effect.provide(
+            ProviderRuntimeRecoveryService.layer.pipe(
+              Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+              Layer.provide(SecureRandom.layerWebCrypto),
+              Layer.provideMerge(
+                ProviderReplayHarness.layerWithRegistry(
+                  {
+                    name,
+                    runtimePolicyOverride: {
+                      cwd,
+                      approvalPolicy: "never",
+                      sandboxPolicy: { type: "readOnly" },
+                    },
+                  },
+                  layerRegistry,
+                  { runEffectWorker: false },
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
+    ),
   );
 
   it.effect.each([

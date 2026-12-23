@@ -139,7 +139,7 @@ export const describeFeatureTools = (
               input: Schema.toEncoded(binding.input),
               commandId: CommandId.annotate({
                 description:
-                  "Choose a unique ID for this mutation. Reuse the same ID and input when retrying; use a new ID for a new mutation.",
+                  "Choose a unique ID for this mutation. Reuse the same ID and input when retrying, even after a restart; use a new ID for a new mutation.",
               }),
               expectedRevision: PluginCommandInput.fields.expectedRevision,
             })
@@ -465,7 +465,12 @@ export const make = (
                   ? {}
                   : { expectedRevision: input.expectedRevision }),
               },
-              { sessionId, scopes: [AuthOrchestrationOperateScope] },
+              {
+                sessionId,
+                ...(invocation.thread &&
+                  !invocation.client && { callerThreadId: invocation.thread.threadId }),
+                scopes: [AuthOrchestrationOperateScope],
+              },
             )
             .pipe(Effect.provideService(DomainCommit.DomainCommit, commits));
         }

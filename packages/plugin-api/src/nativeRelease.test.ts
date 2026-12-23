@@ -82,6 +82,44 @@ describe("native release admission", () => {
     ).toThrow(/capability/);
   });
 
+  it("admits service declarations only at format 2 and requires their installed capability", () => {
+    const token = { id: "example/notes", version: "1", scope: "thread", target: "native" } as const;
+    const provided = [{ localId: "notes", token }];
+    const needed = [{ localId: "notes", token, providers: ["example/provider"] }] as const;
+    const decode = (overrides: object) =>
+      decodeNativePluginSelection(selection({ ...release(), ...overrides })).plugins[0]!.release;
+    for (const declaration of [
+      { providedServices: provided },
+      { requiredServices: needed },
+      { optionalServices: needed },
+      { pages: [], providedServices: provided },
+    ]) {
+      const admitted = decode({ format: 2, ...declaration });
+      expect(() => validateNativeCompatibility(admitted, host)).toThrow(/services\.scoped\.v1/);
+      expect(() =>
+        validateNativeCompatibility(admitted, {
+          ...host,
+          capabilities: [...host.capabilities, "services.scoped.v1"],
+        }),
+      ).not.toThrow();
+      expect(() => decode({ format: 1, ...declaration })).toThrow(/format 2/);
+    }
+    expect(() => validateNativeCompatibility(decode({ format: 2 }), host)).not.toThrow();
+    expect(() => decode({ pages: [] })).toThrow(/declare a page/);
+    expect(() => decode({ format: 2, pages: [], requiredServices: needed })).toThrow(
+      /declare a page/,
+    );
+    expect(() =>
+      decode({
+        format: 2,
+        providedServices: [{ localId: "a", token: { ...token, target: "web" } }],
+      }),
+    ).toThrow(/native-target/);
+    expect(() => decode({ format: 2, requiredServices: needed, optionalServices: needed })).toThrow(
+      /more than once/,
+    );
+  });
+
   it("reserves plugin and container identities even when a conflicting release is disabled", () => {
     const selected = release();
     for (const other of [

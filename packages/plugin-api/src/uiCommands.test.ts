@@ -15,6 +15,9 @@ const snapshot: ComposerSnapshot = {
   canSubmit: true,
   disabledReason: null,
   isRunning: false,
+  interactionMode: "default",
+  modelSelection: null,
+  availableModels: [],
 };
 const scope = { environmentId: "environment", projectId: "project", threadId: "thread" } as never;
 
@@ -27,6 +30,8 @@ describe("UI commands", () => {
       },
       replaceText: () => {},
       requestSubmit: () => {},
+      requestInteractionMode: () => {},
+      requestModelSelection: () => {},
     });
     let retained: UiCommandInvocation | undefined;
     const command = {

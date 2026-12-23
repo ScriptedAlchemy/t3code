@@ -10,6 +10,7 @@ const nativeShareKeys = [
   "effect/Scope",
   "effect/Stream",
   "@t3tools/plugin-api/native",
+  "@t3tools/plugin-api/feature-services",
 ];
 
 function nativeShares(versions, producer = false) {

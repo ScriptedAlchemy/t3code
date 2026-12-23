@@ -38,7 +38,7 @@ import type { WorkspaceResource } from "./activity.ts";
 import type { FeatureOperation } from "./feature.ts";
 import type { FeatureResult } from "./featureClient.ts";
 import type { BrowserSurfaceProps } from "./browser.ts";
-import type { ExtensionSettingValue } from "@t3tools/contracts";
+import type { ExtensionSettingValue, ProviderInteractionMode } from "@t3tools/contracts";
 import type { ComposerContextCodec } from "./uiComposerContext.ts";
 import type { SidebarCollectionContribution } from "./uiCollections.ts";
 import type { UiCommandContribution } from "./uiCommands.ts";
@@ -140,6 +140,15 @@ export {
   type WorkspaceResource,
 } from "./activity.ts";
 
+export interface ComposerModelChoice {
+  readonly instanceId: string;
+  readonly model: string;
+}
+
+export interface ComposerAvailableModel extends ComposerModelChoice {
+  readonly label: string;
+}
+
 export interface ComposerSnapshot {
   readonly environmentId: string;
   readonly projectId: string | null;
@@ -152,12 +161,21 @@ export interface ComposerSnapshot {
   readonly canSubmit: boolean;
   readonly disabledReason: string | null;
   readonly isRunning: boolean;
+  readonly interactionMode: ProviderInteractionMode;
+  /** Null without an available provider, or while the draft sends to several models. */
+  readonly modelSelection: ComposerModelChoice | null;
+  /** The models `requestModelSelection` can choose for this draft. */
+  readonly availableModels: ReadonlyArray<ComposerAvailableModel>;
 }
 
 export interface ComposerActions {
   readonly appendText: (text: string) => boolean | void;
   readonly replaceText: (text: string) => boolean | void;
+  /** Refused until the snapshot shows every mode and model choice already accepted. */
   readonly requestSubmit: () => boolean | void;
+  /** Both choices are refused while a message waits to send or is being sent. */
+  readonly requestInteractionMode: (mode: ProviderInteractionMode) => boolean | void;
+  readonly requestModelSelection: (choice: ComposerModelChoice) => boolean | void;
 }
 
 export interface ComposerController {
@@ -364,6 +382,10 @@ export function createComposerController(
       appendText: (text: string) => active && actions.appendText(text),
       replaceText: (text: string) => active && actions.replaceText(text),
       requestSubmit: () => active && actions.requestSubmit(),
+      requestInteractionMode: (mode: ProviderInteractionMode) =>
+        active && actions.requestInteractionMode(mode),
+      requestModelSelection: (choice: ComposerModelChoice) =>
+        active && actions.requestModelSelection(choice),
     }),
   });
   return Object.freeze({
@@ -608,6 +630,8 @@ function createComposerContributionLease(
         appendText: guard(actions.appendText),
         replaceText: guard(actions.replaceText),
         requestSubmit: guard(actions.requestSubmit),
+        requestInteractionMode: guard(actions.requestInteractionMode),
+        requestModelSelection: guard(actions.requestModelSelection),
       }),
     }) satisfies ComposerController,
     resume: () => {
