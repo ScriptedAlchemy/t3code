@@ -951,12 +951,15 @@ it.live.each(["git file", "symlink", "commondir"] as const)(
       }
       expect(yield* names(project)).toMatchObject({ names: [], partial: true });
       // The same trust decision guards queryProjectRepository.
-      const left = yield* repositories.projectRepositories(project);
+      const left = yield* repositories.projectRepositories(project, undefined, true);
       expect([left.length, left.incomplete]).toEqual([0, true]);
       expect(
         yield* Effect.flip(repositories.projectRepositories(project, genuine.id)),
       ).toMatchObject({ reason: "unproven-checkout" });
-      expect(yield* threadReads(primaryProjectId, root)).toEqual({ root: false, repositories: [] });
+      expect(yield* threadReads(primaryProjectId, root, null, true)).toEqual({
+        root: false,
+        repositories: [],
+      });
     }).pipe(Effect.provide(testLayer)),
 );
 
@@ -1004,10 +1007,9 @@ it.live("accepts linked checkouts, submodules and separate Git directories that 
       at("sibling", ".git"),
       yield* fs.readFileString(at("opened", ".git")),
     );
-    expect(yield* threadReads(primaryProjectId, opened, at("sibling"))).toEqual({
-      root: false,
-      repositories: [],
-    });
+    expect(
+      yield* Effect.isFailure(threadReads(primaryProjectId, opened, at("sibling"), true)),
+    ).toBe(true);
 
     // Opened below its repository's root, a project still reads the repositories it tracks.
     const below = at("primary", "packages", "app");
@@ -1335,7 +1337,7 @@ it.live("names a refused checkout in the project's own task folders only", () =>
       repositories: [{ name: "tracked", repositoryPath: tracked, worktreePath: side }],
     });
     // The thread's own folder is the task's, so neither checkout is named by the thread itself.
-    const read = threadReads(primaryProjectId, root, at("task"));
+    const read = threadReads(primaryProjectId, root, at("task"), true);
     const linkOf = (folder: string) => fs.readFileString(folder + "/.git");
     const adminOf = (link: string) => link.slice("gitdir: ".length).trim() + "/gitdir";
     const admins = [adminOf(yield* linkOf(main)), adminOf(yield* linkOf(side))] as const;
@@ -1386,16 +1388,18 @@ it.live(
 
       const project = yield* makeProject(root, [parent, child, manifests, manifestsPointing]);
       expect(
-        (yield* repositories.projectRepositories(project)).map(({ root }) => root).toSorted(),
+        (yield* repositories.projectRepositories(project, undefined, true))
+          .map(({ root }) => root)
+          .toSorted(),
       ).toEqual([root, parent, child, manifests].toSorted());
       expect((yield* names(project)).names).toEqual(["topic"]);
-      expect(yield* threadReads(primaryProjectId, root)).toEqual({
+      expect(yield* threadReads(primaryProjectId, root, null, true)).toEqual({
         root: true,
         repositories: [root, parent, child, manifests].toSorted(),
       });
       expect((yield* threadReads(primaryProjectId, parent, parent)).root).toBe(true);
       const other = yield* makeProject(pointing, [], otherProjectId);
-      const left = yield* repositories.projectRepositories(other);
+      const left = yield* repositories.projectRepositories(other, undefined, true);
       expect([left.length, left.incomplete]).toEqual([0, true]);
       expect((yield* names(other)).names).toEqual([]);
     }).pipe(Effect.provide(testLayer)),
@@ -1604,7 +1608,7 @@ it.live("calls a folder unproven only when its check finished and said no", () =
     yield* makeProject(at("misnamed"), [], otherProjectId);
     // Nothing is shown before a plugin was refused.
     expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([]);
-    yield* repositories.projectRepositories(project);
+    yield* repositories.projectRepositories(project, undefined, true);
     yield* threadReads(primaryProjectId, root, at("moved"));
     expect(yield* repositories.refusedFolders(primaryProjectId)).toEqual([separate, at("moved")]);
     expect(yield* repositories.refusedFolders(otherProjectId)).toEqual([]);
@@ -2081,4 +2085,53 @@ it.effect("gives up on a listing after 20 seconds", () =>
       expect(yield* Fiber.join(read)).toMatchObject({ reason: "unavailable" });
     }).pipe(Effect.provide(stuck));
   }),
+);
+
+it.live.each([
+  "worktree moved by hand",
+  "symlinked .git into a folder named .git",
+  "new separate Git directory with untracked files",
+  "separate Git directory after an editor's atomic saves",
+] as const)("keeps the project's repository without projectFolder: %s", (layout) =>
+  Effect.gen(function* () {
+    const { at, fs, path, root, repositories } = yield* fixture;
+    let folder: string;
+    if (layout === "worktree moved by hand") {
+      yield* git(root, "worktree", "add", "-b", "topic", at("old"));
+      yield* fs.rename(at("old"), at("moved"));
+      folder = at("moved");
+    } else if (layout === "symlinked .git into a folder named .git") {
+      yield* fs.makeDirectory(at("store", "primary"), { recursive: true });
+      yield* fs.rename(path.join(root, ".git"), at("store", "primary", ".git"));
+      yield* fs.symlink(at("store", "primary", ".git"), path.join(root, ".git"));
+      folder = root;
+    } else {
+      folder = at("separate");
+      yield* fs.makeDirectory(at("store"), { recursive: true });
+      yield* git(
+        at(),
+        "init",
+        "--template=",
+        "-b",
+        "main",
+        "--separate-git-dir",
+        at("store", "separate.git"),
+        folder,
+      );
+      for (const name of ["a", "b", "c"]) yield* fs.writeFileString(path.join(folder, name), name);
+      if (layout === "separate Git directory after an editor's atomic saves") {
+        yield* git(folder, "add", ".");
+        yield* commit(folder);
+        for (const name of ["a", "b", "c"]) {
+          yield* fs.writeFileString(path.join(folder, ".tmp"), "edited");
+          yield* fs.rename(path.join(folder, ".tmp"), path.join(folder, name));
+        }
+      }
+    }
+    const project = yield* makeProject(folder);
+    expect((yield* repositories.projectInventory(project)).repositories).toMatchObject([
+      { root: folder },
+    ]);
+    expect(yield* repositories.projectRepositories(project)).toMatchObject([{ root: folder }]);
+  }).pipe(Effect.provide(testLayer)),
 );

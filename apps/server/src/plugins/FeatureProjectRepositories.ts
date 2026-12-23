@@ -798,6 +798,7 @@ const make = Effect.gen(function* () {
       readonly select?: string;
       readonly worktrees?: boolean;
       readonly remotes?: boolean;
+      readonly query?: boolean;
       readonly inside?: string;
     } = {},
     previous?: ReadonlyMap<string, Proof>,
@@ -900,7 +901,13 @@ const make = Effect.gen(function* () {
             return yield* unavailable();
           return { ...empty, source: prior.checkout, enclosing: prior.checkout };
         }
-        const proof = yield* resolveOwnCheckout(enclosing).pipe(Effect.result);
+        // Legacy lists describe what Git sees. Selecting an id, looking up a remote
+        // or opting into projectFolder requires the stronger, reciprocal check.
+        const resolve =
+          projectFolder || options.remotes || options.select || options.query
+            ? resolveOwnCheckout
+            : resolveCheckout;
+        const proof = yield* resolve(enclosing).pipe(Effect.result);
         if (proof._tag === "Failure")
           return { ...empty, missed: true, unproven: proof.failure.reason === "unproven-checkout" };
         const source = proof.success;
@@ -1433,6 +1440,7 @@ const make = Effect.gen(function* () {
 
     const context = yield* checkoutContext(project.value, thread.worktreePath);
     const options = {
+      query: repositoryId !== undefined,
       primaryOnly: context.task === null && (!context.shared || threadCheckoutOnly),
     };
     const access = yield* projectAccess(project.value, projectFolder, options);
@@ -1465,7 +1473,7 @@ const make = Effect.gen(function* () {
             return undefined;
           }
           const target =
-            checkout === entry.original
+            checkout === entry.original || (!projectFolder && repositoryId === undefined)
               ? yield* resolveTarget(entry.original, source, checkout, context.taskRoot)
               : yield* recordRefusal(
                   checkout,
