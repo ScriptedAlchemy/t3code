@@ -441,8 +441,8 @@ export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(fun
     );
   }
   if (input.action !== "rollback") return yield* installer.manageCompanions(input);
-  const revoke = access
+  const peekaboo = access
     .disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID))
     .pipe(Effect.mapError(({ message }) => new ProviderInstallationError({ problem: message })));
-  return yield* installer.manageCompanions(input, revoke).pipe(Effect.uninterruptible);
+  return yield* installer.manageCompanions(input, { peekaboo }).pipe(Effect.uninterruptible);
 });

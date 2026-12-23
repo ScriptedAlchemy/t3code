@@ -19,9 +19,13 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { packFeaturePlugin } from "../../../../scripts/pack-feature-plugin.ts";
+import { featureToolName } from "./canonicalIdentity.ts";
 import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -1019,8 +1023,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             hosted: true,
             pluginId: PEEKABOO_PLUGIN_ID,
           });
-          yield* fs.writeFileString(access, "saved");
           yield* service.enable(source, pin);
+          yield* fs.writeFileString(access, "saved");
           expect(yield* fs.exists(access)).toBe(true);
           const installed = service
             .status()
@@ -1038,6 +1042,83 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           fault = undefined;
           yield* change;
           expect(yield* installed).toEqual(["example/companion"]);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect.each(["uninstall", "rollback"] as const)(
+      "%s removes a plugin's permissions first, and a reinstall starts without them",
+      (operation) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const stateDir = yield* fs.makeTempDirectoryScoped();
+          const settingsPath = path.join(stateDir, "settings.json");
+          let fault: string | undefined;
+          const service = yield* installer(stateDir).pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              rename: (from, to) =>
+                fs.rename(from, fault && to.endsWith(fault) ? "/missing/x" : to),
+            }),
+          );
+          const kept = "example/kept";
+          const removed = "example/removed";
+          const approval = (tool: string) => ({
+            projectId: "project",
+            instanceId: "codex",
+            server: "t3-code",
+            tool,
+          });
+          const granted = (...plugins: ReadonlyArray<string>) => ({
+            extensionSettings: { "example/removed/page:field": "saved" },
+            pluginGeneration: Object.fromEntries(plugins.map((id) => [id, { enabled: true }])),
+            codexMcpToolApprovals: [
+              approval("t3_feedback"),
+              ...plugins.map((id) => approval(featureToolName(id, "search"))),
+            ],
+          });
+          const grant = fs.writeFileString(settingsPath, encodeJson(granted(kept, removed)));
+          const saved = fs.readFileString(settingsPath).pipe(Effect.flatMap(decodeJson));
+          const installed = service
+            .status()
+            .pipe(Effect.map((status) => status?.plugins.map(({ release }) => release.pluginId)));
+          const first = yield* fs.makeTempDirectoryScoped();
+          const second = yield* fs.makeTempDirectoryScoped();
+          const third = yield* fs.makeTempDirectoryScoped();
+          const other = yield* writeCompanion(first, { hosted: true, pluginId: kept });
+          yield* service.enable(first, other.pin);
+          const { pin } = yield* writeCompanion(second, { hosted: true, pluginId: removed });
+          yield* service.enable(second, pin);
+          yield* grant;
+          const change =
+            operation === "uninstall" ? service.uninstall(removed) : service.rollback();
+
+          fault = "settings.json";
+          yield* change.pipe(Effect.flip);
+          expect(yield* installed).toEqual([kept, removed]);
+          fault = "activation.json";
+          yield* change.pipe(Effect.flip);
+          expect(yield* installed).toEqual([kept, removed]);
+          expect(yield* saved).toEqual(granted(kept));
+          fault = undefined;
+          yield* change;
+          expect(yield* installed).toEqual([kept]);
+
+          // Until T3 restarts, the removed plugin still runs and can be granted again.
+          yield* grant;
+          yield* service.enable(second, pin);
+          expect(yield* saved).toEqual(granted(kept));
+
+          yield* grant;
+          const update = yield* writeCompanion(third, {
+            hosted: true,
+            pluginId: removed,
+            releaseId: "companion-v2",
+          });
+          yield* service.enable(third, update.pin);
+          yield* service.disable(removed);
+          yield* service.enable(third, update.pin);
+          expect(yield* saved).toEqual(granted(kept, removed));
         }).pipe(Effect.scoped),
     );
 

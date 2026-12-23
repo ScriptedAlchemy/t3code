@@ -313,7 +313,7 @@ const featureUninstall = Command.make("uninstall", {
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
-    "Remove a feature plugin and its files. Rollback cannot restore it. Its saved data stays. Restart T3 Code to apply.",
+    "Remove a feature plugin, its files and its permissions. Rollback cannot restore it. Its saved data stays. Restart T3 Code to apply.",
   ),
   Command.withHandler(({ pluginId, baseDir }) =>
     runFeature(baseDir, (installer) => installer.uninstall(pluginId)),
