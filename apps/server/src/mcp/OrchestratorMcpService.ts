@@ -83,6 +83,7 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import { stableStringify } from "@t3tools/shared/relaySigning";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -2165,6 +2166,13 @@ const make = Effect.gen(function* () {
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
 
+  const secretKeyReused = Effect.fail(
+    failure(
+      "invalid_request",
+      "This clientRequestId was already used for a different request, so nothing was done for this one. Use a new key for a new request.",
+    ),
+  );
+
   const taskNotFound = Effect.fn("OrchestratorMcpService.taskNotFound")(function* (
     scope: McpThreadInvocationScope,
     taskId: NodeId,
@@ -3034,9 +3042,10 @@ const make = Effect.gen(function* () {
             value: input.value,
           })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+        if (Option.isNone(file)) return yield* secretKeyReused;
         yield* Effect.annotateCurrentSpan({ "secret_request.status": "saved_pasted" });
         yield* Metrics.increment(Metrics.secretRequestsTotal, { status: "saved_pasted" });
-        return { status: "saved" as const, file };
+        return { status: "saved" as const, file: file.value };
       }
       const runId = run.id;
       const nodeId = run.rootNodeId;
@@ -3044,6 +3053,41 @@ const make = Effect.gen(function* () {
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
+      // An earlier call may have opened this key's card. The user answered what that card showed,
+      // so a request that would show anything else must not wait on it, read it or close it.
+      const assertOwnCard =
+        input.clientRequestId === undefined
+          ? Effect.void
+          : threadManagement
+              .getThreadRecords(threadId, ["turnItems"], {
+                turnItemTypes: ["secret_request"],
+                messageRoles: [],
+              })
+              .pipe(
+                Effect.mapError((error) =>
+                  failure(
+                    "orchestration_error",
+                    `Unable to read the secret request: ${errorMessage(error)}`,
+                  ),
+                ),
+                Effect.flatMap(({ turnItems }) => {
+                  const card = turnItems.find((candidate) => candidate.id === turnItemId);
+                  return card?.type !== "secret_request" ||
+                    (card.label === input.label &&
+                      card.reason === input.reason &&
+                      card.placeholder === input.placeholder &&
+                      card.browserUse?.useId === input.browserUseId &&
+                      // A browser card names the page T3 saw, not one the agent gave.
+                      (input.browserUseId !== undefined || card.url === input.url) &&
+                      (card.delivery === "file") === (delivery === "file") &&
+                      stableStringify(card.fields ?? null) ===
+                        stableStringify(input.fields ?? null))
+                    ? Effect.void
+                    : secretKeyReused;
+                }),
+              );
+      // Checked before a browser field is bound to the card, which would leave the field unusable.
+      yield* assertOwnCard;
       const browserUse =
         input.browserUseId === undefined || Option.isNone(browserTargets)
           ? undefined
@@ -3107,7 +3151,8 @@ const make = Effect.gen(function* () {
             );
 
       const answered = yield* Effect.acquireUseRelease(
-        record("pending"),
+        // Checked again: two calls can both find no card, and only one of them opens it.
+        record("pending").pipe(Effect.andThen(assertOwnCard)),
         () =>
           Effect.gen(function* () {
             while (true) {
