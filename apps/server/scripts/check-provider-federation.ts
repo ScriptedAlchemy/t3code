@@ -32,7 +32,6 @@ import {
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
-import { ProviderAccountMode } from "../src/plugins/providerAccounts.ts";
 import * as ProviderPluginInstaller from "../src/plugins/ProviderPluginInstaller.ts";
 import * as ProviderPluginSource from "../src/plugins/ProviderPluginSource.ts";
 import * as ProviderDriverCatalog from "../src/provider/ProviderDriverCatalog.ts";
@@ -211,6 +210,9 @@ const installedRestart = Effect.fn("checkProviderFederation.installedRestart")(
       }
     }, "Browser and server need the same installed fixture.");
     yield* checkAccount(catalog, { save: state === "save", available });
+    // This standalone check has no registry hydration watching account changes. The old
+    // host in the upgrade matrix predates the hook.
+    if (state === "save") yield* source.rememberAccounts ?? Effect.void;
   },
   (effect, home) =>
     Effect.provide(
@@ -242,6 +244,24 @@ const restartInstalled = Effect.fn("checkProviderFederation.launch")(function* (
   yield* Console.log(`Installed provider ${releaseId} ${state}. Saved account retained.`);
 });
 
+// The matrix also runs this file on a host that predates account permissions. Only the new
+// host installs v2, whose different local source needs permission to use the saved account.
+const allowFixtureAccount = Effect.gen(function* () {
+  const installer = yield* ProviderPluginInstaller.ProviderPluginInstaller;
+  const requests = yield* installer.accountRequests;
+  const [request] = requests;
+  if (requests.length !== 1 || request?.pluginId !== "t3/reference-provider") {
+    return yield* new ProviderFederationCheckError({
+      detail: "Expected only the new fixture source to need account permission.",
+    });
+  }
+  yield* assert(
+    () => NodeAssert.deepStrictEqual(request.accounts, [savedAccount.displayName]),
+    "The fixture must ask for the saved account.",
+  );
+  yield* installer.allowAccounts({ pluginId: request.pluginId, source: request.source.key });
+});
+
 const checkInstallation = Effect.fn("checkProviderFederation.installation")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -263,6 +283,7 @@ const checkInstallation = Effect.fn("checkProviderFederation.installation")(func
     }, "An incorrect lock pin changed the active release.");
     yield* installer.install(second.store, second.lockSha256);
     yield* installer.install(second.store, second.lockSha256);
+    yield* allowFixtureAccount;
     yield* restartInstalled(baseDir, "fixture-v2", "available");
     yield* installer.rollback();
     yield* restartInstalled(baseDir, "fixture-v1", "available");
@@ -299,13 +320,12 @@ const checkInstallation = Effect.fn("checkProviderFederation.installation")(func
       "Keeping remotes must refuse to replace an unreadable selection.",
     );
     // Nothing says which source the unreadable selection had, so its saved account needs an answer.
-    const recovered = yield* installer
-      .install(second.store)
-      .pipe(Effect.provideService(ProviderAccountMode, "allow"));
+    const recovered = yield* installer.install(second.store);
     yield* assert(
       () => NodeAssert.equal(recovered.lockSha256, second.lockSha256),
       "Installing without a pin must use the distribution's declared lock.",
     );
+    yield* allowFixtureAccount;
     yield* restartInstalled(baseDir, "fixture-v2", "available");
   }).pipe(Effect.provide(ProviderPluginInstaller.layer(stateDir)));
 });
@@ -431,6 +451,7 @@ const matrix = Command.make(
             stageFixtureDistribution(store, releaseId),
           );
           yield* installer.install(store, distribution.lockSha256);
+          if (phase === "upgrade") yield* allowFixtureAccount;
           yield* fs.writeFileString(receipt, distribution.lockSha256, { flag: "wx" });
         } else if (phase === "rollback") {
           yield* installer.rollback();
