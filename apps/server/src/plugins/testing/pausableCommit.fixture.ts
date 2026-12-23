@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
@@ -19,9 +20,13 @@ export const pausableSql = Layer.effect(
         get: (target, key, receiver) =>
           key === "withTransaction"
             ? <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-                target.withTransaction(
-                  Effect.tap(effect, () =>
-                    Effect.uninterruptible(Effect.flatten(Effect.service(BeforeCommit))),
+                Effect.flatMap(Effect.serviceOption(target.transactionService), (outer) =>
+                  target.withTransaction(
+                    Option.isSome(outer)
+                      ? effect
+                      : Effect.tap(effect, () =>
+                          Effect.uninterruptible(Effect.flatten(Effect.service(BeforeCommit))),
+                        ),
                   ),
                 )
             : Reflect.get(target, key, receiver),

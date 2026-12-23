@@ -40,6 +40,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import { COMMIT_WAIT, leaveOnInterrupt } from "./FeatureProjectStorageStore.ts";
 import { hostTracingContext } from "./FeatureServiceBindings.ts";
 import type { FeaturePrincipal } from "./FeatureRuntime.ts";
 
@@ -218,6 +219,29 @@ export const layer = Layer.effect(
         try: () => DomainPlanner.compile({ ...input, lookupDomain: registry.get }),
         catch: (cause) => fail("plan", "invalid-input", cause),
       });
+    // Commands whose caller left while a stuck database held their COMMIT. They may still be saved.
+    const unsettledCommands = new Set<string>();
+    const commandKeyOf = (
+      command: Pick<DomainStore.DomainWrite, "pluginId" | "domainId" | "commandId">,
+    ) => DomainPlanner.stableId(command.pluginId, command.domainId, command.commandId);
+    // The sink refuses a plugin that is no longer current right before COMMIT. Past that point
+    // the write lands, so turning the plugin off waits for it, but not on a stuck database.
+    const commitPlan = (compiled: DomainPlanner.CompiledDomainPlan) =>
+      leaveOnInterrupt(sink.commitFeatureCommand(compiled), (fiber) =>
+        Effect.timeoutOrElse(Effect.asVoid(Fiber.await(fiber)), {
+          duration: COMMIT_WAIT,
+          orElse: () =>
+            Effect.suspend(() => {
+              const key = commandKeyOf(compiled.write);
+              unsettledCommands.add(key);
+              fiber.addObserver(() => unsettledCommands.delete(key));
+              return Effect.logWarning("Plugin command or task ended before its commit settled", {
+                pluginId: compiled.write.pluginId,
+                commandId: compiled.write.commandId,
+              });
+            }),
+        }),
+      );
     const canonicalCommandKey = (request: PluginCommandInput) =>
       DomainPlanner.canonicalJson({
         pluginId: request.pluginId,
@@ -391,20 +415,23 @@ export const layer = Layer.effect(
             options?.effects === "data"
               ? DomainPlanner.canonicalJson({ commandKey, effects: "data" })
               : commandKey;
-          const previous = yield* store.replayReceipt({
-            ...request,
-            fingerprint,
-            sessionId: principal.sessionId,
+          const savedResult = Effect.fn("DomainCommit.savedResult")(function* (replayed: boolean) {
+            // Asked before the read, so a commit that settles in between is found by the read.
+            const unsettled = unsettledCommands.has(commandKeyOf(request));
+            const receipt = yield* store.replayReceipt({
+              ...request,
+              fingerprint,
+              sessionId: principal.sessionId,
+            });
+            if (receipt !== null) {
+              const { value, revision } = receipt;
+              return { requestId, commandId, value, revision, replayed };
+            }
+            // Clients report this as uncertain: the same command ID returns the saved result.
+            return unsettled ? yield* wireError("cancelled", true) : null;
           });
-          if (previous !== null) {
-            return {
-              requestId,
-              commandId,
-              value: previous.value,
-              revision: previous.revision,
-              replayed: true,
-            };
-          }
+          const previous = yield* savedResult(true);
+          if (previous !== null) return previous;
           if (request.generation === null) return yield* wireError("unavailable");
           const registration = yield* registrationFor(request.pluginId, request.domainId);
           if (
@@ -521,7 +548,7 @@ export const layer = Layer.effect(
                 sessionId: principal.sessionId,
                 plan,
               });
-              const outcome = yield* Effect.result(sink.commitFeatureCommand(compiled));
+              const outcome = yield* Effect.result(commitPlan(compiled));
               if (Result.isSuccess(outcome))
                 return {
                   requestId,
@@ -543,16 +570,19 @@ export const layer = Layer.effect(
           return yield* Effect.acquireUseRelease(
             Effect.forkIn(run, registration.scope),
             (fiber) =>
-              Fiber.await(fiber).pipe(
-                Effect.flatMap((exit) =>
-                  validated !== undefined &&
-                  Exit.isFailure(exit) &&
-                  Cause.hasInterruptsOnly(exit.cause) &&
-                  !registration.isCurrent()
-                    ? Effect.fail(fail("execute", "stale"))
-                    : exit,
-                ),
-              ),
+              Effect.gen(function* () {
+                const exit = yield* Fiber.await(fiber);
+                if (
+                  Exit.isSuccess(exit) ||
+                  !Cause.hasInterruptsOnly(exit.cause) ||
+                  registration.isCurrent()
+                )
+                  return yield* exit;
+                // The plugin turned off. Its command may have been saved just before.
+                const saved = yield* savedResult(false);
+                if (saved !== null) return saved;
+                return yield* fail("execute", "stale");
+              }),
             Fiber.interrupt,
           );
         });
@@ -657,7 +687,7 @@ export const layer = Layer.effect(
         plan,
         taskClaim: input.claim,
       });
-      return yield* sink.commitFeatureCommand(compiled).pipe(
+      return yield* commitPlan(compiled).pipe(
         Effect.as(true),
         Effect.catchIf(
           (error) =>

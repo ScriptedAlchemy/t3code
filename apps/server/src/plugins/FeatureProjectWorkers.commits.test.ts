@@ -19,6 +19,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -50,34 +51,48 @@ const state: FeatureState["Service"] = {
 };
 class RunFailed extends Schema.TaggedError<RunFailed>()("RunFailed", {}) {}
 
-const dependencies = Layer.mergeAll(
-  Layer.mergeAll(
-    ProjectStore.layer,
-    ProjectionStore.layer,
-    TaskFolderStore.layer,
-    OrchestrationEventStore.layer,
-  ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory), Layer.provide(NodeCrypto.layerDigest)),
-  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-    getEnvironmentId: Effect.succeed(environmentId),
+const servicesOver = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R>) => {
+  const dependencies = Layer.mergeAll(
+    Layer.mergeAll(
+      ProjectStore.layer,
+      ProjectionStore.layer,
+      TaskFolderStore.layer,
+      OrchestrationEventStore.layer,
+    ).pipe(Layer.provideMerge(database), Layer.provide(NodeCrypto.layerDigest)),
+    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(environmentId),
+    }),
+    VcsProcess.layer,
+    NodeCrypto.layerDigest,
+    SecureRandom.layerWebCrypto,
+  ).pipe(Layer.provideMerge(NodeServices.layer));
+  return Layer.mergeAll(
+    WorkerResources.layer,
+    ProjectRepositories.layer,
+    Storage.layer.pipe(Layer.provide(pausableSql)),
+  ).pipe(Layer.provideMerge(dependencies));
+};
+const services = servicesOver(SqlitePersistence.layerMemory);
+/** Reads do not wait behind a held COMMIT here, as they would in memory. */
+const fileServices = Layer.unwrap(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-worker-commits-db-" });
+    return servicesOver(SqlitePersistence.layerFromPath(path.join(directory, "state.sqlite")));
   }),
-  VcsProcess.layer,
-  NodeCrypto.layerDigest,
-  SecureRandom.layerWebCrypto,
-).pipe(Layer.provideMerge(NodeServices.layer));
-const services = Layer.mergeAll(
-  WorkerResources.layer,
-  ProjectRepositories.layer,
-  Storage.layer.pipe(Layer.provide(pausableSql)),
-).pipe(Layer.provideMerge(dependencies));
+).pipe(Layer.provide(NodeServices.layer));
 
 const Checkpoint = Schema.Struct({ cursor: Schema.String });
-const save = Effect.flatMap(FeatureProjectStorageWriter, (writer) =>
-  writer.commit("sync", {
-    mutationId: "checkpoint",
-    expectedRevision: 0,
-    changes: [{ type: "put", key: "checkpoint", value: { cursor: "one" } }],
-  }),
-);
+const saveAs = (key: string, expectedRevision: number) =>
+  Effect.flatMap(FeatureProjectStorageWriter, (writer) =>
+    writer.commit("sync", {
+      mutationId: key,
+      expectedRevision,
+      changes: [{ type: "put", key, value: { cursor: "one" } }],
+    }),
+  );
+const save = saveAs("checkpoint", 0);
 const makeResult = Deferred.make<Effect.Success<typeof save>, FeatureProjectStorageError>();
 const savedKeys = Effect.flatMap(
   SqlClient.SqlClient,
@@ -126,8 +141,14 @@ const setup = Effect.gen(function* () {
     ],
   });
   const failed = yield* Deferred.make<void>();
+  const held = yield* Deferred.make<void>();
+  let heldStarts = 0;
   const logger = Logger.make(({ message }) => {
     const [text] = Array.isArray(message) ? message : [message];
+    if (text === "Project worker waits for an earlier save before it starts") {
+      heldStarts += 1;
+      Deferred.doneUnsafe(held, Exit.void);
+    }
     if (text === "Feature project worker stopped") Deferred.doneUnsafe(failed, Exit.void);
   });
   const committing = yield* Deferred.make<void>();
@@ -135,10 +156,13 @@ const setup = Effect.gen(function* () {
   const owner = yield* Effect.scope;
   return {
     service,
-    /** Registers the plugin with one worker and returns the scope that turns it off. */
+    /** Resolves once the host has said that a start is waiting. */
+    held: Deferred.await(held),
+    heldStarts: () => heldStarts,
+    /** Registers the plugin with one worker. */
     turnOn: Effect.fnUntraced(function* (run: FeatureProjectWorkerImplementation["run"]) {
       const scope = yield* Scope.fork(owner, "sequential");
-      yield* service
+      const query = yield* service
         .register({
           ...identity,
           workers: [
@@ -163,16 +187,16 @@ const setup = Effect.gen(function* () {
         );
       // Runs before the plugin turns off, so a failed test never waits on its own held COMMIT.
       yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
-      return scope;
+      return { turnOff: Scope.close(scope, Exit.void), query };
     }),
     /** Resolves once the host has recorded a failed attempt. */
     failed: Deferred.await(failed),
     committing: Deferred.await(committing),
     release: Deferred.succeed(release, undefined),
     /** Saves the checkpoint, holding its COMMIT until `release`. */
-    heldSave: (then: Effect.Effect<void, SqlError.SqlError> = Effect.void) =>
+    heldSave: (then: Effect.Effect<void, SqlError.SqlError> = Effect.void, write = save) =>
       Effect.provideService(
-        save,
+        write,
         BeforeCommit,
         Deferred.succeed(committing, undefined).pipe(
           Effect.andThen(Deferred.await(release)),
@@ -308,7 +332,7 @@ it.effect("a stuck COMMIT in the worker's own fiber does not stop the plugin tur
     const { service, turnOn, committing, release, heldSave } = yield* setup;
     const plugin = yield* turnOn(heldSave());
     yield* committing;
-    const closing = yield* Effect.forkChild(Scope.close(plugin, Exit.void));
+    const closing = yield* Effect.forkChild(plugin.turnOff);
     yield* TestClock.adjust("5 seconds");
     const closed = yield* TestClock.withLive(
       Effect.timeoutOption(Fiber.join(closing), "5 seconds"),
@@ -327,5 +351,80 @@ it.effect("a stuck COMMIT in the worker's own fiber does not stop the plugin tur
     );
     assert.strictEqual((yield* Deferred.await(saved)).revision, 1);
     assert.deepEqual(yield* savedKeys, ["checkpoint"]);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.effect("a worker held behind a stuck COMMIT says so and refuses queries until it starts", () =>
+  Effect.gen(function* () {
+    const { service, turnOn, committing, release, heldSave, held, heldStarts } = yield* setup;
+    const started = yield* Deferred.make<void>();
+    let runs = 0;
+    const run = Effect.gen(function* () {
+      runs += 1;
+      if (runs === 1) yield* Effect.forkDetach(heldSave());
+      else yield* Deferred.succeed(started, undefined);
+      return yield* Effect.never;
+    });
+    const first = yield* turnOn(run);
+    yield* committing;
+    const closing = yield* Effect.forkChild(first.turnOff);
+    yield* TestClock.adjust("5 seconds");
+    yield* Fiber.join(closing);
+
+    const second = yield* turnOn(run);
+    // The query first waits for the plugin's projects to load, so the worker is known here.
+    const refused = yield* TestClock.withLive(
+      Effect.timeoutOption(
+        Effect.flip(second.query(projectId, null, "index", "engine", null)),
+        "10 seconds",
+      ),
+    );
+    assert.strictEqual(Option.getOrUndefined(refused)?.reason, "unavailable");
+    assert.deepEqual(
+      service.statuses().map(({ status, attempt }) => ({ status, attempt })),
+      [{ status: "retrying", attempt: 0 }],
+    );
+    yield* held;
+    assert.strictEqual(runs, 1);
+    yield* release;
+    yield* Deferred.await(started);
+    assert.strictEqual(service.statuses()[0]?.status, "running");
+    assert.strictEqual(heldStarts(), 1);
+  }).pipe(Effect.scoped, Effect.provide(fileServices)),
+);
+
+it.live("a save that settles late does not hide the next save's COMMIT", () =>
+  Effect.gen(function* () {
+    const { turnOn, committing, release, heldSave } = yield* setup;
+    const replaced = yield* Deferred.make<void>();
+    const saved = yield* makeResult;
+    const writing = yield* Deferred.make<void>();
+    let runs = 0;
+    yield* turnOn(
+      Effect.gen(function* () {
+        runs += 1;
+        if (runs > 1) {
+          yield* Deferred.succeed(replaced, undefined);
+          return yield* Effect.never;
+        }
+        // Yielding after every step lets the queued save claim COMMIT before this one settles.
+        yield* save.pipe(
+          Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+          Effect.provideService(BeforeCommit, Deferred.succeed(writing, undefined)),
+          Effect.onExit((exit) => Deferred.done(saved, exit)),
+          Effect.forkDetach,
+        );
+        yield* Deferred.await(writing);
+        yield* Effect.forkDetach(heldSave(Effect.void, saveAs("next", 1)));
+        yield* committing;
+        yield* Effect.exit(Deferred.await(saved));
+        return yield* new RunFailed();
+      }),
+    );
+    yield* Deferred.await(saved);
+    const early = yield* Effect.timeoutOption(Deferred.await(replaced), "400 millis");
+    yield* release;
+    assert.isTrue(Option.isNone(early), "the replacement waits for the second COMMIT");
+    yield* Deferred.await(replaced);
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
