@@ -140,7 +140,7 @@ const editValues = Effect.fn("ProviderPluginSettings.editValues")(function* (
   const result = { ...current };
   for (const [key, value] of Object.entries(updates)) {
     const field = fields.find((candidate) => candidate.key === key);
-    if (!field) return yield* Effect.fail("Unknown plugin setting.");
+    if (!field) return yield* Effect.fail("This option no longer exists.");
     if (value === null || value === "") {
       delete result[key];
     } else if (field.type === "secret" && typeof value === "string") {
@@ -222,9 +222,11 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
       Option.isNone(nextChoices) ||
       new Set(next.rows.map((row) => row.id)).size !== next.rows.length
     )
-      return yield* Effect.fail("Use a valid name and at most 64 rows.");
+      return yield* Effect.fail(
+        "Use a name of up to 128 characters on one line. A list can have up to 64 entries.",
+      );
     if (new Set(nextChoices.value.map(({ label }) => label)).size !== next.rows.length)
-      return yield* Effect.fail("Choose a unique name.");
+      return yield* Effect.fail("Another entry already has this name. Choose a different one.");
     const encoded = yield* encodeDocument(next).pipe(
       Effect.mapError(() => "Invalid plugin settings."),
     );
@@ -303,7 +305,7 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
     if (rowId === undefined) return { values };
     const row = source.rows.find((row) => row.id === rowId);
     const list = row && listFor(row.list);
-    if (!row || !list) return yield* Effect.fail("This row is no longer available.");
+    if (!row || !list) return yield* Effect.fail("This entry no longer exists.");
     return { values, row: yield* resolveValues(list.fields, row.values) };
   });
 
@@ -314,7 +316,7 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
     for (const { key } of secretKeys) {
       for (const secret of [settings.values[key], settings.row?.[key]]) {
         if (typeof secret === "string" && secret && message.includes(secret))
-          return "Plugin response withheld.";
+          return "The plugin's reply is hidden because it contains a saved key.";
       }
     }
     return message.slice(0, 512);
@@ -343,14 +345,14 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
       };
     } else {
       const list = listFor(input.list);
-      if (!list) return yield* Effect.fail("Unknown settings list.");
+      if (!list) return yield* Effect.fail("This list no longer exists.");
       rowId =
         input.action === "addRow"
-          ? yield* random.value.uuidV4().pipe(Effect.mapError(() => "Could not create a row."))
+          ? yield* random.value.uuidV4().pipe(Effect.mapError(() => "Could not add this entry."))
           : input.rowId;
       const current = document.rows.find((row) => row.id === rowId && row.list === input.list);
       if (!current && input.action !== "addRow")
-        return yield* Effect.fail("This row no longer exists.");
+        return yield* Effect.fail("This entry no longer exists.");
       if (input.action === "removeRow") {
         next = { ...document, rows: document.rows.filter((row) => row !== current) };
       } else {
@@ -389,7 +391,7 @@ const runtimeFor = Effect.fn("ProviderPluginSettings.runtimeFor")(function* (plu
   const settings = catalog.preparedInputs?.pluginSettings?.get(pluginId);
   if (!settings)
     return yield* new PluginSettingsError({
-      message: "Plugin settings are unavailable. Check the installation and restart the server.",
+      message: "These options could not be loaded. Restart T3 Code to try again.",
     });
   return settings;
 });

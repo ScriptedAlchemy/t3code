@@ -269,7 +269,7 @@ const requireActivatable = Effect.fn("FeaturePluginInstaller.requireActivatable"
       const problem = existing ? newDependencyFailure(services, existing.services) : reason;
       if (!problem) continue;
       return yield* new ProviderInstallationError({
-        problem: `Feature plugin '${pluginId}' has an unavailable service dependency (${problem}).`,
+        problem: `Feature plugin '${pluginId}' can't use another plugin it depends on (${problem}).`,
       });
     }
   }
@@ -305,7 +305,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     Effect.mapError(
       (cause) =>
         new ProviderInstallationError({
-          problem: "Could not remove saved Peekaboo access. The feature selection is unchanged.",
+          problem: "Could not remove saved Peekaboo access. Your plugins are unchanged.",
           cause,
         }),
     ),
@@ -374,7 +374,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         Effect.mapError(
           (cause) =>
             new ProviderInstallationError({
-              problem: "Could not remove plugin permissions. The feature selection is unchanged.",
+              problem: "Could not remove plugin permissions. Your plugins are unchanged.",
               cause,
             }),
         ),
@@ -818,7 +818,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         const updated = yield* inspect(selectionPointer(current.entries, id));
         if (updated.installation.selection.selectedEditor !== id) {
           return yield* new ProviderInstallationError({
-            problem: "Choose an editor from an enabled, available feature.",
+            problem: "Enable this plugin before you use its editor.",
           });
         }
         yield* activate(updated.pointer, current.pointer);

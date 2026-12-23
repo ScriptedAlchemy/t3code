@@ -100,7 +100,7 @@ const loadSaved = Effect.fn("PluginRegistries.loadSaved")(function* (file: strin
             })
           : Effect.fail(error),
     }),
-    Effect.mapError((cause) => fail(`Cannot read the saved plugin registries in ${file}.`, cause)),
+    Effect.mapError((cause) => fail(`Cannot read the saved plugin sources in ${file}.`, cause)),
   );
 });
 
@@ -155,7 +155,7 @@ const normalizeUrl = (url: string) =>
   Effect.try({
     try: () => validateRemoteProviderUrl(url.trim()),
     catch: () =>
-      fail("Use the HTTPS address of a registry, without a username, password, or # part."),
+      fail("Use the HTTPS address of a source, without a username, password, or # part."),
   });
 
 export class PluginRegistries extends Context.Service<
@@ -204,7 +204,11 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => acquireServiceSelectionLock(file),
-          catch: (cause) => fail("Another change to the plugin registries is running.", cause),
+          catch: (cause) =>
+            fail(
+              "Another change to the plugin sources is still running. Try again when it is done.",
+              cause,
+            ),
         }),
         (release) =>
           Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
@@ -214,7 +218,7 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       if (next === saved) return;
       yield* encodeSaved(next).pipe(
         Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
-        Effect.mapError((cause) => fail("Cannot save the plugin registries.", cause)),
+        Effect.mapError((cause) => fail("Cannot save the plugin sources.", cause)),
       );
     },
     Effect.scoped,
@@ -224,7 +228,7 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   const idOf = (url: string) =>
     digest.digestHex(Digest.sha256, new TextEncoder().encode(url)).pipe(
       Effect.map((hash) => `r-${hash.slice(0, 16)}`),
-      Effect.mapError((cause) => fail("Cannot identify this registry.", cause)),
+      Effect.mapError((cause) => fail("Cannot identify this source.", cause)),
     );
 
   interface Cached {
@@ -236,12 +240,13 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
 
   const fetchRegistry = Effect.fn("PluginRegistries.fetch")(function* (url: string) {
     const bytes = yield* readRemotePluginFile(new URL(url), MAX_REGISTRY_BYTES, {
-      what: "registry",
+      what: "plugin list",
       timeout: REGISTRY_TIMEOUT,
     });
     return yield* Effect.try({
       try: () => parsePluginRegistry(bytes, url),
-      catch: (cause) => fail(cause instanceof Error ? cause.message : "Invalid registry.", cause),
+      catch: (cause) =>
+        fail(cause instanceof Error ? cause.message : "This source is not valid.", cause),
     });
   });
 
@@ -260,7 +265,7 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
           const bytes = yield* readRemoteCompanionFile(url, MAX_METADATA_BYTES).pipe(
             Effect.timeoutOrElse({
               duration: REGISTRY_TIMEOUT,
-              orElse: () => Effect.fail(fail("Remote companion file download timed out.")),
+              orElse: () => Effect.fail(fail("The plugin file download timed out.")),
             }),
           );
           const { release } = yield* readPinnedCompanionVariant(bytes, manifestSha256);
@@ -398,7 +403,8 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   const readNow = Effect.fn("PluginRegistries.readNow")(function* (url: string) {
     const href = yield* normalizeUrl(url);
     const { registry, problem } = yield* readUrl(href, true);
-    if (!registry || problem !== undefined) return yield* fail(problem ?? "Cannot read registry.");
+    if (!registry || problem !== undefined)
+      return yield* fail(problem ?? "Cannot read this source.");
     return { href, registry };
   });
 
@@ -422,13 +428,13 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       yield* update(
         Effect.fnUntraced(function* (saved) {
           if (href === officialUrl) {
-            return yield* fail("This is the official registry, which is already in the list.");
+            return yield* fail("This is the official source, which is already in the list.");
           }
           if (saved.registries.some((entry) => entry.url === href)) {
-            return yield* fail("This registry is already in the list.");
+            return yield* fail("This source is already in the list.");
           }
           if (saved.registries.length >= MAX_REGISTRIES) {
-            return yield* fail(`You can add up to ${MAX_REGISTRIES} registries.`);
+            return yield* fail(`You can add up to ${MAX_REGISTRIES} sources.`);
           }
           return {
             ...saved,
@@ -439,24 +445,24 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
     }),
     remove: Effect.fn("PluginRegistries.remove")(function* (id) {
       if (id === OFFICIAL_ID) {
-        return yield* fail("The official registry cannot be removed. Turn it off instead.");
+        return yield* fail("The official source cannot be removed. Turn it off instead.");
       }
-      if (id === HOST_ID) return yield* fail("This registry is set by the server.");
+      if (id === HOST_ID) return yield* fail("This source is set outside T3 Code.");
       yield* update(
         Effect.fnUntraced(function* (saved) {
           const ids = yield* Effect.forEach(saved.registries, ({ url }) => idOf(url));
-          if (!ids.includes(id)) return yield* fail("This registry is not in the list.");
+          if (!ids.includes(id)) return yield* fail("This source is not in the list.");
           return { ...saved, registries: saved.registries.filter((_, index) => ids[index] !== id) };
         }),
       );
     }),
     setEnabled: Effect.fn("PluginRegistries.setEnabled")(function* (id, enabled) {
-      if (id === HOST_ID) return yield* fail("This registry is set by the server.");
+      if (id === HOST_ID) return yield* fail("This source is set outside T3 Code.");
       yield* update(
         Effect.fnUntraced(function* (saved) {
           if (id === OFFICIAL_ID) return { ...saved, officialEnabled: enabled };
           const ids = yield* Effect.forEach(saved.registries, ({ url }) => idOf(url));
-          if (!ids.includes(id)) return yield* fail("This registry is not in the list.");
+          if (!ids.includes(id)) return yield* fail("This source is not in the list.");
           return {
             ...saved,
             registries: saved.registries.map((entry, index) =>

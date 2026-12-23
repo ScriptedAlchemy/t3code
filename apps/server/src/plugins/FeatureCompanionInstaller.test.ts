@@ -519,7 +519,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             releaseId: "unsupported",
           });
           const refusal = yield* service.enable(source, unsupported.pin).pipe(Effect.flip);
-          expect(refusal.message).toMatch(/unsupported by this host|different feature API version/);
+          expect(refusal.message).toMatch(/unsupported by this host|different version of T3 Code/);
           const badExpansion = yield* writeCompanion(source, {
             invalidExpansion: true,
             releaseId: "bad-expansion",
