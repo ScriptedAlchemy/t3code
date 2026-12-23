@@ -779,18 +779,21 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
     },
   );
 
+  const usesPlugin = ({ threadId }: ProjectCodeIndexTarget) =>
+    plugin !== undefined && (plugin.includeProject || threadId !== undefined);
+
   const query: CodeIntelligence["Service"]["query"] = Effect.fn("CodeIntelligence.query")(
     function* (input, readThread) {
       const checkoutPath = yield* resolveCheckout(input);
-      const normalizedQuery = yield* normalizeQueryPaths(input.query, checkoutPath, workspacePaths);
       const threadId = input.threadId;
-      if (plugin?.includeProject && !readThread)
+      if (usesPlugin(input) && !readThread)
         return yield* new CodeIntelligenceInspectionFailed({
           projectId: input.projectId,
           threadId: threadId ?? null,
           path: checkoutPath,
           reason: "worker-failed",
         });
+      const normalizedQuery = yield* normalizeQueryPaths(input.query, checkoutPath, workspacePaths);
       if ((threadId !== undefined || plugin?.includeProject) && readThread) {
         const value = yield* readThread({
           projectId: input.projectId,
@@ -1070,6 +1073,7 @@ const make = Effect.fn("CodeIntelligence.make")(function* (options: CodeIntellig
     "CodeIntelligence.subscribeIndex",
   )(function* (input) {
     const checkoutPath = yield* resolveCheckout(input);
+    if (usesPlugin(input)) return Stream.never;
     const subscription = yield* PubSub.subscribe(indexChanges);
     yield* ensureProjectIndexed(input.projectId);
     return Stream.fromSubscription(subscription).pipe(

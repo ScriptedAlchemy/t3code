@@ -1314,6 +1314,29 @@ it.effect("never builds a second index or accepts the wrong checkout with projec
   ),
 );
 
+it.effect("does not start a built-in index for an unbound plugin thread query or watch", () =>
+  withFixture(({ root, worktree }) =>
+    Effect.gen(function* () {
+      const service = yield* checkoutService(root, () => ["src/defs.ts"], {
+        repository: true,
+        worktree: { threadId: worktreeThreadId, path: worktree },
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_THREAD_CODE_PLUGIN: "example/code",
+        }),
+      );
+      yield* service.subscribe(worktreeThreadId).pipe(Effect.asVoid);
+      assert.deepInclude(
+        yield* Effect.flip(service.run({ operation: "status" }, worktreeThreadId)),
+        { reason: "worker-failed" },
+      );
+      assert.equal((yield* service.run({ operation: "freshness" })).index?.state, "unindexed");
+      assert.isFalse(NodeFS.existsSync(service.indexRoot(root)));
+      assert.isFalse(NodeFS.existsSync(service.indexRoot(worktree)));
+    }),
+  ),
+);
+
 it.effect("keeps only project indexes current for agent runs with a thread code plugin", () =>
   withFixture(({ root, worktree }) =>
     Effect.gen(function* () {

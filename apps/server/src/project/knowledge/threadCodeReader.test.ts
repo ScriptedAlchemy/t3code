@@ -217,6 +217,7 @@ const seedThread = Effect.gen(function* () {
 
 interface Selected {
   readonly projectWorker?: FeatureRuntime.FeatureRuntime["Service"]["queryProjectRoot"];
+  readonly beforeThreadDispatch?: Effect.Effect<void>;
   readonly configured?: string;
   readonly enabled?: boolean;
   readonly tool?: boolean;
@@ -265,13 +266,21 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
     { format: 1, plugins: [{ enabled: selected.enabled ?? true, release: plugin.release }] },
     plugin.load,
   );
-  const queryProjectRoot = selected.projectWorker;
-  const runtime = queryProjectRoot
-    ? Layer.effect(
-        FeatureRuntime.FeatureRuntime,
-        Effect.map(FeatureRuntime.FeatureRuntime, (active) => ({ ...active, queryProjectRoot })),
-      ).pipe(Layer.provide(features))
-    : features;
+  const { projectWorker, beforeThreadDispatch } = selected;
+  const runtime =
+    projectWorker || beforeThreadDispatch
+      ? Layer.effect(
+          FeatureRuntime.FeatureRuntime,
+          Effect.map(FeatureRuntime.FeatureRuntime, (active) => ({
+            ...active,
+            queryProjectRoot: projectWorker ?? active.queryProjectRoot,
+            invokeTool: beforeThreadDispatch
+              ? (input, principal) =>
+                  beforeThreadDispatch.pipe(Effect.andThen(active.invokeTool(input, principal)))
+              : active.invokeTool,
+          })),
+        ).pipe(Layer.provide(features))
+      : features;
   const context = yield* Layer.build(
     McpHttpServer.toolkitRegistration(ProjectCodeToolkit, ProjectCodeHandlers.layer).pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -377,11 +386,16 @@ describe("saved-thread code queries through a plugin", () => {
       const agent = yield* setup();
       const mcp = yield* Effect.forkChild(agent.mcp("hang"));
       yield* Deferred.await(agent.started);
-      yield* TestClock.adjust("19 seconds");
-      const client = yield* setup();
+      yield* TestClock.adjust("18 seconds");
+      const dispatchStarted = yield* Deferred.make<void>();
+      const client = yield* setup({
+        beforeThreadDispatch: Deferred.succeed(dispatchStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+        ),
+      });
       const ws = yield* Effect.forkChild(Effect.flip(client.ws("hang")));
-      yield* Deferred.await(client.started);
-      yield* TestClock.adjust("19 seconds");
+      yield* Deferred.await(dispatchStarted);
+      yield* TestClock.adjust("18 seconds");
       expect(yield* Fiber.join(mcp)).toContain(`'${pluginId}' did not answer within 18 seconds`);
       expect(yield* Fiber.join(ws)).toMatchObject({
         _tag: "analysis-failed",
@@ -486,6 +500,31 @@ it.effect(
       });
       expect(sessions).toEqual(["code", "session:code"]);
     }).pipe(Effect.scoped),
+);
+
+it.effect.each(["mcp", "ws"] as const)("bounds a draft worker read on %s", (transport) =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const released = yield* Deferred.make<void>();
+    const code = yield* setup({
+      projectWorker: () =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.ensuring(Deferred.succeed(released, undefined)),
+        ),
+    });
+    const query = transport === "mcp" ? code.mcp("hang") : Effect.flip(code.ws("hang"));
+    const pending = yield* Effect.forkChild(query);
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("18 seconds");
+    const result = yield* Fiber.join(pending);
+    if (transport === "mcp") {
+      expect(result).toContain(`'${pluginId}' did not answer within 18 seconds`);
+    } else {
+      expect(result).toMatchObject({ plugin: { id: pluginId, failure: "timed-out" } });
+    }
+    expect(yield* Deferred.isDone(released)).toBe(true);
+  }).pipe(Effect.scoped),
 );
 
 it.effect.each(["plugin-error", "too-large"] as const)(
