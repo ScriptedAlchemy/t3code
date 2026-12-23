@@ -78,8 +78,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
     );
 
     it.effect.each([
-      ["HTTP 404", "Remote companion file returned HTTP 404."],
-      ["a network failure", "Cannot fetch remote companion file."],
+      ["HTTP 404", "The address of the plugin file returned HTTP 404."],
+      ["a network failure", "Cannot download the plugin file. Check the address and the network."],
     ] as const)("keeps activation unchanged after %s", ([kind, message]) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "vite-plus/test";
 
 import { extractedTextPath } from "./attachmentPaths.ts";
@@ -125,4 +126,39 @@ describe("threadHtmlRenderAttachmentIds", () => {
       ]),
     ).toEqual([own]);
   });
+
+  // Why claiming a file for removal does not look for these: only its own thread can use one.
+  it.each(["html_render", "app snapshot", "recording"] as const)(
+    "never counts another thread's %s as this thread's",
+    (kind) => {
+      const item = (threadId: string) => {
+        const id = createAttachmentId(threadId, kind === "recording" ? "webm" : "html")!;
+        const text =
+          kind === "html_render"
+            ? JSON.stringify({ htmlRender: { attachmentId: id, title: "x", height: 300 } })
+            : JSON.stringify({ id, mimeType: "video/webm" });
+        return {
+          id,
+          toolName: {
+            html_render: "mcp__t3-code__html_render",
+            "app snapshot": "mcp__maps__show",
+            recording: "mcp__t3-code__preview_recording_stop",
+          }[kind],
+          output:
+            kind === "app snapshot"
+              ? {
+                  [MCP_APP_OUTPUT_KEY]: {
+                    attachmentId: id,
+                    server: "maps",
+                    tool: "show",
+                    resourceUri: "ui://maps/show",
+                  },
+                }
+              : [{ type: "text", text }],
+        };
+      };
+      const [own, other] = [item("thread-a"), item("thread-b")];
+      expect(threadHtmlRenderAttachmentIds("thread-a", [own, other])).toEqual([own.id]);
+    },
+  );
 });

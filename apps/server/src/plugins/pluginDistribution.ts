@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { readRemotePluginFile } from "./remoteFeatureCompanion.ts";
+import { pluginWriteError } from "./pluginArtifactStore.ts";
 
 /** What a registry said it offers, so an artifact cannot install another plugin in its place. */
 export interface ExpectedRelease {
@@ -13,6 +14,8 @@ export interface ExpectedRelease {
   readonly releaseId: string;
   /** Another registry, publisher or local copy supplied the installed release. */
   readonly changesSource?: boolean;
+  /** The installed release is turned off, and an update must not turn it on. */
+  readonly keepDisabled?: boolean;
 }
 
 // `C:\store` parses as a URL, so only an explicit `scheme://` selects a publisher.
@@ -27,7 +30,7 @@ export const requireExpectedRelease = (
     ? Effect.void
     : Effect.fail(
         new ProviderInstallationError({
-          problem: `The registry lists ${expected.pluginId} ${expected.releaseId}, but the download is ${release.pluginId} ${release.releaseId}.`,
+          problem: `The source lists  ${expected.pluginId} ${expected.releaseId}, but the download is ${release.pluginId} ${release.releaseId}.`,
         }),
       );
 
@@ -58,7 +61,10 @@ export const localDistribution = Effect.fn("PluginDistribution.local")(
   },
   Effect.mapError((cause) =>
     cause._tag === "PlatformError"
-      ? new ProviderInstallationError({ problem: "Cannot save the downloaded plugin.", cause })
-      : cause,
+      ? pluginWriteError("Cannot save the downloaded plugin.", cause)
+      : new ProviderInstallationError({
+          problem: `${cause.problem} Check for updates before retrying. If the problem persists, contact the publisher.`,
+          cause,
+        }),
   ),
 );

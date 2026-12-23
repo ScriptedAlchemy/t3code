@@ -326,6 +326,7 @@ it.effect("tells the user to pass --force when a live server refuses a nonempty 
 
     assert.include(error.message, "not empty");
     assert.include(error.message, "--force");
+    assert.include(error.message, "data plugins saved");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -635,10 +636,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
                 json_each(effect.payload_json, '$.attachmentIds') AS upload
               WHERE effect.effect_type = 'attachment.cleanup' AND effect.thread_id = ${threadId}
             `,
+              pluginData: yield* sql`
+              SELECT json_extract(payload_json, '$.projectId') AS id FROM orchestration_v2_effect_outbox
+              WHERE effect_type = 'plugin-data.purge' AND status = 'pending'
+            `,
             };
           }).pipe(Effect.provide(layer));
-          // The server deletes the file itself when it next starts.
-          assert.deepEqual(left, { approvals: [], uploads: [{ id: "proposal-upload" }] });
+          // The server deletes the file and the project's plugin data when it next starts.
+          assert.deepEqual(left, {
+            approvals: [],
+            uploads: [{ id: "proposal-upload" }],
+            pluginData: [{ id: project.id }],
+          });
         }),
     );
   },
