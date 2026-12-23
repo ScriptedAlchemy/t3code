@@ -30,6 +30,8 @@ import { use } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+// The app ships Inter for platforms without a system UI font; without it Linux measures DejaVu Sans.
+import "@fontsource-variable/inter";
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
@@ -675,6 +677,7 @@ it("opens its own and another project's file, and another's request, from a pane
   const tab = host.screen.getByRole("button", { name: title, exact: true });
   await expect.element(tab).toBeVisible();
   // Neither name is cut off while the tab has room to grow.
+  await document.fonts.ready;
   for (const name of tab.element().querySelectorAll("bdi"))
     expect(name.scrollWidth).toBe(name.clientWidth);
   expect(host.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${host.own.id}`);
