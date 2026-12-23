@@ -13,6 +13,7 @@ import {
   EnvironmentId,
   PreviewTabId,
   ProviderInstanceId,
+  SecretRef,
   ThreadId,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
@@ -44,6 +45,7 @@ import { beforeEach, expect, vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Broker from "../mcp/PreviewAutomationBroker.ts";
+import * as BrowserCredentialTargets from "./BrowserCredentialTargets.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -749,6 +751,102 @@ it.live("enforces the server's origin rules on Chromium documents and redirects"
         Effect.provideService(HostProcess.Environment, originPolicyEnvironment(deniedOrigin)),
       );
     }),
+  ),
+);
+
+it.live("fills only the field its own agent captured, until a human takes the tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* Effect.acquireDisposable(
+        Effect.sync(() =>
+          NodeHttp.createServer((_request, response) => {
+            response
+              .writeHead(200, { "Content-Type": "text/html" })
+              .end('<form action="/login"><input type="password" name="password"></form>');
+          }),
+        ),
+      );
+      yield* Effect.promise(
+        () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+      );
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("Expected a port");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const chrome = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => chrome.newContext());
+      realContextOverride = context;
+
+      yield* Effect.gen(function* () {
+        const targets = yield* BrowserCredentialTargets.BrowserCredentialTargets;
+        const { browser, broker, tabId } = yield* ready;
+        const page = context.pages()[0]!;
+        yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: `${origin}/login`, readiness: "load" },
+        });
+        const field = { tabId, selector: "input" };
+        const secretRef = SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef");
+        const fill = (useId: string) =>
+          // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- This fills a browser credential field.
+          targets.fill(scope, { useId, secretRef }, (_binding, sink) =>
+            sink("synthetic-password", Effect.void),
+          );
+        const value = Effect.promise(() => page.locator("input").inputValue());
+
+        expect((yield* targets.prepare(asSession("agent-b"), field).pipe(Effect.flip)).reason).toBe(
+          "stale",
+        );
+        const first = yield* targets.prepare(scope, field);
+        expect(first).toMatchObject({ origin, fieldName: "password", tabId });
+        yield* targets.bindRequest(scope, first.useId, "card");
+        expect(yield* fill(first.useId)).toMatchObject({ outcome: "filled", replayed: false });
+        expect(yield* value).toBe("synthetic-password");
+        expect(page.url()).toBe(`${origin}/login`);
+
+        yield* Effect.promise(() => page.locator("input").fill(""));
+        const second = yield* targets.prepare(scope, field);
+        yield* targets.bindRequest(scope, second.useId, "card-2");
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        // Taking control signals the end by itself, which closes the card.
+        expect(yield* targets.awaitEnd(second).pipe(Effect.timeoutOption("5 seconds"))).toEqual(
+          Option.some("revoked"),
+        );
+        expect((yield* fill(second.useId).pipe(Effect.flip)).reason).toBe("stale");
+        expect(yield* value).toBe("");
+      }).pipe(
+        Effect.provide(
+          ServerBrowser.layer.pipe(
+            Layer.provideMerge(BrowserCredentialTargets.layer),
+            Layer.provideMerge(dependencies),
+          ),
+        ),
+      );
+    }),
+  ),
+);
+
+it.effect("refuses to capture a field in a tab the desktop app draws", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const targets = yield* BrowserCredentialTargets.BrowserCredentialTargets;
+      yield* ready;
+      const { tabId } = yield* openDesktopViewer;
+      const refused = yield* targets.prepare(scope, { tabId, selector: "input" }).pipe(Effect.flip);
+      expect(refused.reason).toBe("unsupported");
+    }),
+  ).pipe(
+    Effect.provide(
+      ServerBrowser.layer.pipe(
+        Layer.provideMerge(BrowserCredentialTargets.layer),
+        Layer.provideMerge(dependencies),
+      ),
+    ),
   ),
 );
 

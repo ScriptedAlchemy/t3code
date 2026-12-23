@@ -10,6 +10,7 @@ import { ExternalHistoryButton } from "../externalHistory/ExternalHistoryDialog"
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { ModelEvaluationSettings } from "./ModelEvaluationSettings";
+import { PluginGenerationSettings } from "./PluginGenerationSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
   scopedAssistedLearningUnavailableReason,
@@ -47,6 +48,7 @@ export function ZackSettings() {
         <SettingsSection title={gt`Agent tools`}>
           <AgentGitHubReadGateRow />
         </SettingsSection>
+        <PluginGenerationSettings />
         <ModelEvaluationSettings />
       </div>
     </SettingsSection>

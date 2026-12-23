@@ -69,6 +69,7 @@ import {
   type OrchestrationProjectShell,
   type ProviderOptionDescriptor,
   type ServerProvider,
+  type SettingsRejectedIssue,
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
@@ -531,11 +532,94 @@ const layerServerConfigRpcServices = (id: string) =>
     }),
   );
 
+it.effect("reports a rejected settings file as it changes, with its path only to writers", () =>
+  Effect.gen(function* () {
+    const config = pickWsRpcs([WS_METHODS.subscribeServerConfig]);
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const fileIssue = yield* Ref.make<SettingsRejectedIssue | undefined>(undefined);
+    const rejected: SettingsRejectedIssue = {
+      kind: "settings.rejected",
+      reason: "invalid-setting",
+      setting: "defaultAutoPull",
+      since: 1,
+      path: "/home/me/.t3/userdata/settings.json",
+    };
+    const { path: _path, ...withoutPath } = rejected;
+    const services = Layer.merge(
+      layerServerConfigRpcServices("rejected-settings"),
+      Layer.succeed(ServerSettings.ServerSettingsService, {
+        ...settings,
+        getFileIssue: Ref.get(fileIssue),
+      }),
+    );
+    const subscribe = Effect.fnUntraced(function* (
+      scopes: ReadonlyArray<AuthEnvironmentScope>,
+      input: { readonly sparseSettings?: true; readonly settingsDefaultsDigest?: string },
+    ) {
+      const client = yield* RpcTest.makeClient(config).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("rejected-settings", scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+      const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      yield* client[WS_METHODS.subscribeServerConfig](input).pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const snapshot = yield* Queue.take(events);
+      assert.include(["snapshot", "compactSnapshot"], snapshot.type);
+      return events;
+    });
+    const reader = yield* subscribe([AuthOrchestrationReadScope], {});
+    const writer = yield* subscribe([AuthOrchestrationReadScope, AuthSettingsWriteScope], {
+      sparseSettings: true,
+      settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+    });
+    const nextIssues = Effect.fnUntraced(function* (events: typeof reader) {
+      const event = yield* Queue.take(events);
+      return event.type === "settingsUpdated"
+        ? event.payload.issues
+        : event.type === "snapshot"
+          ? event.config.issues
+          : event.type === "compactSnapshot"
+            ? event.config.issues
+            : event.type;
+    });
+
+    yield* Ref.set(fileIssue, rejected);
+    yield* settings.updateSettings({ defaultAutoPull: true });
+    assert.deepEqual(yield* nextIssues(reader), [withoutPath]);
+    assert.deepEqual(yield* nextIssues(writer), [rejected]);
+
+    // An unchanged fault is not sent again, and a later snapshot still carries it.
+    yield* settings.updateSettings({ defaultAutoPull: false });
+    assert.isUndefined(yield* nextIssues(reader));
+    assert.equal(yield* nextIssues(writer), "settingsPatched");
+    const { pstackEnabled } = yield* settings.getSettings;
+    yield* settings.updateSettings({ pstackEnabled: !pstackEnabled });
+    assert.deepEqual(yield* nextIssues(reader), [withoutPath]);
+    assert.deepEqual(yield* nextIssues(writer), [rejected]);
+
+    yield* Ref.set(fileIssue, undefined);
+    yield* settings.updateSettings({ defaultAutoPull: true });
+    assert.deepEqual(yield* nextIssues(reader), []);
+    assert.deepEqual(yield* nextIssues(writer), []);
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
 it.effect("advertises legacy code methods according to each connection's permissions", () =>
   Effect.gen(function* () {
     const config = pickWsRpcs([WS_METHODS.serverGetConfig]);
     const descriptor = yield* ServerEnvironment.ServerEnvironment;
     const environment = yield* descriptor.getDescriptor;
+    const distributionThreadPolicyDefault = {
+      pluginId: "example/review",
+      localId: "review",
+      contractVersion: "1",
+    };
     const legacy = {
       projectCode: true,
       projectCodeFreshness: true,
@@ -550,9 +634,16 @@ it.effect("advertises legacy code methods according to each connection's permiss
           ...descriptor,
           getDescriptor: Effect.succeed({
             ...environment,
-            capabilities: { ...environment.capabilities, ...legacy, projectCodeFileHistory: true },
+            capabilities: {
+              ...environment.capabilities,
+              ...legacy,
+              projectCodeFileHistory: true,
+            },
           }),
         }),
+      ),
+      Layer.merge(
+        overrideService(FeatureRuntime.FeatureRuntime, { distributionThreadPolicyDefault }),
       ),
     );
     const read = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
@@ -565,13 +656,12 @@ it.effect("advertises legacy code methods according to each connection's permiss
             ),
           ),
         );
-        return (yield* client[WS_METHODS.serverGetConfig]({})).environment.capabilities;
+        return yield* client[WS_METHODS.serverGetConfig]({});
       });
-    assert.include(yield* read([AuthOrchestrationReadScope, AuthFilesystemReadScope]), {
-      ...legacy,
-      projectCodeFileHistory: true,
-    });
-    assert.include(yield* read([AuthOrchestrationReadScope]), {
+    const full = yield* read([AuthOrchestrationReadScope, AuthFilesystemReadScope]);
+    assert.include(full.environment.capabilities, { ...legacy, projectCodeFileHistory: true });
+    assert.deepEqual(full.distributionThreadPolicyDefault, distributionThreadPolicyDefault);
+    assert.include((yield* read([AuthOrchestrationReadScope])).environment.capabilities, {
       projectCode: false,
       projectCodeFreshness: false,
       projectCodeTests: false,

@@ -21,6 +21,7 @@ import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { encodeSpeechWav, voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   AuthOrchestrationOperateScope,
+  type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
   type EnvironmentId,
@@ -42,7 +43,7 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
-import { assetEnvironment } from "./assets.ts";
+import { assetEnvironment, refreshAssetUrl } from "./assets.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -600,6 +601,48 @@ export async function addVoiceRecording(input: {
       thumbnailPath: "",
     },
   ]);
+}
+
+/** Copies attachments the environment holds into the cache, for a draft that takes a message back. */
+export async function copySentAttachments(
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<ChatAttachment>,
+): Promise<ReadonlyArray<DraftAttachment>> {
+  const copies: DraftAttachment[] = [];
+  try {
+    for (const attachment of attachments) {
+      if (attachment.type !== "image" && attachment.type !== "file")
+        throw new Error(mNow(msg("This message has an attachment that cannot be restored.")));
+      const { name, mimeType, sizeBytes } = attachment;
+      const url = await refreshAssetUrl(environmentId, {
+        _tag: "attachment",
+        attachmentId: attachment.id,
+        fileName: name,
+        mimeType,
+      });
+      const response = url === null ? null : await fetch(url);
+      if (!response?.ok) throw new Error(mNow(msg`Could not restore attachment: ${{ name }}`));
+      const id = randomUUID();
+      const path = `composer-attachments/${id}-${name.replace(/[^\w.-]+/g, "_").slice(-120)}`;
+      await t3Platform().writeCacheFileBytes(path, await response.arrayBuffer());
+      copies.push({
+        id,
+        kind:
+          attachment.type === "image" ? "image" : mimeType.startsWith("video/") ? "video" : "file",
+        path,
+        name,
+        mimeType,
+        sizeBytes,
+        width: 0,
+        height: 0,
+        thumbnailPath: "",
+      });
+    }
+    return copies;
+  } catch (error) {
+    discardAttachmentFiles(copies);
+    throw error;
+  }
 }
 
 /** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */

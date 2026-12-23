@@ -822,12 +822,6 @@ describe("shared feature preview sessions", () => {
             )
           : undefined;
         if (raise) yield* Deferred.await(saving);
-        const companion = {
-          pluginId: PEEKABOO_PLUGIN_ID,
-          enabled: true,
-          releaseId: "v1",
-          manifestSha256: "a".repeat(64),
-        };
         const change =
           action === "revoke"
             ? PeekabooAccess.manage({ action }, services).pipe(Effect.asVoid)
@@ -837,10 +831,11 @@ describe("shared feature preview sessions", () => {
                   ...services,
                   installer: {
                     overridden: false,
-                    manageCompanions: (input) =>
-                      (blocked === "installer" ? stall : Effect.void).pipe(
+                    // This selection drops Peekaboo, so the installer revokes before it saves.
+                    manageCompanions: (_input, revoke = Effect.void) =>
+                      (blocked === "installer" ? stall : revoke).pipe(
                         Effect.as({
-                          companions: input.action === "status" ? [companion] : [],
+                          companions: [],
                           releases: [],
                           canRollback: true,
                           overridden: false,
