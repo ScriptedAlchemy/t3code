@@ -133,12 +133,29 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
       yield* list(true);
       yield* refuse("official", "only runs on Linux x64");
 
+      // Two registries at once: the one that finishes first owns the plugin.
+      yield* change({ action: "uninstall", pluginId });
+      publish(official, [listing(first, "v1")]);
+      yield* list(true);
+      const race = yield* Effect.forEach(
+        ["official", communityId],
+        (registryId) => change({ action: "install", registryId, pluginId }).pipe(Effect.result),
+        { concurrency: "unbounded" },
+      );
+      expect(race.filter(({ _tag }) => _tag === "Success")).toHaveLength(1);
+      yield* change({ action: "uninstall", pluginId });
+      yield* change({ action: "install", registryId: communityId, pluginId });
+      yield* change({ action: "removeRegistry", id: communityId });
+      const removed = yield* change({ action: "install", registryId: "official", pluginId }).pipe(
+        Effect.flip,
+      );
+      expect(removed.message).toContain("was installed from community.example.test");
+      yield* change({ action: "uninstall", pluginId });
+      yield* change({ action: "install", registryId: "official", pluginId });
+
       registries.clear();
       const offline = yield* list(true);
-      expect(offline.registries.map(({ problem }) => problem === undefined)).toEqual([
-        false,
-        false,
-      ]);
+      expect(offline.registries.map(({ problem }) => problem === undefined)).toEqual([false]);
       expect(row(offline, "official")?.installed).toMatchObject({ enabled: true });
       const off = yield* change({ action: "setRegistryEnabled", id: "official", enabled: false });
       expect(row(off)?.installed).toMatchObject({ enabled: true, source: { detached: true } });
