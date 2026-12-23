@@ -1673,6 +1673,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { end: "completed", version: "0.180.0", receipt: "snapshot", outcome: ["read"] },
     { end: "interrupted", version: "0.180.0", receipt: "none", outcome: [] },
     { end: "completed", version: "0.154.0", receipt: "none", outcome: [] },
+    { end: "completed", version: "0.155.0-alpha.1", receipt: "none", outcome: [] },
+    { end: "completed", version: "0.155.0-rc.1", receipt: "none", outcome: [] },
+    { end: "completed", version: "1.0.0", receipt: "none", outcome: [] },
     { end: "completed", version: "unknown", receipt: "none", outcome: [] },
     { end: "completed", version: "0.180.0", receipt: "wrong target", outcome: [] },
   ] as const)(

@@ -2615,10 +2615,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
+              // A custom binary's unrelated major version does not establish this guarantee.
               recordsSteersBeforeCompletion =
-                parsedVersion.major > 0 ||
-                parsedVersion.minor > 155 ||
-                (parsedVersion.minor === 155 && parsedVersion.prerelease.length === 0);
+                parsedVersion.major === 0 &&
+                (parsedVersion.minor > 155 ||
+                  (parsedVersion.minor === 155 && parsedVersion.prerelease.length === 0));
               supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
               // The first 0.163 prereleases still take only a boolean.
               supportsCompactionThreshold =

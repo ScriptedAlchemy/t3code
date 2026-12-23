@@ -197,8 +197,17 @@ const cases = [
     name: "accepts it without recording it before a clean end",
     ends: null,
     fails: "unrecorded",
+    version: "0.155.0",
     sent: true,
     notices: 0,
+  },
+  {
+    name: "accepts it without recording it on an unknown major version",
+    ends: null,
+    fails: "unrecorded",
+    version: "1.0.0",
+    sent: false,
+    notices: 1,
   },
   { name: "refuses it", ends: "handled", fails: "refusal", sent: true, notices: 0 },
 ] as const;
@@ -217,6 +226,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
     ).pipe(Effect.orDie);
     const open: CodexAppServerClientFactory["Service"]["open"] = () =>
       makeFakeCodexClient({
+        ...(scenario.fails === "unrecorded" ? { userAgent: `T3 Code/${scenario.version}` } : {}),
         onTurnStart: ({ controller, threadId, turnId, prompt }) =>
           Effect.suspend(() => {
             starts.push(prompt);
