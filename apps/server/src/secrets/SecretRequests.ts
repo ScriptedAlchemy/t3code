@@ -9,6 +9,7 @@ import {
   SecretRequestError,
   type OrchestrationV2TurnItem,
   type ProjectId,
+  type SecretReference,
   type SecretRequestAnswerInput,
   ThreadId,
   TurnItemId,
@@ -105,6 +106,7 @@ export interface ConsumptionInput {
   readonly caller?: McpThreadCaller | undefined;
   /** Where the value is written; the approval is bound to it and the sink is handed it. */
   readonly destination: SecretDestination;
+  readonly outcome?: ApprovedSecretUse.DeliveryInput["outcome"];
 }
 
 export class SecretRequests extends Context.Service<
@@ -217,7 +219,12 @@ const make = Effect.gen(function* () {
       return yield* new SecretRequestError({ reason: "not_found" });
     }
     if (item.secretStatus !== "pending") {
-      return yield* new SecretRequestError({ reason: "already_answered" });
+      return yield* new SecretRequestError({
+        reason:
+          item.browserUse !== undefined && item.secretStatus === "cancelled"
+            ? "browser_field_ended"
+            : "already_answered",
+      });
     }
     const run = records.runs.find((candidate) => candidate.id === item.runId);
     if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
@@ -271,6 +278,7 @@ const make = Effect.gen(function* () {
           ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
           ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
           ...(item.fields === undefined ? {} : { fields: item.fields }),
+          ...(item.browserUse === undefined ? {} : { browserUse: item.browserUse }),
           secretStatus,
         })
         .pipe(
@@ -292,24 +300,44 @@ const make = Effect.gen(function* () {
         return yield* new SecretRequestError({ reason: "agent_stopped" });
       }
     });
+    const approve = Effect.fn("SecretRequests.approve")(function* (
+      granted: AuthenticatedSession,
+      source: { readonly reference: SecretReference } | { readonly value: string },
+    ) {
+      const close = closeCard({ threadId: input.threadId, turnItemId: item.id });
+      yield* approvals
+        .approve(
+          {
+            threadId: input.threadId,
+            turnItemId: input.turnItemId,
+            ref: yield* refFor(input.threadId, item.id),
+            principal: granted,
+            ...source,
+          },
+          (approvalId) => complete(undefined, approvalId),
+          close,
+        )
+        .pipe(
+          Effect.onError(() =>
+            removeAnswered(input.threadId, item).pipe(
+              // The approval can end just after the card was recorded as saved.
+              Effect.andThen(close("revoked")),
+            ),
+          ),
+        );
+    });
     if (input.answer.type === "reference") {
       if (principal === undefined)
         return yield* new SecretRequestError({ reason: "reference_unreadable" });
       if (item.fields !== undefined)
         return yield* new SecretRequestError({ reason: "fields_mismatch" });
-      const ref = yield* refFor(input.threadId, item.id);
-      return yield* approvals
-        .approve(
-          {
-            threadId: input.threadId,
-            turnItemId: input.turnItemId,
-            reference: input.answer.reference,
-            ref,
-            principal,
-          },
-          (approvalId) => complete(undefined, approvalId),
-        )
-        .pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+      return yield* approve(principal, { reference: input.answer.reference });
+    }
+    // A value typed for a browser field is never stored: it lives in the approval until its one fill.
+    if (item.browserUse !== undefined && input.answer.type === "save") {
+      if (principal === undefined || !("secret" in input.answer) || item.fields !== undefined)
+        return yield* new SecretRequestError({ reason: "fields_mismatch" });
+      return yield* approve(principal, { value: input.answer.secret });
     }
     const values =
       input.answer.type === "decline"
@@ -359,7 +387,7 @@ const make = Effect.gen(function* () {
    */
   const closeCard =
     (card: { readonly threadId?: ThreadId; readonly turnItemId?: string }) =>
-    (end: "used" | "expired" | "revoked") =>
+    (end: ApprovedSecretUse.SecretUseEnd) =>
       Effect.gen(function* () {
         if (card.threadId === undefined || card.turnItemId === undefined) return;
         const turnItemId = TurnItemId.make(card.turnItemId);
@@ -391,8 +419,12 @@ const make = Effect.gen(function* () {
             ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
             ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
             ...(item.fields === undefined ? {} : { fields: item.fields }),
+            ...(item.browserUse === undefined ? {} : { browserUse: item.browserUse }),
             secretStatus: "cancelled",
-            secretEnd: end,
+            // Clients that predate `fillUncertain` still read the card, and say the value was used.
+            ...(end === "uncertain"
+              ? { secretEnd: "used" as const, fillUncertain: true }
+              : { secretEnd: end }),
           })
           .pipe(
             Effect.asVoid,
@@ -505,6 +537,7 @@ const make = Effect.gen(function* () {
                     caller: input.caller,
                     destination: input.destination,
                     onEnd: closeCard(saved),
+                    outcome: input.outcome,
                   },
                   (value, validate, destination) => {
                     claimed.set(input.ref, { value, destination });
@@ -521,6 +554,9 @@ const make = Effect.gen(function* () {
                   ),
                 );
             }
+            // A browser field needs an approval bound to that exact field.
+            if (input.destination.kind === "browser-field")
+              return Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }));
             return consume(input).pipe(
               Effect.flatMap((value) => {
                 claimed.set(input.ref, { value, destination: input.destination });
@@ -701,6 +737,7 @@ const make = Effect.gen(function* () {
     }).pipe(consumeLock.withPermits(1));
   });
 
+  let starting = true;
   const sweepExpired = Effect.gen(function* () {
     if (store.directory === undefined) return;
     const now = yield* Clock.currentTimeMillis;
@@ -714,6 +751,9 @@ const make = Effect.gen(function* () {
       const decoded = Option.flatMap(stored, (bytes) =>
         decodeStored(new TextDecoder().decode(bytes)),
       );
+      // Approvals live in memory, so none outlives the server that granted it.
+      if (starting && Option.isSome(decoded) && typeof decoded.value.approvalId === "string")
+        yield* closeCard(decoded.value)("revoked");
       if (Option.isSome(decoded) && now - decoded.value.savedAt <= SECRET_REF_TTL_MS) continue;
       // Keep the nonsecret marker while its file exists: otherwise an expired approval
       // could fall through to the legacy typed-file retry path after a restart.
@@ -753,6 +793,7 @@ const make = Effect.gen(function* () {
   );
   const sweep = Effect.andThen(sweepExpiredFiles, sweepExpired);
   yield* sweep;
+  starting = false;
   yield* sweep.pipe(
     Effect.delay("1 hour"),
     Effect.repeat(Schedule.spaced("1 hour")),

@@ -62,6 +62,54 @@ For your own build, publish one [`ProviderPluginRelease`](../../packages/plugin-
 3. Enable CORS for the browser manifest and scripts. The [fixture server](../../examples/provider-fixture/scripts/artifacts.ts) sends `Access-Control-Allow-Origin: *` for its public files. Serve JSON as `application/json` and JavaScript as `text/javascript`.
 4. Serve `provider.json` directly, without a redirect. Use public HTTPS URLs for the descriptor and artifacts. HTTP works on loopback for development. Omit credentials, secrets, fragments, and wildcard hosts. Give operators the URL of `provider.json` for `t3 plugins add`.
 
+## Publish a registry
+
+A registry is one JSON file that lists plugins. T3 Code reads it when someone opens the plugin list and installs a verified copy, so you cannot change code that people already installed. Serve the registry and its files over HTTPS without redirects. Plain HTTP works only on loopback.
+
+These commands publish the [fixture](../../examples/provider-fixture) from the repository root and serve it on this machine.
+
+```sh
+vp run --filter @t3tools/provider-fixture build:federation
+mkdir -p /tmp/registry/fixture
+t3 plugins pack examples/provider-fixture/dist/federation /tmp/registry/fixture/v1 | sed -n 's/^SHA-256 //p' > /tmp/registry/sha256
+cat > /tmp/registry/registry.json <<JSON
+{
+  "format": 1,
+  "name": "My plugins",
+  "plugins": [
+    {
+      "pluginId": "t3/reference-provider",
+      "kind": "provider",
+      "title": "Reference Provider",
+      "description": "Example provider.",
+      "publisher": "Me",
+      "releaseId": "fixture-v1",
+      "hostApiVersion": "1",
+      "effectVersion": "4.2.0",
+      "platforms": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"],
+      "url": "fixture/v1/lock.json",
+      "sha256": "$(cat /tmp/registry/sha256)"
+    }
+  ]
+}
+JSON
+python3 -m http.server 3103 --bind 127.0.0.1 --directory /tmp/registry
+```
+
+In another terminal, add the registry and install the plugin. Restart T3 Code to load it.
+
+```sh
+t3 plugins registry add http://127.0.0.1:3103/registry.json
+t3 plugins get t3/reference-provider
+```
+
+- `url` names the release's lock, relative to the registry. `sha256` is the SHA-256 of that file. The lock pins every other file, which must stay beside it.
+- To add a feature, set `kind` to `feature`. If its package has a `federation-artifacts.json`, use that file as the `url`.
+- Give each release a new `releaseId` and a new directory. If the digest of a published `releaseId` changes, T3 Code warns people who installed it instead of offering an update.
+- `hostApiVersion` and `effectVersion` must match the host. T3 Code lists a plugin it cannot run, with the reason.
+
+A fork sets its own official registry with `T3CODE_PLUGIN_REGISTRY_URL` at build time.
+
 ## Update, disable, or roll back
 
 T3 saves the resolved descriptor at registration. At startup, the server and browser use that saved descriptor to fetch the remote manifests, entries, and chunks. T3 does not copy those files into the local store. Remote URLs have no distribution lock, so the CLI rejects `--lock-sha256` for them.
@@ -157,7 +205,7 @@ import { defineFeatureOperation } from "t3_api/feature";
 import { read } from "tools/read";
 ```
 
-T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
+T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL, but a running T3 Code [serves the types](./feature-types.md).
 
 Build `example_tools` with an expose named `./read`. Put its manifest, entry and chunks in `tools/` beside the importing manifest and include them in the same target's inventory. Each `./` path resolves from the manifest that declares it. Give every container a unique name. Local installs reject cycles, external child URLs, missing exports and files outside the verified tree.
 
@@ -263,6 +311,10 @@ vp test run --config test/federation.vite.config.ts
 
 Ordinary web tests do not require a federation build. The explicit configuration checks both real producers after staging their artifacts.
 
+### Delegated Stop and recovery
+
+The federation workflow exercises the server's Stop and recovery suites with controlled providers. The Stop cases verify that cleanup preserves later child work, that a legacy Stop without a saved scope cannot interrupt the current child, and that a captured source run that cleanup stops or marks cannot delegate locally or start a remote follow-up afterwards. They also verify that a workspace preparation the user retries after the Stop is neither interrupted nor kept from delegating once cleanup finishes. A finished child with no later work and nothing left to stop is skipped by cleanup and gets no marker, so the suite makes no claim about it. The replacement cases exercise exact child interruption after the routing plugin unloads and owned execution recovery after SQLite reopens. These cases run inside the host test harness and use no live provider calls.
+
 ### Packaged desktop evidence
 
 The packaged workflow builds both the pilot and stock Linux app. The pilot selects both provider releases and the composer UI fixtures at build time. It uses the actual application archive and native dependencies, and runs four isolated launches:
@@ -282,6 +334,22 @@ Build the fixture before running these checks against a stock package. The packa
 node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --installed-provider-fixture
 node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --remote-provider-fixture
 ```
+
+### Policy recovery across launches
+
+This check opens a stock package three times with one temporary home. A thread's routing plugin is available in the first launch, missing in the second and restored in the third. Stop and Decline must work without the plugin. Approval must wait for it, then start the original request once. The provider and plugin are fixtures and call no model.
+
+```sh
+vp run --filter @t3tools/provider-fixture build:federation
+vp run --filter @t3tools/plugin-thread-context build:policy-recovery
+vp run --filter @t3tools/plugin-thread-context build:context
+vp run --filter @t3tools/plugin-thread-context build:conversation
+node scripts/smoke-policy-recovery.ts --executable "$APP_EXECUTABLE" --artifacts-dir policy-recovery-check
+```
+
+A fourth launch runs one conversation through the app's own controls with three other plugins. Two add context to each prompt, and the third delegates a review and proposes follow-ups. The check compares each accepted context plan with the stored user text and the input the provider reports. It does not cover composer or index plugins.
+
+The artifacts directory holds the public state compared at each stage, screenshots and the process IDs of each launch. CI includes it in `federated-provider-stock-linux`. The fixture cannot resume a session, so this does not cover turns that continue after a restart.
 
 ## Composer UI composition
 
@@ -366,6 +434,43 @@ For an unloaded owner, `actions.canOpenResource` indicates that the host can att
 
 The host reveals the existing composer controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
 
+### Keep a scene across panels, pages and projects
+
+A page or panel that draws an expensive scene can avoid rebuilding it when the user moves. Both features are optional. Hosts that predate them ignore the flag and omit the prop, so the plugin must still work after an ordinary remount. The UI API version is unchanged.
+
+- `presentation` is the same opaque object for a release's `workspace.panel` and `navigation.page` in one window and environment. Use it as a `WeakMap` key to hand a renderer from the mount that closes to the one that opens. Clear all project data from the renderer first. The host replaces the object when the session, its permissions, the registration or the release generation changes, and about a minute after the last surface closes. A thread pop-out receives none.
+- `retainAcrossProjects: true` on the executable `navigation.page` contribution keeps the component mounted when only the project changes. The release manifest does not change. The host refuses the old project's client as soon as the route moves, then delivers the new `scope`, client, `projectNavigation` and `actions` in one render. Reads still in flight resolve as `cancelled`.
+
+A retained component keeps its own React state. Drop everything read from the previous project when `scope.projectId` changes, and call `useFeatureClient()` in render instead of storing the client. Thread-scoped pages, search results, a replaced checkout, a lost permission, a reload and a disabled plugin still unmount the page. [Page contract](../../packages/plugin-api/src/ui.ts)
+
+### Use the host from any component
+
+A component below a `navigation.page`, `settings.page` or `workspace.panel` can call hooks instead of taking those surfaces' props. The hooks return what the surface's own props hold, with the same limits.
+
+```tsx
+import * as T3 from "@t3tools/plugin-api/ui";
+
+function OpenElsewhere({ source }: { source: T3.WorkspaceSourceLocation }) {
+  const { projectId } = T3.usePluginScope();
+  const projects = T3.usePluginProjectNavigation()?.getSnapshot() ?? [];
+  const actions = T3.usePluginActions();
+  const listed = projects.some((project) => project.projectId === source.projectId);
+  if (!actions?.openSource || !listed) return null;
+  return (
+    <button onClick={() => void actions.openSource?.(source)}>
+      {source.projectId === projectId ? "Open" : "Open from another project"}
+    </button>
+  );
+}
+```
+
+Keep `@t3tools/plugin-api/ui` in `shared` with `import: false`, as [the sharing configuration](../../packages/plugin-api/src/uiSharing.ts) does. A nested remote can import the same instance from `t3_api/ui`. Do not add an `exposes` entry to the host for this: Module Federation gives an exposed module its own runtime, so a plugin would get a second copy with its own React contexts.
+
+- `openSource` and `openRuntimeRequest` accept a `projectId` from the current `projectNavigation` snapshot. The file or thread opens over the plugin page, which stays mounted, and closing it returns focus. The title names the other project. A later `openSource` or `openRuntimeRequest` replaces one that is still opening, which then resolves as `inactive`. From a panel, a request opens in the side panel, and the release must declare project execution evidence. Other projects are refused with `scope-mismatch`.
+- What a hook returned stops working when the plugin, its release, the session, the permission, the project or the page visit ends. Call the hooks in render rather than storing their results.
+- A hook throws outside those three surfaces. That includes a file view that another plugin's panel displays.
+- An older host lacks the hooks. Check `"usePluginScope" in T3` before rendering a component that calls them, and pass props instead. A host with the hooks also opens other projects' files and requests.
+
 ## Scoped feature queries
 
 The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
@@ -410,7 +515,7 @@ Open a saved thread and choose **Insert thread context**. The project and thread
 
 To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. To add or update the verified companion, run `t3 plugins feature enable <directory> --manifest-sha256 <digest>` with the same digest. Other installed features stay selected. The host refuses unsupported capabilities before loading any code from the release.
 
-To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host.
+To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host, and disable or uninstall the ones it has installed. The plugin list shows them as a read-only registry.
 
 ```json
 [
@@ -428,6 +533,7 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 - `t3 plugins feature install <directory> --lock-sha256 <digest>` replaces the entire feature selection.
 - `t3 plugins feature status` shows the saved selection and whether a previous one exists.
 - `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
+- `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Whenever a plugin leaves the selection, T3 first removes what the user allowed it: model use and Codex tools allowed for a project. A reinstall starts without them. Updating from the same registry and publisher, or disabling, keeps them. Files from another source count as a new plugin. Removing the last feature also clears the rollback selection.
 - `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
@@ -498,6 +604,19 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
 
+### Policy composition and process loss
+
+This check loads two built plugins into one host: one routes messages and one continues finished runs. It needs no provider account.
+
+```sh
+(cd examples/plugin-thread-context && vp exec rslib build --config rslib.policy-composition-node.config.ts)
+node apps/server/scripts/check-policy-composition.ts
+```
+
+It covers approvals, a missing plugin and its return, in both plugin orders. It also kills four hosts with `SIGKILL` and reopens their database. Three kills follow a SQLite commit and come before the worker or caller gets a result. The fourth lands while a worker holds leases on decisions it has not committed. The next host must wait for those leases to expire, reclaim each once and refuse the dead worker's claims.
+
+A killed process is not a power loss. Provider workers stay off and the check ends runs itself, so it proves nothing about live delivery. The check sets the host clock to reach a lease's expiry, so it does not measure real waiting.
+
 ### Project worker evidence
 
 Workers that declare canonical project evidence can read inactive threads without a client opening them. T3 owns the transcripts, thread relationships and linked pull requests. Keep source references in derived indexes and hydrate through scoped host reads. A move or deletion invalidates evidence selected through the old project. Use the query page’s whole-thread revision when reading all chunks of a record.
@@ -507,6 +626,12 @@ Capture the project cursor before enumerating current worktrees. When a page rep
 Linked PR detail, activity and checks are separate observations from the host’s provider service. Each can be unavailable, stale or truncated. A changed link, workspace or worker lifetime invalidates in-flight results. Attribute code to explicit Git revisions, since the provider may omit the exact base SHA or return checks from a different head.
 
 The Node check above loads the emitted Thread Context container, binds the scoped host service over temporary SQLite, reads a canonical message across chunks, and resumes from the original cursor after a committed edit. The federation workflow also runs the host evidence, linked-PR race, worker lifecycle and project-change suites. Those tests use controlled provider responses.
+
+### Suggest a default thread type
+
+A `T3CODE_FEATURE_PLUGINS` selection with `format: 2` can declare a `defaultThreadPolicySelection`: the `kind`, `configVersion` and `config` of a thread kind that one of its enabled releases declares. The server refuses to start with a default that no enabled release matches, or with a default in a `format: 1` selection. Installed features (`t3 plugins feature`) cannot declare one.
+
+Declaring a default changes nothing by itself. Someone must choose **Distribution default** under **Settings → Threads → Default thread type**, for the environment or one project. That needs both `settings:write` and `orchestration:operate`. New threads then save the resolved kind, so changing the distribution later does not affect existing threads. While the declared kind cannot run, new threads that use the default are refused rather than started as ordinary chats.
 
 ### Thread policy recovery
 
@@ -623,11 +748,11 @@ Helpers are trusted plugin code. A format 29 companion declares Node scripts in 
 
 The same example builds a second paired release, `t3/result-scoring-fixture`. When a run completes and its checkpoint commits, a generation task sends the committed final answer to one configured model API with no tools, thread history or workspace files. The task stores the score in the plugin's domain. **Read result score** in the composer and the plugin's read-only MCP tool return the same stored result. The release's `clear` command empties the score and cancels a pending task, so a reply that arrives after Clear never lands.
 
-The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. The task never falls back to a provider session.
+The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. Then turn on `t3/result-scoring-fixture` under **Settings → Labs → Zack → Plugin model use**. While it is off, paused or at its daily limit, each task ends without a model request and is not retried later. The task never falls back to a provider session.
 
 To run both features in the explicit pilot, generate the selection with `node scripts/feature-plugin-smoke-selection.ts --scoring`. Omit `--scoring` to return to Thread Context alone. Each plugin needs its own compiled containers. On port 3103, Thread Context uses `/mf-manifest.json` and scoring uses `/scoring/mf-manifest.json`. The browser loads scoring from `/federation/result-scoring-fixture/mf-manifest.json`.
 
-The Node check loads both releases in one host and recovers a ready checkpoint from a temporary copy of the desktop fixture. It checks the loopback request, receipts, event, notice and both plugin reads. It also covers duplicate capture, edits after capture, missing code, matching UI and MCP reads, disable and Clear during generation. The browser check loads both actions in a narrow composer.
+The Node check loads both releases in one host and recovers a ready checkpoint from a temporary copy of the desktop fixture. It checks the loopback request, receipts, event, notice and both plugin reads. It also covers duplicate capture, edits after capture, missing code, matching UI and MCP reads, disable, a refused model call and Clear during generation. The browser check loads both actions in a narrow composer.
 
 The packaged Linux pilot builds with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring` and checks scoring in its own launch with `--feature-scoring-smoke`. The transaction check runs in a separate launch because each one expects a single settled task. The smoke runner seeds a pending checkpoint task in a disposable copy of the launch database and configures a loopback text generator with a fixture key. The packaged worker must send one request with the committed answer, save 87/100 with trigger and completion receipts, and publish a scoring notice. The composer must read the saved score while keeping the draft, attachment and submit control. Look for `scoring/feature-scoring.json` and the before and after screenshots in the `federated-provider-packaged-linux` artifact.
 
@@ -689,10 +814,20 @@ When rules are active, the server bypasses service workers for the tab and denie
 
 If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
 
-Browser credential fill and submit are outside the pilot on both the native and streamed paths.
-A browser credential pilot needs a synthetic vault and checks on both execution hosts for changes
-to the target or control during approval, one-use delivery, lost replies, separate submission,
-and redacted observations.
+Agents can ask for one approved fill in the server-owned browser. `preview_prepare_credential`
+captures the field, `request_secret` shows the user the website and field the browser host observed,
+and `preview_fill_credential` writes the value once without submitting. The page gets one `input`
+event and may react to it. Tabs drawn by the desktop app
+refuse the capture. Browser snapshots are not redacted, so an agent can read a filled text or email
+field back, and can read any field through a script. Submitting stays an ordinary browser action with
+no separate approval.
+
+Check it against a synthetic page in Chromium:
+
+```sh
+node apps/server/scripts/check-browser-credential.ts
+```
+
 See the [browser and secret provider boundary](../internals/01_architecture.md#browser-and-secret-provider-extensions).
 
 ## Secret provider plugins
@@ -746,8 +881,21 @@ The federation workflow runs `node apps/server/scripts/check-federated-onepasswo
 emitted artifact using a temporary `op` executable at an absolute path. Build the secret provider fixture too to exercise
 release mismatch.
 
+To check a real vault, make a test item with a field that holds exactly
+`t3-federated-vault-canary-v1`. On a computer where `op` is signed in, build the plugin and read that
+one field:
+
+```sh
+vp run --filter @t3tools/secret-provider-onepassword build:federation
+node apps/server/scripts/check-live-vault.ts --account my.1password.com --reference 'op://Private/T3 canary/credential'
+```
+
+The command prints `PASS` or a reason, never the value. It reads nothing else and uses temporary T3
+data. To check the unlock prompt too, lock the 1Password app first and note whether it asks you to
+approve. A pass alone does not show that a prompt appeared.
+
 The fixture and 1Password checks cover read-only vault drivers. The approved-delivery broker
-currently supports MCP servers, scheduled tasks, and private files. Keep writable credentials in
+currently supports MCP servers, scheduled tasks, private files, and one captured browser field. Keep writable credentials in
 the current store. External vault writes and rotation would require an explicit provider
 capability and separate verification.
 LastPass and Chrome extension compatibility are outside the pilot. Verify compatibility against

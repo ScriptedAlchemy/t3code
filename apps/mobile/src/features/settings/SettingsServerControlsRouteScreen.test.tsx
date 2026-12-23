@@ -1,4 +1,5 @@
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderInstanceId,
@@ -18,6 +19,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     alert: vi.fn(),
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
+    cannotOperate: false,
     projectSelected: false,
     projectEnvironmentIds: null as string[] | null,
   },
@@ -51,6 +53,7 @@ vi.mock("../../state/preferences", () => ({
   saveMobilePreferences: {},
 }));
 vi.mock("./ModelEvaluationSettings", () => ({ ModelEvaluationSettings: () => null }));
+vi.mock("./PluginGenerationSettings", () => ({ PluginGenerationSettings: () => null }));
 vi.mock("./SkillsLibrarySettings", () => ({ SkillsLibrarySettings: () => null }));
 vi.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));
 vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));
@@ -61,11 +64,12 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ b
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
-  useEnvironmentsWithScope: () =>
+  useEnvironmentsWithScope: (_targets: unknown, scope: string) =>
     new Set(
       mocks.targets
         .map((target) => target.environmentId)
-        .filter((environmentId) => !mocks.readOnly.has(environmentId)),
+        .filter((environmentId) => !mocks.readOnly.has(environmentId))
+        .filter(() => !(mocks.cannotOperate && scope === AuthOrchestrationOperateScope)),
     ),
 }));
 vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
@@ -210,6 +214,7 @@ beforeEach(() => {
   mocks.projectSelected = false;
   mocks.projectEnvironmentIds = null;
   mocks.readOnly = new Set();
+  mocks.cannotOperate = false;
   mocks.alert.mockReset();
   mocks.updateSettings.mockReset();
   mocks.updateSettings.mockResolvedValue(AsyncResult.success(undefined));
@@ -286,6 +291,10 @@ describe("SettingsServerControlsRouteScreen", () => {
               project: { [setting]: false },
               "second-checkout": { [setting]: false },
             },
+            projectSettingsOverrideKeys: {
+              project: [setting],
+              "second-checkout": [setting],
+            },
           },
         },
       });
@@ -311,6 +320,33 @@ describe("SettingsServerControlsRouteScreen", () => {
       },
     });
   });
+
+  it.each([false, true])(
+    "resets the page's other overrides when the thread type is locked: %s",
+    async (cannotOperate) => {
+      const target = environment("local", "Local");
+      const threadType = { defaultThreadPolicySelection: "distribution" as const };
+      target.serverConfig.settings = {
+        ...target.serverConfig.settings,
+        projectSettingsOverrides: {
+          [ProjectId.make("project")]: { ...threadType, defaultRuntimeMode: "auto" },
+        },
+      };
+      mocks.targets = [target];
+      mocks.projectSelected = true;
+      mocks.cannotOperate = cannotOperate;
+      act(() => root.render(<SettingsThreadsRouteScreen />));
+      const reset = Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent === "Use defaults",
+      )!;
+
+      await act(async () => reset.click());
+
+      const overrides =
+        mocks.updateSettings.mock.lastCall?.[0].input.patch.projectSettingsOverrides;
+      expect(overrides.project ?? {}).toEqual(cannotOperate ? threadType : {});
+    },
+  );
 
   it("disables auto-settle when a selected environment cannot save settings", () => {
     const remote = environment("remote", "Remote");

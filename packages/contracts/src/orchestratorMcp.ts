@@ -1064,6 +1064,10 @@ const RequestSecretFields = Schema.Array(
   );
 
 export const OrchestratorMcpRequestSecretInput = Schema.Struct({
+  browserUseId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))).annotate({
+    description:
+      "useId from preview_prepare_credential. The secretRef then works only with preview_fill_credential.",
+  }),
   label: TrimmedNonEmptyString.annotate({
     description: "Card title, such as 'GitHub webhook secret'.",
   }),

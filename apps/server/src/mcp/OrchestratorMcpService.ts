@@ -19,6 +19,7 @@ import {
   TurnItemId,
   type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
+  type OrchestrationV2SecretRequestEnd,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -179,6 +180,7 @@ import {
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -1582,6 +1584,9 @@ const make = Effect.gen(function* () {
     return selection;
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
+  const browserTargets = yield* Effect.serviceOption(
+    BrowserCredentialTargets.BrowserCredentialTargets,
+  );
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -3006,6 +3011,18 @@ const make = Effect.gen(function* () {
         );
       }
       const delivery = input.fields === undefined ? input.delivery : "file";
+      if (
+        input.browserUseId !== undefined &&
+        (input.value !== undefined ||
+          delivery === "file" ||
+          !scope.capabilities.has("preview") ||
+          Option.isNone(browserTargets))
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "Browser credential approval needs a captured field and secretRef delivery.",
+        );
+      }
       // A secret the user already pasted needs no card: it goes straight to a file.
       if (input.value !== undefined) {
         if (input.delivery === "secretRef") {
@@ -3033,44 +3050,6 @@ const make = Effect.gen(function* () {
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
-      const record = (secretStatus: "pending" | "cancelled") =>
-        threadManagement
-          .dispatch({
-            type: "secret_request.record",
-            commandId: stableCommandId({
-              scope,
-              requestKey: key,
-              operation: `secret-${secretStatus}`,
-            }),
-            threadId: threadId,
-            runId,
-            nodeId,
-            turnItemId,
-            label: input.label,
-            reason: input.reason,
-            ...(input.url === undefined ? {} : { url: input.url }),
-            ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
-            ...(delivery === "file" ? { delivery: "file" as const } : {}),
-            ...(input.fields === undefined ? {} : { fields: input.fields }),
-            secretStatus,
-          })
-          .pipe(
-            Effect.mapError((error) =>
-              failure(
-                "orchestration_error",
-                `Could not record the secret request: ${errorMessage(error)}`,
-              ),
-            ),
-          );
-      // Only this call can hand the agent its ref, so the card must not
-      // outlive it: a timeout, a failed wait or an aborted call closes it as
-      // cancelled.
-      const closeCard = record("cancelled").pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Could not close a secret request card", { error: error.message }),
-        ),
-      );
-
       // An earlier call may have opened this key's card. Its answer is for what that card asked,
       // so another request must not wait on it, read it or close it.
       const assertOwnCard =
@@ -3092,7 +3071,9 @@ const make = Effect.gen(function* () {
                   const card = turnItems.find((candidate) => candidate.id === turnItemId);
                   return card?.type !== "secret_request" ||
                     (card.label === input.label &&
-                      card.url === input.url &&
+                      card.browserUse?.useId === input.browserUseId &&
+                      // A browser card names the page T3 saw, not one the agent gave.
+                      (input.browserUseId !== undefined || card.url === input.url) &&
                       (card.delivery === "file") === (delivery === "file") &&
                       stableStringify(card.fields ?? null) ===
                         stableStringify(input.fields ?? null))
@@ -3100,6 +3081,70 @@ const make = Effect.gen(function* () {
                     : requestKeyReused();
                 }),
               );
+      // Checked before a browser field is bound to the card, which would leave the field unusable.
+      yield* assertOwnCard;
+      const browserUse =
+        input.browserUseId === undefined || Option.isNone(browserTargets)
+          ? undefined
+          : yield* browserTargets.value
+              .bindRequest(threadScope, input.browserUseId, turnItemId)
+              .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+      const record = (
+        secretStatus: "pending" | "cancelled",
+        secretEnd?: OrchestrationV2SecretRequestEnd,
+      ) =>
+        threadManagement
+          .dispatch({
+            type: "secret_request.record",
+            commandId: stableCommandId({
+              scope,
+              requestKey: key,
+              operation: `secret-${secretStatus}`,
+            }),
+            threadId: threadId,
+            runId,
+            nodeId,
+            turnItemId,
+            label: input.label,
+            reason: input.reason,
+            // The card names the page the host observed, never one the agent claims.
+            ...(browserUse !== undefined
+              ? { url: browserUse.origin, browserUse }
+              : input.url === undefined
+                ? {}
+                : { url: input.url }),
+            ...(input.placeholder === undefined ? {} : { placeholder: input.placeholder }),
+            ...(delivery === "file" ? { delivery: "file" as const } : {}),
+            ...(input.fields === undefined ? {} : { fields: input.fields }),
+            secretStatus,
+            ...(secretEnd === undefined ? {} : { secretEnd }),
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "orchestration_error",
+                `Could not record the secret request: ${errorMessage(error)}`,
+              ),
+            ),
+          );
+      // Only this call can hand the agent its ref, so the card must not
+      // outlive it: a timeout, a failed wait or an aborted call closes it as
+      // cancelled.
+      const closeCard = record("cancelled").pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not close a secret request card", { error: error.message }),
+        ),
+      );
+
+      // A card must not ask for a value once its field can no longer be filled.
+      const fieldEnded =
+        browserUse === undefined || Option.isNone(browserTargets)
+          ? Effect.never
+          : browserTargets.value.awaitEnd(browserUse).pipe(
+              Effect.flatMap((end) => record("cancelled", end)),
+              Effect.as({ kind: "browser_field_ended" as const }),
+            );
+
       const answered = yield* Effect.acquireUseRelease(
         record("pending").pipe(Effect.andThen(assertOwnCard)),
         () =>
@@ -3147,6 +3192,7 @@ const make = Effect.gen(function* () {
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
           }).pipe(
+            Effect.raceFirst(fieldEnded),
             Effect.timeoutOption(
               Duration.millis(
                 Math.min(
@@ -3186,7 +3232,15 @@ const make = Effect.gen(function* () {
             );
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
-      if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
+      if (status !== "saved") {
+        if (browserUse !== undefined && Option.isSome(browserTargets))
+          yield* browserTargets.value.cancel(threadScope, browserUse.useId);
+        const ending =
+          Option.isSome(answered) && answered.value.kind === "browser_field_ended"
+            ? answered.value.kind
+            : status;
+        return { status, note: SECRET_REQUEST_UNSAVED_NOTE[ending] };
+      }
       if (delivery === "file") {
         const saved = yield* secretRequests
           .saveToFile({

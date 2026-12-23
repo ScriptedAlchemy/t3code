@@ -8,6 +8,7 @@ import {
   ProviderRequestKind,
   BUILTIN_CHAT_POLICY_BINDING,
   isBuiltinChatPolicy,
+  sameThreadPolicy,
   threadPolicyOf,
   THREAD_POLICY_HISTORY_MAX_BYTES,
   ThreadPolicyBinding,
@@ -1818,6 +1819,7 @@ type ShellThreadRow = {
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
+  readonly pending_policy_approval_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
@@ -1886,6 +1888,14 @@ const shellIndexLineage = (row: {
   ...(row.side_chat === null ? {} : { sideChat: row.side_chat === 1 }),
 });
 
+const PendingPolicyApproval = Schema.Struct({
+  id: Schema.String,
+  requestedAt: Schema.String,
+  expiresAt: Schema.String,
+});
+const decodePendingPolicyApproval = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PendingPolicyApproval),
+);
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const policyOwnersEqual = Schema.toEquivalence(ThreadPolicyWorkOwner);
@@ -2398,6 +2408,17 @@ function secretRequestAsPendingInput(
     userOnly: true,
   };
 }
+
+/** Carries no proposal text: thread lists and notifications show it outside the thread. */
+const policyApprovalAsPendingRequest = (
+  approval: typeof PendingPolicyApproval.Type,
+): OrchestrationV2PendingRuntimeRequestSummary => ({
+  id: RuntimeRequestId.make(policyApprovalNoticeId(approval.id)),
+  kind: "permission",
+  createdAt: DateTime.makeUnsafe(approval.requestedAt),
+  blocking: false,
+  userOnly: true,
+});
 
 /**
  * A secret card is answered while its agent waits in the run. A link card's
@@ -8681,12 +8702,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
               WHERE interruption.thread_id = parent.thread_id AND interruption.run_id = source.run_id
-                AND interruption.type = 'run_interrupt_request'
+                AND interruption.type = 'run_interrupt_request' AND interruption.status <> 'cancelled'
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
               WHERE interruption.thread_id = child.thread_id AND interruption.run_id = ${run.id}
-                AND interruption.type = 'run_interrupt_request'
+                AND interruption.type = 'run_interrupt_request' AND interruption.status <> 'cancelled'
             )
         `;
         const row = rows[0];
@@ -12286,8 +12307,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const detachedPrompt = yield* readDetachedPrompt(threadId, projection, options);
             const pendingPolicyApprovalItems =
               historyAnchor !== undefined ||
-              projection.thread.policy === undefined ||
-              isBuiltinChatPolicy(projection.thread.policy)
+              // A thread reset to built-in chat has a later revision and can still hold a proposal.
+              sameThreadPolicy(threadPolicyOf(projection.thread), BUILTIN_CHAT_POLICY_BINDING)
                 ? []
                 : yield* readPendingPolicyApprovalItems(threadId);
             // Pending requests outlive their turn's window; clients read their prompt from the card.
@@ -12535,6 +12556,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND link.type = 'link_request' AND link.status = 'waiting'
     ) THEN ${latestUserAuthoredMessageAt} END`;
 
+    // A thread moved to another project can no longer answer the proposal it left behind.
+    const pendingPolicyApprovals = sql`
+      FROM plugin_thread_policy_approvals approval
+        INDEXED BY plugin_thread_policy_approvals_pending
+      WHERE approval.thread_id = t.thread_id AND approval.status = 'pending'
+        AND approval.project_id = t.project_id
+    `;
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -12669,6 +12698,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY link.updated_at DESC, link.turn_item_id DESC
                 LIMIT 1
               ) AS pending_link_request_payload_json,
+              (
+                SELECT json_object('id', approval.proposal_id,
+                  'requestedAt', approval.requested_at, 'expiresAt', approval.expires_at)
+                ${pendingPolicyApprovals}
+                ORDER BY approval.expires_at DESC
+                LIMIT 1
+              ) AS pending_policy_approval_json,
               ${awarenessOnly ? sql`NULL` : latestUserMessageAt} AS latest_user_message_at,
               ${awarenessOnly ? linkReplyAt : latestUserAuthoredMessageAt} AS latest_user_authored_message_at,
               EXISTS (
@@ -13094,6 +13130,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               )
+              AND NOT EXISTS (SELECT 1 ${pendingPolicyApprovals})
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
@@ -13361,6 +13398,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 DateTime.toEpochMillis(pendingRuntimeRequest.createdAt))
           ) {
             pendingRuntimeRequest = waitingCard;
+          }
+        }
+        if (
+          row.pending_policy_approval_json !== null &&
+          (pendingRuntimeRequest === null ||
+            pendingRuntimeRequest.kind === "user_input" ||
+            pendingRuntimeRequest.kind === "auth_refresh")
+        ) {
+          const approval = yield* decodePendingPolicyApproval(row.pending_policy_approval_json);
+          // The expiry worker runs a moment late, or not at all while the server is down.
+          if (approval.expiresAt > DateTime.formatIso(yield* DateTime.now)) {
+            pendingRuntimeRequest = policyApprovalAsPendingRequest(approval);
           }
         }
         let terminalFailureItem =
@@ -13690,6 +13739,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OR t.thread_id IN (
         SELECT request.thread_id FROM orchestration_v2_projection_runtime_requests request
         WHERE request.status = 'pending'
+      )
+      OR t.thread_id IN (
+        SELECT approval.thread_id FROM plugin_thread_policy_approvals approval
+        WHERE approval.status = 'pending'
       )
       -- Same predicates as the shell's pending item and link reads, for their partial indexes.
       OR t.thread_id IN (

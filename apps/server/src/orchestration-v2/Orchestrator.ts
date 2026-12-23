@@ -34,6 +34,8 @@ import {
   ThreadPolicyReadInput,
   ThreadPolicyRebindRequest,
   ThreadPolicyApprovalListInput,
+  type ThreadPolicyApprovalMessage,
+  type ThreadPolicyApprovalMessageInput,
   ThreadPolicyApprovalRespondRequest,
   type ThreadPolicyApproval,
   type ThreadPolicyApprovalRespondResult,
@@ -609,6 +611,8 @@ const isOrchestratorV2Error = Schema.is(OrchestratorV2Error);
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
+  /** Closes a settled run to late tool calls when it has no provider turn left to interrupt. */
+  readonly markSettled?: true;
 };
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
@@ -678,6 +682,14 @@ export interface OrchestratorV2Shape {
     scopes: ReadonlyArray<string>,
   ) => Effect.Effect<
     ReadonlyArray<ThreadPolicyApproval>,
+    ThreadPolicyOperationError,
+    ServerEnvironment.ServerEnvironmentIdentity
+  >;
+  readonly getThreadPolicyApprovalMessage: (
+    input: ThreadPolicyApprovalMessageInput,
+    scopes: ReadonlyArray<string>,
+  ) => Effect.Effect<
+    ThreadPolicyApprovalMessage | null,
     ThreadPolicyOperationError,
     ServerEnvironment.ServerEnvironmentIdentity
   >;
@@ -774,6 +786,10 @@ export interface OrchestratorV2Shape {
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, OrchestratorV2Error>;
+  /** A plugin approval belongs to the project it was asked in, so it blocks a move to another. */
+  readonly hasPendingPolicyApproval: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly getWorkspaceMoveBlocker: (
     records: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
   ) => Effect.Effect<"unfinished-work" | "checkpoint-capture" | null, OrchestratorProjectionError>;
@@ -4415,6 +4431,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
+  const hasPendingPolicyApproval: OrchestratorV2Shape["hasPendingPolicyApproval"] = Effect.fn(
+    "Orchestrator.hasPendingPolicyApproval",
+  )(function* (threadId) {
+    if (approvalStore === undefined) return false;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    return yield* approvalStore
+      .hasPending(threadId, now)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+  });
+
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
     "Orchestrator.getWorkspaceMoveBlocker",
   )(function* (records) {
@@ -5784,9 +5810,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const pendingRequests = projection.runtimeRequests.filter(
         (request) => request.status === "pending",
       );
-      const blockingRequestExists = pendingRequests.some(
-        (request) => request.kind !== "user_input" || request.responseCapability.type !== "message",
-      );
+      const blockingRequestExists =
+        pendingRequests.some(
+          (request) =>
+            request.kind !== "user_input" || request.responseCapability.type !== "message",
+        ) || (yield* summaryWaitsForApproval(command));
       // Settling detaches the provider session, which ends the work running inside it. Hold for
       // the work auto-settle waits on. Delegated tasks run in their own thread and survive.
       const awaitedSessionWorkExists =
@@ -7284,6 +7312,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (thread.deletedAt !== null) return yield* reject("is deleted.");
     if (threadHasUnfinishedWork(projection)) {
       return yield* reject("still has work in progress. Finish or stop it first.");
+    }
+    if (yield* hasPendingPolicyApproval(command.threadId)) {
+      return yield* reject("is waiting for your approval. Approve or decline it first.");
     }
     const current = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
     const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -13291,8 +13322,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.placeholder === undefined ? {} : { placeholder: command.placeholder }),
             ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
             ...(command.fields === undefined ? {} : { fields: command.fields }),
+            ...(command.browserUse === undefined ? {} : { browserUse: command.browserUse }),
             secretStatus: command.secretStatus,
             ...(command.secretEnd === undefined ? {} : { secretEnd: command.secretEnd }),
+            ...(command.fillUncertain === undefined
+              ? {}
+              : { fillUncertain: command.fillUncertain }),
           };
       if (
         !unchanged &&
@@ -15055,6 +15090,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+  // Policy approvals are not runtime requests, so only the summary has them.
+  const summaryWaitsForApproval = (command: OrchestrationV2ServerCommand) =>
+    projectionStore.getThreadShell(commandThreadId(command)).pipe(
+      mapDispatchError(command),
+      Effect.map((shell) => {
+        const kind = shell?.pendingRuntimeRequest?.kind;
+        return kind !== undefined && kind !== "user_input";
+      }),
+    );
+
   const snoozeBlocker = Effect.fn("orchestrationV2.snoozeBlocker")(function* (
     command: OrchestrationV2ServerCommand,
     projection: Pick<OrchestrationV2ThreadProjection, "runs" | "runtimeRequests">,
@@ -15062,7 +15107,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       projection.runtimeRequests.some(
         (request) => request.status === "pending" && request.kind !== "user_input",
-      )
+      ) ||
+      (yield* summaryWaitsForApproval(command))
     ) {
       return "has a pending approval";
     }
@@ -15453,8 +15499,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const item of projection.turnItems) {
       if (
         item !== failureItem &&
-        (state.run.status !== "interrupted" ||
-          (item.type !== "run_interrupt_request" && item.type !== "run_interrupt_result"))
+        item.type !== "run_interrupt_request" &&
+        item.type !== "run_interrupt_result"
       )
         continue;
       yield* emitEvent({
@@ -15474,10 +15520,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
       },
     });
+    // A Stop still in flight captured the old attempt; a new one keeps it off the retried run.
+    const attemptOrdinal = state.attempt.attemptOrdinal + 1;
+    const attemptId = idAllocator.derive.runAttempt({ runId: state.run.id, attemptOrdinal });
     yield* emitEvent({
       ...scope,
-      type: "run-attempt.updated",
-      payload: { ...state.attempt, status: "pending", completedAt: null },
+      type: "run-attempt.created",
+      payload: {
+        ...state.attempt,
+        id: attemptId,
+        attemptOrdinal,
+        status: "pending",
+        completedAt: null,
+      },
     });
     yield* emitEvent({
       ...scope,
@@ -15487,7 +15542,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       ...scope,
       type: "run.updated",
-      payload: { ...state.run, status: "preparing", completedAt: null },
+      payload: {
+        ...state.run,
+        activeAttemptId: attemptId,
+        status: "preparing",
+        completedAt: null,
+      },
     });
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
@@ -16910,6 +16970,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     if (providerTurn === undefined) {
+      if (command.markSettled === true && !isActiveRun(run) && run.status !== "queued") {
+        yield* markStoppedRun({
+          command,
+          events,
+          thread: projection.thread,
+          run,
+          now,
+          cleanup: true,
+        });
+        return;
+      }
       // Force stop picked this run before it settled; one that ended meanwhile has nothing to stop.
       if (
         command.allowAlreadySettled === true &&
@@ -18219,6 +18290,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (item) =>
             item.runId === childRun.id &&
             item.type === "run_interrupt_request" &&
+            item.status !== "cancelled" &&
             item.providerTurnId !== null,
         );
       if ((cancelled || stopped) && terminalStatus === "completed")
@@ -19745,13 +19817,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
               ),
             );
-          // A message awaiting approval has neither until the user answers.
-          const awaitingApproval =
+          // A message held for approval has neither, also once the approval ran out.
+          const holdsMessage =
             approvalStore !== undefined &&
-            (yield* approvalStore
-              .hasPending(command.threadId, DateTime.formatIso(now))
-              .pipe(mapDispatchError(command)));
-          if (usage.runs.length > 0 || usage.messages.length > 0 || awaitingApproval) {
+            (yield* approvalStore.holdsMessage(command.threadId).pipe(mapDispatchError(command)));
+          if (usage.runs.length > 0 || usage.messages.length > 0 || holdsMessage) {
             return { events: [], effects: [] };
           }
         }
@@ -21649,24 +21719,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
             includeLatestRun: true,
           });
-          // Task identity alone is not an execution epoch: follow-ups can keep an
-          // older task visible after a new user run has acquired this child.
-          if (
-            child.runs.some(
-              (run) =>
-                run.ordinal > captured.lastRunOrdinal ||
-                !captured.runs.some(
-                  (entry) => entry.runId === run.id && entry.attemptId === run.activeAttemptId,
-                ),
-            )
-          )
-            return;
-          yield* dispatchWithReceiptEffect({
-            type: "thread.stop",
+          const command = {
             commandId: CommandId.make(`${input.commandId}:stop:${input.threadId}`),
             threadId: input.threadId,
-            stopDelegatedTasks: false,
             ...(input.reason === undefined ? {} : { reason: input.reason }),
+          };
+          const wasCaptured = (run: OrchestrationV2Run) =>
+            captured.runs.some(
+              (entry) => entry.runId === run.id && entry.attemptId === run.activeAttemptId,
+            );
+          // A thread-wide Stop would hold a later user run, so stop only the captured ones.
+          if (
+            child.runs.some((run) => run.ordinal > captured.lastRunOrdinal || !wasCaptured(run))
+          ) {
+            const { runs: sources } = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["runs"],
+              { runIds: scope?.pendingChildSources ?? [] },
+            );
+            for (const source of sources) {
+              if (
+                latestExecutedRun([source]) === null ||
+                source.rootNodeId === null ||
+                source.providerThreadId === null ||
+                !wasCaptured(source)
+              )
+                continue;
+              // A settled source can delegate again once the later run is held, so it is marked
+              // even when it owns no background work yet.
+              yield* dispatchWithReceiptEffect({
+                ...command,
+                commandId: CommandId.make(`${command.commandId}:${source.id}`),
+                type: "run.interrupt",
+                runId: source.id,
+                allowAlreadySettled: true,
+                markSettled: true,
+              });
+            }
+            return;
+          }
+          yield* dispatchWithReceiptEffect({
+            ...command,
+            type: "thread.stop",
+            stopDelegatedTasks: false,
           });
         }),
       );
@@ -22120,26 +22215,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             )
           )
             return current;
-          yield* eventSink.commitCommand({
-            commandId: CommandId.make(
-              DomainPlanner.stableId(
-                "thread-policy-approval-expiry",
-                request.scope.threadId,
-                DateTime.formatIso(now),
-              ),
-            ),
-            threadId: request.scope.threadId,
-            commandType: "thread.policy.approvals.expire",
-            acceptedAt: now,
-            approvalExpiryScope: request.scope,
-            events: [],
-            effects: [],
-          });
+          yield* eventSink.commitCommand(PolicyApproval.expiryCommand(request.scope, now));
           return yield* approvalStore.list(request);
         }),
       )
       .pipe(Effect.mapError((cause) => approvalOperationError(cause, request.scope.threadId)));
   });
+
+  const getThreadPolicyApprovalMessage: OrchestratorV2Shape["getThreadPolicyApprovalMessage"] =
+    Effect.fn("OrchestratorV2.getThreadPolicyApprovalMessage")(function* (input, scopes) {
+      yield* authorizeThreadPolicy(input.scope, scopes, AuthOrchestrationReadScope);
+      if (approvalStore === undefined)
+        return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+      // An ended request keeps its message after the thread became a project.
+      yield* commandReceipts.assertPolicyThread(input.scope.threadId);
+      const record = yield* approvalStore
+        .get(input.proposalId, input.scope)
+        .pipe(Effect.mapError((cause) => approvalOperationError(cause, input.scope.threadId)));
+      if (record === null) return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
+      return yield* Effect.try({
+        try: () => PolicyApproval.heldMessage(PolicyApproval.readPayload(record)),
+        catch: () => new ThreadPolicyOperationError({ code: "unavailable" }),
+      });
+    });
 
   const recoverThreadPolicyApproval: OrchestratorV2Shape["recoverThreadPolicyApproval"] = Effect.fn(
     "OrchestratorV2.recoverThreadPolicyApproval",
@@ -22567,6 +22665,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   return OrchestratorV2.of({
     listThreadPolicyApprovals,
+    getThreadPolicyApprovalMessage,
     respondThreadPolicyApproval,
     recoverThreadPolicyApproval,
     processThreadContinuation,
@@ -22756,6 +22855,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     getWorkspaceMoveBlocker,
+    hasPendingPolicyApproval,
     hasUnsettledCheckpointCapture,
     hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
       function* (threadId: ThreadId, messageId: MessageId) {

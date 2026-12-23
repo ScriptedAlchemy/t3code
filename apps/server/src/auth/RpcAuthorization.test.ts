@@ -29,6 +29,7 @@ import {
   WS_METHODS,
   WsRpcGroup,
   WsProjectCodeRpcGroup,
+  clientRpcRequiredScopes,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -55,6 +56,7 @@ describe("RPC authorization scopes", () => {
       Effect.gen(function* () {
         const {
           getScopedThreadPolicy: read,
+          getThreadPolicyApprovalMessage: heldMessage,
           rebindThreadPolicy: rebind,
           recoverThreadPolicy: recover,
         } = ORCHESTRATION_V2_WS_METHODS;
@@ -64,13 +66,14 @@ describe("RPC authorization scopes", () => {
               tag,
             ): tag is Exclude<
               keyof typeof RPC_REQUIRED_SCOPES,
-              typeof read | typeof rebind | typeof recover
-            > => tag !== read && tag !== rebind && tag !== recover,
+              typeof read | typeof heldMessage | typeof rebind | typeof recover
+            > => tag !== read && tag !== heldMessage && tag !== rebind && tag !== recover,
           ),
         );
         const unexpected = () => Effect.die("Unauthorised policy handler invoked");
         const handlers = group.toLayer({
           [read]: unexpected,
+          [heldMessage]: unexpected,
           [rebind]: unexpected,
           [recover]: unexpected,
         });
@@ -101,6 +104,14 @@ describe("RPC authorization scopes", () => {
           ),
         );
         expect(yield* Effect.flip(operateOnly[read]({ scope: request.scope }))).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationReadScope,
+        });
+        expect(
+          yield* Effect.flip(
+            operateOnly[heldMessage]({ scope: request.scope, proposalId: "approval:scope" }),
+          ),
+        ).toMatchObject({
           _tag: "EnvironmentAuthorizationError",
           requiredPermission: AuthOrchestrationReadScope,
         });
@@ -1224,6 +1235,13 @@ it.effect("manages provider plugins only with terminal, provider and maintenance
     const full = yield* clientWith(...all);
     for (const input of inputs) yield* full[WS_METHODS.serverManageProviderPlugins](input);
     expect(handled).toEqual(["status", "add", "disable", "rollback"]);
+    // The plugin catalog also runs publisher code, and adding a registry offers it.
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.serverChangePlugins, {
+        action: "addRegistry",
+        url: "https://plugins.example/registry.json",
+      }),
+    ).toEqual(all);
   }),
 );
 

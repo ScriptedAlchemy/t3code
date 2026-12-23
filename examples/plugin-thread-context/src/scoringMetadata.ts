@@ -122,7 +122,7 @@ export function scoringRelease(
         operationId: scoringRead.localId,
         title: "Read result score",
         description:
-          "Read the latest completed result score for this thread. Returns null until checkpoint scoring finishes.",
+          "Read the latest completed result score for this thread. Returns null until a result is scored. Nothing is scored while plugin model use is off, paused or at its daily limit.",
         access: "read",
       },
     ],

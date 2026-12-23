@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -518,6 +519,8 @@ describe("a request key for delegated work, secrets and links", () => {
       assert.deepEqual(ids(late), ids(first));
       assert.deepEqual(yield* textsOf(ids(first)[0]!), ["One"]);
       assert.deepEqual(yield* textsOf(ids(first)[1]!), ["Two"]);
+      for (const id of ids(first))
+        assert.lengthOf((yield* orchestrator.getThreadProjection(id)).runs, 1);
       const threads = yield* orchestrator.getShellSnapshot();
       assert.lengthOf(threads.threads, 4);
     }).pipe(Effect.provide(makeLayer())),
@@ -579,6 +582,40 @@ describe("a request key for delegated work, secrets and links", () => {
         session1,
       );
       accepted(fresh);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("task_cancel accepts a repeat while the run it reached is still stopping", () =>
+    Effect.gen(function* () {
+      const { orchestrator, call } = yield* setup();
+      const sink = yield* EventSink.EventSinkV2;
+      const started = yield* call("delegate_task", { task: "One" }, session1);
+      const childThreadId = started.value.childThreadId as ThreadId;
+      const childRun = orchestrator
+        .getThreadProjection(childThreadId)
+        .pipe(Effect.map(({ runs }) => runs[0]!));
+      const cancel = call(
+        "task_cancel",
+        { taskId: started.value.taskId, clientRequestId: "stop" },
+        session1,
+      );
+      accepted(yield* cancel);
+      // The provider has not confirmed the stop yet, so its run is still active.
+      const run = yield* childRun;
+      yield* sink.write({
+        events: [
+          {
+            type: "run.updated",
+            id: EventId.make("still-stopping"),
+            threadId: childThreadId,
+            runId: run.id,
+            occurredAt: yield* DateTime.now,
+            payload: { ...run, status: "running", completedAt: null },
+          },
+        ],
+      });
+      assert.equal((yield* childRun).status, "running");
+      accepted(yield* cancel);
     }).pipe(Effect.provide(makeLayer())),
   );
 
