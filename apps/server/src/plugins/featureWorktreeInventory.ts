@@ -12,7 +12,6 @@ export interface WorktreeRow {
   readonly threadId: ThreadId;
   readonly worktreePath: string | null;
   readonly branch: string | null;
-  readonly checkoutUnavailable?: true;
   readonly archived: boolean;
 }
 
@@ -32,7 +31,6 @@ const decodeRows = Schema.decodeUnknownEffect(
 export const readProjectWorktrees = Effect.fn("readProjectWorktrees")(function* (
   projectId: ProjectId,
   input: FeatureProjectWorktreeQuery,
-  visible?: (path: string | null) => Effect.Effect<boolean>,
 ) {
   const query = yield* decodeQuery(input).pipe(
     Effect.tapError((error) => Effect.logDebug("Invalid project worktree query", { error })),
@@ -70,19 +68,9 @@ export const readProjectWorktrees = Effect.fn("readProjectWorktrees")(function* 
       Effect.mapError(() => new FeatureProjectWorkerError({ reason: "storage" })),
     );
   const batch = yield* read(query.afterThreadId ?? "");
-  const rows: WorktreeRow[] = [];
-  for (const row of batch.slice(0, limit)) {
-    const archived = row.archived !== 0;
-    if (visible && !(yield* visible(row.worktreePath))) {
-      rows.push({
-        threadId: row.threadId,
-        archived,
-        worktreePath: null,
-        branch: null,
-        checkoutUnavailable: true,
-      });
-    } else rows.push({ ...row, archived });
-  }
+  const rows: WorktreeRow[] = batch
+    .slice(0, limit)
+    .map((row) => ({ ...row, archived: row.archived !== 0 }));
   const nextThreadId = batch.length > limit ? rows.at(-1)?.threadId : undefined;
   return nextThreadId === undefined
     ? { rows, complete: true }

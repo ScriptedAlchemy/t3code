@@ -1153,3 +1153,38 @@ it.live("binds a replacement to a new proof and reports only missing discoveries
     }),
   ),
 );
+
+it.live("keeps a scratch thread in a plain folder and grants no repositories", () =>
+  withFixture(({ fs, inside, path, repositories }) =>
+    Effect.gen(function* () {
+      const scratch = inside("home", ".t3", "scratch");
+      const folder = path.join(scratch, "fix-login-abc12345");
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.writeFileString(path.join(folder, "notes.md"), "notes");
+      const project = yield* makeProject(scratch, ProjectId.make("project:no-project"));
+      const threadId = ThreadId.make("thread:scratch");
+      const thread = makeThread(threadId, DateTime.makeUnsafe(at), {
+        projectId: project.projectId,
+        worktreePath: folder,
+      });
+      yield* (yield* ProjectionStore.ProjectionStoreV2).apply(
+        threadCreatedEvent("scratch", thread),
+      );
+      const grant = yield* repositories.workspaceAccess(project.projectId, folder);
+      expect(grant.checkout).toBeUndefined();
+      yield* grant.verify;
+      const inventory = yield* repositories.projectInventory(project, true);
+      expect((yield* inventory.checkouts([folder])).get(folder)).toEqual([]);
+      expect(
+        yield* repositories.threadRepositories({
+          scope: { environmentId, projectId: project.projectId, threadId },
+          threadCheckoutOnly: false,
+          projectFolder: true,
+        }),
+      ).toEqual([]);
+      yield* makeProject(folder, ProjectId.make("project:other-scratch"));
+      expect(yield* Effect.isFailure(grant.verify)).toBe(true);
+      expect((yield* inventory.checkouts([folder])).has(folder)).toBe(false);
+    }),
+  ),
+);

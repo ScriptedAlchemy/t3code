@@ -146,7 +146,6 @@ const sameWorktreePage = (
       next.threadId === row.threadId &&
       next.worktreePath === row.worktreePath &&
       next.archived === row.archived &&
-      next.checkoutUnavailable === row.checkoutUnavailable &&
       next.branch === row.branch
     );
   });
@@ -426,43 +425,30 @@ const make = Effect.gen(function* () {
                 function* (query) {
                   if (!(yield* current))
                     return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
-                  const grants = new Map<
-                    string | null,
-                    Effect.Effect<void, ProjectRepositories.FeatureProjectRepositoryError> | null
-                  >();
-                  const allow = Effect.fnUntraced(function* (path: string | null) {
-                    if (!grants.has(path)) {
-                      const grant = yield* repositories
-                        .workspaceAccess(project.projectId, path)
-                        .pipe(Effect.option);
-                      grants.set(path, Option.isSome(grant) ? grant.value.verify : null);
-                    }
-                    return grants.get(path) !== null;
-                  });
-                  const readPage = readProjectWorktrees(
-                    project.projectId,
-                    query,
-                    input.projectFolder ? allow : undefined,
-                  ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-                  const page = yield* readPage;
-                  const bindings = yield* checkouts(
-                    page.rows.flatMap((row) => (row.checkoutUnavailable ? [] : [row.worktreePath])),
+                  const readPage = readProjectWorktrees(project.projectId, query).pipe(
+                    Effect.provideService(SqlClient.SqlClient, sql),
                   );
-                  for (const verify of grants.values()) {
-                    if (verify) yield* verify;
-                  }
+                  const page = yield* readPage;
+                  const bindings = yield* checkouts(page.rows.map((row) => row.worktreePath));
                   if (input.projectFolder && !sameWorktreePage(page, yield* readPage)) {
                     return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
                   }
                   if (!(yield* current))
                     return yield* new FeatureProjectWorkerError({ reason: "unavailable" });
                   return {
-                    items: page.rows.map((row) => ({
-                      ...row,
-                      repositories: row.checkoutUnavailable
-                        ? []
-                        : (bindings.get(row.worktreePath) ?? []),
-                    })),
+                    items: page.rows.map((row) => {
+                      const repositories = bindings.get(row.worktreePath);
+                      return input.projectFolder && !repositories
+                        ? {
+                            threadId: row.threadId,
+                            archived: row.archived,
+                            checkoutUnavailable: true as const,
+                            worktreePath: null,
+                            branch: null,
+                            repositories: [],
+                          }
+                        : { ...row, repositories: repositories ?? [] };
+                    }),
                     complete: page.complete,
                     ...(page.nextThreadId === undefined ? {} : { nextThreadId: page.nextThreadId }),
                   };

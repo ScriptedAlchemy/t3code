@@ -2135,3 +2135,77 @@ it.live.each([
     expect(yield* repositories.projectRepositories(project)).toMatchObject([{ root: folder }]);
   }).pipe(Effect.provide(testLayer)),
 );
+
+const interceptProjectGit = (run: VcsProcess.VcsProcess["Service"]["run"]) =>
+  FeatureProjectRepositories.FeatureProjectRepositories.pipe(
+    Effect.provide(
+      Layer.fresh(FeatureProjectRepositories.layer).pipe(
+        Layer.provide(Layer.succeed(VcsProcess.VcsProcess, VcsProcess.VcsProcess.of({ run }))),
+      ),
+    ),
+  );
+
+it.live("proves only the workspaces used by a thread or worker page", () =>
+  Effect.gen(function* () {
+    const { at, root } = yield* fixture;
+    const nested = Array.from({ length: 8 }, (_, i) => at("primary", "repo-" + i));
+    yield* Effect.forEach(nested, init, { concurrency: 2 });
+    const paths = ["first", "second"].map((name) => at(name));
+    for (const folder of paths) yield* git(root, "worktree", "add", "--detach", folder);
+    const project = yield* makeProject(root, [], primaryProjectId, nested);
+    const vcs = yield* VcsProcess.VcsProcess;
+    const calls: string[] = [];
+    const take = makeProject(at("first"), [], otherProjectId).pipe(
+      Effect.provideService(ProjectStore.ProjectStoreV2, yield* ProjectStore.ProjectStoreV2),
+      Effect.orDie,
+    );
+    let transfer = false;
+    const scoped = yield* interceptProjectGit((input) => {
+      calls.push(input.cwd);
+      if (transfer && input.cwd === at("second")) {
+        transfer = false;
+        return take.pipe(Effect.andThen(vcs.run(input)));
+      }
+      return vcs.run(input);
+    });
+    const inventory = yield* scoped.projectInventory(project, true);
+    calls.length = 0;
+    const bindings = yield* inventory.checkouts([...paths, ...paths]);
+    expect(paths.map((folder) => bindings.get(folder)?.[0]?.checkout)).toEqual(paths);
+    expect(calls.filter((path) => nested.includes(path))).toEqual([]);
+    expect(calls.length).toBeLessThanOrEqual(6);
+    calls.length = 0;
+    const grant = yield* scoped.workspaceAccess(primaryProjectId, at("first"));
+    yield* grant.verify;
+    expect(calls.length).toBeLessThanOrEqual(4);
+    expect(calls.filter((path) => nested.includes(path))).toEqual([]);
+    transfer = true;
+    expect(yield* Effect.isFailure(inventory.checkouts(paths))).toBe(true);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("retries a timed-out main folder proof and admits a missing mount", () =>
+  Effect.gen(function* () {
+    const { at, fs, root } = yield* fixture;
+    const project = yield* makeProject(root);
+    const vcs = yield* VcsProcess.VcsProcess;
+    let slow = true;
+    const scoped = yield* interceptProjectGit((input) =>
+      slow && input.operation === "CheckoutOwnership.resolveCheckout"
+        ? Effect.fail(
+            new VcsProcessTimeoutError({
+              cwd: input.cwd,
+              operation: input.operation,
+              command: "git",
+              timeoutMs: 5_000,
+            }),
+          )
+        : vcs.run(input),
+    );
+    expect(yield* Effect.isFailure(scoped.projectInventory(project, true))).toBe(true);
+    slow = false;
+    expect((yield* scoped.projectInventory(project, true)).repositories).toMatchObject([{ root }]);
+    yield* fs.rename(root, at("gone"));
+    expect((yield* scoped.projectInventory(project, true)).repositories).toEqual([]);
+  }).pipe(Effect.provide(testLayer)),
+);
