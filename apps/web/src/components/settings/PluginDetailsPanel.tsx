@@ -35,7 +35,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
-import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
+import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
 import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
 import { PluginSettingsForm } from "./PluginSettingsForm";
 import { usePluginCatalog, usePluginSettings } from "./pluginCatalog";
@@ -121,7 +121,7 @@ function PluginDetails(props: ScopedProps) {
             This plugin isn't installed on <Var>{label}</Var>, and none of its sources list it.
           </T>
         </p>
-        <PluginOptions {...props} />
+        <PluginOptions {...props} peekabooPlugin="absent" />
       </>
     );
   }
@@ -151,7 +151,7 @@ function PluginDetails(props: ScopedProps) {
         />
       ) : pluginId === PEEKABOO_PLUGIN_ID ? (
         // Access outlives the plugin, so it can still be turned off here.
-        <PluginOptions {...props} />
+        <PluginOptions {...props} peekabooPlugin="absent" />
       ) : null}
       {actions.dialog}
     </>
@@ -387,11 +387,16 @@ function InstalledPluginOptions(
           actions={actions}
         />
       ) : null}
-      <PluginOptions {...props} />
+      <PluginOptions {...props} peekabooPlugin={enabled ? "enabled" : "disabled"} />
       {plugin.kind === "feature" && pages.length === 0 && (!enabled || catalog.restartRequired) ? (
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
           {enabled ? (
             <T>If this plugin has more options, they appear here after the restart.</T>
+          ) : plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
+            <T>
+              Disabling Peekaboo also turned off its access. After you enable the plugin and
+              restart, turn access on again.
+            </T>
           ) : (
             <T>Enable this plugin to change its options. Your saved options are kept.</T>
           )}
@@ -413,7 +418,8 @@ function PluginOptions({
   threadId,
   resultKey,
   environment,
-}: ScopedProps) {
+  peekabooPlugin,
+}: ScopedProps & { readonly peekabooPlugin?: PeekabooPluginState }) {
   const pages = useSettingsPages().filter((page) => page.pluginId === pluginId);
   const peekaboo = useToolsSettingsEnvironments().get("peekaboo-access");
   return (
@@ -444,6 +450,7 @@ function PluginOptions({
         <PeekabooAccessSettings
           environmentId={environment.environmentId}
           environmentLabel={environment.label}
+          plugin={peekabooPlugin}
         />
       ) : null}
     </>

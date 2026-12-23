@@ -18279,6 +18279,7 @@
     " aktivieren"
   ],
   "076351dc26d6c490": "macOS-Berechtigungen",
+  "97f2e1a8a95c7c51": "Starte diese Umgebung neu, um das Peekaboo-Plugin zu verwenden.",
   "4f0b69908bd4d2a5": "Erneut prüfen",
   "02241e8f7740186a": "Die Einschränkung ist aktiv, konnte aber nicht gespeichert werden. Versuche es vor dem Neustart von T3 Code erneut.",
   "17b0142941b6fd5d": "Erneut speichern",
@@ -25314,6 +25315,7 @@
     ". Die Konten bleiben nicht verfügbar, bis beide dieselbe Version verwenden."
   ],
   "d85842dbbf668fa3": "Falls dieses Plugin weitere Optionen hat, erscheinen sie hier nach dem Neustart.",
+  "bc74a5a861b9f496": "Mit dem Deaktivieren von Peekaboo wurde auch der Zugriff ausgeschaltet. Schalte ihn wieder ein, nachdem du das Plugin aktiviert und neu gestartet hast.",
   "469c326076f5d2f8": "Aktiviere dieses Plugin, um seine Optionen zu ändern. Gespeicherte Optionen bleiben erhalten.",
   "a53a20a9cef0b2a7": "Dieses Plugin hat keine Optionen.",
   "4bf10b8a10601b52": "Konto verbinden",

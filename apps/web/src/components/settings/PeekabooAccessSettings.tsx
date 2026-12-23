@@ -28,14 +28,20 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
+/** The saved plugin, which a running server follows only after a restart. */
+export type PeekabooPluginState = "enabled" | "disabled" | "absent";
+
 const isAccessError = Schema.is(PeekabooAccessError);
 
 export function PeekabooAccessSettings({
   environmentId,
   environmentLabel,
+  plugin,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** Absent for a server that can't list its plugins. */
+  readonly plugin: PeekabooPluginState | undefined;
 }) {
   const gt = useGT();
   const command = serverEnvironment.managePeekabooAccess;
@@ -125,6 +131,7 @@ export function PeekabooAccessSettings({
                 <PeekabooAccessDetails
                   canGrant={canGrant}
                   status={status}
+                  plugin={plugin}
                   busy={busy}
                   onRun={(input) => void run(input)}
                 />
@@ -151,11 +158,13 @@ export function PeekabooAccessSettings({
 export function PeekabooAccessDetails({
   canGrant,
   status,
+  plugin,
   busy,
   onRun,
 }: {
   readonly canGrant: boolean;
   readonly status: PeekabooAccessStatus;
+  readonly plugin?: PeekabooPluginState | undefined;
   readonly busy: boolean;
   readonly onRun: (input: PeekabooAccessInput) => void;
 }) {
@@ -177,7 +186,14 @@ export function PeekabooAccessDetails({
 
   const host = status.executionHost;
   const access = status.access;
-  const canWiden = canGrant && !status.pendingRestriction && status.companion !== "disabled";
+  const running = status.companion === "installed" || status.companion === "unavailable";
+  // Installing the plugin forgets earlier access, so access given without it would not last.
+  const canWiden =
+    canGrant &&
+    !status.pendingRestriction &&
+    status.companion !== "disabled" &&
+    plugin !== "absent" &&
+    plugin !== "disabled";
   return (
     <>
       {status.pendingRestriction && (
@@ -354,11 +370,16 @@ export function PeekabooAccessDetails({
                 <T>Recheck</T>
               </Button>
             </div>
-            {status.companion === "disabled" ? (
+            {!running && plugin === "enabled" ? (
+              <p className="text-muted-foreground">
+                <T>Restart this environment to use the Peekaboo plugin.</T>
+              </p>
+            ) : plugin === "disabled" ||
+              (status.companion === "disabled" && plugin !== "absent") ? (
               <p className="text-muted-foreground">
                 <T>Enable the Peekaboo plugin and restart this environment to use it again.</T>
               </p>
-            ) : status.companion === "absent" ? (
+            ) : !running || plugin === "absent" ? (
               <p className="text-muted-foreground">
                 <T>Install and enable the Peekaboo plugin, then restart this environment.</T>
               </p>

@@ -18093,6 +18093,7 @@
     }
   ],
   "076351dc26d6c490": "macOS-behörigheter",
+  "97f2e1a8a95c7c51": "Starta om den här miljön för att använda Peekaboo-pluginet.",
   "4f0b69908bd4d2a5": "Kontrollera igen",
   "02241e8f7740186a": "Begränsningen gäller men kunde inte sparas. Försök igen innan du startar om T3 Code.",
   "17b0142941b6fd5d": "Försök spara igen",
@@ -25082,6 +25083,7 @@
     ". Kontona är otillgängliga tills båda använder samma version."
   ],
   "d85842dbbf668fa3": "Om pluginet har fler alternativ visas de här efter omstarten.",
+  "bc74a5a861b9f496": "När Peekaboo inaktiverades stängdes även dess åtkomst av. Slå på åtkomsten igen när du har aktiverat pluginet och startat om.",
   "469c326076f5d2f8": "Aktivera pluginet för att ändra dess alternativ. Dina sparade alternativ finns kvar.",
   "a53a20a9cef0b2a7": "Det här pluginet har inga alternativ.",
   "4bf10b8a10601b52": "Anslut ett konto",

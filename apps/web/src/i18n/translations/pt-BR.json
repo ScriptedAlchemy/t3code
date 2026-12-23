@@ -18228,6 +18228,7 @@
     }
   ],
   "076351dc26d6c490": "Permissões do macOS",
+  "97f2e1a8a95c7c51": "Reinicie este ambiente para usar o plugin Peekaboo.",
   "4f0b69908bd4d2a5": "Verificar novamente",
   "02241e8f7740186a": "A restrição está ativa, mas não foi possível salvá-la. Tente de novo antes de reiniciar o T3 Code.",
   "17b0142941b6fd5d": "Tentar salvar de novo",
@@ -25254,6 +25255,7 @@
     ". As contas ficam indisponíveis até que ambos usem a mesma versão."
   ],
   "d85842dbbf668fa3": "Se este plugin tiver mais opções, elas aparecerão aqui após a reinicialização.",
+  "bc74a5a861b9f496": "Desativar o Peekaboo também desativou o acesso dele. Depois de ativar o plugin e reiniciar, ative o acesso de novo.",
   "469c326076f5d2f8": "Ative este plugin para alterar as opções. Suas opções salvas são mantidas.",
   "a53a20a9cef0b2a7": "Este plugin não tem opções.",
   "4bf10b8a10601b52": "Conectar uma conta",

@@ -19660,6 +19660,7 @@
     }
   ],
   "076351dc26d6c490": "Uprawnienia macOS",
+  "97f2e1a8a95c7c51": "Uruchom ponownie to środowisko, aby używać wtyczki Peekaboo.",
   "4f0b69908bd4d2a5": "Sprawdź ponownie",
   "02241e8f7740186a": "Ograniczenie działa, ale nie udało się go zapisać. Spróbuj ponownie przed ponownym uruchomieniem T3 Code.",
   "17b0142941b6fd5d": "Ponów zapis",
@@ -26959,6 +26960,7 @@
     ". Konta będą niedostępne, dopóki oba nie użyją tego samego wydania."
   ],
   "d85842dbbf668fa3": "Jeśli ta wtyczka ma więcej opcji, pojawią się tu po ponownym uruchomieniu.",
+  "bc74a5a861b9f496": "Wyłączenie Peekaboo wyłączyło też jego dostęp. Po włączeniu wtyczki i ponownym uruchomieniu włącz dostęp jeszcze raz.",
   "469c326076f5d2f8": "Włącz tę wtyczkę, aby zmienić jej opcje. Zapisane opcje są zachowane.",
   "a53a20a9cef0b2a7": "Ta wtyczka nie ma opcji.",
   "4bf10b8a10601b52": "Połącz konto",

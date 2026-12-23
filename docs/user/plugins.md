@@ -24,7 +24,8 @@ Open a plugin from the list to see its options and what uses it. Settings search
 their options too.
 
 - **Disable** turns a plugin off and keeps its options. If provider accounts depend on it, T3 Code
-  names them first.
+  names them first. Disabling Peekaboo also turns off the access you gave it, so turn that
+  on again after you enable the plugin and restart.
 - **Uninstall** deletes it, and rolling back can't restore it. Account settings and data the
   plugin saved are kept, but T3 Code forgets what you allowed an app plugin to do. You decide again
   if you reinstall it.
