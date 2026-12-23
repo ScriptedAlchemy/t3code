@@ -22,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
@@ -279,6 +280,48 @@ const callTool = (tool: string, authorization: string, args: object) =>
     ),
     Effect.flatMap((response) => response.json),
   );
+
+it.live("serves the tools of a plugin that finishes starting after the server", () =>
+  Effect.gen(function* () {
+    const host = yield* runtimeFor(local, () => Effect.void);
+    const tools: Array<(typeof host.runtime.tools)[number]> = [];
+    const settled = yield* Deferred.make<void>();
+    const registered = yield* Deferred.make<void>();
+    // The second element is pulled only once the first has been handled.
+    const catalogChanges = Stream.fromEffect(Deferred.await(settled)).pipe(
+      Stream.concat(Stream.fromEffect(Deferred.succeed(registered, undefined))),
+      Stream.as(host.runtime.catalog),
+    );
+    const services = yield* Layer.build(
+      Layer.merge(
+        PeerForwarding.layer,
+        Layer.effect(McpSessionRegistry.McpSessionRegistry, McpSessionRegistry.__testing.make()),
+      ).pipe(
+        Layer.provide(Layer.succeed(ThreadManagement.ThreadManagementService, host.threads)),
+        Layer.provideMerge(layerLinkingEnvironment(local)),
+      ),
+    );
+    const late = { ...host, runtime: { ...host.runtime, tools, catalogChanges } };
+    yield* HttpRouter.serve(McpHttpServer.layerMcpTransport(registrations(late)), {
+      disableListenLog: true,
+      disableLogger: true,
+    }).pipe(Layer.provide(Layer.succeedContext(services)), Layer.build);
+    const { config } = yield* Context.get(services, McpSessionRegistry.McpSessionRegistry).issue({
+      threadId: thread.id,
+      providerInstanceId: thread.providerInstanceId,
+    });
+    const call = callTool(host.runtime.tools[0]!.name, config.authorizationHeader, {
+      input: { compare: false },
+    });
+    expect(yield* call).toMatchObject({ error: {} });
+    tools.push(...host.runtime.tools);
+    yield* Deferred.succeed(settled, undefined);
+    yield* Deferred.await(registered);
+    expect(yield* call).toMatchObject({
+      result: { structuredContent: { value: { threadId: thread.id } } },
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.live(
   "pairs separate MCP hosts, drops revoked reads, and refuses an offline peer with colliding IDs",

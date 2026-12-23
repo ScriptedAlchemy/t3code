@@ -41,6 +41,7 @@ import type { uninstallCommand } from "./cli/uninstall.ts";
 import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
+import type { CliCommandName } from "./cliCommandNames.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import {
   extendConnectionAttemptTimeout,
@@ -154,7 +155,7 @@ type LoadedCliSubcommand =
 type CliSubcommand = LoadedCliSubcommand | ReturnType<typeof makeSubcommandStub>;
 
 interface LazySubcommandDescriptor {
-  readonly name: string;
+  readonly name: CliCommandName;
   readonly description?: string;
   readonly shortDescription?: string;
   readonly unlisted?: boolean;

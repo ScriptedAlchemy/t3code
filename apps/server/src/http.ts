@@ -997,12 +997,17 @@ const encodeProviderSelection = Schema.encodeEffect(
   Schema.fromJsonString(BrowserProviderSelection),
 );
 
+interface BrowserFeatureFiles {
+  readonly selection: Uint8Array | undefined;
+  readonly files: ReadonlyMap<string, Uint8Array> | undefined;
+}
+
 const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
   function* (
     immutableBuildAssets: ReadonlySet<string>,
     provider: ProviderPluginSource.ProviderPluginSource["Service"],
-    selections: ReadonlyMap<string, Uint8Array | undefined>,
-    featureFiles: ReadonlyMap<string, Uint8Array> | undefined,
+    providerSelection: Uint8Array | undefined,
+    readFeatures: Effect.Effect<BrowserFeatureFiles, Schema.SchemaError>,
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const url = requestUrl(request);
@@ -1019,14 +1024,17 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       if (rawPath !== pathname) return HttpServerResponse.empty({ status: 404 });
       const method = request.method === "HEAD" ? "HEAD" : "GET";
       const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-      if (selections.has(pathname)) {
-        const selectionBytes = selections.get(pathname);
+      const features = yield* readFeatures.pipe(Effect.orDie);
+      if (pathname === WEB_SELECTION_PATH || pathname === FEATURE_SELECTION_PATH) {
+        const selectionBytes =
+          pathname === WEB_SELECTION_PATH ? providerSelection : features.selection;
         return selectionBytes
           ? bytesOrHeadResponse(selectionBytes, headers, method, "application/json")
           : HttpServerResponse.empty({ status: 204, headers });
       }
       if (pathname.startsWith(WEB_INSTALLED_PREFIX)) {
-        const bytes = provider.installation?.webFiles.get(pathname) ?? featureFiles?.get(pathname);
+        const bytes =
+          provider.installation?.webFiles.get(pathname) ?? features.files?.get(pathname);
         if (bytes) {
           return bytesOrHeadResponse(
             bytes,
@@ -1198,49 +1206,55 @@ export const layerStaticAndDevRoute = Layer.unwrap(
       : undefined;
     const features = yield* InstalledFeatures;
     const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime));
-    const blockedArtifacts = new Set<string>();
-    const browserFeatures =
-      features &&
-      projectBrowserFeatures({
-        ...features.selection,
-        plugins: features.selection.plugins.filter(({ enabled, release }) => {
-          if (
-            !enabled ||
-            release.format !== 29 ||
-            runtime?.catalog.some(
-              (plugin) =>
-                plugin.available &&
-                plugin.pluginId === release.pluginId &&
-                plugin.releaseId === release.releaseId,
+    // A plugin can become available long after boot. The catalog is replaced whenever one settles.
+    let current: (BrowserFeatureFiles & { readonly catalog: unknown }) | undefined;
+    const readFeatures = Effect.gen(function* () {
+      const catalog = runtime?.catalog;
+      if (current && current.catalog === catalog) return current;
+      const blockedArtifacts = new Set<string>();
+      const browserFeatures =
+        features &&
+        projectBrowserFeatures({
+          ...features.selection,
+          plugins: features.selection.plugins.filter(({ enabled, release }) => {
+            if (
+              !enabled ||
+              release.format !== 29 ||
+              catalog?.some(
+                (plugin) =>
+                  plugin.available &&
+                  plugin.pluginId === release.pluginId &&
+                  plugin.releaseId === release.releaseId,
+              )
             )
-          )
-            return true;
-          const entry = release.artifacts.web?.entry;
-          if (entry?.startsWith(WEB_INSTALLED_PREFIX)) {
-            blockedArtifacts.add(entry.slice(0, WEB_INSTALLED_PREFIX.length + 64));
-          }
-          return false;
-        }),
-      });
-    const featureFiles =
-      blockedArtifacts.size > 0 && features
-        ? new Map(
-            [...features.webFiles].filter(
-              ([path]) => !blockedArtifacts.has(path.slice(0, WEB_INSTALLED_PREFIX.length + 64)),
-            ),
-          )
-        : features?.webFiles;
-    const featureBytes = browserFeatures
-      ? new TextEncoder().encode(yield* encodeFeatureSelection(browserFeatures))
-      : undefined;
-    const selections = new Map([
-      [WEB_SELECTION_PATH, selectionBytes],
-      [FEATURE_SELECTION_PATH, featureBytes],
-    ]);
+              return true;
+            const entry = release.artifacts.web?.entry;
+            if (entry?.startsWith(WEB_INSTALLED_PREFIX)) {
+              blockedArtifacts.add(entry.slice(0, WEB_INSTALLED_PREFIX.length + 64));
+            }
+            return false;
+          }),
+        });
+      const files =
+        blockedArtifacts.size > 0 && features
+          ? new Map(
+              [...features.webFiles].filter(
+                ([path]) => !blockedArtifacts.has(path.slice(0, WEB_INSTALLED_PREFIX.length + 64)),
+              ),
+            )
+          : features?.webFiles;
+      const selection = browserFeatures
+        ? new TextEncoder().encode(yield* encodeFeatureSelection(browserFeatures))
+        : undefined;
+      current = { catalog, selection, files };
+      return current;
+    });
+    // An invalid selection still fails the server's start.
+    yield* readFeatures;
     return HttpRouter.add(
       "GET",
       "*",
-      handleStaticAndDevRequest(assets, provider, selections, featureFiles),
+      handleStaticAndDevRequest(assets, provider, selectionBytes, readFeatures),
     );
   }),
 );
