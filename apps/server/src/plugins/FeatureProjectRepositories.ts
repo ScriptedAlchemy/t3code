@@ -899,7 +899,7 @@ const make = Effect.gen(function* () {
         const own = enclosing === root.value.path;
         const prior = previous?.get(enclosing);
         const stamp =
-          own && projectFolder && !options.enclosing
+          own && projectFolder && (!options.enclosing || options.workspaces)
             ? yield* ordinaryCheckout(enclosing)
             : undefined;
         if (prior) {
@@ -1397,6 +1397,7 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     paths: ReadonlySet<string | null>,
     registered: ProjectAccess["repositories"] = [],
+    previous?: ReadonlyMap<string, Proof>,
   ) {
     const row = yield* projects.get(projectId).pipe(Effect.mapError(asUnavailable));
     if (Option.isNone(row) || row.value.deletedAt !== null) return yield* unavailable();
@@ -1412,7 +1413,7 @@ const make = Effect.gen(function* () {
         workspaces.add(context.cwd);
         const bindings = registered.flatMap(({ entry, source }) => {
           const target = checkoutPath(entry, context);
-          if (!target) return [];
+          if (!target || !path.isAbsolute(target)) return [];
           workspaces.add(entry.original);
           workspaces.add(target);
           return [{ original: entry.original, source, target }];
@@ -1420,7 +1421,7 @@ const make = Effect.gen(function* () {
         return { worktreePath, context, bindings };
       }),
     );
-    const access = yield* projectAccess(project, true, { enclosing: true, workspaces });
+    const access = yield* projectAccess(project, true, { enclosing: true, workspaces }, previous);
     const visible = new Map(access.visible.map((item) => [item.entry.original, item]));
     const base = yield* fs
       .realPath(project.workspaceRoot)
@@ -1475,22 +1476,22 @@ const make = Effect.gen(function* () {
       access,
       result,
     );
-    return { key, result, visible };
+    return { key, result, visible, proofs: access.proofs };
   });
 
   const workspaceAccess = Effect.fn("FeatureProjectRepositories.workspaceAccess")(function* (
     projectId: ProjectId,
     worktreePath: string | null,
   ) {
-    const observe = observeWorkspaces(projectId, new Set([worktreePath]));
-    const before = yield* observe;
+    const paths = new Set([worktreePath]);
+    const before = yield* observeWorkspaces(projectId, paths);
     const item = before.visible.values().next().value;
     if (item?.unproven)
       return yield* new FeatureProjectRepositoryError({ reason: "unproven-checkout" });
     if (!before.result.has(worktreePath)) return yield* unavailable();
     const checkout = item?.enclosing;
     return {
-      verify: observe.pipe(
+      verify: observeWorkspaces(projectId, paths, [], before.proofs).pipe(
         Effect.flatMap((after) =>
           after.key === before.key ? Effect.void : Effect.fail(unavailable()),
         ),
@@ -1677,13 +1678,11 @@ const make = Effect.gen(function* () {
       const result = new Map<string | null, ReadonlyArray<RepositoryCheckout>>();
       if (worktreePaths.length === 0) return result;
       if (projectFolder) {
-        const observe = observeWorkspaces(
-          project.projectId,
-          new Set(worktreePaths),
-          access.repositories,
-        );
-        const before = yield* observe;
-        if ((yield* observe).key !== before.key) return yield* unavailable();
+        const paths = new Set(worktreePaths);
+        const observe = (previous?: ReadonlyMap<string, Proof>) =>
+          observeWorkspaces(project.projectId, paths, access.repositories, previous);
+        const before = yield* observe();
+        if ((yield* observe(before.proofs)).key !== before.key) return yield* unavailable();
         return before.result;
       }
       if (registered.length === 0) return result;

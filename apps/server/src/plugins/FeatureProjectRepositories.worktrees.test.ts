@@ -2190,6 +2190,10 @@ it.live("proves only the workspaces used by a thread or worker page", () =>
     yield* grant.verify;
     expect(calls.length).toBeLessThanOrEqual(4);
     expect(calls.filter((path) => nested.includes(path))).toEqual([]);
+    calls.length = 0;
+    const shared = yield* inventory.checkouts([null, null]);
+    expect(shared.get(null)).toHaveLength(nested.length + 1);
+    expect(calls.length).toBe(nested.length + 1);
     transfer = true;
     expect(yield* Effect.isFailure(inventory.checkouts(paths))).toBe(true);
   }).pipe(Effect.provide(testLayer)),
