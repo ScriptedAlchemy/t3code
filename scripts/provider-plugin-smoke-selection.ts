@@ -4,8 +4,7 @@ import { grokPluginRelease } from "@t3tools/provider-cursor/federation/release";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
-import { packPlugin } from "./lib/pack-plugin.ts";
-import { packProviderPlugin } from "./pack-provider-plugin.ts";
+import { packPlugin, packProviderPlugin } from "../apps/server/src/plugins/packPlugin.ts";
 
 export const stageFixtureDistribution = Effect.fn("ProviderFixture.stageDistribution")(function* (
   store: string,
