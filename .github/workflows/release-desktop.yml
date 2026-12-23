@@ -135,7 +135,7 @@ jobs:
     name: Build ${{ inputs.label }}
     # Only literal hosted pools can be selected. Windows cross-compiles on Linux.
     runs-on: >-
-      ${{ inputs.platform == 'mac' && (inputs.use_intel_mac && 'macos-26-intel' || 'macos-latest') ||
+      ${{ inputs.platform == 'mac' && (inputs.use_intel_mac && 'macos-26-intel' || 'one-job-macbook') ||
           inputs.platform == 'linux' && inputs.arch == 'arm64' && 'ubuntu-24.04-arm' ||
           'ubuntu-24.04' }}
     # Windows waits for the Linux CLI archive inside its own budget (see
