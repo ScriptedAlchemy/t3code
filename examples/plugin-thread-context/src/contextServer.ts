@@ -1,6 +1,7 @@
 import {
   FeatureContextInvocation,
   type FeatureContextImplementation,
+  type FeatureContextTransitionRequest,
 } from "@t3tools/plugin-api/feature-context";
 import {
   implementFeatureDomainCommand,
@@ -67,6 +68,17 @@ export function createSource(source: typeof notes, label: string, initialText: s
         item.sourceRevision === current.sourceRevision &&
         item.text === current.text
       );
+    }),
+    ...(source.declaration.sessionTransition && {
+      // Carries the source into a fresh session; the read binds the proposal to this revision.
+      transition: Effect.fn("ContextSource.transition")(function* ({
+        coverage,
+      }: FeatureContextTransitionRequest) {
+        const item = yield* read;
+        return item
+          ? { action: "restart" as const, coverage, summary: item.text }
+          : { action: "continue" as const };
+      }),
     }),
   };
   return {
