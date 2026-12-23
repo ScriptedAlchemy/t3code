@@ -332,6 +332,15 @@ const launchesThread = McpToolAccess.startsThreads(
       const context = yield* readCaller();
       const { caller } = context;
       const previous = yield* AgentRequest.previous;
+      // A retry with the same key replays the first launch: the ids derive
+      // from the caller and the key, and the launch service replays a
+      // command it already accepted.
+      const commandId =
+        input.clientRequestId === undefined
+          ? yield* newCommandId()
+          : CommandId.make(
+              `mcp:launch:${yield* requestIdentity(scope, "launch", input.clientRequestId)}`,
+            );
       if (previous?.threadId) {
         const { thread, runs } = yield* context.threads
           .getThreadRecords(previous.threadId, ["runs"], {
@@ -343,7 +352,35 @@ const launchesThread = McpToolAccess.startsThreads(
             code: "thread_not_found",
             message: "The original thread was deleted.",
           });
-        if (!previous.preparation || thread.worktreePath !== null) {
+        const setupFinished =
+          previous.preparation === undefined
+            ? true
+            : yield* context.threads
+                .hasReceipt(CommandId.make(`${commandId}:workspace`))
+                .pipe(Effect.mapError(unavailable));
+        const resumeSetup =
+          previous.preparation !== undefined &&
+          !setupFinished &&
+          thread.worktreePath === null &&
+          thread.archivedAt === null &&
+          (yield* context.threads.getMessageCount(thread.id).pipe(Effect.mapError(unavailable))) ===
+            0 &&
+          (yield* context.threads.getRunCount(thread.id).pipe(Effect.mapError(unavailable))) === 0;
+        if (!resumeSetup) {
+          if (
+            previous.preparation !== undefined &&
+            !setupFinished &&
+            thread.worktreePath === null
+          ) {
+            const replay = yield* AgentRequests.Replay;
+            if (replay)
+              replay.note =
+                "Earlier result for this clientRequestId. No second thread was created. The worktree is missing and was not prepared again because " +
+                (thread.archivedAt !== null
+                  ? "the thread is archived."
+                  : "the thread already has messages or runs.") +
+                " For new work, use a new clientRequestId.";
+          }
           const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
           if (input.notifyOnCompletion === true && caller !== undefined && previous.runId != null)
             yield* notifyWhenLaunchEnds({
@@ -363,15 +400,6 @@ const launchesThread = McpToolAccess.startsThreads(
           };
         }
       }
-      // A retry with the same key replays the first launch: the ids derive
-      // from the caller and the key, and the launch service replays a
-      // command it already accepted.
-      const commandId =
-        input.clientRequestId === undefined
-          ? yield* newCommandId()
-          : CommandId.make(
-              `mcp:launch:${yield* requestIdentity(scope, "launch", input.clientRequestId)}`,
-            );
       const threadId = ThreadId.make(commandId);
       if (previous?.preparation && previous.threadId !== threadId) return yield* unavailable();
       const messageId = MessageId.make(commandId);

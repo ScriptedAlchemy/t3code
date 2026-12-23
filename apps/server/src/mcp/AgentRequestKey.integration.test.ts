@@ -1,3 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- temporary git repositories drive worktree retry fixtures
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -40,6 +44,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
@@ -128,6 +133,62 @@ const client = {
   client: { sessionId: "listed", label: "Client", access: "full-access", linked: false },
 } satisfies McpInvocationContext.McpInvocationScope;
 const callerId = ThreadId.make("thread:caller");
+const worktreeProjectId = ProjectId.make("project:request-key-worktree");
+
+const makeRepo = Effect.gen(function* () {
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const repo = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-request-key-repo-")),
+  );
+  for (const args of [
+    ["init", "-b", "main"],
+    ["config", "user.email", "request-key@example.test"],
+    ["config", "user.name", "Request key"],
+    ["commit", "--allow-empty", "-m", "initial"],
+  ]) {
+    yield* git.execute({ operation: "request-key-test", cwd: repo, args });
+  }
+  return { repo, git };
+});
+
+const withRepo = <A, E, R>(
+  run: (repo: string, git: GitVcsDriver.GitVcsDriver["Service"]) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const { repo, git } = yield* makeRepo;
+    return yield* run(repo, git).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(repo, { recursive: true, force: true });
+        }),
+      ),
+    );
+  });
+
+const seedWorktreeProject = Effect.fn("seedWorktreeProject")(function* (repo: string) {
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  yield* projects.apply({
+    sequence: 2,
+    eventId: EventId.make("seed:worktree-project"),
+    aggregateKind: "project",
+    aggregateId: worktreeProjectId,
+    occurredAt: at,
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "project.created",
+    payload: {
+      projectId: worktreeProjectId,
+      title: "Worktree project",
+      workspaceRoot: repo,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: at,
+      updatedAt: at,
+    },
+  });
+});
 /** A T3 thread's agent, as `McpSessionRegistry.issue` scopes each of its provider sessions. */
 const threadAgent = (providerSessionId: string): McpInvocationContext.McpInvocationScope => ({
   ...scopeBase,
@@ -1149,6 +1210,209 @@ describe("a request key for delegated work and links", () => {
       Effect.provide(makeLayer()),
     );
   });
+
+  it.effect("a late retry after the thread moved to the project checkout creates no worktree", () =>
+    withRepo((repo, git) =>
+      Effect.gen(function* () {
+        const { call, orchestrator } = yield* setup();
+        yield* seedWorktreeProject(repo);
+        const launch = () =>
+          call(
+            "t3_thread_launch",
+            {
+              projectId: worktreeProjectId,
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+              clientRequestId: "worktree-moved",
+            },
+            session1,
+          );
+        const first = yield* launch();
+        accepted(first);
+        const threadId = ThreadId.make(first.value.threadId as string);
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.worktreePath);
+        const before = (yield* git.listWorktreePaths(repo)).toSorted();
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("move-to-checkout"),
+          threadId,
+          branch: "main",
+          worktreePath: null,
+        });
+        const retry = yield* launch();
+        accepted(retry);
+        assert.equal(retry.value.threadId, threadId);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.worktreePath);
+        assert.deepEqual((yield* git.listWorktreePaths(repo)).toSorted(), before);
+      }),
+    ).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a late retry while a moved thread has a running turn creates no worktree", () =>
+    withRepo((repo, git) =>
+      Effect.gen(function* () {
+        const { call, orchestrator, userSend } = yield* setup();
+        yield* seedWorktreeProject(repo);
+        const launch = () =>
+          call(
+            "t3_thread_launch",
+            {
+              projectId: worktreeProjectId,
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+              clientRequestId: "worktree-running",
+            },
+            session1,
+          );
+        const first = yield* launch();
+        accepted(first);
+        const threadId = ThreadId.make(first.value.threadId as string);
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.worktreePath);
+        const before = (yield* git.listWorktreePaths(repo)).toSorted();
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("move-before-turn"),
+          threadId,
+          branch: "main",
+          worktreePath: null,
+        });
+        yield* userSend("Work in the checkout", { to: threadId });
+        const runsBefore = (yield* orchestrator.getThreadProjection(threadId)).runs.length;
+        assert.isAbove(runsBefore, 0);
+        const retry = yield* launch();
+        accepted(retry);
+        assert.equal(retry.value.threadId, threadId);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNull(after.thread.worktreePath);
+        assert.lengthOf(after.runs, runsBefore);
+        assert.deepEqual((yield* git.listWorktreePaths(repo)).toSorted(), before);
+      }),
+    ).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("an archived thread with unfinished setup is not resumed", () =>
+    withRepo((repo, git) =>
+      Effect.gen(function* () {
+        const { call, orchestrator } = yield* setup();
+        yield* seedWorktreeProject(repo);
+        const blocker = NodePath.join(repo, ".git", "worktrees");
+        NodeFS.writeFileSync(blocker, "x");
+        const launch = () =>
+          call(
+            "t3_thread_launch",
+            {
+              projectId: worktreeProjectId,
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+              clientRequestId: "worktree-archived",
+            },
+            session1,
+          );
+        const first = yield* launch();
+        accepted(first);
+        const threadId = ThreadId.make(first.value.threadId as string);
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.isString(yield* tracker.workspaceFailure(threadId));
+        NodeFS.rmSync(blocker, { force: true });
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive-unfinished"),
+          threadId,
+        });
+        const before = (yield* git.listWorktreePaths(repo)).toSorted();
+        const retry = yield* launch();
+        accepted(retry);
+        assert.match(retry.text, /worktree.*missing/i);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.isNull(after.thread.worktreePath);
+        assert.isNotNull(after.thread.archivedAt);
+        assert.deepEqual((yield* git.listWorktreePaths(repo)).toSorted(), before);
+      }),
+    ).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a thread with a message sent after failed setup is not prepared again", () =>
+    withRepo((repo, git) =>
+      Effect.gen(function* () {
+        const { call, orchestrator, userSend, textsOf } = yield* setup();
+        yield* seedWorktreeProject(repo);
+        const blocker = NodePath.join(repo, ".git", "worktrees");
+        NodeFS.writeFileSync(blocker, "x");
+        const launch = () =>
+          call(
+            "t3_thread_launch",
+            {
+              projectId: worktreeProjectId,
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+              clientRequestId: "worktree-used",
+            },
+            session1,
+          );
+        const first = yield* launch();
+        accepted(first);
+        const threadId = ThreadId.make(first.value.threadId as string);
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        NodeFS.rmSync(blocker, { force: true });
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("move-after-failure"),
+          threadId,
+          branch: "main",
+          worktreePath: null,
+        });
+        const release = yield* tracker.holdWorkspace(threadId);
+        yield* release;
+        yield* userSend("Already sent", { to: threadId });
+        const before = (yield* git.listWorktreePaths(repo)).toSorted();
+        const retry = yield* launch();
+        accepted(retry);
+        assert.match(retry.text, /worktree.*missing/i);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.worktreePath);
+        assert.deepEqual((yield* git.listWorktreePaths(repo)).toSorted(), before);
+        assert.deepEqual(yield* textsOf(threadId), ["Already sent"]);
+      }),
+    ).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("an untouched thread with failed setup still resumes on retry", () =>
+    withRepo((repo) =>
+      Effect.gen(function* () {
+        const { call, orchestrator } = yield* setup();
+        yield* seedWorktreeProject(repo);
+        const blocker = NodePath.join(repo, ".git", "worktrees");
+        NodeFS.writeFileSync(blocker, "x");
+        const launch = () =>
+          call(
+            "t3_thread_launch",
+            {
+              projectId: worktreeProjectId,
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+              clientRequestId: "worktree-resume",
+            },
+            session1,
+          );
+        const first = yield* launch();
+        accepted(first);
+        const threadId = ThreadId.make(first.value.threadId as string);
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.isString(yield* tracker.workspaceFailure(threadId));
+        NodeFS.rmSync(blocker, { force: true });
+        const retry = yield* launch();
+        accepted(retry);
+        assert.equal(retry.value.threadId, threadId);
+        yield* tracker.awaitWorkspaceRelease(threadId);
+        assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.worktreePath);
+      }),
+    ).pipe(Effect.provide(makeLayer())),
+  );
 
   it.effect("a follow-up to a finished child replays its task ID", () =>
     Effect.gen(function* () {
