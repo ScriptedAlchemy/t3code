@@ -422,13 +422,14 @@ export const liveApprovals = Effect.fn("ProviderSources.live")(function* (
 });
 
 /**
- * For a host that only serves plugin pages, such as the desktop window. It holds what the server
- * would hold, and also what the server still has to decide when the page comes first. It cannot see
- * accounts from a policy or the environment. The server can, and ends what they rule out.
+ * For a host that only serves plugin pages, such as the desktop window. It also holds what the
+ * server still has to decide, and it cannot see accounts from a policy or the environment.
+ * `heldBefore` are what a server of this launch left out. Allowed since, they start with the next.
  */
 export const heldProviderPlugins = Effect.fn("ProviderSources.held")(function* (
   stateDir: string,
   selection: ProviderSelectionSource,
+  heldBefore: ReadonlySet<string> = new Set(),
 ) {
   const sources = yield* readProviderSources(stateDir, selection);
   const saved = yield* readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
@@ -439,7 +440,9 @@ export const heldProviderPlugins = Effect.fn("ProviderSources.held")(function* (
   );
   return new Set(
     selection.plugins.flatMap(({ enabled, release }) =>
-      enabled && !isAllowedSource(allowed, release, sources.get(release.pluginId))
+      enabled &&
+      (heldBefore.has(release.pluginId) ||
+        !isAllowedSource(allowed, release, sources.get(release.pluginId)))
         ? [release.pluginId]
         : [],
     ),

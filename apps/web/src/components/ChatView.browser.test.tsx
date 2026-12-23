@@ -5,6 +5,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  DESKTOP_RELAUNCH_EVENT,
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   PlanId,
@@ -26,7 +27,12 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  COMPOSER_DRAFT_STORAGE_KEY,
+  DraftId,
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useOperatorPresenceSnapshot } from "~/components/plugins/useOperatorPresence";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -35,7 +41,8 @@ import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { environmentThreadDetails } from "~/state/threads";
-import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { restoreRelaunchState, saveStateOnRelaunch } from "~/relaunchState";
+import { openThreadPopout, threadPopoutWindow, useThreadPopoutStore } from "~/threadPopoutStore";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -745,6 +752,56 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   );
   expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
   expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
+});
+
+it("a desktop relaunch keeps the page, its pop-outs and text typed just before it", async () => {
+  const thread = threadWithHistory("relaunch-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const open = async () => {
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    return render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+  };
+  const address = window.location.href;
+  using _address = {
+    [Symbol.dispose]: () => window.history.replaceState(null, "", address),
+  };
+  using _saving = {
+    [Symbol.dispose]: saveStateOnRelaunch(() =>
+      useThreadPopoutStore.getState().popouts.map((popout) => popout.threadRef),
+    ),
+  };
+  {
+    await using _app = await open();
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+    window.history.replaceState(null, "", "#/settings/plugins");
+    useComposerDraftStore.getState().setPrompt(threadRef, "typed just before");
+    window.dispatchEvent(new Event(DESKTOP_RELAUNCH_EVENT));
+    expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toContain("typed just before");
+  }
+  expect(threadPopoutWindow(threadRef)).toBeUndefined();
+
+  window.history.replaceState(null, "", address.split("#")[0]);
+  restoreRelaunchState();
+  expect(window.location.hash).toBe("#/settings/plugins");
+  await using _app = await open();
+  await vi.waitFor(() => expect(threadPopoutWindow(threadRef)).toBeDefined());
+
+  // A later start is not a relaunch.
+  window.history.replaceState(null, "", address.split("#")[0]);
+  restoreRelaunchState();
+  expect(window.location.hash).toBe("");
 });
 
 it("returns focus to the pop-out composer when one of its menus closes", async () => {

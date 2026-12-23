@@ -233,6 +233,8 @@ export const make = DesktopLifecycle.of({
       yield* Ref.set(state.quitting, true);
       const shutdown = requestDesktopShutdownAndWait();
       yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;
+      // Last, so it also has what was typed while the backend stopped.
+      yield* (yield* DesktopWindow.DesktopWindow).saveForRelaunch;
       if (environment.isDevelopment && !channelSwitch) {
         yield* electronApp.exit(75);
         return;

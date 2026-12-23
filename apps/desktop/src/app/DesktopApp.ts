@@ -242,10 +242,14 @@ const startLocalBackend = Effect.gen(function* () {
               const held =
                 pin === "none"
                   ? new Set<string>()
-                  : yield* heldProviderPlugins(stateDir, {
-                      pointer: typeof pin === "string" ? undefined : pin,
-                      plugins: installed.selection.plugins,
-                    });
+                  : yield* heldProviderPlugins(
+                      stateDir,
+                      {
+                        pointer: typeof pin === "string" ? undefined : pin,
+                        plugins: installed.selection.plugins,
+                      },
+                      yield* Ref.get(state.heldProviderPlugins),
+                    );
               const { selection, webFiles } = withoutProviderPlugins(installed, held);
               return { selection, webFiles };
             }),

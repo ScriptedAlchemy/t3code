@@ -11,7 +11,8 @@ A plugin runs with full access to that machine. Install plugins only from publis
 1. Find the plugin under **Available** and select **Install**. The confirmation names its publisher
    and source. A plugin that can't run on this environment says why.
 2. Select **Restart** in the reminder at the top of the page. This stops running agents, so wait for
-   them to finish. The page reconnects when T3 Code is back. If you started T3 Code from a terminal,
+   them to finish. The page reconnects when T3 Code is back. If the desktop app runs T3 Code on that
+   machine, the whole app closes and opens again, with your drafts and windows. If you started T3 Code from a terminal,
    nothing starts it again, so the reminder tells you what to do on that machine instead. If the
    plugin's page then asks you to reload, select **Reload**.
 3. Open the plugin and add any options it needs, such as a server and its key. These apply without

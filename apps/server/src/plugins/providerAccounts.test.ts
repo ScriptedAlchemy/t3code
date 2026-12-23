@@ -231,6 +231,8 @@ const setup = Effect.gen(function* () {
   /** Starts T3's provider side on what is saved, and answers with what the plugin was handed. */
   const startAnd = Effect.fnUntraced(function* (
     whileRunning: Effect.Effect<void, PlatformError.PlatformError> = Effect.void,
+    /** What an earlier server of the same desktop launch left out. */
+    heldBefore: ReadonlyArray<string> = [],
   ) {
     const { loaded: loadedReleases, keys, load } = recorder();
     const { reason, page, held } = yield* Effect.gen(function* () {
@@ -244,12 +246,16 @@ const setup = Effect.gen(function* () {
       });
       const { installation } = yield* ProviderPluginSource.current;
       const { selection } = yield* ProviderPluginSource.current;
-      const window = yield* heldProviderPlugins(stateDir, {
-        pointer: yield* readProviderPin(stateDir).pipe(
-          Effect.map((pin) => (pin === "none" ? undefined : pin)),
-        ),
-        plugins: selection?.plugins ?? [],
-      });
+      const window = yield* heldProviderPlugins(
+        stateDir,
+        {
+          pointer: yield* readProviderPin(stateDir).pipe(
+            Effect.map((pin) => (pin === "none" ? undefined : pin)),
+          ),
+          plugins: selection?.plugins ?? [],
+        },
+        new Set(heldBefore),
+      );
       // The desktop window decides by itself, before the server runs.
       expect([...window]).toEqual(
         (yield* ProviderPluginSource.current).waiting.map(({ pluginId }) => pluginId),
@@ -270,7 +276,15 @@ const setup = Effect.gen(function* () {
       Effect.provide(
         ProviderDriverCatalog.layer.pipe(
           Layer.provideMerge(ProviderPluginSource.layer),
-          Layer.provide(config),
+          Layer.provide(
+            Layer.effect(
+              ServerConfig.ServerConfig,
+              Effect.map(ServerConfig.ServerConfig, (server) => ({
+                ...server,
+                heldProviderPlugins: heldBefore,
+              })),
+            ).pipe(Layer.provide(config)),
+          ),
           Layer.merge(SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) })),
         ),
       ),
@@ -417,6 +431,28 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
         expect(held!.reason(driverKind)).toMatch(/^Restart T3 Code to use this account/);
         yield* t.uses("other");
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("loads a plugin allowed in a desktop app with its restart, not after a crash", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      const v1 = yield* t.pack("v1");
+      const copy = yield* t.pack("v1", undefined, "copy");
+      yield* t.providers.addPinned(v1.store, v1.lockSha256);
+      yield* t.startAnd(t.saveAccount);
+      yield* t.providers.addPinned(copy.store, copy.lockSha256);
+      yield* t.held;
+      yield* t.answer;
+      // The server crashed. The window still runs without the plugin, so this one does too.
+      const again = yield* t.startAnd(Effect.void, [pluginId]);
+      expect({ loaded: again.loaded, keys: again.keys, page: again.page }).toEqual({
+        loaded: [],
+        keys: [],
+        page: { plugins: [], files: 0 },
+      });
+      expect(again.reason).toMatch(/^Restart T3 Code to use this account/);
+      yield* t.uses("v1");
+    }).pipe(Effect.scoped),
   );
 
   it.effect("asks for a new source only, through updates, rollback and reinstall", () =>

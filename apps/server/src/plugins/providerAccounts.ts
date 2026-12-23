@@ -42,6 +42,8 @@ export interface AccountRequest {
   readonly accounts: ReadonlyArray<string>;
   /** The last other source of this plugin. The user need not have allowed it. */
   readonly previous?: Omit<ProviderSource, "key">;
+  /** Allowed since this desktop app started without it. Only the app's restart loads it. */
+  readonly allowed?: true;
 }
 
 /** What a change does when it needs the user's agreement. Settings asks afterwards instead. */
@@ -209,11 +211,35 @@ const describeSource = ({ origin, publisher, registry, url }: ProviderSource) =>
 };
 
 /** Shown on each held account. */
-export const heldAccountReason = ({ title, source }: AccountRequest) =>
-  `Needs your permission under Settings > Plugins. ${visibleText(title)} now comes from ${describeSource(source)}. T3 Code keeps this account from it until you allow it.`;
+export const heldAccountReason = ({ title, source, allowed }: AccountRequest) =>
+  allowed
+    ? allowedAccountReason({ title })
+    : `Needs your permission under Settings > Plugins. ${visibleText(title)} now comes from ${describeSource(source)}. T3 Code keeps this account from it until you allow it.`;
 /** Replaces it once the user agreed, because the plugin still has to be loaded. */
 export const allowedAccountReason = ({ title }: Pick<AccountRequest, "title">) =>
   `Restart T3 Code to use this account. You allowed ${visibleText(title)}, and it starts with the restart.`;
+
+const describePlugins = Effect.fnUntraced(function* (
+  stateDir: string,
+  selection: ProviderSelectionSource,
+  pluginIds: ReadonlySet<string>,
+) {
+  const sources = yield* readProviderSources(stateDir, selection);
+  return selection.plugins.flatMap(({ enabled, release }): ReadonlyArray<AccountRequest> => {
+    const { pluginId } = release;
+    return enabled && pluginIds.has(pluginId)
+      ? [
+          {
+            pluginId,
+            title: release.title ?? pluginId,
+            driverKinds: kindsOf(release),
+            source: sources.get(pluginId)!,
+            accounts: [],
+          },
+        ]
+      : [];
+  });
+});
 
 const asRequests = Effect.fnUntraced(function* (
   stateDir: string,
@@ -221,30 +247,24 @@ const asRequests = Effect.fnUntraced(function* (
   allowed: ReadonlyArray<AllowedSource>,
 ) {
   const { requests, grants } = yield* review(stateDir, selection, allowed);
-  const sources = yield* readProviderSources(stateDir, selection);
-  return [
-    ...requests,
-    ...grants.map(({ pluginId }): AccountRequest => {
-      const { release } = selection.plugins.find((item) => item.release.pluginId === pluginId)!;
-      return {
-        pluginId,
-        title: release.title ?? pluginId,
-        driverKinds: kindsOf(release),
-        source: sources.get(pluginId)!,
-        accounts: [],
-      };
-    }),
-  ];
+  const ungranted = yield* describePlugins(
+    stateDir,
+    selection,
+    new Set(grants.map(({ pluginId }) => pluginId)),
+  );
+  return [...requests, ...ungranted];
 });
 
 /**
  * The plugins T3 must not load. Runs once per start, before any plugin code. Under the lock that
  * every change takes, it also saves what needs no question. A start that cannot have the lock, or
  * whose selection was replaced meanwhile, saves nothing and holds all that is not allowed yet.
+ * `heldBefore` are the plugins that the desktop window does not run either.
  */
 export const holdUnapprovedProviders = Effect.fn("ProviderAccounts.holdUnapproved")(function* (
   stateDir: string,
   selection: ProviderSelectionSource,
+  heldBefore: ReadonlyArray<string> = [],
 ) {
   const readSaved = readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
   const decide = Effect.gen(function* () {
@@ -275,9 +295,16 @@ export const holdUnapprovedProviders = Effect.fn("ProviderAccounts.holdUnapprove
       Effect.logWarning(error.problem, { cause: error.cause }).pipe(Effect.as(undefined)),
     ),
   );
-  if (decided) return decided;
-  const saved = yield* readSaved;
-  return yield* asRequests(stateDir, selection, saved === "absent" ? [] : saved);
+  let requests: ReadonlyArray<AccountRequest>;
+  if (decided) requests = decided;
+  else {
+    const saved = yield* readSaved;
+    requests = yield* asRequests(stateDir, selection, saved === "absent" ? [] : saved);
+  }
+  const allowed = new Set(heldBefore).difference(new Set(requests.map(({ pluginId }) => pluginId)));
+  if (allowed.size === 0) return requests;
+  const others = yield* describePlugins(stateDir, selection, allowed);
+  return [...requests, ...others.map((request) => ({ ...request, allowed: true as const }))];
 });
 
 /**

@@ -62,7 +62,7 @@ export const layer = Layer.effect(
     const environment = yield* HostProcess.Environment;
     const pilot = environment.T3CODE_PROVIDER_PLUGINS;
     if (pilot !== undefined) return yield* pilotSource(pilot);
-    const { stateDir, providerActivation, packagedPluginDefaults } =
+    const { stateDir, providerActivation, packagedPluginDefaults, heldProviderPlugins } =
       yield* ServerConfig.ServerConfig;
     const pointer =
       providerActivation ??
@@ -87,12 +87,14 @@ export const layer = Layer.effect(
       pointer: pointer === "unreadable" ? undefined : pointer,
       plugins: installation.selection.plugins,
     };
-    const waiting = yield* holdUnapprovedProviders(stateDir, started);
-    for (const { pluginId, source } of waiting) {
-      yield* Effect.logWarning("Provider plugin waits for permission to use saved accounts", {
-        pluginId,
-        source: source.key,
-      });
+    const waiting = yield* holdUnapprovedProviders(stateDir, started, heldProviderPlugins);
+    for (const { pluginId, source, allowed } of waiting) {
+      yield* Effect.logWarning(
+        allowed
+          ? "Provider plugin was allowed and starts when the desktop app restarts"
+          : "Provider plugin waits for permission to use saved accounts",
+        { pluginId, source: source.key },
+      );
     }
     const held = new Set(waiting.map(({ pluginId }) => pluginId));
     const running = started.plugins.filter(

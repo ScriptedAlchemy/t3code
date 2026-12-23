@@ -21,7 +21,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
   SERVER_EXIT_CODE_MANAGED_POLICY,
-  SERVER_EXIT_CODE_STOPPED,
+  SERVER_EXIT_CODE_RESTART_REQUESTED,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
@@ -234,6 +234,7 @@ interface RunBackendProcessOptions extends DesktopBackendStartConfig {
   readonly outputDrainTimeout?: Duration.Duration;
   readonly trackProcess?: TrackBackendProcess;
   readonly onStarted?: (pid: number) => Effect.Effect<void>;
+  readonly onHeldProviderPlugins?: (pluginIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly onExitObserved?: () => Effect.Effect<void>;
   readonly onReady?: (pid: number) => Effect.Effect<void>;
   readonly onReadinessFailure?: (error: BackendReadinessTimeoutError) => Effect.Effect<void>;
@@ -285,13 +286,15 @@ export interface BackendInstanceSpec {
   /** Receives the ready run's URL and pid; reading current config could race a subsequent restart. */
   readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
   readonly onShutdown?: () => Effect.Effect<void>;
-  /** Runs before the server starts again after it stopped in order. */
-  readonly onRequestedRestart?: Effect.Effect<void>;
   readonly onPreflightFailed?: (failure: PreflightFailure) => Effect.Effect<boolean>;
   /** Receives the refused run's WSL fields: a WSL backend's home is the distro's, not the desktop's. */
   readonly onStateDirOwned?: (
     run: Pick<DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
   ) => Effect.Effect<void>;
+  /** The provider plugins this run left out when it started, because the user has to allow them. */
+  readonly onHeldProviderPlugins?: (pluginIds: ReadonlyArray<string>) => Effect.Effect<void>;
+  /** Someone asked this run to restart. True when the whole app relaunches instead of the backend. */
+  readonly onRestartRequested?: (run: DesktopBackendStartConfig) => Effect.Effect<boolean>;
   /** Reports refusals immediately, as well as repeated crashes and readiness timeouts. */
   readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
   readonly onMigrationProgress?: (
@@ -566,7 +569,9 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
         decodeDesktopTelemetryControlLine(line).pipe(
           Effect.flatMap((message) =>
             message.type === "serverReady"
-              ? Deferred.succeed(serverReady, undefined)
+              ? (
+                  options.onHeldProviderPlugins?.(message.heldProviderPlugins ?? []) ?? Effect.void
+                ).pipe(Effect.andThen(Deferred.succeed(serverReady, undefined)))
               : handleControl(message),
           ),
           Effect.catchCause((cause) =>
@@ -990,6 +995,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ) {
             const stateDirOwned = exitCode === SERVER_EXIT_CODE_STATE_DIR_OWNED;
             const incompatibleDatabase = exitCode === SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
+            const restartRequested = exitCode === SERVER_EXIT_CODE_RESTART_REQUESTED;
             yield* mutex.withPermits(1)(
               Effect.gen(function* () {
                 const { isCurrentRun, nextState, pid, exitObserved, stopRequested, wasReady } =
@@ -1047,7 +1053,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                   yield* spec.onMigrationProgress?.(null) ?? Effect.void;
                   yield* desktopTelemetryPublisher.removeControlSource(spec.id);
                   if (Option.isSome(pid)) {
-                    if (exitObserved && !stopRequested) {
+                    if (exitObserved && !stopRequested && !restartRequested) {
                       yield* backendOutputLog.persistFailure({
                         details: `pid=${pid.value} ${reason}`,
                       });
@@ -1083,8 +1089,17 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     }
                     return;
                   }
-                  if (exitCode === SERVER_EXIT_CODE_STOPPED)
-                    yield* spec.onRequestedRestart ?? Effect.void;
+                  if (
+                    restartRequested &&
+                    !stopRequested &&
+                    (yield* spec.onRestartRequested?.(config.value) ?? Effect.succeed(false))
+                  ) {
+                    yield* SubscriptionRef.update(state, (latest) => ({
+                      ...latest,
+                      desiredRunning: false,
+                    }));
+                    return;
+                  }
                   yield* scheduleRestart(reason, exitCode);
                 }
               }),
@@ -1094,6 +1109,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           const program = runBackendProcess({
             ...config.value,
             ...(spec.trackProcess === undefined ? {} : { trackProcess: spec.trackProcess }),
+            ...(spec.onHeldProviderPlugins === undefined
+              ? {}
+              : { onHeldProviderPlugins: spec.onHeldProviderPlugins }),
             desktopTelemetryStream: desktopTelemetryPublisher.encoded,
             desktopBrowserStream: desktopBrowserHost.events,
             onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,

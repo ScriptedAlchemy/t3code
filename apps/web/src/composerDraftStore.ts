@@ -15,6 +15,7 @@ import {
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
+  DESKTOP_RELAUNCH_EVENT,
   ResponseContextRecord,
   ElementContextDetails,
   DEFAULT_MODEL,
@@ -344,9 +345,9 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
 };
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
-    composerDebouncedStorage.flush();
-  });
+  for (const event of ["beforeunload", DESKTOP_RELAUNCH_EVENT]) {
+    window.addEventListener(event, () => composerDebouncedStorage.flush());
+  }
 }
 
 export const PersistedComposerImageAttachment = Schema.Struct({

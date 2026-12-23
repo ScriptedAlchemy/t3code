@@ -14,7 +14,6 @@ import {
 } from "@t3tools/plugin-api/installation";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -60,8 +59,8 @@ export class DesktopEnvironment extends Context.Service<
     readonly stateDir: string;
     readonly packagedPluginDefaults?: DesktopPackagedPluginDefaults;
     /**
-     * The saved plugin selections when the app started, or when its server was last asked to
-     * restart. Its window uses the same ones, so a server that comes back after a crash matches it.
+     * The saved plugin selections when the app started. Its window uses the same ones, so a server
+     * that comes back after a crash matches it. Restart applies changes by relaunching the app.
      */
     readonly featureActivation: Effect.Effect<
       FeatureInstallPointer | "none",
@@ -71,8 +70,6 @@ export class DesktopEnvironment extends Context.Service<
       ProviderInstallPointer | "none",
       ProviderInstallationError
     >;
-    /** Reads the selections again, for a restart that applies plugin changes. */
-    readonly refreshActivations: Effect.Effect<void>;
     readonly desktopSettingsPath: string;
     readonly clientSettingsPath: string;
     readonly savedEnvironmentRegistryPath: string;
@@ -219,14 +216,6 @@ const make = Effect.fn("desktop.environment.make")(function* (
   );
   const resourcesPath = input.resourcesPath;
 
-  const [featureActivation, forgetFeatures] = yield* Effect.cachedInvalidateWithTTL(
-    readFeaturePin(stateDir).pipe(Effect.provide(files)),
-    Duration.infinity,
-  );
-  const [providerActivation, forgetProviders] = yield* Effect.cachedInvalidateWithTTL(
-    readProviderPin(stateDir).pipe(Effect.provide(files)),
-    Duration.infinity,
-  );
   return DesktopEnvironment.of({
     path,
     dirname: input.dirname,
@@ -246,9 +235,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
       !isDevelopment && {
         packagedPluginDefaults: { appPath: input.appPath, resourcesPath },
       }),
-    featureActivation,
-    providerActivation,
-    refreshActivations: Effect.andThen(forgetFeatures, forgetProviders),
+    featureActivation: yield* Effect.cached(readFeaturePin(stateDir).pipe(Effect.provide(files))),
+    providerActivation: yield* Effect.cached(readProviderPin(stateDir).pipe(Effect.provide(files))),
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
     clientSettingsPath: path.join(stateDir, CLIENT_SETTINGS_FILE_NAME),
     savedEnvironmentRegistryPath: path.join(stateDir, "saved-environments.json"),

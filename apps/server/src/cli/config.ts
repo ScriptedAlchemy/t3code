@@ -473,6 +473,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(bootstrap?.providerActivation === undefined
       ? {}
       : { providerActivation: bootstrap.providerActivation }),
+    ...(bootstrap?.heldProviderPlugins === undefined
+      ? {}
+      : { heldProviderPlugins: bootstrap.heldProviderPlugins }),
     ...(desktopBootstrapSecret === undefined ? {} : { desktopBootstrapSecret }),
     ...(desktopReadinessSecret === undefined ? {} : { desktopReadinessSecret }),
     ...(shellEnvironmentPrepared === undefined ? {} : { shellEnvironmentPrepared }),

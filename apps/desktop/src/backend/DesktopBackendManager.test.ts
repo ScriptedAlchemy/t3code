@@ -2,7 +2,6 @@ import {
   SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
   SERVER_EXIT_CODE_MANAGED_POLICY,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
-  SERVER_EXIT_CODE_STOPPED,
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
   DesktopTelemetryControlMessage,
@@ -148,7 +147,6 @@ interface MakeInstanceInput {
   readonly onReady?: Effect.Effect<void>;
   readonly onShutdown?: Effect.Effect<void>;
   readonly onStateDirOwned?: Effect.Effect<void>;
-  readonly onRequestedRestart?: Effect.Effect<void>;
   readonly onMigrationProgress?: (
     progress: { current: number; total: number } | null,
   ) => Effect.Effect<void>;
@@ -214,7 +212,6 @@ function makeTestInstance(input: MakeInstanceInput) {
     ...(input.onReady ? { onReady: () => input.onReady! } : {}),
     ...(input.onShutdown ? { onShutdown: () => input.onShutdown! } : {}),
     ...(input.onStateDirOwned ? { onStateDirOwned: () => input.onStateDirOwned! } : {}),
-    ...(input.onRequestedRestart ? { onRequestedRestart: input.onRequestedRestart } : {}),
     ...(input.onPreflightFailed ? { onPreflightFailed: input.onPreflightFailed } : {}),
     ...(input.onStartupFailure ? { onStartupFailure: input.onStartupFailure } : {}),
     ...(input.onMigrationProgress ? { onMigrationProgress: input.onMigrationProgress } : {}),
@@ -764,40 +761,6 @@ describe("DesktopBackendManager", () => {
       const restarted = yield* instance.snapshot;
       assert.equal(restarted.desiredRunning, true);
       assert.deepEqual(restarted.activePid, Option.some(123));
-    }).pipe(Effect.provide(TestClock.layer())),
-  );
-
-  it.effect("reads the plugins again when a page asked for the restart, not after a crash", () =>
-    Effect.gen(function* () {
-      const codes = [1, SERVER_EXIT_CODE_STOPPED];
-      const events: Array<string> = [];
-      const started = yield* Queue.unbounded<void>();
-      const instance = yield* makeTestInstance({
-        spawnerLayer: Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() =>
-            Effect.gen(function* () {
-              events.push("start");
-              yield* Queue.offer(started, undefined);
-              const code = codes.shift();
-              return makeProcess({
-                exitCode:
-                  code === undefined
-                    ? Effect.never
-                    : Effect.succeed(ChildProcessSpawner.ExitCode(code)),
-              });
-            }),
-          ),
-        ),
-        httpClientLayer: layerHttpClient(() => Effect.never),
-        onRequestedRestart: Effect.sync(() => void events.push("read plugins")),
-      });
-      yield* instance.start;
-      for (let start = 0; start < 3; start++) {
-        yield* TestClock.adjust(Duration.seconds(10));
-        yield* Queue.take(started);
-      }
-      assert.deepStrictEqual(events, ["start", "start", "read plugins", "start"]);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
