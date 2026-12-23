@@ -5229,10 +5229,40 @@ export function clearBackgroundDraftSubmissionByRef(threadRef: ScopedThreadRef):
   });
 }
 
+/** What the user picked for a draft, each part of it one choice. */
+function draftChoices(
+  draft: ComposerThreadDraftState | PersistedComposerThreadDraftState | undefined,
+) {
+  return [
+    {
+      modelSelectionByProvider: draft?.modelSelectionByProvider ?? {},
+      activeProvider: draft?.activeProvider ?? null,
+      modelSelectionExplicit: draft?.modelSelectionExplicit ? true : undefined,
+    },
+    { runtimeMode: draft?.runtimeMode ?? null },
+    { interactionMode: draft?.interactionMode ?? null },
+  ];
+}
+
+/** What the user wrote or attached, to compare. */
+function draftContentText(draft: PersistedComposerThreadDraftState | undefined): string {
+  if (!draft || !persistedComposerDraftHasUserContent(draft)) return "";
+  const {
+    modelSelectionByProvider: _modelSelectionByProvider,
+    activeProvider: _activeProvider,
+    modelSelectionExplicit: _modelSelectionExplicit,
+    runtimeMode: _runtimeMode,
+    interactionMode: _interactionMode,
+    restoredMessages: _restoredMessages,
+    ...content
+  } = draft;
+  return JSON.stringify(content);
+}
+
 /**
  * Changes a draft for something other than the user's own edit, and saves it in the same step.
- * Changes nothing, and returns null, when another tab saved this draft since this tab last loaded
- * or saved it, because saving here would replace what that tab saved.
+ * Changes nothing, and returns null, when another tab saved newer text or attachments in it, because
+ * saving here would replace them. A model or mode another tab picked is taken over instead.
  */
 export function changeComposerDraftUnlessNewer<A>(
   threadRef: ComposerThreadTarget,
@@ -5246,10 +5276,23 @@ export function changeComposerDraftUnlessNewer<A>(
     // Storage this tab cannot read is not written either.
     return { value: change() };
   }
-  const isSeen =
-    JSON.stringify(stored?.draftsByThreadKey[key]) === JSON.stringify(composerDraftSeen[key]);
-  if (!isSeen) return null;
+  const saved = stored?.draftsByThreadKey[key];
+  const seen = composerDraftSeen[key];
+  const content = draftContentText(saved);
+  if (content !== "" && content !== draftContentText(seen)) return null;
   const value = change();
+  const seenChoices = draftChoices(seen);
+  const savedChoices = draftChoices(saved);
+  useComposerDraftStore.setState((state) => {
+    const draft = state.draftsByThreadKey[key];
+    if (!draft) return state;
+    // One this tab changed itself is not taken over.
+    const picked = draftChoices(draft).map((choice, index) =>
+      Equal.equals(choice, seenChoices[index]) ? savedChoices[index] : choice,
+    );
+    const next: ComposerThreadDraftState = Object.assign({}, draft, ...picked);
+    return { draftsByThreadKey: { ...state.draftsByThreadKey, [key]: next } };
+  });
   composerDebouncedStorage.flush();
   return { value };
 }

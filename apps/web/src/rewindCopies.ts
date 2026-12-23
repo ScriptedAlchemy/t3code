@@ -22,12 +22,9 @@ const STORE_NAME = "copies";
 let database: Promise<IDBDatabase> | undefined;
 
 function openDatabase(): Promise<IDBDatabase> {
-  return (database ??= new Promise<IDBDatabase>((resolve, reject) => {
+  if (database) return database;
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, 1);
-    const fail = (error: unknown) => {
-      database = undefined;
-      reject(error);
-    };
     request.addEventListener("upgradeneeded", () => {
       request.result.createObjectStore(STORE_NAME, { keyPath: "commandId" });
     });
@@ -41,13 +38,40 @@ function openDatabase(): Promise<IDBDatabase> {
       });
       resolve(db);
     });
-    request.addEventListener("error", () => fail(request.error));
-    request.addEventListener("blocked", () => fail(new Error("Storage is in use by another tab.")));
-  }));
+    request.addEventListener("error", () => reject(request.error));
+    request.addEventListener("blocked", () =>
+      reject(new Error("Storage is in use by another tab.")),
+    );
+  });
+  database = opening;
+  // The next use tries again, because the user may have allowed site data since.
+  opening.catch(() => (database = undefined));
+  return opening;
 }
 
-/** Resolves once the transaction is complete, not when its request succeeds. */
+/** Longer than saving a message with large files takes. */
+const ANSWER_TIMEOUT_MS = 10_000;
+
+/**
+ * Resolves once the transaction is complete, not when its request succeeds. Rejects when storage
+ * does not answer in time, though what was asked can still happen later.
+ */
 async function inStore<A>(
+  mode: IDBTransactionMode,
+  use: (store: IDBObjectStore) => IDBRequest<A> | void,
+): Promise<A | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("Storage did not answer.")), ANSWER_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([runInStore(mode, use), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runInStore<A>(
   mode: IDBTransactionMode,
   use: (store: IDBObjectStore) => IDBRequest<A> | void,
 ): Promise<A | undefined> {
@@ -87,12 +111,18 @@ export const rewindCopyErasures = () => erasures.length;
 
 /** Rejects when no complete copy was saved. `since` is `rewindCopyErasures` from before. */
 export async function saveRewindCopy(copy: RewindCopy, since: number): Promise<void> {
-  await inStore("readwrite", (store) => store.add(copy));
+  try {
+    await inStore("readwrite", (store) => store.add(copy));
+  } catch (error) {
+    // A late save must not leave a copy of a message that was never rewound.
+    void removeRewindCopy(copy.commandId).catch(() => undefined);
+    throw error;
+  }
   if (erasures.slice(since).some((isErased) => isErased(copy))) {
     await removeRewindCopy(copy.commandId);
     throw new Error("The data of this thread was removed while its message was being saved.");
   }
-  await changed();
+  changed();
 }
 
 /** Whether the copy still exists. Storage that cannot be read counts as yes: a spare beats a loss. */
@@ -106,7 +136,7 @@ export async function hasRewindCopy(commandId: CommandId): Promise<boolean> {
 
 export async function removeRewindCopy(commandId: CommandId): Promise<void> {
   await inStore("readwrite", (store) => store.delete(commandId));
-  await changed();
+  changed();
 }
 
 /** Removes the copies of a thread or an environment whose data the user erased. */
@@ -120,7 +150,7 @@ export async function eraseRewindCopies(isErased: (scope: Scope) => boolean): Pr
       cursor.result.continue();
     });
   });
-  await changed();
+  changed();
 }
 
 export const eraseThreadRewindCopies = (threadRef: ScopedThreadRef) =>
@@ -129,11 +159,11 @@ export const eraseThreadRewindCopies = (threadRef: ScopedThreadRef) =>
       copy.environmentId === threadRef.environmentId && copy.threadId === threadRef.threadId,
   );
 
-function changed(): Promise<void> {
+function changed(): void {
   // A hint only, without content. A tab that misses it reads again when it gets the focus.
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
   changes?.postMessage(null);
-  return refreshRewindCopies();
+  void refreshRewindCopies();
 }
 
 export function holdRewindCopy(commandId: CommandId, held: boolean): void {

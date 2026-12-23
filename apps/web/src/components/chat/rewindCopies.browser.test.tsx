@@ -2,23 +2,23 @@ import {
   ChatAttachmentId,
   EnvironmentId,
   MessageId,
+  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { Persistence } from "@t3tools/client-runtime/platform";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { it as effectIt } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, render } from "../../../test/render";
-import {
-  clearComposerDraftsEnvironment,
-  COMPOSER_DRAFT_STORAGE_KEY,
-  useComposerDraftStore,
-} from "../../composerDraftStore";
+import { COMPOSER_DRAFT_STORAGE_KEY, useComposerDraftStore } from "../../composerDraftStore";
 import {
   eraseRewindCopies,
   eraseThreadRewindCopies,
@@ -29,6 +29,7 @@ import {
   saveRewindCopy,
   useRewindCopyStore,
 } from "../../rewindCopies";
+import { layerEnvironmentOwnedDataCleanup } from "../../connection/platform";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentSession } from "../../state/session";
 import { environmentThreadDetails } from "../../state/threads";
@@ -43,6 +44,7 @@ const threadRef = {
 };
 const otherRef = { ...threadRef, threadId: ThreadId.make("other-thread") };
 const TEXT = "Check the build";
+const CODEX = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
 const store = () => useComposerDraftStore.getState();
 const draft = () => store().getComposerDraft(threadRef);
 const saveDrafts = () => window.dispatchEvent(new Event("beforeunload"));
@@ -60,6 +62,12 @@ const openTab = async () => {
   tabs += 1;
   const path = `../../composerDraftStore.ts?tab=${tabs}`;
   return (await import(/* @vite-ignore */ path)) as typeof import("../../composerDraftStore");
+};
+/** Another page's view of the copies. */
+const openCopies = async () => {
+  tabs += 1;
+  const path = `../../rewindCopies.ts?tab=${tabs}`;
+  return (await import(/* @vite-ignore */ path)) as typeof import("../../rewindCopies");
 };
 /** The page goes away without running anything, and opens again from what was saved. */
 const reload = async () => {
@@ -341,6 +349,42 @@ describe("when no copy can be saved", () => {
     expect(useRewindCopyStore.getState().inHand.size).toBe(0);
   });
 
+  it("does not wait for storage that never answers, and keeps no late copy", async () => {
+    await using _storage = await emptyStorage();
+    let deaf: IDBTransaction | undefined;
+    const listen = IDBTransaction.prototype.addEventListener;
+    vi.spyOn(IDBTransaction.prototype, "addEventListener").mockImplementation(function (
+      this: IDBTransaction,
+      ...args: Parameters<typeof listen>
+    ) {
+      deaf ??= this;
+      if (deaf !== this) listen.apply(this, args);
+    });
+    const page = openPage();
+    {
+      using _timers = fakeTimers();
+      const rewound = page.rewind();
+      await vi.waitFor(() => expect(deaf).toBeDefined());
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await rewound).error).toContain("a copy of the message could not be saved");
+    }
+    expect(page.requests()).toBe(0);
+    expect(await copies()).toEqual([]);
+  });
+
+  it("opens storage again when the user tries again on the same page", async () => {
+    await using _storage = await emptyStorage();
+    const copy = await closeWhileWaiting();
+    await removeRewindCopy(copy.commandId);
+    const page = await openCopies();
+    vi.spyOn(IDBFactory.prototype, "open").mockImplementationOnce(() => {
+      throw new DOMException("No", "SecurityError");
+    });
+    await expect(page.saveRewindCopy(copy, 0)).rejects.toThrow("No");
+    await page.saveRewindCopy(copy, 0);
+    expect(await copies()).toHaveLength(1);
+  });
+
   it("does not ask when the transaction is aborted after its request succeeded", async () => {
     await using _storage = await emptyStorage();
     const add = IDBObjectStore.prototype.add;
@@ -399,22 +443,27 @@ describe("after the page went away", () => {
     expect(await copies()).toHaveLength(1);
   });
 
-  it("goes with its thread and its environment, which can be used again", async () => {
+  it("goes with its thread", async () => {
     await using _storage = await emptyStorage();
     await closeWhileWaiting();
     await eraseThreadRewindCopies(otherRef);
     expect(await copies()).toHaveLength(1);
     await eraseThreadRewindCopies(threadRef);
     expect(await copies()).toEqual([]);
-
-    const page = openPage();
-    void page.rewind();
-    await page.asked;
-    expect(await copies()).toHaveLength(1);
-    clearComposerDraftsEnvironment(threadRef.environmentId);
-    await eraseRewindCopies((copy) => copy.environmentId === threadRef.environmentId);
-    expect(await copies()).toEqual([]);
   });
+
+  effectIt.effect("goes with its environment, which can be used again", () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireDisposable(Effect.promise(emptyStorage));
+      const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+      for (let use = 0; use < 2; use += 1) {
+        yield* Effect.promise(() => closeWhileWaiting());
+        expect(yield* Effect.promise(copies)).toHaveLength(1);
+        yield* cleanup.clear(threadRef.environmentId);
+        expect(yield* Effect.promise(copies)).toEqual([]);
+      }
+    }).pipe(Effect.provide(layerEnvironmentOwnedDataCleanup)),
+  );
 });
 
 describe("with another tab on the same draft", () => {
@@ -501,6 +550,78 @@ describe("with another tab on the same draft", () => {
       expect(await copies()).toEqual([]);
     },
   );
+
+  it.each([
+    ["picked a model", { modelSelectionByProvider: { codex: CODEX }, activeProvider: "codex" }],
+    ["switched to plan mode", { interactionMode: "plan" }],
+    ["limited its access", { runtimeMode: "approval-required" }],
+  ] as const)(
+    "returns the message when that tab only %s, and keeps the choice",
+    async (_name, choice) => {
+      await using _storage = await emptyStorage();
+      // Once with no text, and once with text both tabs have.
+      for (const before of ["", "Typed before"]) {
+        store().setPrompt(otherRef, "x");
+        store().setPrompt(threadRef, before);
+        saveDrafts();
+        const other = (await openTab()).useComposerDraftStore.getState();
+        if ("activeProvider" in choice) other.setModelSelection(threadRef, CODEX);
+        if ("interactionMode" in choice) other.setInteractionMode(threadRef, "plan");
+        if ("runtimeMode" in choice) other.setRuntimeMode(threadRef, "approval-required");
+        saveDrafts();
+        expect(savedDraft()).toMatchObject({ prompt: before, ...choice });
+        const page = openPage();
+        const rewound = page.rewind();
+        await page.asked;
+        page.confirm();
+        const prompt = before === "" ? TEXT : `${before}\n\n${TEXT}`;
+        expect(await rewound).toEqual({ error: null, prompt });
+        expect(draft()).toMatchObject({ prompt, ...choice });
+        expect(savedDraft()).toMatchObject({ prompt, ...choice });
+        await reload();
+        store().clearDraftThread(threadRef);
+        saveDrafts();
+      }
+    },
+  );
+
+  it("returns the message after that tab sent its own, and keeps a choice made here", async () => {
+    await using _storage = await emptyStorage();
+    store().setPrompt(otherRef, "x");
+    saveDrafts();
+    const other = (await openTab()).useComposerDraftStore.getState();
+    other.setInteractionMode(threadRef, "plan");
+    other.setRuntimeMode(threadRef, "approval-required");
+    other.setPrompt(threadRef, "Sent there");
+    other.clearComposerContent(threadRef);
+    saveDrafts();
+    const page = openPage();
+    const rewound = page.rewind();
+    await page.asked;
+    store().setRuntimeMode(threadRef, "full-access");
+    page.confirm();
+    expect(await rewound).toEqual({ error: null, prompt: TEXT });
+    expect(savedDraft()).toMatchObject({
+      prompt: TEXT,
+      interactionMode: "plan",
+      runtimeMode: "full-access",
+    });
+  });
+
+  it("hears of a copy that another page saved or removed", async () => {
+    await using _storage = await emptyStorage();
+    const copy = await closeWhileWaiting();
+    await removeRewindCopy(copy.commandId);
+    const page = await openCopies();
+    await using screen = await render(
+      <RewindCopyCards threadRef={threadRef} onPutBack={async () => null} />,
+    );
+    await expect.element(screen.getByText(TEXT)).not.toBeInTheDocument();
+    await page.saveRewindCopy(copy, 0);
+    await expect.element(screen.getByText(TEXT)).toBeVisible();
+    await page.removeRewindCopy(copy.commandId);
+    await expect.element(screen.getByText(TEXT)).not.toBeInTheDocument();
+  });
 
   it("shows a card for a rewind of another page, but not for its own", async () => {
     await using _storage = await emptyStorage();
