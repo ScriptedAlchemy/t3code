@@ -86,6 +86,7 @@ const setup = Effect.gen(function* () {
     publishFiles,
     activation: fs.readFileString(path.join(stateDir, "feature-artifacts", "activation.json")),
     installed: path.join(stateDir, "feature-artifacts", "installed"),
+    saved: path.join(stateDir, "plugin-registries.json"),
     list: (refresh = false) => online(service.list({ refresh })),
     change: (input: Parameters<typeof service.change>[0]) => online(service.change(input)),
   };
@@ -268,6 +269,36 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         false,
         true,
       ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("remembers a plugin's registry after a crash and a failed update", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { site, saved, publish, publishFiles, list, change } = yield* setup;
+      const plugin = yield* writeCompanion(path.join(site, "v1"), { hosted: true });
+      yield* publishFiles;
+      const { pluginId } = plugin;
+      publish(official, [listing(plugin, "v1")]);
+      publish(community, [listing(plugin, "v1")]);
+      const added = yield* change({ action: "addRegistry", url: community });
+      const communityId = added.registries.find(({ url }) => url === community)!.id;
+      yield* change({ action: "install", registryId: "official", pluginId });
+      // A crash after activation leaves the record that install saves first.
+      yield* fs.writeFileString(
+        saved,
+        (yield* fs.readFileString(saved)).replace(`"artifact":"${plugin.pin}",`, ""),
+      );
+      publish(official, [{ ...listing(plugin, "missing"), releaseId: "companion-v2" }]);
+      yield* list(true);
+      yield* change({ action: "install", registryId: "official", pluginId }).pipe(Effect.flip);
+      const { message } = yield* change({
+        action: "install",
+        registryId: communityId,
+        pluginId,
+      }).pipe(Effect.flip);
+      expect(message).toContain("was installed from official.example.test");
     }).pipe(Effect.scoped),
   );
 });
