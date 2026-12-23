@@ -317,7 +317,7 @@ function makeSubcommandEntries(
     },
     {
       name: "plugins",
-      description: "Install and manage locally trusted plugins.",
+      description: "Package, install and manage locally trusted plugins.",
       load: () => import("./cli/plugins.ts").then((m) => m.pluginsCommand),
     },
     {
