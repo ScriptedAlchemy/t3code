@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 
 import {
+  OrchestrationV2RemoteTaskChild,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -706,5 +708,20 @@ describe("thread stream text-delta contract", () => {
       threadId: ThreadId.make("thread-1"),
       acceptTextDeltas: true,
     });
+  });
+});
+
+describe("a remote child that saves how its cancel was sent", () => {
+  const older = Schema.Struct(Struct.omit(OrchestrationV2RemoteTaskChild.fields, ["cancelStop"]));
+  const decodeOlder = Schema.decodeUnknownSync(older);
+  const encode = Schema.encodeUnknownSync(OrchestrationV2RemoteTaskChild);
+  const decode = Schema.decodeUnknownSync(OrchestrationV2RemoteTaskChild);
+  const before = { environmentId: "env", threadId: "thread", label: "Box", stopCount: 1 };
+
+  it("is read by an older server, and an older record is read here", () => {
+    const saved = { ...before, cancelStop: { stopCount: 1, key: "cancel:a", runOnly: false } };
+    expect(encode(decode(saved))).toEqual(saved);
+    expect(decodeOlder(saved)).toEqual(before);
+    expect(decode(before)).toEqual(before);
   });
 });

@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
+import * as AgentRequests from "./AgentRequests.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -126,6 +127,75 @@ it("advertises instanceId as a required string wherever an agent picks a model",
       model: "gpt-6-astra",
     });
   }
+});
+
+it("advertises replay results without loosening normal output schemas", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      threadId: { type: "string" },
+      messageId: { type: "string" },
+      runId: { type: "string" },
+      delivery: { type: "string" },
+    },
+    required: ["threadId", "messageId", "runId", "delivery"],
+  };
+  expect(AgentRequests.advertisedOutput("t3_theme_set", schema)).toEqual(schema);
+  const advertised = AgentRequests.advertisedOutput("t3_thread_send", schema) as {
+    properties: Record<string, unknown>;
+    anyOf: ReadonlyArray<{
+      required: ReadonlyArray<string>;
+      properties?: Record<string, unknown>;
+    }>;
+  };
+  expect(advertised.properties.replay).toEqual({ type: "string" });
+  expect(advertised.anyOf).toEqual([
+    { required: ["threadId", "messageId", "runId", "delivery"] },
+    { required: ["replay", "threadId", "messageId", "runId", "delivery"] },
+  ]);
+  expect(advertised.anyOf[0]).not.toHaveProperty("properties");
+  expect(advertised.anyOf[1]).not.toHaveProperty("properties");
+
+  const batchSchema = {
+    type: "object",
+    properties: {
+      threads: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["threadId", "link", "runId", "status", "title"],
+          properties: {
+            threadId: { type: "string" },
+            link: { type: "string" },
+            runId: { type: ["string", "null"] },
+            status: { type: "string" },
+            title: { type: "string" },
+          },
+        },
+      },
+    },
+    required: ["threads"],
+  };
+  const batch = AgentRequests.advertisedOutput("create_threads", batchSchema) as {
+    properties: Record<string, unknown>;
+    anyOf: ReadonlyArray<{ required: ReadonlyArray<string>; properties: Record<string, unknown> }>;
+  };
+  expect(batch.anyOf[0]).toEqual({ required: ["threads"], properties: batchSchema.properties });
+  expect(batch.anyOf[1]).toEqual({
+    required: ["replay", "threads"],
+    properties: {
+      threads: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["threadId", "runId"],
+          properties: { threadId: { type: "string" }, runId: { type: ["string", "null"] } },
+        },
+      },
+    },
+  });
+  expect(batch.properties.replay).toEqual({ type: "string" });
+  expect(batch.properties.threads).toEqual({ type: "array" });
 });
 
 it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {
