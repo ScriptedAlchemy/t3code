@@ -2164,28 +2164,43 @@ function rootProviderThreadsForProvider(
     );
 }
 
-function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
+/** The delivered attempt of a run whose restart was cancelled before it was sent. */
+function attemptBeforeUnsentRestart(
+  run: OrchestrationV2Run,
+  attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
+): OrchestrationV2RunAttempt | undefined {
+  return run.status === "cancelled" && run.startedAt === null
+    ? attempts.findLast((attempt) => attempt.runId === run.id && attempt.status === "superseded")
+    : undefined;
+}
+
+function isHandoffSourceRun(
+  run: OrchestrationV2Run,
+  attempts: ReadonlyArray<OrchestrationV2RunAttempt>,
+): boolean {
   return (
     run.status === "completed" ||
     run.status === "failed" ||
     run.status === "interrupted" ||
     // A queued request cancelled before it started never reached any provider.
-    (run.status === "cancelled" && run.startedAt !== null)
+    (run.status === "cancelled" && run.startedAt !== null) ||
+    attemptBeforeUnsentRestart(run, attempts) !== undefined
   );
 }
 
 function lastDeliveredRunForProviderThread(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerTurns">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
 ): OrchestrationV2Run | undefined {
   return projection.runs.findLast(
     (run) =>
-      isHandoffSourceRun(run) &&
-      run.providerThreadId === providerThreadId &&
-      (run.status === "completed" ||
-        projection.providerTurns.some(
-          (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
-        )),
+      attemptBeforeUnsentRestart(run, projection.attempts)?.providerThreadId === providerThreadId ||
+      (isHandoffSourceRun(run, projection.attempts) &&
+        run.providerThreadId === providerThreadId &&
+        (run.status === "completed" ||
+          projection.providerTurns.some(
+            (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
+          ))),
   );
 }
 
@@ -3713,7 +3728,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       const latestCompletedRun = projection.runs.findLast((run) => run.status === "completed");
-      const latestHandoffRun = projection.runs.findLast(isHandoffSourceRun);
+      const latestHandoffRun = projection.runs.findLast((run) =>
+        isHandoffSourceRun(run, projection.attempts),
+      );
       const targetLastCompletedRun = lastDeliveredRunForProviderThread(
         projection,
         queuedProviderThread.id,
@@ -3727,7 +3744,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? []
           : projection.runs.filter(
               (run) =>
-                isHandoffSourceRun(run) &&
+                isHandoffSourceRun(run, projection.attempts) &&
                 run.ordinal >= contextBoundary &&
                 run.ordinal > (targetLastCompletedRun?.ordinal ?? 0) &&
                 run.ordinal <= latestHandoffRun.ordinal,
@@ -10335,7 +10352,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const rootNodeId = idAllocator.derive.rootNode({ runId });
     const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
     const latestCompletedRun = projection.runs.findLast((run) => run.status === "completed");
-    const latestHandoffRun = projection.runs.findLast(isHandoffSourceRun);
+    const latestHandoffRun = projection.runs.findLast((run) =>
+      isHandoffSourceRun(run, projection.attempts),
+    );
     const legacyImportItems =
       projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
         ? yield* readHandoffItems(command.threadId, [null])
@@ -11101,7 +11120,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? []
         : projection.runs.filter(
             (run) =>
-              isHandoffSourceRun(run) &&
+              isHandoffSourceRun(run, projection.attempts) &&
               run.ordinal >= contextBoundary &&
               run.ordinal >
                 (requiresFullProviderSwitchContext ? 0 : (targetLastCompletedRun?.ordinal ?? 0)) &&

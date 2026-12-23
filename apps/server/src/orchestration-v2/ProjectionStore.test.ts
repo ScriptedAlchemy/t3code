@@ -12,6 +12,8 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   MessageId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   type ModelSelection,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2DomainEvent,
@@ -7233,7 +7235,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               completedAt: nowIso,
               updatedAt: nowIso,
               type: "user_message",
-              messageId: `message:bounded-sql-history:cancelled:${ordinal}`,
+              messageId: "message:bounded-sql-history:cancelled-suffix",
               inputIntent: "queued_turn",
               text: "cancelled",
               attachments: [],
@@ -7300,7 +7302,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             completedAt: nowIso,
             updatedAt: nowIso,
             type: "user_message",
-            messageId: "message:bounded-sql-history:cancelled:1202",
+            messageId: "message:bounded-sql-history:cancelled-suffix",
             inputIntent: "queued_turn",
             text: "cancelled",
             attachments: [],
@@ -17281,4 +17283,155 @@ it.effect("keeps provider thread nativeHistory when an update omits it", () =>
     const stored = yield* store.getThreadProjection(threadId);
     assert.deepEqual(rebuilt.providerThreads, stored.providerThreads);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  ["waits again", "queued", false, ["first", "delivered", "reply"]],
+  ["was deleted", "cancelled", false, ["first", "delivered", "reply"]],
+  ["was stopped", "cancelled", true, ["first", "delivered", "reply", "replacement"]],
+  ["was rolled back", "rolled_back", false, ["first"]],
+] as const)(
+  "every timeline read shows what was delivered when a restarted run %s",
+  ([, status, started, shown]) =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:restarted");
+      const forkId = ThreadId.make("thread:restarted:fork");
+      const created = recordsThreadCreated(threadId);
+      yield* store.apply(created);
+      const runId = (ordinal: number) => RunId.make(`run:restarted:${ordinal}`);
+      const messageId = (name: string) => MessageId.make(`message:restarted:${name}`);
+      const run = (
+        ordinal: number,
+        userMessage: string,
+        state: Pick<OrchestrationV2Run, "status" | "startedAt">,
+      ) =>
+        store.apply({
+          id: EventId.make(`event:restarted:run:${ordinal}:${state.status}`),
+          type: "run.updated",
+          threadId,
+          runId: runId(ordinal),
+          providerInstanceId,
+          occurredAt: recordsAt(ordinal),
+          payload: {
+            id: runId(ordinal),
+            threadId,
+            ordinal,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: messageId(userMessage),
+            rootNodeId: null,
+            activeAttemptId: null,
+            requestedAt: recordsAt(ordinal),
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+            ...state,
+          },
+        });
+      const item = (
+        name: string,
+        run: number,
+        ordinal: number,
+        body:
+          | { readonly inputIntent: "turn_start" | "queued_turn"; readonly status?: "pending" }
+          | "reply",
+      ) =>
+        store.apply({
+          id: EventId.make(`event:restarted:item:${name}`),
+          type: "turn-item.updated",
+          threadId,
+          runId: runId(run),
+          occurredAt: recordsAt(ordinal),
+          payload: {
+            id: TurnItemId.make(name),
+            threadId,
+            runId: runId(run),
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            title: null,
+            startedAt: recordsAt(ordinal),
+            completedAt: recordsAt(ordinal),
+            updatedAt: recordsAt(ordinal),
+            messageId: messageId(name),
+            text: name,
+            ...(body === "reply"
+              ? { type: "assistant_message", status: "completed", streaming: false }
+              : {
+                  type: "user_message",
+                  status: "completed",
+                  createdBy: "user",
+                  creationSource: "web",
+                  attachments: [],
+                  ...body,
+                }),
+          },
+        });
+      yield* run(1, "first", { status: "completed", startedAt: recordsAt(1) });
+      yield* run(2, "delivered", { status: "running", startedAt: recordsAt(2) });
+      yield* item("first", 1, 10, { inputIntent: "turn_start" });
+      yield* item("delivered", 2, 20, { inputIntent: "queued_turn" });
+      yield* item("reply", 2, 21, "reply");
+      yield* item("replacement", 2, 22, { inputIntent: "queued_turn", status: "pending" });
+      yield* store.apply({
+        ...created,
+        id: EventId.make("event:restarted:fork"),
+        threadId: forkId,
+        payload: {
+          ...created.payload,
+          id: forkId,
+          lineage: {
+            parentThreadId: threadId,
+            relationshipToParent: "fork",
+            rootThreadId: threadId,
+          },
+          forkedFrom: { type: "run", threadId, runId: runId(2) },
+        },
+      });
+      yield* run(2, "replacement", { status, startedAt: started ? recordsAt(2) : null });
+
+      const ids = (rows: OrchestrationV2ThreadProjection["visibleTurnItems"]) =>
+        rows.flatMap((row) => (row.item.type === "fork" ? [] : [String(row.sourceItemId)]));
+      const shells = (yield* store.getShellSnapshot()).threads;
+      // A fork keeps the run its source rolls back later.
+      const inherited =
+        status === "rolled_back" ? ["first", "delivered", "reply", "replacement"] : shown;
+      for (const [id, expected] of [
+        [threadId, shown],
+        [forkId, inherited],
+      ] as const) {
+        const { visibleTurnItems } = yield* store.getThreadProjection(id);
+        assert.deepEqual(ids(visibleTurnItems), [...expected]);
+        const window = yield* store.getThreadSnapshotWindow(id, { rowLimit: 50 });
+        assert.deepEqual(ids(window.projection.visibleTurnItems), [...expected]);
+        const page = yield* store.getTimelinePage(id, { limit: 50 });
+        assert.deepEqual(ids(page.items), [...expected]);
+        assert.equal(page.totalItems, visibleTurnItems.length);
+        assert.equal(
+          shells.find((shell) => shell.id === id)?.visibleItemCount,
+          visibleTurnItems.length,
+        );
+      }
+      for (const name of ["delivered", "replacement"]) {
+        const found = yield* store.getTimelinePage(threadId, {
+          itemId: TurnItemId.make(name),
+          limit: 1,
+        });
+        assert.deepEqual(ids(found.items), shown.some((id) => id === name) ? [name] : []);
+      }
+      // The newest row is the reply or the stopped replacement; the prompt before it is looked up.
+      const tail = yield* store.getThreadSnapshotWindow(threadId, {
+        rowLimit: 1,
+        detachPrompt: true,
+      });
+      if (shown.at(-1) === "reply") {
+        assert.deepEqual(ids(tail.projection.visibleTurnItems), ["reply"]);
+        assert.equal(tail.detachedPrompt?.item.id, "delivered");
+      }
+    }).pipe(Effect.provide(layerTest)),
 );

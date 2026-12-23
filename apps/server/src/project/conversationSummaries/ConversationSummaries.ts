@@ -403,8 +403,10 @@ const make = Effect.gen(function* () {
       readonly run_id: RunId | null;
       readonly status: OrchestrationV2RunStatus | null;
       readonly input_intent: OrchestrationV2UserMessageInputIntent | null;
+      readonly user_message_id: MessageId | null;
     }>`
         SELECT json_extract(item.payload_json, '$.messageId') AS message_id, item.run_id, run.status,
+          json_extract(run.payload_json, '$.userMessageId') AS user_message_id,
           json_extract(item.payload_json, '$.inputIntent') AS input_intent
         FROM orchestration_v2_projection_turn_items AS item
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
@@ -413,7 +415,9 @@ const make = Effect.gen(function* () {
       `;
     const visible = createOrchestrationV2TurnItemVisibility({
       runs: rows.flatMap((row) =>
-        row.run_id === null || row.status === null ? [] : [{ id: row.run_id, status: row.status }],
+        row.run_id === null || row.status === null || row.user_message_id === null
+          ? []
+          : [{ id: row.run_id, status: row.status, userMessageId: row.user_message_id }],
       ),
       // These are message identities; the superseded-interrupt rule does not apply.
       attempts: [],
@@ -428,6 +432,7 @@ const make = Effect.gen(function* () {
               runId: row.run_id,
               nodeId: null,
               ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
+              messageId: row.message_id,
             }),
         )
         .map((row) => row.message_id),

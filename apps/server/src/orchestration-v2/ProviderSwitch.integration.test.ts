@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
@@ -58,6 +59,7 @@ import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { canReuseCodexContextUsage } from "./Adapters/CodexAdapter.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as EventSink from "./EventSink.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ServerSettings from "../serverSettings.ts";
@@ -84,6 +86,37 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const threadId = ThreadId.make("thread:provider-switch");
 const projectId = ProjectId.make("project:provider-switch");
+/** A title is only written for a thread whose project exists. */
+const layerTitleProject = (database: typeof SqlitePersistence.layerMemory) =>
+  Layer.effectDiscard(
+    ProjectStore.ProjectStoreV2.use((projects) =>
+      projects.apply({
+        sequence: 0,
+        eventId: EventId.make("event:title-project"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: "2026-06-20T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: "Project",
+          workspaceRoot: "/",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-06-20T00:00:00.000Z",
+          updatedAt: "2026-06-20T00:00:00.000Z",
+        },
+      }),
+    ),
+  ).pipe(
+    Layer.provide(
+      ProjectStore.layer.pipe(Layer.provide(database), Layer.provide(NodeCrypto.layerDigest)),
+    ),
+  );
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const GROK_DRIVER = ProviderDriverKind.make("acp");
@@ -8423,5 +8456,256 @@ describe("orchestration v2 context restart", () => {
         );
       }),
     ),
+  );
+
+  // The user restarts a turn that a queued message started, and the server stops before it sends
+  // the new prompt. The run waits again, but its first message was delivered.
+  it.live.each([
+    ["kept", "another provider"],
+    ["kept", "a replacement session"],
+    ["kept", "the provider its replacement was moved to"],
+    ["kept", "the session it left for another provider"],
+    ["rolled back", "another provider"],
+    ["rolled back", "a replacement session"],
+  ] as const)(
+    "after an unsent replacement is deleted, tells a message that is %s to %s",
+    ([fate, destination]) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const switched = destination === "another provider";
+          // The unsent message also moved the turn to another provider.
+          const moved = destination.startsWith("the ");
+          const returns = destination === "the session it left for another provider";
+          const name = `replaced-${fate === "kept" ? "kept" : "rewound"}-${destination.replaceAll(" ", "-")}`;
+          const cwd = yield* checkpointWorkspace(name);
+          const layerDatabase = SqlitePersistence.layerMemory.pipe(
+            Layer.provide(NodeServices.layer),
+          );
+          const titleRequests: Array<string> = [];
+          const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+          const failResumeOnce = yield* Ref.make(false);
+          const started = yield* Deferred.make<void>();
+          const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+            makeTestAdapter({
+              instanceId: CODEX_MODEL_SELECTION.instanceId,
+              driver: CODEX_DRIVER,
+              capabilities: CodexProviderCapabilities,
+              modelSelection: CODEX_MODEL_SELECTION,
+              responseByRunOrdinal: {},
+              capturedTurns,
+              failResumeOnce,
+              nativeThreadGeneration: yield* Ref.make(0),
+              rollback: "truncates",
+              holdFirstTurn: started,
+              holdRunOrdinal: 2,
+              heldRunningToolCall: { id: TurnItemId.make(`${name}:tool`), toolName: "Read" },
+            }),
+            makeTestAdapter({
+              instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              driver: CLAUDE_DRIVER,
+              capabilities: ClaudeProviderCapabilities,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              responseByRunOrdinal: {},
+              capturedTurns,
+            }),
+          ]);
+          yield* Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            const read = orchestrator.getThreadProjection(threadId);
+            const asks = (text: string) => [
+              ...new Set([...text.matchAll(/\bASK_[A-Z]+/g)].map(([ask]) => ask)),
+            ];
+            const send = (
+              text: string,
+              modelSelection: ModelSelection,
+              dispatchMode: Extract<
+                Parameters<typeof orchestrator.dispatch>[0],
+                { readonly type: "message.dispatch" }
+              >["dispatchMode"],
+              target = threadId,
+            ) =>
+              orchestrator.dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`${name}:${text}`),
+                threadId: target,
+                messageId: MessageId.make(`${name}:${text}`),
+                createdBy: "user",
+                creationSource: "web",
+                text,
+                attachments: [],
+                modelSelection,
+                dispatchMode,
+              });
+            const promptFor = (target: ThreadId) =>
+              waitForIdle(target).pipe(
+                Effect.andThen(worker.drain()),
+                Effect.andThen(Ref.get(capturedTurns)),
+                Effect.map((turns) =>
+                  asks(turns.findLast((turn) => turn.threadId === target)!.text),
+                ),
+              );
+            const timeline = read.pipe(
+              Effect.map(({ visibleTurnItems }) =>
+                visibleTurnItems.flatMap(({ item }) =>
+                  item.type === "user_message" ? [item.text] : [],
+                ),
+              ),
+            );
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`${name}:create`),
+              threadId,
+              projectId,
+              createdBy: "user",
+              creationSource: "web",
+              title: name,
+              modelSelection: CODEX_MODEL_SELECTION,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+            });
+            const now = { type: "start_immediately" } as const;
+            yield* send("ASK_FIRST", CODEX_MODEL_SELECTION, now);
+            yield* send("ASK_QUEUED", CODEX_MODEL_SELECTION, { type: "queue_after_active" });
+            const daemon = yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+            yield* Deferred.await(started);
+            // The turn can only be restarted once its provider turn is stored.
+            const running = yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "turn-item.updated" && event.payload.type === "dynamic_tool",
+              ),
+              Stream.runHead,
+              Effect.andThen(read),
+            );
+            yield* Fiber.interrupt(daemon);
+            yield* send("ASK_REPLACEMENT", moved ? CLAUDE_MODEL_SELECTION : CODEX_MODEL_SELECTION, {
+              type: "restart_active",
+              targetRunId: running.runs[1]!.id,
+            });
+            // Only a message that was handed over can be replaced. This one was not.
+            const refused = yield* send("ASK_TOO_EARLY", CODEX_MODEL_SELECTION, {
+              type: "restart_active",
+              targetRunId: running.runs[1]!.id,
+            }).pipe(Effect.flip);
+            assert.include(String(refused.cause), "is starting and cannot be steered");
+            yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService.use(
+              (recovery) => recovery.recover,
+            );
+            const held = yield* read;
+            assert.equal(held.runs[1]!.status, "queued");
+            assert.deepEqual(yield* timeline, ["ASK_FIRST", "ASK_QUEUED"]);
+            yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+            yield* orchestrator.dispatch({
+              type: "queued-run.cancel",
+              commandId: CommandId.make(`${name}:delete`),
+              threadId,
+              runId: held.runs[1]!.id,
+            });
+            if (fate === "rolled back") {
+              const checkpoint = held.checkpoints.find(
+                ({ appRunOrdinal, status }) => appRunOrdinal === 1 && status === "ready",
+              )!;
+              yield* orchestrator.dispatch({
+                type: "checkpoint.rollback",
+                commandId: CommandId.make(`${name}:rollback`),
+                threadId,
+                scopeId: checkpoint.scopeId,
+                checkpointId: checkpoint.id,
+                restoreFiles: false,
+              });
+            }
+            yield* worker.drain();
+            const kept = fate === "kept" ? ["ASK_FIRST", "ASK_QUEUED"] : ["ASK_FIRST"];
+            assert.deepEqual(yield* timeline, kept);
+
+            yield* orchestrator.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make(`${name}:title`),
+              threadId,
+              regenerateTitle: true,
+            });
+            yield* worker.drain();
+            assert.deepEqual(titleRequests.map(asks), [kept]);
+
+            if (!switched && !moved) {
+              const session = (yield* read).providerThreads[0]!.providerSessionId;
+              if (session !== null) {
+                yield* orchestrator.dispatch({
+                  type: "provider-session.detach",
+                  commandId: CommandId.make(`${name}:detach`),
+                  threadId,
+                  providerSessionId: session,
+                });
+              }
+              yield* worker.drain();
+              yield* Ref.set(failResumeOnce, true);
+            }
+            yield* send(
+              "ASK_NEXT",
+              switched || (moved && !returns) ? CLAUDE_MODEL_SELECTION : CODEX_MODEL_SELECTION,
+              now,
+            );
+            // The session it left already has the whole conversation.
+            assert.deepEqual(
+              yield* promptFor(threadId),
+              returns ? ["ASK_NEXT"] : [...kept, "ASK_NEXT"],
+            );
+
+            const runId = (yield* read).runs.at(-1)!.id;
+            for (const sideChat of [false, true]) {
+              const target = ThreadId.make(`thread:${name}:${sideChat ? "side" : "fork"}`);
+              yield* orchestrator.dispatch({
+                type: "thread.fork",
+                createdBy: "user",
+                creationSource: "web",
+                commandId: CommandId.make(`${target}:create`),
+                sourceThreadId: threadId,
+                targetThreadId: target,
+                sourcePoint: { type: "run", runId },
+                ...(sideChat ? { sideChat } : {}),
+              });
+              const text = sideChat ? "ASK_SIDE" : "ASK_FORK";
+              yield* send(text, CLAUDE_MODEL_SELECTION, now, target);
+              assert.deepEqual(yield* promptFor(target), [...kept, "ASK_NEXT", text]);
+            }
+          }).pipe(
+            Effect.scoped,
+            Effect.provide(
+              ProviderRuntimeRecoveryService.layer.pipe(
+                Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+                Layer.provide(SecureRandom.layerWebCrypto),
+                Layer.provideMerge(
+                  ProviderReplayHarness.layerWithRegistry(
+                    {
+                      name,
+                      runtimePolicyOverride: {
+                        cwd,
+                        approvalPolicy: "never",
+                        sandboxPolicy: { type: "readOnly" },
+                      },
+                    },
+                    layerRegistry,
+                    {
+                      runEffectWorker: false,
+                      databaseLayer: layerDatabase,
+                      textGeneration: {
+                        generateThreadTitle: (input) =>
+                          Effect.sync(() => {
+                            titleRequests.push(input.message);
+                            return { title: "A title" };
+                          }),
+                      },
+                    },
+                  ),
+                ),
+                Layer.provideMerge(layerTitleProject(layerDatabase)),
+              ),
+            ),
+          );
+        }),
+      ),
   );
 });
