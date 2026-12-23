@@ -7,7 +7,7 @@ import type {
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { ChevronRightIcon, EllipsisIcon, SearchIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 
@@ -342,7 +342,7 @@ function LoadingRows() {
   );
 }
 
-function AvailableRow({
+const AvailableRow = memo(function AvailableRow({
   catalog,
   plugin,
   actions,
@@ -389,7 +389,7 @@ function AvailableRow({
       ) : null}
     </PluginRow>
   );
-}
+});
 
 function SourceRow({
   registry,
