@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   type AuthEnvironmentScope,
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
@@ -30,6 +31,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
@@ -98,8 +100,16 @@ const answer = (cited: number): ProjectCodeQueryResult => ({
   },
 });
 
+/** Holds the fake plugin in its activation until `resume`. */
+interface HeldStart {
+  readonly reached: Deferred.Deferred<void>;
+  readonly resume: Deferred.Deferred<void>;
+}
+
 /** The search text picks how the fake plugin behaves. */
-const fakePlugin = Effect.fnUntraced(function* (options: { readonly tool?: boolean } = {}) {
+const fakePlugin = Effect.fnUntraced(function* (
+  options: { readonly tool?: boolean; readonly held?: HeldStart } = {},
+) {
   const started = yield* Deferred.make<void>();
   const answerSlow = yield* Deferred.make<void>();
   const operation = defineFeatureOperation({
@@ -163,7 +173,13 @@ const fakePlugin = Effect.fnUntraced(function* (options: { readonly tool?: boole
         releaseId: release.releaseId,
         hostApiVersion: release.hostApiVersion,
         target: "node",
-        activate: Effect.succeed([handler]),
+        activate: Effect.gen(function* () {
+          if (options.held) {
+            yield* Deferred.succeed(options.held.reached, undefined);
+            yield* Deferred.await(options.held.resume);
+          }
+          return [handler];
+        }),
       },
     });
   return { release, load, started, answerSlow };
@@ -201,6 +217,7 @@ interface Selected {
   readonly configured?: string;
   readonly enabled?: boolean;
   readonly tool?: boolean;
+  readonly held?: HeldStart;
 }
 
 const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
@@ -322,7 +339,14 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
     );
     return yield* client[WS_METHODS.projectCodeQuery](input(text));
   });
-  return { mcp, ws, warnings, started: plugin.started, answerSlow: plugin.answerSlow };
+  return {
+    mcp,
+    ws,
+    warnings,
+    started: plugin.started,
+    answerSlow: plugin.answerSlow,
+    runtime: Context.get(context, FeatureRuntime.FeatureRuntime),
+  };
 });
 
 describe("saved-thread code queries through a plugin", () => {
@@ -381,6 +405,25 @@ describe("saved-thread code queries through a plugin", () => {
         code.warnings.filter((warning) => String(warning).includes("saved threads will fail")),
       ).toEqual(unusable ? [expect.anything()] : []);
       if (unusable) expect(String(code.warnings)).toContain(message);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("answers once a slow plugin has started, without a restart", () =>
+    Effect.gen(function* () {
+      const held = { reached: yield* Deferred.make<void>(), resume: yield* Deferred.make<void>() };
+      const pending = yield* Effect.forkChild(setup({ held }));
+      yield* Deferred.await(held.reached);
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      const code = yield* Fiber.join(pending);
+      expect(yield* code.mcp("any")).toContain("still starting");
+      expect(String(code.warnings)).not.toContain("saved threads will fail");
+      yield* Deferred.succeed(held.resume, undefined);
+      yield* code.runtime.catalogChanges.pipe(
+        Stream.filter(([plugin]) => plugin?.available === true),
+        Stream.runHead,
+      );
+      expect(JSON.parse(yield* code.mcp("any"))).toMatchObject({ operation: "search" });
+      expect(yield* code.ws("any")).toMatchObject({ operation: "search" });
     }).pipe(Effect.scoped),
   );
 

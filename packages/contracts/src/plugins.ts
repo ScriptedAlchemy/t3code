@@ -12,7 +12,11 @@ const Identifier = Schema.String.check(
 export const PLUGIN_OPERATION_MAX_BYTES = 65_536;
 export const PLUGIN_OPERATION_MAX_DEADLINE_MS = 30_000;
 export const PLUGIN_OPERATION_DEFAULT_DEADLINE_MS = 10_000;
-/** How long one plugin may take to start, on the server or in a client. Waiting for its dependencies is not counted. */
+/**
+ * How long a host waits for one plugin to start, not counting its dependencies. The server then goes on
+ * without it and lets the attempt continue in the background. A client stops the plugin's services,
+ * and starts them again only after the last view closes and a new one opens.
+ */
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
 export const fitsPluginOperation = (value: Schema.Json) =>
@@ -290,11 +294,23 @@ const NavigationPageSearchTerms = Schema.Record(
 
 export const ServerFeaturePlugin = Schema.Struct({
   pluginId: Identifier,
+  /** What the plugin calls its main page or panel. */
+  title: Schema.optionalKey(Schema.NonEmptyString),
   releaseId: Identifier,
   hostApiVersion: Identifier,
   /** An active project worker can supply canonical owners of pending requests. */
   projectExecutionEvidence: Schema.optionalKey(Schema.Struct({ includeArchived: Schema.Boolean })),
   available: Schema.Boolean,
+  /** Why an enabled plugin is not available yet. Absent once it is, or when it is off. */
+  startup: Schema.optionalKey(
+    Schema.Struct({
+      /** `changed`: the saved selection no longer holds this release, so a restart decides. */
+      status: Schema.Literals(["starting", "waiting", "failed", "changed"]),
+      phase: Schema.Literals(["load", "activate"]),
+      /** False for a `failed` plugin that only a restart can start again. */
+      canRetry: Schema.Boolean,
+    }),
+  ),
   generation: Schema.optionalKey(Identifier),
   operations: Schema.Array(FeatureOperationDeclaration),
   navigationPageSearchTerms: Schema.optionalKey(NavigationPageSearchTerms),

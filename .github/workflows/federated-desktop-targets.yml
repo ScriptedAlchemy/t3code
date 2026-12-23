@@ -9,6 +9,8 @@ on:
       - scripts/build-desktop-artifact.ts
       - scripts/prepare-server-compile-cache.cjs
       - scripts/lib/server-compile-cache.ts
+      - apps/server/src/cliCompileCache.ts
+      - apps/server/src/compileCache.test.ts
       - scripts/provider-plugin-smoke-selection.ts
       - scripts/smoke-desktop-app.ts
       - scripts/fixtures/desktop-launch/**
@@ -160,6 +162,20 @@ jobs:
           node scripts/smoke-desktop-app.ts --executable "${candidates[0]}" --federated-provider-fixture \
             --provider-release-mismatch --artifacts-dir "$evidence/mismatched" || failed=1
           exit "$failed"
+
+      # A wrong guess at Node's cache file names only makes starts slower, so nothing else reports it.
+      # Node names files differently when the cache is on another drive: test both C: and D:.
+      - name: Check that the server trusts its compile cache on Windows
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        working-directory: apps/server
+        run: |
+          foreach ($temp in $env:TEMP, $env:RUNNER_TEMP) {
+            $env:TEMP = $temp
+            $env:TMP = $temp
+            vp test run src/compileCache.test.ts -t "the next server"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Retain desktop launch evidence
         if: always() && steps.launch.outcome != 'skipped'

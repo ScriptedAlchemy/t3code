@@ -98,7 +98,9 @@ function setup() {
   const held: ScopedThreadRef[] = [];
   const released: ScopedThreadRef[] = [];
   let ownerLoad: Promise<void> | undefined;
+  const ownerUpdate = Promise.withResolvers<EnvironmentThreadState>();
   const io: ProjectRuntimeRequestIo = {
+    limit: "300 millis",
     membership: (_environmentId, threadIds) =>
       Effect.sync(() => {
         membershipReads.push([...threadIds]);
@@ -112,11 +114,15 @@ function setup() {
     },
     owner: (target) => states.get(target.threadId) ?? EMPTY_ENVIRONMENT_THREAD_STATE,
     ownerChanges: (target) =>
-      Stream.fromEffect(
-        Effect.promise(async () => {
-          await ownerLoad;
-          return states.get(target.threadId) ?? EMPTY_ENVIRONMENT_THREAD_STATE;
-        }),
+      Stream.concat(
+        Stream.fromEffect(
+          Effect.promise(async () => {
+            await ownerLoad;
+            return states.get(target.threadId) ?? EMPTY_ENVIRONMENT_THREAD_STATE;
+          }),
+        ),
+        // Live detail stays open for updates after the first state.
+        Stream.fromEffect(Effect.promise(() => ownerUpdate.promise)),
       ),
   };
   const mainDocument = { title: "main" } as Document;
@@ -183,6 +189,7 @@ function setup() {
   const open = createPageRequestAction(host);
   const target = scopeThreadRef(environmentId, owner);
   return {
+    host,
     open,
     request: (threadId = owner, requestId: string = wanted) =>
       open({ kind: "runtime-request", environmentId, threadId, requestId, projectId }),
@@ -214,6 +221,10 @@ function setup() {
       const load = Promise.withResolvers<void>();
       ownerLoad = load.promise;
       return load.resolve;
+    },
+    updateOwner: (state: EnvironmentThreadState) => {
+      states.set(owner, state);
+      ownerUpdate.resolve(state);
     },
     leaveRoute: () => {
       routed = null;
@@ -264,6 +275,32 @@ describe("project page request travel", () => {
     expect(fixture.focus).not.toHaveBeenCalled();
   });
 
+  it("checks the page thread and another project's owner against their own projects", async () => {
+    using fixture = setup();
+    fixture.membership.set(owner, otherProjectId);
+    fixture.states.set(owner, liveThread(owner, [pending(wanted)], otherProjectId));
+    const open = createPageRequestAction({
+      ...fixture.host,
+      projectId: otherProjectId,
+      sourceProjectId: projectId,
+    });
+    const request = {
+      kind: "runtime-request",
+      environmentId,
+      projectId: otherProjectId,
+      threadId: owner,
+      requestId: wanted,
+    } as const;
+    fixture.membership.set(pageThread, otherProjectId);
+    await expect(open(request)).resolves.toEqual({ status: "refused", reason: "unavailable" });
+    expect(fixture.routes).toEqual([]);
+    fixture.membership.set(pageThread, projectId);
+    const result = open(request);
+    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    fixture.lifecycle().onSettled("focused");
+    await expect(result).resolves.toEqual({ status: "completed" });
+  });
+
   it("refuses when the page thread scope belongs to another project", async () => {
     using fixture = setup();
     fixture.membership.set(pageThread, otherProjectId);
@@ -307,9 +344,59 @@ describe("project page request travel", () => {
     expect(fixture.membershipReads).toEqual([]);
   });
 
-  it("refuses a request that is no longer pending without selecting another one", async () => {
+  it("waits for a request that a retained copy of the thread does not have yet", async () => {
     using fixture = setup();
     fixture.states.set(owner, liveThread(owner, [pending(earlier)]));
+    const result = fixture.request();
+    await vi.waitFor(() => expect(fixture.held).toHaveLength(1));
+    await settled();
+    fixture.updateOwner(liveThread(owner, [pending(earlier), pending(wanted)]));
+    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    fixture.lifecycle().onSettled("focused");
+    await expect(result).resolves.toEqual({ status: "completed" });
+  });
+
+  it("opens a pending request whose thread starts catching up during the last project check", async () => {
+    using fixture = setup();
+    const read = fixture.membership.get.bind(fixture.membership);
+    using _reads = vi.spyOn(fixture.membership, "get").mockImplementation((threadId) => {
+      // The second check runs after the retained copy has shown the pending request.
+      if (fixture.membershipReads.length === 2)
+        fixture.states.set(owner, {
+          ...liveThread(owner, [pending(wanted)]),
+          status: "synchronizing",
+        });
+      return read(threadId);
+    });
+    const result = fixture.request();
+    await vi.waitFor(() => expect(fixture.membershipReads).toHaveLength(2));
+    await settled();
+    expect(fixture.routes).toEqual([]);
+    fixture.updateOwner(liveThread(owner, [pending(wanted)]));
+    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    fixture.lifecycle().onSettled("focused");
+    await expect(result).resolves.toEqual({ status: "completed" });
+  });
+
+  it("keeps a pending request available while its thread catches up", async () => {
+    using fixture = setup();
+    const result = fixture.request();
+    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    fixture.states.set(owner, {
+      ...liveThread(owner, [pending(wanted)]),
+      status: "synchronizing",
+    });
+    expect(fixture.lifecycle().isAvailable()).toBe(true);
+    fixture.lifecycle().onSettled("focused");
+    await expect(result).resolves.toEqual({ status: "completed" });
+  });
+
+  it("refuses an answered request at once without selecting another one", async () => {
+    using fixture = setup();
+    fixture.states.set(
+      owner,
+      liveThread(owner, [pending(earlier), { ...pending(wanted), status: "resolved" }]),
+    );
 
     await expect(fixture.request()).resolves.toEqual({ status: "refused", reason: "unavailable" });
     expect(fixture.routes).toEqual([]);

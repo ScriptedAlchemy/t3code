@@ -120,7 +120,11 @@ export const servedBindings = (
   previews: FeaturePreviews.FeaturePreviews["Service"] | undefined,
 ) => dispatch.tools.filter((binding) => previews !== undefined || !isPreviewObservation(binding));
 
-export const describeFeatureTools = (bindings: ReadonlyArray<FeatureToolBinding>) => {
+export const describeFeatureTools = (
+  bindings: ReadonlyArray<FeatureToolBinding>,
+  /** Every plugin's tools, read live: they share one click tool. */
+  served: () => ReadonlyArray<FeatureToolBinding> = () => bindings,
+) => {
   const previewBindings = bindings.filter(isPreviewObservation);
   const operations = bindings.map(peerOperation);
   const tools = bindings.map((binding, index) => {
@@ -224,8 +228,9 @@ export const describeFeatureTools = (bindings: ReadonlyArray<FeatureToolBinding>
       McpSchema.EnabledWhen,
       () =>
         !McpInvocationContext.linkedCallersOnly() &&
-        previewBindings.some(
+        served().some(
           (binding) =>
+            isPreviewObservation(binding) &&
             binding.isCurrent() &&
             (binding.pluginId !== PEEKABOO_PLUGIN_ID || McpInvocationContext.hasPeekaboo()),
         ),
@@ -243,10 +248,11 @@ export const make = (
   commits: DomainCommit.DomainCommit["Service"] | undefined,
   previews?: FeaturePreviews.FeaturePreviews["Service"],
   peekabooAccess?: PeekabooAccess.PeekabooAccess["Service"],
+  served?: () => ReadonlyArray<FeatureToolBinding>,
 ) => {
   const bindings: ReadonlyArray<FeatureToolBinding> = servedBindings(dispatch, previews);
   const { toolkit, tools, operations, previewBindings, peerTargets, previewClick } =
-    describeFeatureTools(bindings);
+    describeFeatureTools(bindings, served);
   const clickPreview = Effect.fn("FeatureMcpTool.clickPreview")(function* (
     input: typeof previewClickInput.Type,
   ) {

@@ -43,7 +43,12 @@ export type WorkspaceResource = ResourceScope &
       }
     | { readonly kind: "thread"; readonly targetThreadId: string }
     /** threadId is the canonical request owner, including requests from native child agents. */
-    | { readonly kind: "runtime-request"; readonly requestId: string }
+    | {
+        readonly kind: "runtime-request";
+        readonly requestId: string;
+        /** The owner's project when it is not the caller's. It must be listed for navigation. */
+        readonly projectId?: string;
+      }
     | {
         readonly kind: "pull-request";
         readonly repository: string;
