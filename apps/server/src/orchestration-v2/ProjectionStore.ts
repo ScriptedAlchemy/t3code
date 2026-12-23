@@ -130,6 +130,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as RemovalGuards from "./RemovalGuards.ts";
 import type * as Statement from "effect/sql/Statement";
 
 import { turnStartHistoryTypes } from "@t3tools/provider-core/server/conversationEvidence";
@@ -233,6 +234,15 @@ export class ProjectionStoreReadError extends Schema.TaggedError<ProjectionStore
 ) {
   override get message(): string {
     return `Failed to read orchestration projection for thread ${this.threadId}.`;
+  }
+}
+
+export class ProjectionStoreFilesError extends Schema.TaggedError<ProjectionStoreFilesError>()(
+  "ProjectionStoreFilesError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Failed to decide which stored files are still used.";
   }
 }
 
@@ -776,6 +786,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options?: { readonly includeShownByLiveFork?: boolean },
   ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
+  /** Claims the files no live thread or fork uses, so they can be removed. */
+  readonly claimUnusedFiles: (
+    attachmentIds: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreFilesError>;
   readonly getThreadHistoryPage: (
     threadId: ThreadId,
     cursor: string,
@@ -10221,6 +10235,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
+    const claimUnusedFiles: ProjectionStoreV2Shape["claimUnusedFiles"] = (attachmentIds) =>
+      RemovalGuards.claimUnusedFiles(attachmentIds, (threadId) =>
+        lastRunsShownByLiveForks(threadId, threadId).pipe(Effect.map((shown) => shown.with_fork)),
+      ).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError((cause) => new ProjectionStoreFilesError({ cause })),
+      );
+
     const getMessagesById = Effect.fn("ProjectionStore.getMessagesById")(
       function* (threadId: ThreadId, messageIds: ReadonlyArray<MessageId>) {
         if (messageIds.length === 0)
@@ -14516,6 +14538,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       searchThread: readOnReader(searchThread),
       searchThreadStream,
       getThreadAttachmentIds: readOnReader(getThreadAttachmentIds),
+      claimUnusedFiles,
     } satisfies ProjectionStoreV2Shape;
   }),
 );

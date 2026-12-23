@@ -7,11 +7,9 @@ import * as FeatureToolkit from "../../apps/server/src/mcp/toolkits/features/too
 import { compileFeatureOperations } from "../../apps/server/src/plugins/FeatureRuntime.ts";
 import { compileFeatureTools } from "../../apps/server/src/plugins/FeatureToolDispatch.ts";
 import { implementFeatureOperation } from "../../packages/plugin-api/src/featureServer.ts";
-import { resultsOperation, WORKER_ID } from "../../packages/plugin-tla-ts/src/operation.ts";
-import { tlaRelease } from "../../packages/plugin-tla-ts/src/release.ts";
+import { resultsOperation, tlaRelease as release } from "../../apps/server/testkit/FeatureTools.ts";
 import type { SampleRun } from "./run.ts";
 
-const release = tlaRelease({ localId: WORKER_ID, version: 1 }, "file:///fixture/mf-manifest.json");
 const offline = () => Effect.die("An offline eval must never run a feature operation.");
 const bindings = compileFeatureTools(
   release,

@@ -72,7 +72,7 @@ export function parsePluginRegistry(bytes: Uint8Array, source: string): PluginRe
   try {
     registry = decodeRegistry(parseJson(bytes));
   } catch (cause) {
-    throw new Error("This address does not serve a T3 Code plugin registry.", { cause });
+    throw new Error("This address does not serve a list of T3 Code plugins.", { cause });
   }
   const seen = new Set<string>();
   // An unknown kind belongs to a newer T3 Code, so it must not hide the others.
@@ -100,8 +100,10 @@ export function parsePluginRegistry(bytes: Uint8Array, source: string): PluginRe
   });
   const unreadable = known.length - plugins.length;
   if (unreadable === 0) return { name: registry.name, plugins };
+  if (plugins.length === 0) {
+    throw new Error("T3 Code cannot read any of the plugins this source lists.");
+  }
   const problem = `T3 Code cannot read ${unreadable} of the ${known.length} plugins this source lists.`;
-  if (plugins.length === 0) throw new Error(problem);
   return { name: registry.name, plugins, problem };
 }
 

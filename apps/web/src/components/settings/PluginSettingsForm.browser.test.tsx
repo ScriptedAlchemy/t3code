@@ -68,10 +68,10 @@ it("keeps a saved key unless it is replaced or removed, and forgets the test aft
   await using _screen = await render(<Host edits={edits} />);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
 
-  await button("Test").click();
+  await button("Test Home").click();
   await expect.element(page.getByText("Connected.")).toBeVisible();
 
-  await button("Edit").click();
+  await button("Edit Home").click();
   for (const name of ["API key", "Token"]) {
     const field = page.getByRole("textbox", { name, exact: true });
     await field.fill("typed by mistake");
@@ -84,7 +84,7 @@ it("keeps a saved key unless it is replaced or removed, and forgets the test aft
   expect(edits.at(-1)).not.toHaveProperty("values.token");
   await expect.element(page.getByText("Connected.")).not.toBeInTheDocument();
 
-  await button("Edit").click();
+  await button("Edit Home").click();
   await button("Remove the saved value").click();
   await button("Save").click();
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();

@@ -124,6 +124,20 @@ const incompatible = (release: ProviderPluginRelease) => {
   }
 };
 
+const dependencyProblems: ReadonlyArray<readonly [code: string, problem: string]> = [
+  ["dependency-cycle", "This plugin and another plugin each wait for the other to start."],
+  [
+    "ambiguous-service:",
+    "More than one enabled plugin provides something this plugin needs. Disable one of them.",
+  ],
+  ["missing-service:", "This plugin needs another plugin that is not installed or is disabled."],
+  ["unavailable-provider:", "Another plugin that this one needs could not start."],
+];
+
+/** The feature installer reports a dependency failure as a code for programs. */
+const featureProblem = (reason: string | undefined) =>
+  dependencyProblems.find(([code]) => reason?.startsWith(code))?.[1] ?? reason;
+
 export class PluginCatalog extends Context.Service<
   PluginCatalog,
   {
@@ -238,7 +252,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         };
       }),
       ...(feature?.plugins ?? []).map(({ enabled, release, lockSha256 }): Installed => {
-        const unavailable = reason(feature!, release.pluginId);
+        const unavailable = featureProblem(reason(feature!, release.pluginId));
         const companion = feature!.companions.find(({ pluginId }) => pluginId === release.pluginId);
         return {
           kind: "feature",
@@ -444,7 +458,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     if (!plugin) return yield* fail(`Plugin '${pluginId}' is not installed.`);
     if (matches.length > 1) {
       return yield* fail(
-        `'${pluginId}' is installed as a provider and as a feature. Use t3 plugins to change one.`,
+        `A provider plugin and an app plugin named '${pluginId}' are both installed. Use the t3 plugins command to change one.`,
       );
     }
     yield* requireEditable(plugin.kind);
@@ -456,7 +470,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     pluginId: string,
   ) {
     const [registry] = yield* registries.read({ id: registryId });
-    if (!registry) return yield* fail("This registry is not in the list.");
+    if (!registry) return yield* fail("This source is not in the list.");
     const { status, plugins } = registry;
     if (!status.enabled) return yield* fail(`Turn on ${status.name} to install from it.`);
     const entry = plugins.find((item) => item.pluginId === pluginId);
@@ -464,7 +478,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       return yield* fail(
         status.problem === undefined
           ? `${status.name} does not list '${pluginId}'.`
-          : `Cannot read ${status.name}. ${status.problem}`,
+          : `Could not find '${pluginId}' in ${status.name}. ${status.problem}`,
       );
     }
     if (entry.problem !== undefined) return yield* fail(entry.problem);
@@ -477,7 +491,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const current = installed.plugins.find((item) => item.pluginId === pluginId);
     if (current && current.kind !== entry.kind) {
       return yield* fail(
-        `Another kind of plugin named '${pluginId}' is installed. Remove it first.`,
+        `Another kind of plugin named '${pluginId}' is installed. Uninstall it first.`,
       );
     }
     const record = current && recordOf(records, current);
@@ -485,7 +499,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     // The record also covers a registry that was removed since.
     if (record ? record.registryUrl !== status.url : origin && origin.status.id !== registryId) {
       return yield* fail(
-        `${entry.title} was installed from ${origin?.status.name ?? record?.registryName}. Remove it before you install it from ${status.name}.`,
+        `${entry.title} was installed from ${origin?.status.name ?? record?.registryName}. Uninstall it before you install it from ${status.name}.`,
       );
     }
     const { url, sha256 } = entry;
@@ -608,7 +622,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     yield* requireEditable(kind);
     const revision = yield* rollbackRevision(kind);
     const { plugins, savedEditor } = yield* readInstalled(kind);
-    if (!plugins.length) return yield* fail("There is no previous plugin selection to restore.");
+    if (!plugins.length) return yield* fail("There is no earlier setup to go back to.");
     const records = yield* registries.installs;
     return {
       revision,
@@ -670,7 +684,9 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           input.revision !== undefined &&
           input.revision !== (yield* rollbackRevision(input.kind))
         ) {
-          return yield* fail("The plugin selection changed. Review the rollback again.");
+          return yield* fail(
+            "Your plugins changed in the meantime. Select Roll back again to review the change.",
+          );
         }
         yield* input.kind === "provider"
           ? providers.rollback()

@@ -8754,7 +8754,8 @@
   "d4c2ae84e841347e": ["To usuwa ", ["count"], " zgrupowanych wpisów projektów."],
   "883dcb0264d65bf1": "Te wątki i wszystkie zarchiwizowane wątki zostają usunięte z T3 Code. Sesje dostawców są zachowane.",
   "f8991a490732b907": "Wszystkie zarchiwizowane wątki zostają usunięte z T3 Code. Sesje dostawców są zachowane.",
-  "bebcd316dae945d9": "To usuwa tylko wpisy projektów, a nie pliki na dysku.",
+  "f0f93e6377406b2d": "Dane zapisane przez wtyczki dla tego projektu również zostaną usunięte. Pliki na dysku pozostaną.",
+  "4fa595c89e45eb46": "Dane zapisane przez wtyczki dla tego checkoutu również zostaną usunięte. Pliki na dysku pozostaną.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają bez zmian.",
   "0e54bead1984a4c7": "Tej akcji nie można cofnąć.",
   "59cc440ad0fe73ac": [
@@ -8920,7 +8921,21 @@
   "0a4087a49999bc9d": "Wbudowany czat",
   "a7cf1b9a8ae7570b": "Rozpoczyna nowe wątki jako zwykłe czaty.",
   "e924b08b4c9577cc": "Domyślna dystrybucji",
-  "d491007c7a99a079": "Domyślna dystrybucji (nie zadeklarowana przez ten serwer)",
+  "245d86d821ce389b": [
+    "Domyślna dystrybucji nie może działać w: ",
+    ["environments"],
+    ". Nowe wątki, które jej używają, są tam odrzucane."
+  ],
+  "f4e0ab0625ab5237": [
+    "Domyślna dystrybucji nie jest zadeklarowana w: ",
+    ["environments"],
+    ". Nowe wątki, które jej używają, są tam odrzucane."
+  ],
+  "c16414475330f80b": [
+    "Nie wiadomo, czy domyślna dystrybucji jest zadeklarowana w: ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Uruchamianie",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " w ", ["elapsed"]],
@@ -13279,8 +13294,8 @@
   "ae211d5b43d0bd29": "Ukrywa projekt w listach wyboru projektów. Wątki i pliki są zachowywane.",
   "fbc4eeaff3065c7c": "Niebezpieczeństwo",
   "728196a992e71c49": "Usuń ten projekt wszędzie",
-  "d58cd2a76b084587": "Usuwa wpisy checkoutu wybranej maszyny i ich wątki. Inne maszyny i pliki na dysku pozostają nietknięte.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Usuwa wpisy checkoutu wybranej maszyny, ich wątki i zapisane dane wtyczek. Inne maszyny i pliki na dysku pozostają nietknięte.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
@@ -13288,22 +13303,22 @@
         "few": [
           "Usuwa wszystkie ",
           ["count"],
-          " wpisy checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."
+          " wpisy checkoutów, ich wątki i zapisane dane wtyczek na każdej maszynie. Pliki na dysku pozostają nietknięte."
         ],
         "many": [
           "Usuwa wszystkie ",
           ["count"],
-          " wpisów checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."
+          " wpisów checkoutów, ich wątki i zapisane dane wtyczek na każdej maszynie. Pliki na dysku pozostają nietknięte."
         ],
         "other": [
           "Usuwa wszystkie ",
           ["count"],
-          " wpisów checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."
+          " wpisów checkoutów, ich wątki i zapisane dane wtyczek na każdej maszynie. Pliki na dysku pozostają nietknięte."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Usuwa wpis projektu i jego wątki. Pliki na dysku pozostają nietknięte.",
+  "e02c97ba72a92cc5": "Usuwa wpis projektu, jego wątki i zapisane dane wtyczek. Pliki na dysku pozostają nietknięte.",
   "f6847180c0cc3391": ["Usuń checkout ", ["path"]],
   "82c158f932fbb0db": "Wybierz projekt filtrem powyżej, aby zarządzać jego nazwą, checkoutami i usuwaniem.",
   "fa38c677c3af4f00": "Ten projekt nie ma checkoutu na wybranych połączonych środowiskach. Zmień filtr powyżej.",

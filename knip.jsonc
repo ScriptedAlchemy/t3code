@@ -223,21 +223,11 @@
       "includeEntryExports": true,
       "ignore": ["content/**"],
     },
-    "packages/plugin-pr-lens": {
-      "includeEntryExports": true,
-      "entry": ["src/client.tsx!"],
-      "ignoreIssues": { "src/client.tsx": ["exports"] },
-    },
     "packages/provider-cursor": {
       "includeEntryExports": true,
       // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.
       "entry": ["src/federation/{client,server}.ts!"],
       "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
-    },
-    "packages/plugin-composer-layout": {
-      "includeEntryExports": true,
-      "entry": ["src/client.tsx!"],
-      "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
     "examples/plugin-browser-action": {
       "includeEntryExports": true,
@@ -272,27 +262,6 @@
         "src/threadPolicyControls.tsx": ["exports"],
         "src/context{Notes,Policy}Server.ts": ["exports"],
       },
-    },
-    "packages/plugin-follow": {
-      "includeEntryExports": true,
-      "entry": ["src/client.tsx!"],
-      "ignoreIssues": { "src/client.tsx": ["exports"] },
-    },
-    "packages/plugin-draft-action": {
-      "includeEntryExports": true,
-      "entry": ["src/client.tsx!"],
-      "ignoreIssues": { "src/client.tsx": ["exports"] },
-    },
-    "packages/plugin-peekaboo": {
-      "entry": ["src/server.ts!"],
-    },
-    "packages/plugin-tla-ts": {
-      "entry": ["src/{server,thread,worker}.ts!"],
-    },
-    "packages/plugin-tracedecay-search": {
-      "includeEntryExports": true,
-      "entry": ["src/{client,server}.{ts,tsx}!"],
-      "ignoreIssues": { "src/{client,server}.{ts,tsx}": ["exports"] },
     },
     "examples/provider-fixture": {
       "includeEntryExports": true,

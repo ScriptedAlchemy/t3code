@@ -60,6 +60,7 @@ export function PluginToolApprovals({
         return (
           <SettingsRow
             key={codexMcpToolApprovalKey(approval)}
+            className="wrap-anywhere"
             title={toolId}
             description={detail}
             control={
