@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, type RuntimeMode, ThreadId } from "@t3tools/contracts";
 import { AcpScript, makeAcpContractDriver } from "@t3tools/provider-acp/testing";
 import { FxSettings } from "@t3tools/provider-fx/settings";
@@ -112,6 +112,7 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
   readonly loadSessionId?: string;
   /** Then starts a turn on this model. */
   readonly turnModel?: string;
+  readonly steer?: string;
 }) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -168,7 +169,21 @@ const openFxSession = Effect.fn("openFxSession")(function* (input: {
     });
     if (input.turnModel === undefined) return harness.capabilities;
     const thread = yield* harness.ensureThread();
-    yield* thread.turn("Say hello", { modelSelection: selectionOn(input.turnModel) });
+    const turn = yield* thread.startTurn("Say hello", {
+      modelSelection: selectionOn(input.turnModel),
+    });
+    if (input.steer !== undefined) {
+      yield* turn.awaitStarted();
+      const id = yield* turn.steer(input.steer);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.status !== "pending")
+          .map((e) => [e.messageId, e.status, e.deliveryUnknown]),
+        [[id, "completed", undefined]],
+      );
+    } else yield* turn.awaitTerminal();
     yield* harness.assertCanonicalInvariants();
     return harness.capabilities;
   }).pipe(Effect.scoped);
@@ -204,6 +219,38 @@ AdapterContract.suite(
 );
 
 describe("FxAdapter", () => {
+  it.effect("confirms one accepted FX prompt steer before a clean end", () =>
+    openFxSession({
+      scenario: "live-steer",
+      runtimeMode: "approval-required",
+      turnModel: "default",
+      steer: "Change course",
+      frames: [
+        AcpScript.outbound("initialize"),
+        AcpScript.answer("initialize", {
+          protocolVersion: 1,
+          agentCapabilities: { _meta: { fx: { steering: true } } },
+          agentInfo: { name: "fx", version: "0.0.18" },
+          authMethods: [],
+        }),
+        AcpScript.outbound("session/new"),
+        AcpScript.answer(
+          "session/new",
+          fxSession({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES }),
+        ),
+        ...setConfig("mode", "ask", fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES })),
+        AcpScript.outbound("session/prompt"),
+        AcpScript.outbound("session/prompt", {
+          sessionId: SESSION_ID,
+          prompt: [{ type: "text", text: "Change course" }],
+          _meta: { fx: { steer: true } },
+        }),
+        AcpScript.answer("session/prompt", { stopReason: "end_turn" }),
+        AcpScript.answer("session/prompt", { stopReason: "end_turn" }),
+      ],
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.effect("runs Auto as `code` on 0.0.13, and Auto and Full access as fx names them later", () =>
     Effect.forEach(
       [

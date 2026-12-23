@@ -1,3 +1,4 @@
+import { UNCONFIRMED_DELIVERY_TITLES } from "@t3tools/shared/orchestrationV2Timeline";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -205,8 +206,8 @@ export const make = Effect.gen(function* () {
   };
 
   /**
-   * A run is marked running before its provider accepts the prompt, so only a provider turn of
-   * one of its attempts proves the prompt arrived. Recovery treats the others as never started.
+   * No recorded provider turn means no acknowledgement. Keep the original stored status for
+   * delivery decisions: running already crossed the point where the prompt could be sent.
    */
   const rewindUnacceptedRuns = Effect.fn("ProviderRuntimeRecoveryService.rewindUnacceptedRuns")(
     function* (stored: ProjectionStore.ProjectionRuntimeRecoveryState) {
@@ -245,10 +246,8 @@ export const make = Effect.gen(function* () {
       };
       accept(projection.providerTurns);
       if (unaccepted.size === 0) return projection;
-      for (const attempt of projection.attempts) {
-        if (unaccepted.has(attempt.runId)) runIdByAttempt.set(attempt.id, attempt.runId);
-      }
-      // The recovery projection omits ended provider turns, such as one a steer replaced.
+      // The recovery projection omits ended provider turns. Only a turn for the current
+      // attempt acknowledges its prompt. A superseded attempt acknowledged different input.
       accept(
         (yield* projections
           .getThreadRecords(projection.thread.id, ["providerTurns"], {
@@ -490,9 +489,16 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
-      // A saved user message the provider never accepted stays available through the held queue.
-      const retryableRuns = unstartedRuns.filter((run) =>
-        retryableMessageIds.has(run.userMessageId),
+      const unconfirmed = new Set(
+        stored.runs.flatMap((run) =>
+          (run.status === "running" || stored.possiblySentRunIds?.has(run.id)) &&
+          retryableMessageIds.has(run.userMessageId)
+            ? [run.id]
+            : [],
+        ),
+      );
+      const retryableRuns = unstartedRuns.filter(
+        (run) => retryableMessageIds.has(run.userMessageId) && !unconfirmed.has(run.id),
       );
       // Nobody reviews a delegated, agent-sent or scheduled prompt, or a restart continuation, so
       // it is sent again instead. The same run keeps its pending context handoff.
@@ -606,12 +612,12 @@ export const make = Effect.gen(function* () {
         }
       }
       const retryableItems =
-        retryableRuns.length === 0
+        retryableRuns.length === 0 && unconfirmed.size === 0
           ? []
           : (yield* projections
               .getThreadRecords(projection.thread.id, ["turnItems"], {
                 turnItemTypes: ["user_message"],
-                turnItemRunIds: retryableRuns.map((run) => run.id),
+                turnItemRunIds: [...retryableRuns.map((run) => run.id), ...unconfirmed],
               })
               .pipe(
                 Effect.mapError(
@@ -631,14 +637,17 @@ export const make = Effect.gen(function* () {
           threadId: projection.thread.id,
           ...(item.runId === null ? {} : { runId: item.runId }),
           occurredAt: now,
-          payload: {
-            ...item,
-            inputIntent: "queued_turn",
-            status: "pending",
-            startedAt: null,
-            completedAt: null,
-            updatedAt: now,
-          },
+          payload:
+            item.runId !== null && unconfirmed.has(item.runId)
+              ? cancelledItem(item, now)
+              : {
+                  ...item,
+                  inputIntent: "queued_turn",
+                  status: "pending",
+                  startedAt: null,
+                  completedAt: null,
+                  updatedAt: now,
+                },
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
@@ -647,7 +656,7 @@ export const make = Effect.gen(function* () {
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
       for (const [index, run] of heldRuns.entries()) {
-        if (bufferedMessageIds.has(run.userMessageId)) {
+        if (unconfirmed.has(run.id) || bufferedMessageIds.has(run.userMessageId)) {
           runs.push(run);
           continue;
         }
@@ -761,7 +770,13 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+          payload: {
+            ...run,
+            status: "cancelled",
+            ...(run.queueHeld ? { queueHeld: false } : {}),
+            queuePosition: null,
+            completedAt: now,
+          },
         });
         for (const attempt of projection.attempts.filter(
           (candidate) =>
@@ -869,8 +884,14 @@ export const make = Effect.gen(function* () {
             payload: cancelledItem(item, now),
           });
         }
-        // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain.
-        if (run.status === "queued" || unsentResumeRunIds.includes(run.id)) continue;
+        if (
+          (run.status === "queued" && !unconfirmed.has(run.id)) ||
+          unsentResumeRunIds.includes(run.id)
+        )
+          continue;
+        const uncertainPrompt = unconfirmed.has(run.id)
+          ? queuedMessages.find((message) => message.id === run.userMessageId)
+          : undefined;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -891,12 +912,18 @@ export const make = Effect.gen(function* () {
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
             status: "completed",
-            title: trigger === "startup" ? "Server restarted" : "Server shut down",
+            title: uncertainPrompt
+              ? UNCONFIRMED_DELIVERY_TITLES.message
+              : trigger === "startup"
+                ? "Server restarted"
+                : "Server shut down",
             startedAt: now,
             completedAt: now,
             updatedAt: now,
             type: "system_notice",
-            message: detail,
+            message: uncertainPrompt
+              ? `Resend your message if you still need it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
+              : detail,
           },
         });
       }
@@ -1229,6 +1256,30 @@ export const make = Effect.gen(function* () {
     let stoppedSessions = 0;
     let closedRequests = 0;
     let retiredEffects = 0;
+    // Settle before anything below ends the run or cancels its work. A failed
+    // transaction leaves this thread intact for the next recovery pass.
+    const [unsettled, open] = yield* Effect.all([
+      outbox.listUnsettledSteerThreadIds(),
+      projections.getRecoveryThreadIds("open-steers"),
+    ]).pipe(
+      Effect.mapError(
+        (cause) => new ProviderRuntimeRecoveryError({ operation: "reconcile", cause }),
+      ),
+    );
+    const failedSettlements = new Set<ThreadId>();
+    for (const threadId of new Set([...unsettled, ...open])) {
+      retiredEffects += yield* eventSink
+        .settleSteersAfterProcessLoss({ threadId, reason: cancelledDetail(trigger) })
+        .pipe(
+          Effect.catch((cause) => {
+            failedSettlements.add(threadId);
+            return Effect.logWarning("Failed to settle steers during recovery", {
+              threadId,
+              cause,
+            }).pipe(Effect.as(0));
+          }),
+        );
+    }
     const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
     const stoppedThisPass = new Map<string, RecoverySession>();
     const grouped = trigger === "shutdown" && threadIds.length > 1;
@@ -1238,6 +1289,7 @@ export const make = Effect.gen(function* () {
       // Read and decide on the writer so shared sessions see earlier updates in this group.
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
+          if (failedSettlements.has(threadId)) continue;
           const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
             Effect.mapError(
               (cause) =>

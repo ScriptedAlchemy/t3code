@@ -1572,6 +1572,7 @@ const make = Effect.gen(function* () {
         (item) =>
           item.type === "user_message" &&
           (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+          item.status === "completed" &&
           item.completedAt !== null &&
           !DateTime.isLessThan(DateTime.makeUnsafe(item.completedAt), requestedAt),
       )

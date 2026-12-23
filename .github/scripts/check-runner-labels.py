@@ -1,9 +1,12 @@
-"""Keep workflow runner selection on hosted pools.
+"""Keep workflow runner selection on hosted pools and the owner's Mac.
 
-This repository has no self-hosted runners. Pull requests from forks can propose
-workflow changes, and a workflow that selects a private runner would put
-untrusted code on hardware that holds credentials and reaches the internal
-network. Every `runs-on` value must name a standard GitHub-hosted image.
+The only self-hosted runner is the owner's MacBook Pro (`macbook-pro`). It holds
+credentials and reaches the internal network, so it runs only what the owner
+starts from this repository. Every line that selects it must carry
+OWNER_MAC_CONDITION, which sends everyone else to GitHub's Macs. A fork's pull
+request can change these files, so the Mac also refuses such a job by itself
+before the first step. Every other `runs-on` value must name a standard
+GitHub-hosted image.
 
 Two modes:
 
@@ -41,6 +44,15 @@ FORBIDDEN_REFERENCE = re.compile(
 )
 
 
+OWNER_MAC = "macbook-pro"
+OWNER_MAC_CONDITION = (
+    "github.actor_id == github.repository_owner_id && "
+    "(github.event_name != 'pull_request' || "
+    "github.event.pull_request.head.repo.full_name == github.repository) && "
+    "'macbook-pro' || 'macos-latest'"
+)
+
+
 def strip_comment(line):
     """Drop a trailing YAML comment without touching quoted `#` characters."""
     quote = None
@@ -64,6 +76,11 @@ def scan_workflows(workflows_dir=WORKFLOWS_DIR):
             code = strip_comment(line)
             # This gh attestation verify flag rejects private runners.
             code = re.sub(r"(?<!\S)--deny-self-hosted-runners(?=\s|$)", "", code)
+            if OWNER_MAC in code.replace(OWNER_MAC_CONDITION, ""):
+                problems.append(
+                    f"{path.name}:{number}: selects {OWNER_MAC!r} without the owner condition: "
+                    f"{code.strip()}"
+                )
             match = FORBIDDEN_REFERENCE.search(code)
             if match:
                 problems.append(
@@ -135,7 +152,7 @@ def main(argv=None):
         report(problem)
     if problems:
         return 1
-    print(f"All {checked} name hosted runner pools.")
+    print(f"All {checked} are allowed.")
     return 0
 
 

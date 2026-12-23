@@ -4995,6 +4995,136 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["reads it", "ends without reading it"] as const)(
+    "keeps a queued native steer pending until the agent %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const reply = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const queued = yield* Deferred.make<void>();
+        const acp = yield* openAcpHarness({
+          flavor: {
+            capabilities: {
+              ...AcpProviderCapabilities,
+              turns: { ...AcpProviderCapabilities.turns, supportsActiveSteering: true },
+            },
+            steering: {
+              send: () => Deferred.succeed(queued, undefined).pipe(Effect.as("steer-1")),
+              injectedSteerId: (n) =>
+                n.update.sessionUpdate === "session_info_update"
+                  ? (n.update._meta as { readonly injectedSteerId?: string } | undefined)
+                      ?.injectedSteerId
+                  : undefined,
+            },
+          },
+          runtime: {
+            onPrompt: () =>
+              Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(reply))),
+          },
+        });
+        const turn = yield* acp.thread.startTurn("Work");
+        yield* Deferred.await(started);
+        const steer = yield* turn.steer("Change course").pipe(Effect.forkScoped);
+        yield* Deferred.await(queued);
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(steer);
+        yield* acp.harness.awaitEventOf("steer.updated", (e) => e.status === "pending");
+        if (outcome === "reads it") {
+          yield* acp.controller().emitSessionUpdate({
+            sessionUpdate: "session_info_update",
+            _meta: { injectedSteerId: "steer-1" },
+          });
+          yield* acp.harness.awaitEventOf("steer.updated", (e) => e.status === "completed");
+        }
+        yield* Deferred.succeed(reply, END_TURN);
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          acp.eventsOf("steer.updated").map((e) => e.status),
+          outcome === "reads it" ? ["pending", "completed"] : ["pending"],
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    "refuses it",
+    "never answers",
+    "fails the extension",
+    "cannot prepare an image",
+    "returns an internal error",
+  ] as const)("says whether a native steer can be sent again when the agent %s", (outcome) =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const acp = yield* openAcpHarness({
+        flavor: {
+          capabilities: {
+            ...AcpProviderCapabilities,
+            turns: {
+              ...AcpProviderCapabilities.turns,
+              supportsActiveSteering: true,
+              activeSteeringAcceptsAttachments: true,
+            },
+          },
+          steering: {
+            send: () =>
+              Effect.fail(
+                outcome === "refuses it"
+                  ? acpRequestError({
+                      code: -32602,
+                      message: "Steering rejected",
+                      method: "_test/steer",
+                    })
+                  : outcome === "fails the extension"
+                    ? EffectAcpErrors.AcpRequestError.fromExtensionResponseFailure(
+                        "_test/steer",
+                        1,
+                        "lost reply",
+                      )
+                    : outcome === "returns an internal error"
+                      ? acpRequestError({
+                          code: -32603,
+                          message: "Internal error",
+                          method: "_test/steer",
+                        })
+                      : new EffectAcpErrors.AcpInputStreamEndedError({}),
+              ),
+          },
+        },
+        runtime: {
+          onPrompt: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("Work");
+      yield* Deferred.await(started);
+      const error = yield* turn
+        .steer(
+          "Change course",
+          outcome === "cannot prepare an image"
+            ? {
+                attachments: [
+                  {
+                    type: "image",
+                    id: "missing",
+                    name: "missing.png",
+                    mimeType: "image/png",
+                    sizeBytes: 10,
+                  },
+                ],
+              }
+            : {},
+        )
+        .pipe(Effect.flip);
+      if (outcome === "cannot prepare an image")
+        assert.deepInclude(error, { _tag: "ProviderAdapterSteerRunError", deliveryUnknown: false });
+      else if (outcome === "refuses it")
+        assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+      else
+        assert.deepInclude(error, {
+          _tag: "ProviderAdapterSteerRunError",
+          deliveryUnknown: true,
+        });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "delivers changed appContext on native flavor.steering and preserves undelivered notes on failure",
     () =>

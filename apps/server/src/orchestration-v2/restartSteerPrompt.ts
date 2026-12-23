@@ -7,6 +7,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import * as Effect from "effect/Effect";
 
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
@@ -21,7 +22,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
     // Read after the interrupt settles so late receipts from the previous turn are visible.
-    const carriedSteers =
+    const candidates =
       attempt.reason === "steering_restart" &&
       input.supportsReceipts &&
       !input.manualResume &&
@@ -41,6 +42,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
           })).turnItems
             .flatMap((item) =>
               item.type === "user_message" &&
+              item.steerUnsent === true &&
               item.providerThreadId === attempt.providerThreadId &&
               item.messageId !== providerMessage.id &&
               !item.textOmitted &&
@@ -51,6 +53,18 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
+    // A replacement prompt is another send. Reserve each proven-unsent message before
+    // including it, so a crash or a second replacement cannot replay the same input.
+    const sink = yield* EventSink.EventSinkV2;
+    const carriedSteers = yield* Effect.filter(candidates, (item) =>
+      sink.updateSteer({
+        threadId: item.threadId,
+        providerTurnId: item.providerTurnId,
+        messageId: item.messageId,
+        signal: "offer",
+        attemptId: attempt.id,
+      }),
+    );
     const promptMessages = [...carriedSteers, providerMessage];
     const carriedText = carriedSteers
       .map((part, index) => {
