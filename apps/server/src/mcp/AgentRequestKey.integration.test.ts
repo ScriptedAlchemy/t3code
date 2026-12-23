@@ -531,6 +531,8 @@ describe("a request key for delegated work, secrets and links", () => {
       const one = (yield* start("One")).value.taskId;
       const two = (yield* start("Two")).value.taskId;
       const cancel = (taskId: unknown) => call("task_cancel", { taskId }, session1);
+      const cancelled = yield* cancel(one);
+      accepted(cancelled);
       accepted(yield* cancel(one));
       const other = yield* cancel(two);
       const task = (yield* orchestrator.getThreadProjection(callerId)).subagents.find(
@@ -538,6 +540,26 @@ describe("a request key for delegated work, secrets and links", () => {
       )!;
       const run = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
       assert.isTrue(other.failed || run.status === "interrupted", other.text);
+
+      // A follow-up is a new task in the same child thread, which the first cancel already stopped.
+      const childThreadId = (yield* orchestrator.getThreadProjection(callerId)).subagents.find(
+        ({ id }) => id === one,
+      )!.childThreadId!;
+      const follow = yield* call(
+        "t3_thread_send",
+        { threadId: childThreadId, message: "Go on", clientRequestId: "follow" },
+        session1,
+      );
+      accepted(follow);
+      refused(yield* cancel(follow.value.taskId ?? one), unknown);
+      const active = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+      assert.equal(active.status, "starting");
+      const fresh = yield* call(
+        "task_cancel",
+        { taskId: follow.value.taskId ?? one, clientRequestId: "again" },
+        session1,
+      );
+      accepted(fresh);
     }).pipe(Effect.provide(makeLayer())),
   );
 

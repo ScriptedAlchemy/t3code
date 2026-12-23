@@ -3763,6 +3763,7 @@ const make = Effect.gen(function* () {
               );
       const stopChild = Effect.gen(function* () {
         const commandId = stableCommandId({ scope, requestKey: key, operation: "cancel-task" });
+        const repeated = yield* threadManagement.hasReceipt(commandId);
         const reason = agentStopReason(input.reason);
         const command = {
           type: "thread.stop" as const,
@@ -3795,6 +3796,17 @@ const make = Effect.gen(function* () {
         const stopped = yield* threadManagement
           .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError(threadManagementFailure));
+        // A repeat stops nothing new. A run started since, such as a follow-up, was never reached.
+        const active = ThreadManagementService.latestActiveRun(stopped);
+        if (repeated && active !== undefined) {
+          const { turnItems } = yield* threadManagement
+            .getThreadRecords(childThreadId, ["turnItems"], {
+              turnItemTypes: ["run_interrupt_request"],
+              turnItemRunIds: [active.id],
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+          if (turnItems.length === 0) return yield* requestKeyReused(commandId, "unknown");
+        }
         const parentMessageIds = new Set(
           stopped.messages
             .filter((message) => message.senderThreadId === scope.thread.threadId)
