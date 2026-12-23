@@ -393,6 +393,65 @@ it.effect("a worker held behind a stuck COMMIT says so and refuses queries until
   }).pipe(Effect.scoped, Effect.provide(fileServices)),
 );
 
+it.effect("a plugin turned off and on again does not run beside its earlier write", () =>
+  Effect.gen(function* () {
+    const { turnOn, committing, release, heldSave, held } = yield* setup;
+    const order: Array<string> = [];
+    const started = yield* Deferred.make<void>();
+    const retried = yield* makeResult;
+    let runs = 0;
+    const run = Effect.gen(function* () {
+      runs += 1;
+      if (runs === 1) yield* Effect.forkDetach(heldSave());
+      else {
+        order.push("new worker started");
+        yield* Deferred.succeed(started, undefined);
+        yield* save.pipe(Effect.onExit((exit) => Deferred.done(retried, exit)));
+      }
+      return yield* Effect.never;
+    });
+    const first = yield* turnOn(run);
+    yield* committing;
+    const closing = yield* Effect.forkChild(first.turnOff);
+    yield* TestClock.adjust("5 seconds");
+    yield* Fiber.join(closing);
+
+    yield* turnOn(run);
+    // One of these always happens: the host holds the new worker back, or the worker starts.
+    yield* Effect.raceFirst(held, Deferred.await(started));
+    order.push("COMMIT released");
+    yield* release;
+    assert.deepEqual(yield* Deferred.await(retried), { revision: 1, replayed: true });
+    assert.deepEqual(order, ["COMMIT released", "new worker started"]);
+  }).pipe(Effect.scoped, Effect.provide(fileServices)),
+);
+
+it("remembers an owner only while its COMMIT is pending", () => {
+  const commits = Storage.trackCommitsByOwner();
+  // Projects that come and go leave nothing behind, whether or not their workers saved.
+  for (const owner of ["a", "b", "c", "d", "e"]) {
+    commits.forOwner(owner);
+    commits.forOwner(owner).claim()();
+  }
+  assert.deepEqual(commits.pendingOwners(), []);
+
+  const first = commits.forOwner("a");
+  const settleFirst = first.claim();
+  assert.strictEqual(commits.forOwner("a"), first, "a replacement waits on the same COMMIT");
+  assert.notStrictEqual(commits.forOwner("b"), first);
+  const settleSecond = first.claim();
+  settleFirst();
+  assert.strictEqual(commits.forOwner("a"), first, "a later COMMIT is still pending");
+  settleSecond();
+  assert.deepEqual(commits.pendingOwners(), []);
+
+  // A worker that keeps running is found again when it saves again.
+  const settleAgain = first.claim();
+  assert.strictEqual(commits.forOwner("a"), first);
+  settleAgain();
+  assert.deepEqual(commits.pendingOwners(), []);
+});
+
 it.live("a save that settles late does not hide the next save's COMMIT", () =>
   Effect.gen(function* () {
     const { turnOn, committing, release, heldSave } = yield* setup;

@@ -88,6 +88,34 @@ export const trackCommits = () => {
   };
 };
 
+/**
+ * Hands each new attempt its predecessor's tracker while that COMMIT is pending. An ended attempt
+ * cannot claim again, so a settled tracker is dropped and the next attempt gets a new one.
+ */
+export const trackCommitsByOwner = () => {
+  const pending = new Map<string, ReturnType<typeof trackCommits>>();
+  return {
+    pendingOwners: () => [...pending.keys()],
+    forOwner: (owner: string): ReturnType<typeof trackCommits> => {
+      const existing = pending.get(owner);
+      if (existing !== undefined) return existing;
+      const commits = trackCommits();
+      const tracked = {
+        ...commits,
+        claim: () => {
+          const settle = commits.claim();
+          pending.set(owner, tracked);
+          return () => {
+            settle();
+            if (!commits.pending()) pending.delete(owner);
+          };
+        },
+      };
+      return tracked;
+    },
+  };
+};
+
 export interface ProjectStorageSource {
   readonly pluginId: string;
   readonly collectionId: string;
