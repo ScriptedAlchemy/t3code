@@ -3,6 +3,7 @@ import {
   EnvironmentRegistry,
   type EnvironmentSupervisor,
 } from "@t3tools/client-runtime/connection";
+import { invokeClientService } from "@t3tools/client-runtime/client-feature-services";
 import { projectCodeIndexBadge } from "@t3tools/client-runtime/projectCode";
 import {
   createFeatureCommandTransport,
@@ -47,19 +48,11 @@ import {
   type FeatureResult,
   type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
-import {
-  FeatureServiceError,
-  FeatureServiceInvocation,
-  FeatureServices,
-  resolveFeatureService,
-  type FeatureServiceDefinition,
-} from "@t3tools/plugin-api/feature-services";
+import type { FeatureServiceDefinition } from "@t3tools/plugin-api/feature-services";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
@@ -467,8 +460,6 @@ export function createHostFeatureClient(
   };
 }
 
-const isFeatureServiceError = Schema.is(FeatureServiceError);
-
 /** Calls the mounted owner's web services. Every call ends with the client's lifetime. */
 function createWebServiceClient(
   container: WebServiceContainer,
@@ -485,50 +476,14 @@ function createWebServiceClient(
     const admission = lifetime.begin();
     if (admission === null) return { ok: false, code: "cancelled", retryable: false };
     try {
-      const { environmentId, projectId, threadId } = owner;
-      const scope =
-        projectId === null
-          ? { type: "environment" as const, environmentId }
-          : threadId === null
-            ? { type: "project" as const, environmentId, projectId }
-            : { type: "thread" as const, environmentId, projectId, threadId };
-      const request = Effect.promise(() => container.whenAcquired(owner)).pipe(
-        Effect.flatMap(() =>
-          resolveFeatureService(localId, definition).pipe(
-            Effect.provideService(FeatureServices, container.bind(owner, pluginId)),
-          ),
-        ),
-        Effect.flatMap((binding) =>
-          binding.status === "bound"
-            ? binding.invoke(input).pipe(
-                Effect.provideService(FeatureServiceInvocation, {
-                  scope,
-                  // The browser holds no session identity. Server data stays behind the operation RPC.
-                  principal: { sessionId: "web-client" },
-                  pluginId,
-                  consumerPluginId: pluginId,
-                }),
-              )
-            : Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
-        ),
-        Effect.scoped,
-        Effect.result,
+      return await invokeClientService(
+        container,
+        // The browser holds no session identity. Server data stays behind the operation RPC.
+        { owner, pluginId, principal: { sessionId: "web-client" }, signal: admission.signal },
+        localId,
+        definition,
+        input,
       );
-      const exit = await Effect.runPromiseExit(request, { signal: admission.signal });
-      if (admission.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
-      if (Exit.isFailure(exit)) return { ok: false, code: "internal", retryable: false };
-      const result = exit.value;
-      if (Result.isSuccess(result)) return { ok: true, value: result.success };
-      const error = result.failure;
-      if (!isFeatureServiceError(error))
-        return { ok: false, code: "plugin-error", retryable: false, pluginError: error };
-      const code =
-        error.reason === "incompatible" || error.reason === "invalid-input"
-          ? error.reason
-          : error.reason === "undeclared" || error.reason === "unavailable"
-            ? "unavailable"
-            : "internal";
-      return { ok: false, code, retryable: false };
     } finally {
       admission.release();
     }
