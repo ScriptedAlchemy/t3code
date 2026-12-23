@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 
 import { makeChecker } from "./checker.ts";
 
-it.effect("keeps verdicts for the next worker and ignores a corrupt file", () =>
+it.effect("keeps verdicts and slow models for the next worker and ignores a corrupt file", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -20,11 +20,13 @@ it.effect("keeps verdicts for the next worker and ignores a corrupt file", () =>
       path.join(root, "tla", "counter.tla.ts"),
       "let n = 0;\nexport function inc() { n = 1; }\nexport function zero() { return n === 0; }\n",
     );
-    const check = Effect.gen(function* () {
-      const checker = yield* makeChecker;
-      yield* checker.restore(cache);
-      return yield* checker.check(root);
-    }).pipe(Effect.scoped);
+    const checkIn = (checkout: string) =>
+      Effect.gen(function* () {
+        const checker = yield* makeChecker;
+        yield* checker.restore(cache);
+        return yield* checker.check(checkout);
+      }).pipe(Effect.scoped);
+    const check = checkIn(root);
 
     const first = yield* check;
     expect(first.models).toEqual([
@@ -39,5 +41,17 @@ it.effect("keeps verdicts for the next worker and ignores a corrupt file", () =>
     yield* fs.writeFileString(stored, contents.slice(1));
     expect(yield* check).toEqual(first);
     expect(yield* fs.readFileString(stored)).toBe(contents);
+
+    const { checker } = JSON.parse(contents);
+    const { name, revision } = first.models[0]!;
+    const explored = { states: 0, depth: 0 };
+    const slow = { name, revision, status: "inconclusive", reason: "timeout", ...explored };
+    yield* fs.writeFileString(stored, JSON.stringify({ checker, results: [slow] }));
+    const other = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(path.join(other, "tla"));
+    yield* fs.writeFileString(path.join(other, "tla", "quick.tla.ts"), "let n = 0;\n");
+    yield* checkIn(other);
+    // The next worker must still know to run the slow model last.
+    expect(JSON.parse(yield* fs.readFileString(stored)).results).toContainEqual(slow);
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))),
 );
