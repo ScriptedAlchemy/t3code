@@ -6,6 +6,10 @@ import {
   isProviderPreparationLocked,
 } from "@t3tools/client-runtime/provider-plugins";
 import {
+  supportsPluginGeneration,
+  usesPluginGeneration,
+} from "@t3tools/client-runtime/pluginGeneration";
+import {
   readProviderPreparationSelection,
   type EnvironmentId,
   type PluginCatalog,
@@ -27,6 +31,7 @@ import type { ReactNode } from "react";
 
 import { ensureLocalApi } from "~/localApi";
 
+import { useUiCompositionValue } from "../../federation/uiComposition";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -42,7 +47,8 @@ import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
-import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
+import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
+import { PluginModelUse } from "./PluginGenerationSettings";
 import {
   OfficialBadge,
   PluginIcon,
@@ -51,6 +57,7 @@ import {
   PluginStateBadge,
 } from "./PluginNotices";
 import { PluginSettingsForm } from "./PluginSettingsForm";
+import { PluginToolApprovals } from "./PluginToolApprovals";
 import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
 import {
   findCatalogPlugin,
@@ -133,7 +140,13 @@ function PluginDetails(props: ScopedProps) {
   if (!plugin) {
     return (
       <>
-        <PluginNotices catalog={catalog} canChange={api.canChange} environmentLabel={label} />
+        <PluginNotices
+          catalog={catalog}
+          canChange={api.canChange}
+          environmentId={environmentId}
+          environmentLabel={label}
+          busy={api.pending !== null}
+        />
         {findCatalogPlugin(catalog, pluginId) ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
             <p>
@@ -163,7 +176,7 @@ function PluginDetails(props: ScopedProps) {
             </T>
           </p>
         )}
-        <PluginOptions {...props} />
+        <PluginOptions {...props} peekabooPlugin="absent" />
       </>
     );
   }
@@ -172,7 +185,9 @@ function PluginDetails(props: ScopedProps) {
       <PluginNotices
         catalog={catalog}
         canChange={api.canChange}
+        environmentId={environmentId}
         environmentLabel={label}
+        busy={api.pending !== null}
         kind={plugin.kind}
       />
       <PluginSummary
@@ -198,7 +213,7 @@ function PluginDetails(props: ScopedProps) {
         />
       ) : pluginId === PEEKABOO_PLUGIN_ID ? (
         // Access outlives the plugin, so it can still be turned off here.
-        <PluginOptions {...props} />
+        <PluginOptions {...props} peekabooPlugin="absent" />
       ) : null}
       {!plugin.installed && !plugin.available?.problem && api.canChange ? (
         <BeforeInstalling environmentLabel={label} />
@@ -317,15 +332,11 @@ function PluginSummary({
                   {installed.enabled ? gt`Disable` : gt`Enable`}
                 </Button>
               </>
-            ) : (
-              <Button
-                size="sm"
-                disabled={locked || !available || available.problem !== undefined}
-                onClick={() => actions.install(plugin)}
-              >
+            ) : available && available.problem === undefined ? (
+              <Button size="sm" disabled={locked} onClick={() => actions.install(plugin)}>
                 {installing ? gt`Installing…` : gt({ context: "verb, installs a plugin" })`Install`}
               </Button>
-            )}
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -426,8 +437,12 @@ function InstalledPluginOptions(
   );
   const { enabled } = plugin.installed;
   const editors = plugin.composerEditors ?? [];
+  const { serverConfig, environmentId } = environment;
+  const usesModels =
+    supportsPluginGeneration(serverConfig) && usesPluginGeneration(serverConfig, plugin.pluginId);
   const hasOptions =
     pages.length > 0 ||
+    usesModels ||
     plugin.hasSettings ||
     editors.length > 0 ||
     plugin.pluginId === PEEKABOO_PLUGIN_ID;
@@ -458,8 +473,13 @@ function InstalledPluginOptions(
           </AlertAction>
         </Alert>
       ) : null}
+      {enabled ? <PluginPlaces pluginId={plugin.pluginId} /> : null}
       {editors.length > 0 ? (
-        <SettingsSection id="plugin-composer-editor" title={gt`Composer`}>
+        <SettingsSection
+          id="plugin-composer-editor"
+          title={gt`Composer`}
+          description={gt`Changes here start after a restart.`}
+        >
           {editors.map(({ id, selected }) => (
             <SettingsRow
               key={id}
@@ -491,11 +511,22 @@ function InstalledPluginOptions(
           actions={actions}
         />
       ) : null}
-      <PluginOptions {...props} />
+      <PluginOptions {...props} peekabooPlugin={enabled ? "enabled" : "disabled"} />
+      {usesModels ? (
+        <PluginModelUse pluginId={plugin.pluginId} environmentId={environmentId} />
+      ) : null}
+      {plugin.kind === "feature" ? (
+        <PluginToolApprovals pluginId={plugin.pluginId} environmentId={environmentId} />
+      ) : null}
       {plugin.kind === "feature" && pages.length === 0 && (!enabled || catalog.restartRequired) ? (
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
           {enabled ? (
             <T>If this plugin has more options, they appear here after the restart.</T>
+          ) : plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
+            <T>
+              Disabling Peekaboo also turned off its access. After you enable the plugin and
+              restart, turn access on again.
+            </T>
           ) : (
             <T>Enable this plugin to change its options. Your saved options are kept.</T>
           )}
@@ -509,6 +540,35 @@ function InstalledPluginOptions(
   );
 }
 
+/** Where a running plugin shows up outside Settings, for the places nothing else points to. */
+function PluginPlaces({ pluginId }: { readonly pluginId: string }) {
+  const gt = useGT();
+  const panels = useUiCompositionValue((snapshot) => snapshot.workspacePanels).filter(
+    (panel) => panel.pluginId === pluginId,
+  );
+  const inComposer = useUiCompositionValue((snapshot) =>
+    [...snapshot.toolbar, ...snapshot.decorators].some((entry) => entry.pluginId === pluginId),
+  );
+  if (panels.length === 0 && !inComposer) return null;
+  return (
+    <SettingsSection id="plugin-places" title={gt`Where to find it`}>
+      {panels.map((panel) => (
+        <SettingsRow
+          key={panel.id}
+          title={panel.title}
+          description={gt`A panel in threads you have started. Open it with + in the right panel, or search for it in the command palette.`}
+        />
+      ))}
+      {inComposer ? (
+        <SettingsRow
+          title={gt`Message editor`}
+          description={gt`Adds controls below the text you write in a thread.`}
+        />
+      ) : null}
+    </SettingsSection>
+  );
+}
+
 /** The settings pages a plugin declares, and the access T3 Code keeps for Peekaboo. */
 function PluginOptions({
   pluginId,
@@ -517,7 +577,8 @@ function PluginOptions({
   threadId,
   resultKey,
   environment,
-}: ScopedProps) {
+  peekabooPlugin,
+}: ScopedProps & { readonly peekabooPlugin?: PeekabooPluginState }) {
   const pages = useSettingsPages().filter((page) => page.pluginId === pluginId);
   const peekaboo = useToolsSettingsEnvironments().get("peekaboo-access");
   return (
@@ -548,6 +609,7 @@ function PluginOptions({
         <PeekabooAccessSettings
           environmentId={environment.environmentId}
           environmentLabel={environment.label}
+          plugin={peekabooPlugin}
         />
       ) : null}
     </>

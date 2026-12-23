@@ -17329,7 +17329,6 @@
   "73c2ae7a56f0cb77": "Complementos de funciones",
   "a4969565290fdef2": "Aún se está iniciando. Estará disponible aquí cuando esté listo.",
   "78945b092c503d2d": "Esperando a otro plugin del que depende.",
-  "9dddf2448abea6b7": "No se inició. El registro del servidor muestra qué paso falló.",
   "8629b6a1f81cbaa5": "No se inició. Reinicia T3 Code para volver a intentarlo.",
   "35f731166a75fa9f": "Cambió mientras se iniciaba. Reinicia T3 Code para aplicar el cambio.",
   "02219ce936e20269": "Listo. Recarga para usarlo aquí.",
@@ -25316,6 +25315,7 @@
     },
     " para terminar"
   ],
+  "2d23211033f92df6": "Los cambios en los plugins se aplican tras el reinicio. Reiniciar detiene los agentes en ejecución.",
   "2324ba2b5457fce4": "Los plugins de proveedor se definen fuera de T3 Code",
   "2517dab3e0e80993": "Los plugins de la app se definen fuera de T3 Code",
   "6bf133e5b806bd4f": [
@@ -25478,7 +25478,6 @@
     },
     " ejecuta este plugin, pero esta app no lo ha cargado. Si recargar no funciona, instala el plugin en el equipo que sirve la app."
   ],
-  "99d0664a2e0b92a1": "Los cambios en los plugins se aplican tras el reinicio. Cierra por completo la app de T3 Code en ese equipo y vuelve a abrirla, o reinicia su servidor si funciona sin la app. Reiniciar detiene los agentes en ejecución.",
   "0eaff39ddd09585f": "Cargando plugin…",
   "6aab57afadf6f153": "Antes de instalar",
   "ecd547300ae54f58": "Reinicio necesario",
@@ -25498,5 +25497,100 @@
       "v": "v"
     },
     ". Si tiene opciones, se configuran en esta página."
-  ]
+  ],
+  "97f2e1a8a95c7c51": "Reinicia este entorno para usar el plugin Peekaboo.",
+  "bc74a5a861b9f496": "Al desactivar Peekaboo también se desactivó su acceso. Después de activar el plugin y reiniciar, vuelve a activar el acceso.",
+  "345dd7e8462fbf7a": "No se inició. Si necesita configuración en este entorno, complétala y reinicia T3 Code. El registro del servidor muestra qué paso falló.",
+  "1b94344a40d3b431": "Este entorno no puede ejecutarlo. El registro del servidor indica el motivo.",
+  "399045ffedf327fd": "Uso de modelos",
+  "1528be0563b08f97": "Las ejecuciones de agentes que inicia en hilos no se limitan ni se cuentan aquí.",
+  "1cebc07daa63a1ba": "Llamadas a modelos en segundo plano",
+  "d8aa7e66e97ef5d5": "En pausa para todos los plugins.",
+  "4470088f510e74ee": "Límites para todos los plugins",
+  "ee1f3ff02fb64ddf": "Herramientas siempre permitidas",
+  "9dd7bb18a26da4c2": "Los agentes usan estas herramientas sin preguntarte.",
+  "394f80b18404035c": "Los cambios aquí se aplican tras reiniciar.",
+  "ac1e976e69a027c2": "Dónde encontrarlo",
+  "aece6dffdce6baf7": "Un panel en los hilos que ya has iniciado. Ábrelo con + en el panel derecho o búscalo en la paleta de comandos.",
+  "9da2aa370f25707f": "Editor de mensajes",
+  "1d004af8d64d4ef4": "Añade controles debajo del texto que escribes en un hilo.",
+  "4984b069e93dc2f7": "El servidor no respondió, así que no se reinició.",
+  "c75197998c328a75": "El servidor no ha vuelto. Revisa T3 Code en esa máquina.",
+  "b631ed84236a4fa3": "Reiniciar",
+  "2c6667c682fec5da": [
+    "¿Reiniciar T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "No hay agentes en ejecución allí.",
+  "b2322a813dc971d9": "T3 Code continúa los hilos interrumpidos tras el reinicio cuando es posible.",
+  "e3a99102d006e274": "Los comandos en los terminales de allí también se detienen.",
+  "08e32852ba2b6dde": [
+    "En ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", cierra la app de escritorio de T3 Code y vuelve a abrirla."
+  ],
+  "cc080536941a85b1": [
+    "En ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ejecuta ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "Si esta app inició T3 Code allí por SSH, ciérrala y vuelve a abrirla. Si no, detén T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " e inícialo con el mismo comando que antes."
+  ],
+  "fe0e394a916ee70c": [
+    "En el terminal que ejecuta T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", pulsa ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Luego ejecuta el mismo comando que antes."
+  ],
+  "04aca7cb400f1bbd": ["T3 Code se reinició en ", ["environment"]],
+  "dc6df0a5478ff928": ["No se pudo reiniciar T3 Code en ", ["environment"]],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agente en ejecución se detendrá."],
+        "other": [["count"], " agentes en ejecución se detendrán."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Reiniciando T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "Esta página se vuelve a conectar sola."
 }

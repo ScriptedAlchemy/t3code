@@ -8071,6 +8071,8 @@
     "."
   ],
   "bea831d808c58a30": "Falló la actualización del servidor:",
+  "4984b069e93dc2f7": "El servidor no respondió, así que no se reinició.",
+  "c75197998c328a75": "El servidor no ha vuelto. Revisa T3 Code en esa máquina.",
   "806f44c2bf6a1aa6": "Herramientas de T3 Code",
   "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "No se pudieron sincronizar los datos del entorno.",

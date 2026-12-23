@@ -17136,7 +17136,6 @@
   "73c2ae7a56f0cb77": "Feature companions",
   "a4969565290fdef2": "Still starting. It becomes available here when it is ready.",
   "78945b092c503d2d": "Waiting for another plugin it depends on.",
-  "9dddf2448abea6b7": "Did not start. The server log shows which step failed.",
   "8629b6a1f81cbaa5": "Did not start. Restart T3 Code to try again.",
   "35f731166a75fa9f": "Changed while it was starting. Restart T3 Code to apply the change.",
   "02219ce936e20269": "Ready. Reload to use it here.",
@@ -25007,6 +25006,7 @@
     },
     " to finish"
   ],
+  "2d23211033f92df6": "Plugin changes start after the restart. Restarting stops running agents.",
   "2324ba2b5457fce4": "Provider plugins are set outside T3 Code",
   "2517dab3e0e80993": "App plugins are set outside T3 Code",
   "6bf133e5b806bd4f": [
@@ -25170,7 +25170,6 @@
     },
     " runs this plugin, but this app hasn't loaded it. If reloading doesn't help, install the plugin on the machine that serves the app."
   ],
-  "99d0664a2e0b92a1": "Plugin changes start after the restart. Quit and reopen the T3 Code app on that machine, or restart its server if it runs without the app. Restarting stops running agents.",
   "0eaff39ddd09585f": "Loading plugin…",
   "6aab57afadf6f153": "Before you install",
   "ecd547300ae54f58": "Restart needed",
@@ -25190,5 +25189,100 @@
       "v": "v"
     },
     ". If it has options, you set them on this page."
-  ]
+  ],
+  "97f2e1a8a95c7c51": "Restart this environment to use the Peekaboo plugin.",
+  "bc74a5a861b9f496": "Disabling Peekaboo also turned off its access. After you enable the plugin and restart, turn access on again.",
+  "345dd7e8462fbf7a": "Did not start. If it needs setup on this environment, finish that and restart T3 Code. The server log shows which step failed.",
+  "1b94344a40d3b431": "This environment can't run it. The server log says why.",
+  "399045ffedf327fd": "Model use",
+  "1528be0563b08f97": "Agent runs it starts in threads are not limited or counted here.",
+  "1cebc07daa63a1ba": "Background model calls",
+  "d8aa7e66e97ef5d5": "Paused for all plugins.",
+  "4470088f510e74ee": "Limits for all plugins",
+  "ee1f3ff02fb64ddf": "Always allowed tools",
+  "9dd7bb18a26da4c2": "Agents use these tools without asking you.",
+  "394f80b18404035c": "Changes here start after a restart.",
+  "ac1e976e69a027c2": "Where to find it",
+  "aece6dffdce6baf7": "A panel in threads you have started. Open it with + in the right panel, or search for it in the command palette.",
+  "9da2aa370f25707f": "Message editor",
+  "1d004af8d64d4ef4": "Adds controls below the text you write in a thread.",
+  "4984b069e93dc2f7": "The server did not answer, so it was not restarted.",
+  "c75197998c328a75": "The server has not come back. Check T3 Code on that machine.",
+  "b631ed84236a4fa3": "Restart",
+  "2c6667c682fec5da": [
+    "Restart T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "No agents are running there.",
+  "b2322a813dc971d9": "T3 Code continues interrupted threads after the restart where it can.",
+  "e3a99102d006e274": "Commands in terminals there stop too.",
+  "08e32852ba2b6dde": [
+    "On ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", quit the T3 Code desktop app and open it again."
+  ],
+  "cc080536941a85b1": [
+    "On ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", run ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "If this app started T3 Code there over SSH, quit the app and open it again. Otherwise, stop T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " and start it with the same command as before."
+  ],
+  "fe0e394a916ee70c": [
+    "In the terminal that runs T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", press ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Then run the same command as before."
+  ],
+  "04aca7cb400f1bbd": ["T3 Code restarted on ", ["environment"]],
+  "dc6df0a5478ff928": ["Could not restart T3 Code on ", ["environment"]],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running agent will stop."],
+        "other": [["count"], " running agents will stop."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Restarting T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "This page reconnects by itself."
 }
