@@ -39,6 +39,7 @@ export function usePluginActions(
   const [open, setOpen] = useState(false);
   const allowed = confirmation?.providerSetting ? api.canChangeSettings : api.canChange;
   if (open && !allowed) setOpen(false);
+  const submitted = useRef(false);
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An install can finish after its page closed or switched environment, and must not navigate then.
   useLayoutEffect(() => {
@@ -48,6 +49,7 @@ export function usePluginActions(
     };
   }, []);
   const ask = (next: Confirmation) => {
+    submitted.current = false;
     setConfirmation(next);
     setOpen(true);
   };
@@ -191,6 +193,8 @@ export function usePluginActions(
             disabled={!allowed}
             variant={confirmation?.destructive ? "destructive" : "default"}
             onClick={() => {
+              if (submitted.current) return;
+              submitted.current = true;
               setOpen(false);
               void confirmation?.run();
             }}

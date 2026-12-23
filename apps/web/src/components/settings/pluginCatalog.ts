@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -43,9 +44,10 @@ export function useCommandResult() {
       ? { ok: true, value: result.value }
       : {
           ok: false,
-          message:
-            errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-            gt`The environment request failed.`,
+          message: isAtomCommandOutcomeUnknown(result)
+            ? gt`The connection was interrupted. After reconnecting, check the plugin before trying again.`
+            : (errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+              gt`The environment request failed.`),
         };
 }
 
@@ -76,6 +78,8 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
   const run = async <A, E>(key: string, work: Promise<AtomCommandResult<A, E>>) => {
     setPending(key);
     const result = await work;
+    // Another client may already have changed the plugin that this action targeted.
+    if (result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)) query.refresh();
     setPending(null);
     return toResult(result);
   };

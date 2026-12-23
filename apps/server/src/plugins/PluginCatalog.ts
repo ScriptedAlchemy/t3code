@@ -34,6 +34,7 @@ import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import { pluginWriteError } from "./pluginArtifactStore.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as PluginRegistries from "./PluginRegistries.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
@@ -153,7 +154,12 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const reason = (
       status: { readonly unavailable: ReadonlyArray<{ pluginId: string; reason: string }> },
       id: string,
-    ) => status.unavailable.find(({ pluginId }) => pluginId === id)?.reason;
+    ) => {
+      const failure = status.unavailable.find(({ pluginId }) => pluginId === id);
+      return failure
+        ? `${failure.reason} Check for updates or reinstall from a trusted source.`
+        : undefined;
+    };
     const plugins: ReadonlyArray<Installed> = [
       ...(provider?.plugins ?? []).map(({ enabled, release }): Installed => {
         const { entry } = release.artifacts.web;
@@ -515,7 +521,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     Effect.acquireRelease(
       Effect.tryPromise({
         try: () => acquireServiceSelectionLock(lockFile),
-        catch: () => fail("Another plugin change is still running. Try again when it is done."),
+        catch: (cause) =>
+          pluginWriteError(
+            "Another plugin change is still running. Try again when it is done.",
+            cause,
+          ),
       }),
       (release) =>
         Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
