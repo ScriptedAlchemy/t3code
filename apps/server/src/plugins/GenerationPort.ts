@@ -485,7 +485,7 @@ const make = Effect.gen(function* () {
                 grant = yield* workspaceAccess(projectId, source.worktreePath).pipe(
                   Effect.mapError(stale),
                 );
-                if (!grant.gitDirectory) return yield* stale();
+                if (!grant.checkout) return yield* stale();
               }
               let files = workspaceFiles;
               if (policy.tools === "read-only") {
@@ -513,7 +513,7 @@ const make = Effect.gen(function* () {
                   source.cwd,
                   files,
                   assertCurrent,
-                  grant?.gitDirectory,
+                  grant?.checkout,
                 );
                 if (grant) yield* grant.verify.pipe(Effect.mapError(stale));
                 if (promptBytes(prompt) > maxPromptBytes) return yield* invalidInput();

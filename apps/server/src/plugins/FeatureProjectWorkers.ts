@@ -460,7 +460,7 @@ const make = Effect.gen(function* () {
                               .workspaceAccess(project.projectId, worktreePath)
                               .pipe(Effect.mapError(unavailable))
                           : undefined;
-                      if (grant && !grant.gitDirectory) return yield* unavailable();
+                      if (grant && !grant.checkout) return yield* unavailable();
                       yield* admitted;
                       const result = yield* channel(
                         resourceId,

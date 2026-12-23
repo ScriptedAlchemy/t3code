@@ -86,8 +86,7 @@ export type WorkspaceAccess = (
 ) => Effect.Effect<
   {
     readonly verify: Effect.Effect<void, FeatureProjectRepositoryError>;
-    readonly gitDirectory: string | undefined;
-    readonly root: string | undefined;
+    readonly checkout: { readonly gitDirectory: string; readonly root: string } | undefined;
   },
   FeatureProjectRepositoryError
 >;
@@ -1232,8 +1231,10 @@ const make = Effect.gen(function* () {
     );
     return {
       verify,
-      gitDirectory: before.checkout?.gitDirectory.path,
-      root: before.checkout?.root.path,
+      checkout: before.checkout && {
+        gitDirectory: before.checkout.gitDirectory.path,
+        root: before.checkout.root.path,
+      },
     };
   });
 
