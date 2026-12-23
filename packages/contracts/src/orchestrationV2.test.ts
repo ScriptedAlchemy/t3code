@@ -23,6 +23,7 @@ import {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
+  OrchestrationV2Run,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2SubscribeThreadInput,
   OrchestrationV2ThreadHistoryPage,
@@ -559,6 +560,37 @@ describe("background work kinds from older or newer servers", () => {
         pendingBackgroundTasks: [{ taskId: "", kind: "command" }],
       }),
     ).toThrow();
+  });
+});
+
+const { queueWaitReason: _queueWaitReason, ...preWaitReasonRunFields } = OrchestrationV2Run.fields;
+const decodePreWaitReasonRun = Schema.decodeUnknownSync(
+  Schema.toCodecJson(Schema.Struct(preWaitReasonRunFields)),
+);
+const encodeRunJson = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2Run));
+
+describe("queued run wait reasons", () => {
+  it("leave the run queued for clients from before the reason existed", () => {
+    const wire = encodeRunJson({
+      id: RunId.make("run"),
+      threadId: ThreadId.make("child"),
+      ordinal: 1,
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
+      providerThreadId: null,
+      userMessageId: MessageId.make("message"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "queued",
+      queueWaitReason: "request-queued",
+      requestedAt: now,
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    } as never);
+    expect(wire).toMatchObject({ queueWaitReason: "request-queued" });
+    expect(decodePreWaitReasonRun(wire).status).toBe("queued");
   });
 });
 

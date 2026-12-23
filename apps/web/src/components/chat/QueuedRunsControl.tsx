@@ -167,6 +167,7 @@ export function QueuedRunsControl({
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
       key: run.id,
       message,
+      waitingForRequestThreadId: queued[serverIndex]!.waitingForRequestThreadId,
       runId: run.id,
       messageId: run.userMessageId,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
@@ -189,6 +190,7 @@ export function QueuedRunsControl({
     ...optimisticQueued.map((message) => ({
       key: message.id,
       message: undefined,
+      waitingForRequestThreadId: undefined,
       runId: null,
       messageId: null,
       startsOwnTurn: false,
@@ -356,6 +358,7 @@ export function QueuedRunsControl({
               <QueuedMessage
                 environmentId={props.environmentId}
                 message={item.message}
+                waitingForRequestThreadId={item.waitingForRequestThreadId}
                 previewText={previewText}
                 thumbnails={item.thumbnails}
                 isEditing={isEditing}
@@ -591,6 +594,7 @@ function QueuedMessageText({ text }: { readonly text: string }) {
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
   readonly message: QueuedRunMessage | undefined;
+  readonly waitingForRequestThreadId: ThreadId | undefined;
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
   readonly isEditing: boolean;
@@ -641,6 +645,7 @@ function QueuedMessage(props: {
           }
         : null;
   const bodyVisible = fold === null || expanded;
+  const requestThreadId = props.waitingForRequestThreadId;
 
   return (
     <>
@@ -715,6 +720,15 @@ function QueuedMessage(props: {
           </div>
         ) : null}
       </div>
+      {requestThreadId === undefined ? null : (
+        <p className="me-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Clock3Icon aria-hidden className="size-3" />
+          <T>Waiting for its request to start</T>
+          <InlineButton tone="muted" onClick={() => props.onOpenThread(requestThreadId)}>
+            <T>Open request</T>
+          </InlineButton>
+        </p>
+      )}
       <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">

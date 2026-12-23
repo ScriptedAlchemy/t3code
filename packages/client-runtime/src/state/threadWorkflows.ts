@@ -37,6 +37,8 @@ export interface QueuedThreadRun {
   readonly startsOwnTurn: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
+  /** Plugin work that cannot start before the request it belongs to, in this thread. */
+  readonly waitingForRequestThreadId?: Run["threadId"];
 }
 
 export interface ThreadQueueWorkflowState {
@@ -226,6 +228,9 @@ export function deriveThreadQueueWorkflowState(
       startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
+      ...(run.queueWaitReason === "request-queued" && run.policyWork !== undefined
+        ? { waitingForRequestThreadId: run.policyWork.parentThreadId }
+        : {}),
     };
   });
 

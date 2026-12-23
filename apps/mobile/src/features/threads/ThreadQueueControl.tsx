@@ -1,4 +1,4 @@
-import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { StackActions, type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -69,7 +69,7 @@ const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
 );
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
+type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove" | "openRequest";
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
@@ -189,6 +189,18 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
+    const requestThreadId = queuedRuns[index]!.waitingForRequestThreadId;
+    if (action === "openRequest") {
+      if (requestThreadId === undefined) return;
+      void Haptics.selectionAsync();
+      navigation.dispatch(
+        StackActions.replace("Thread", {
+          environmentId: target.environmentId,
+          threadId: requestThreadId,
+        }),
+      );
+      return;
+    }
     if (action === "edit") {
       if (editBlockedReason !== null) return;
       const entry = queuedRuns[index]!;
@@ -316,6 +328,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+        const waitsForRequest = queuedRuns[index]!.waitingForRequestThreadId !== undefined;
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           canPromoteToSteer:
@@ -368,6 +381,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       attributes: { disabled: !controls.canEdit },
                       image: "pencil",
                     },
+                    ...(waitsForRequest
+                      ? [
+                          {
+                            id: "openRequest",
+                            title: gt`Open request`,
+                            image: "arrow.up.right",
+                          },
+                        ]
+                      : []),
                     {
                       id: "remove",
                       title: gt({ context: "verb, menu action" })`Remove`,
@@ -414,6 +436,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
+                      {waitsForRequest ? (
+                        <Text numberOfLines={1} className="text-2xs text-foreground-muted">
+                          <T>Waiting for its request to start</T>
+                        </Text>
+                      ) : null}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
