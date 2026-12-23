@@ -1,5 +1,6 @@
 import {
   canonicalizeJson,
+  canonicalJsonDigest,
   type FeatureInstallPointer,
   type PluginCatalog as PluginCatalogResult,
   type PluginCatalogEntry,
@@ -13,7 +14,12 @@ import {
 import {
   ProviderInstallationError,
   WEB_INSTALLED_PREFIX,
+  featureInstallationRoot,
+  providerInstallationRoot,
+  readFeatureActivation,
+  readFeatureCompanionPins,
   readFeaturePin,
+  readProviderActivation,
   readProviderPin,
 } from "@t3tools/plugin-api/installation";
 import { isCompanionRelease } from "@t3tools/plugin-api/registry";
@@ -29,11 +35,15 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import { pluginWriteError } from "./pluginArtifactStore.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
+import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PluginRegistries from "./PluginRegistries.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
 import { preparationMarker } from "./providerPreparationSelection.ts";
@@ -41,7 +51,12 @@ import { preparationMarker } from "./providerPreparationSelection.ts";
 type PluginChange = Exclude<
   PluginChangeInput,
   {
-    readonly action: "previewRegistry" | "addRegistry" | "removeRegistry" | "setRegistryEnabled";
+    readonly action:
+      | "previewRollback"
+      | "previewRegistry"
+      | "addRegistry"
+      | "removeRegistry"
+      | "setRegistryEnabled";
   }
 >;
 /** Stops what a running plugin still does before its selection changes. */
@@ -71,6 +86,25 @@ interface Installed {
 
 const fail = (problem: string) => new ProviderInstallationError({ problem });
 const unknownSelection = "unreadable" as const;
+
+// Re-enabling a local plugin can re-encode its embedded selection in a different key order.
+const decodeSelection = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+function selectionKey(
+  pin: FeatureInstallPointer | ProviderInstallPointer | "none" | "unreadable",
+): string {
+  if (typeof pin === "string") return pin;
+  if (pin.format === 1) {
+    const json =
+      "T3CODE_PROVIDER_PLUGINS" in pin.environment
+        ? pin.environment.T3CODE_PROVIDER_PLUGINS
+        : pin.environment.T3CODE_FEATURE_PLUGINS;
+    return canonicalizeJson([pin.lockSha256, Option.getOrElse(decodeSelection(json), () => json)]);
+  }
+  if ("remotes" in pin)
+    return canonicalizeJson([pin.local && selectionKey(pin.local), pin.remotes]);
+  if (pin.entries) return canonicalizeJson([pin.entries.map(selectionKey), pin.selectedEditor]);
+  return canonicalizeJson(pin);
+}
 
 const builtFor = (release: {
   readonly hostApiVersion: string;
@@ -111,6 +145,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   stateDir: string,
   /** The selections this process loaded, when something else read them first. */
   running: {
+    readonly companionDisabled?: () => boolean;
     readonly provider?: ProviderInstallPointer | "none" | "unreadable" | undefined;
     readonly feature?: FeatureInstallPointer | "none" | "unreadable" | undefined;
   },
@@ -130,28 +165,52 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const savedSelections = Effect.all({
     provider: readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
     feature: readFeaturePin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
+    companions: featureInstallationRoot(stateDir).pipe(
+      Effect.flatMap(readFeatureCompanionPins),
+      Effect.map((pins) => Object.fromEntries(pins)),
+      Effect.orElseSucceed(() => unknownSelection),
+    ),
   }).pipe(Effect.provide(files));
   const saved = yield* savedSelections;
   const loaded = {
-    provider: canonicalizeJson(running.provider ?? saved.provider),
-    feature: canonicalizeJson(running.feature ?? saved.feature),
+    provider: selectionKey(running.provider ?? saved.provider),
+    feature: selectionKey(running.feature ?? saved.feature),
+    companions: canonicalizeJson(saved.companions),
   };
-  let restartRequired = false;
-  const checkRestart = Effect.gen(function* () {
+  const checkRestart = Effect.fn("PluginCatalog.checkRestart")(function* (
+    plugins: ReadonlyArray<Installed>,
+  ) {
     const now = yield* savedSelections;
-    // Sticky, because undoing a change does not undo what it stopped in the running server.
-    restartRequired ||=
-      (!overridden.provider && canonicalizeJson(now.provider) !== loaded.provider) ||
-      (!overridden.feature && canonicalizeJson(now.feature) !== loaded.feature);
-    return restartRequired;
+    // Enabling Peekaboo again does not revive the native runtime stopped by disabling it.
+    return (
+      (!overridden.provider && selectionKey(now.provider) !== loaded.provider) ||
+      (!overridden.feature &&
+        (selectionKey(now.feature) !== loaded.feature ||
+          canonicalizeJson(now.companions) !== loaded.companions ||
+          (running.companionDisabled?.() === true &&
+            plugins.some(({ pluginId, enabled }) => pluginId === PEEKABOO_PLUGIN_ID && enabled))))
+    );
   });
 
-  const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* () {
-    const [provider, feature] = yield* Effect.all([providers.status(), features.status()]);
+  const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* (
+    previous?: PluginKind,
+    checkCompanions = false,
+  ) {
+    const selection = previous ? "previous" : "active";
+    const provider = previous === "feature" ? undefined : yield* providers.status(selection);
+    const feature =
+      previous === "provider"
+        ? undefined
+        : yield* features.status(selection, checkCompanions ? {} : { checkCompanions });
     const reason = (
       status: { readonly unavailable: ReadonlyArray<{ pluginId: string; reason: string }> },
       id: string,
-    ) => status.unavailable.find(({ pluginId }) => pluginId === id)?.reason;
+    ) => {
+      const failure = status.unavailable.find(({ pluginId }) => pluginId === id);
+      return failure
+        ? `${failure.reason} Check for updates or reinstall from a trusted source.`
+        : undefined;
+    };
     const plugins: ReadonlyArray<Installed> = [
       ...(provider?.plugins ?? []).map(({ enabled, release }): Installed => {
         const { entry } = release.artifacts.web;
@@ -176,6 +235,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       }),
       ...(feature?.plugins ?? []).map(({ enabled, release, lockSha256 }): Installed => {
         const unavailable = reason(feature!, release.pluginId);
+        const companion = feature!.companions.find(({ pluginId }) => pluginId === release.pluginId);
         return {
           kind: "feature",
           pluginId: release.pluginId,
@@ -183,13 +243,14 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           title: undefined,
           description: undefined,
           enabled: enabled || unavailable !== undefined,
-          unavailable,
+          unavailable:
+            unavailable ?? (companion && FeaturePluginInstaller.companionProblem(companion)),
           artifact: lockSha256,
           url: undefined,
           provider: undefined,
           builtFor: builtFor(release),
           editors:
-            enabled && unavailable === undefined
+            unavailable === undefined
               ? (release.contributions ?? [])
                   .filter(({ kind }) => kind === "composer.editor")
                   .map(({ localId }) => uiContributionId(release.pluginId, localId))
@@ -199,7 +260,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     ];
     return {
       plugins,
-      selectedEditor: feature?.selectedEditor,
+      savedEditor: feature?.savedEditor,
       canRollback: {
         provider: provider?.canRollback ?? false,
         feature: feature?.canRollback ?? false,
@@ -257,7 +318,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const [sources, records, installed] = yield* Effect.all([
       registries.read({ refresh }),
       registries.installs,
-      readInstalled(),
+      readInstalled(undefined, true),
     ]);
     const joined = installed.plugins.map((plugin) => {
       const record = recordOf(records, plugin);
@@ -330,7 +391,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           ? {
               composerEditors: plugin.editors.map((id) => ({
                 id,
-                selected: id === installed.selectedEditor,
+                selected: id === installed.savedEditor,
               })),
             }
           : {}),
@@ -356,7 +417,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             })),
         ),
       ],
-      restartRequired: yield* checkRestart,
+      restartRequired: yield* checkRestart(installed.plugins),
       canRollback: installed.canRollback,
       overridden,
     };
@@ -426,6 +487,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const { url, sha256 } = entry;
     const expected = {
       ...entry,
+      keepDisabled: current?.enabled === false,
       changesSource:
         PluginRegistries.releaseSource(record) !==
         PluginRegistries.releaseSource({ ...entry, registryUrl: status.url }),
@@ -512,7 +574,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     Effect.acquireRelease(
       Effect.tryPromise({
         try: () => acquireServiceSelectionLock(lockFile),
-        catch: () => fail("Another plugin change is still running. Try again when it is done."),
+        catch: (cause) =>
+          pluginWriteError(
+            "Another plugin change is still running. Try again when it is done.",
+            cause,
+          ),
       }),
       (release) =>
         Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
@@ -522,6 +588,38 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       Effect.scoped,
       changes.withPermits(1),
     );
+
+  // Another client or the CLI can change either side of a rollback while the dialog is open.
+  const rollbackRevision = Effect.fn("PluginCatalog.rollbackRevision")(function* (
+    kind: PluginKind,
+  ) {
+    const activation =
+      kind === "provider"
+        ? yield* readProviderActivation(yield* providerInstallationRoot(stateDir))
+        : yield* readFeatureActivation(yield* featureInstallationRoot(stateDir));
+    return canonicalJsonDigest(activation);
+  }, Effect.provide(files));
+
+  const rollbackTarget = Effect.fn("PluginCatalog.rollbackTarget")(function* (kind: PluginKind) {
+    yield* requireEditable(kind);
+    const revision = yield* rollbackRevision(kind);
+    const { plugins, savedEditor } = yield* readInstalled(kind);
+    if (!plugins.length) return yield* fail("There is no previous plugin selection to restore.");
+    const records = yield* registries.installs;
+    return {
+      revision,
+      plugins: plugins.map((plugin) => {
+        const digest = recordOf(records, plugin)?.sha256 ?? plugin.artifact;
+        return {
+          pluginId: plugin.pluginId,
+          releaseId: plugin.releaseId,
+          enabled: plugin.enabled,
+          ...(digest ? { digest } : {}),
+        };
+      }),
+      ...(savedEditor ? { selectedEditor: savedEditor } : {}),
+    };
+  });
 
   const applyPlugin = Effect.fn("PluginCatalog.applyPlugin")(function* (
     input: PluginChange,
@@ -564,6 +662,12 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       }
       case "rollback":
         yield* requireEditable(input.kind);
+        if (
+          input.revision !== undefined &&
+          input.revision !== (yield* rollbackRevision(input.kind))
+        ) {
+          return yield* fail("The plugin selection changed. Review the rollback again.");
+        }
         yield* input.kind === "provider"
           ? providers.rollback()
           : features.manageCompanions({ action: "rollback" }, revoke);
@@ -583,6 +687,10 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const { settings, beforeChange = (_, apply) => apply() } = options;
     const listed = list(settings ? { settings } : {});
     switch (input.action) {
+      case "previewRollback": {
+        const rollback = yield* rollbackTarget(input.kind);
+        return { ...(yield* listed), rollback };
+      }
       case "previewRegistry": {
         const preview = yield* registries.preview(input.url);
         return { ...(yield* listed), preview };

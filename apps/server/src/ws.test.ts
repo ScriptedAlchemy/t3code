@@ -92,6 +92,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
@@ -117,11 +118,13 @@ import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
+import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import { createPreparedProviderInputs } from "./plugins/providerPreparation.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -610,6 +613,69 @@ it.effect("reports a rejected settings file as it changes, with its path only to
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
+it.effect("a saved plugin option reaches connected clients without a reload", () =>
+  Effect.gen(function* () {
+    const choices: Array<{ id: string; label: string }> = [];
+    const onChange = new Set<() => void>();
+    const unused = () => Effect.die("unused");
+    const catalog = Layer.succeed(ProviderDriverCatalog.ProviderDriverCatalog, {
+      drivers: [],
+      usageDrivers: [],
+      providerPlugins: [
+        {
+          pluginId: "example/route",
+          releaseId: "1",
+          hostApiVersion: "1",
+          driverKinds: [],
+          available: true,
+          preparationPresets: [{ driverKinds: [ProviderDriverKind.make("codex")], choices }],
+        },
+      ],
+      preparedInputs: createPreparedProviderInputs(
+        new Map([
+          [
+            "example/route",
+            {
+              choices,
+              onChange,
+              read: () => ({ pluginId: "example/route", fields: [], values: {}, lists: {} }),
+              change: unused,
+              resolve: unused,
+              hold: unused,
+              testableChoice: () => undefined,
+            },
+          ],
+        ]),
+      ),
+    });
+    const scopes = [AuthOrchestrationReadScope];
+    const client = yield* RpcTest.makeClient(pickWsRpcs([WS_METHODS.subscribeServerConfig])).pipe(
+      Effect.provide(
+        makeServerConfigRpcLayer("plugin-options", scopes).pipe(
+          Layer.provide(Layer.merge(layerServerConfigRpcServices("plugin-options"), catalog)),
+          Layer.merge(RpcAuthorization.layer(scopes)),
+        ),
+      ),
+    );
+    const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+    yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
+      Stream.runForEach((event) => Queue.offer(events, event)),
+      Effect.forkScoped,
+    );
+    const nextChoices = Effect.gen(function* () {
+      const event = yield* Queue.take(events);
+      return event.type === "snapshot"
+        ? event.config.providerPlugins?.[0]?.preparationPresets?.[0]?.choices
+        : event.type;
+    });
+    assert.deepEqual(yield* nextChoices, []);
+
+    choices.push({ id: "home", label: "Home" });
+    for (const notify of onChange) notify();
+    assert.deepEqual(yield* nextChoices, [{ id: "home", label: "Home" }]);
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
 it.effect("advertises legacy code methods according to each connection's permissions", () =>
   Effect.gen(function* () {
     const config = pickWsRpcs([WS_METHODS.serverGetConfig]);
@@ -643,7 +709,10 @@ it.effect("advertises legacy code methods according to each connection's permiss
         }),
       ),
       Layer.merge(
-        overrideService(FeatureRuntime.FeatureRuntime, { distributionThreadPolicyDefault }),
+        overrideService(FeatureRuntime.FeatureRuntime, {
+          distributionThreadPolicyDefault,
+          distributionThreadPolicyDefaultAvailable: Effect.succeed(false),
+        }),
       ),
     );
     const read = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
@@ -661,6 +730,7 @@ it.effect("advertises legacy code methods according to each connection's permiss
     const full = yield* read([AuthOrchestrationReadScope, AuthFilesystemReadScope]);
     assert.include(full.environment.capabilities, { ...legacy, projectCodeFileHistory: true });
     assert.deepEqual(full.distributionThreadPolicyDefault, distributionThreadPolicyDefault);
+    assert.isFalse(full.distributionThreadPolicyDefaultAvailable);
     assert.include((yield* read([AuthOrchestrationReadScope])).environment.capabilities, {
       projectCode: false,
       projectCodeFreshness: false,
@@ -671,6 +741,72 @@ it.effect("advertises legacy code methods according to each connection's permiss
       projectCodeFileHistory: true,
     });
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect(
+  "tells a connected client when the distribution's default starts, fails or recovers",
+  () =>
+    Effect.gen(function* () {
+      const plugin = {
+        pluginId: "example/review",
+        releaseId: "review-v1",
+        hostApiVersion: "1",
+        operations: [],
+        available: false,
+      };
+      const catalog = yield* SubscriptionRef.make<
+        FeatureRuntime.FeatureRuntime["Service"]["catalog"]
+      >([plugin]);
+      const available = yield* Ref.make<boolean | undefined>(undefined);
+      const stale = yield* Ref.make(true);
+      const reread = yield* Deferred.make<void>();
+      const services = Layer.merge(
+        layerServerConfigRpcServices("late-default"),
+        overrideService(FeatureRuntime.FeatureRuntime, {
+          catalog: yield* SubscriptionRef.get(catalog),
+          catalogChanges: SubscriptionRef.changes(catalog),
+          // The snapshot reads an answer that goes stale before it reads the catalog.
+          distributionThreadPolicyDefaultAvailable: Ref.getAndSet(stale, false).pipe(
+            Effect.flatMap((first) =>
+              first
+                ? Effect.succeed(false)
+                : Ref.get(available).pipe(Effect.tap(() => Deferred.succeed(reread, undefined))),
+            ),
+          ),
+        }),
+      );
+      const scopes = [AuthOrchestrationReadScope];
+      const client = yield* RpcTest.makeClient(pickWsRpcs([WS_METHODS.subscribeServerConfig])).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("late-default", scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+      const seen = yield* Queue.unbounded<{ readonly sent: boolean; readonly value?: boolean }>();
+      yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
+        Stream.runForEach((event) => {
+          if (event.type !== "snapshot") return Effect.void;
+          const value = event.config.distributionThreadPolicyDefaultAvailable;
+          return Queue.offer(seen, value === undefined ? { sent: false } : { sent: true, value });
+        }),
+        Effect.forkScoped,
+      );
+      const change = (value: boolean | undefined) =>
+        Ref.set(available, value).pipe(
+          Effect.andThen(SubscriptionRef.set(catalog, [{ ...plugin, available: value === true }])),
+        );
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
+      yield* Deferred.await(reread);
+      yield* change(false);
+      assert.deepEqual(yield* Queue.take(seen), { sent: false });
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
+      yield* change(undefined);
+      assert.deepEqual(yield* Queue.take(seen), { sent: false });
+      yield* change(true);
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: true });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
 it.effect("only a session that can run tasks changes the policy new threads inherit", () =>

@@ -22,14 +22,22 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
-import { answerRpc, ENVIRONMENT_ID, installFakeEnvironment, PROJECT_ID } from "./fakeEnvironment";
-import { render } from "./render";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  PROJECT_ID,
+  publishServerConfig,
+} from "./fakeEnvironment";
+import { act, render } from "./render";
 
 const threadType = () => page.getByRole("combobox", { name: "Default thread type" });
 
 async function openThreadSettings(
   search: string,
-  options: NonNullable<Parameters<typeof installFakeEnvironment>[1]>,
+  options: NonNullable<Parameters<typeof installFakeEnvironment>[1]> & {
+    readonly distributionThreadPolicyDefault?: undefined;
+  },
 ) {
   await using stack = new AsyncDisposableStack();
   stack.use(
@@ -90,6 +98,70 @@ it("a project choosing built-in chat leaves the environment's default alone", as
       },
     ]),
   );
+});
+
+it("resets an environment to built-in chat", async () => {
+  await using settings = await openThreadSettings("", {
+    settings: { defaultThreadPolicySelection: "distribution" },
+  });
+  await userEvent.click(page.getByRole("button", { name: "Reset default thread type to default" }));
+  await vi.waitFor(() => expect(settings.writes).toEqual([{ defaultThreadPolicySelection: null }]));
+});
+
+it("a project can see and remove built-in chat after the default is gone", async () => {
+  const project = derivePhysicalProjectKeyFromPath(ENVIRONMENT_ID, "/workspace/render");
+  await using settings = await openThreadSettings(`?project=${encodeURIComponent(project)}`, {
+    distributionThreadPolicyDefault: undefined,
+    distributionThreadPolicyDefaultAvailable: false,
+    settings: {
+      projectSettingsOverrides: { [PROJECT_ID]: { defaultThreadPolicySelection: null } },
+    },
+  });
+  await expect.element(threadType()).toHaveTextContent("Built-in chat");
+  await userEvent.click(page.getByRole("button", { name: "Reset Default thread type to default" }));
+  await vi.waitFor(() =>
+    expect(settings.writes).toMatchObject([
+      { projectSettingsOverrideKeys: { [PROJECT_ID]: ["defaultThreadPolicySelection"] } },
+    ]),
+  );
+  expect(settings.writes[0]?.projectSettingsOverrides?.[PROJECT_ID] ?? {}).not.toHaveProperty(
+    "defaultThreadPolicySelection",
+  );
+});
+
+const fits = (element: Element) =>
+  expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
+const selectedValue = () => threadType().element().querySelector('[data-slot="select-value"]')!;
+
+it("shows a whole plugin kind name on a narrow screen", async () => {
+  await page.viewport(390, 844);
+  const kind = {
+    pluginId: "example.organization/thorough-review-companion",
+    localId: "careful-security-review",
+    contractVersion: "1",
+  };
+  await using _settings = await openThreadSettings("", {
+    settings: { defaultThreadPolicySelection: { kind, configVersion: 1, config: {} } },
+  });
+  await expect.element(threadType()).toHaveTextContent(`${kind.pluginId}/${kind.localId}`);
+  fits(selectedValue());
+});
+
+it("shows the whole reason on a narrow screen", async () => {
+  await page.viewport(390, 844);
+  await using _settings = await openThreadSettings("", {
+    distributionThreadPolicyDefaultAvailable: false,
+    settings: { defaultThreadPolicySelection: "distribution" },
+  });
+  const reason = page.getByText(/^The distribution default cannot run on .+ are refused there\.$/);
+  await expect.element(reason).toBeVisible();
+  fits(reason.element());
+  fits(selectedValue());
+
+  // The plugin recovers while this page is open.
+  await act(() => publishServerConfig({ distributionThreadPolicyDefaultAvailable: true }));
+  await expect.element(reason).not.toBeInTheDocument();
+  await expect.element(threadType()).toHaveTextContent("Distribution default");
 });
 
 it("locks only the thread type for a session that cannot run agents", async () => {

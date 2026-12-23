@@ -19,6 +19,7 @@ import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
+import { useSettingsPages } from "../plugins/pluginPageSettings";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import { Button } from "../ui/button";
 import {
@@ -86,6 +87,7 @@ export function SettingsScopeSentence() {
   const scope = useOptionalSettingsScope();
   const pathname = useRenderedSettingsPathname();
   const { environments } = useEnvironments();
+  const environmentOnly = useIsEnvironmentOnlyPage(pathname);
   if (scope === null || SETTINGS_DEVICE_ONLY_PATHS.has(pathname)) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
@@ -94,6 +96,19 @@ export function SettingsScopeSentence() {
     environments,
     onChange: scope.selectScope,
   };
+  if (environmentOnly) {
+    const machine = scope.search.machine ?? scope.environment?.environmentId;
+    return (
+      <p className="flex min-w-0 flex-wrap items-center gap-1.5 px-3 text-sm text-muted-foreground sm:px-4">
+        <T context="settings scope sentence; the variable is a menu of machines">
+          <span className="shrink-0">Plugins on</span>
+          <Var>
+            <EnvironmentScopeMenu {...props} value={{ machine }} />
+          </Var>
+        </T>
+      </p>
+    );
+  }
   const group = scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
   const hasCheckouts = group ? settingsScopeCheckoutChoices(group, scope.search).length > 0 : false;
   const project = <ProjectScopeMenu {...props} />;
@@ -156,6 +171,16 @@ export function SettingsScopeSentence() {
         </T>
       )}
     </p>
+  );
+}
+
+/** Plugins are installed on a machine. Only a plugin's own settings pages can vary by project. */
+function useIsEnvironmentOnlyPage(pathname: string) {
+  const pages = useSettingsPages();
+  if (pathname === "/settings/plugins") return true;
+  return (
+    pathname.startsWith("/settings/plugins/") &&
+    !pages.some((page) => pathname === `/settings/plugins/${page.pluginId}`)
   );
 }
 
