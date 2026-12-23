@@ -16,6 +16,7 @@ import { causeErrorTag } from "@t3tools/shared/observability";
 import {
   type AgentFeedbackMode,
   defaultInstanceIdForDriver,
+  type MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
@@ -404,6 +405,7 @@ interface ActiveOpenCodeTurn {
   nativeUserMessageId: string | null;
   unsentRootPromptId: string | null;
   admissionMessageId: string | null;
+  steerIds?: Map<string, MessageId>;
   readonly priorWakePromptIds: Set<string>;
   priorWakeSettled: Deferred.Deferred<void> | null;
   interrupted: boolean;
@@ -2987,6 +2989,21 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           if (message.role === "assistant") {
             const usage = state.activeTurn?.usage;
             if (usage === undefined) return;
+            // Admission alone can precede a dropped prompt. An assistant step names the input it used.
+            const turn = state.activeTurn;
+            const steer = turn?.steerIds?.get(message.parentID);
+            if (turn !== null && turn.runId !== null && steer !== undefined) {
+              turn.steerIds?.delete(message.parentID);
+              yield* emitProviderEvent({
+                type: "steer.updated",
+                driver: OPENCODE_PROVIDER,
+                threadId: turn.threadId,
+                runId: turn.runId,
+                messageId: steer,
+                status: "completed",
+                atPromptStart: true,
+              });
+            }
             const prior = usage.assistantOwnershipByMessageId.get(message.id);
             const ownership =
               prior !== undefined && prior !== "unknown"
@@ -5078,6 +5095,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (!turn.admissionPending) turn.admissionUncertain = false;
               turn.admissionGeneration = state.nextAdmissionGeneration++;
               turn.admissionMessageId = admissionMessageId;
+              (turn.steerIds ??= new Map()).set(admissionMessageId, steerInput.message.messageId);
               turn.admissionPending = true;
               turn.admissionAccepted = false;
               turn.admissionMessageObserved = false;

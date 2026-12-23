@@ -2654,7 +2654,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
               promptIds.push(i.messageID);
               if (promptIds.length === 1) return ok(true);
               if (timing === "during") await eventsRef.push(ev.status("idle"));
-              throw new Error("steer rejected", { cause: { body: "steer rejected", status: 503 } });
+              throw new Error("steer rejected", { cause: { body: "steer rejected", status: 400 } });
             },
           },
         });
