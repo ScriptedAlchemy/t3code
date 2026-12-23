@@ -286,6 +286,63 @@ it.effect("a retry finishes saving project actions after a settings write failur
   ),
 );
 
+// regression: #484 a save rebuilt the project's settings from a copy read before another save
+it.effect("saving a project keeps a policy saved after the save began", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const projectId = ProjectId.make("project:overlapping-save");
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        updateSettings: (patch) =>
+          settings
+            .updateSettings({
+              projectSettingsOverrides: {
+                [projectId]: {
+                  defaultThreadPolicySelection: "distribution",
+                  defaultThreadEnvMode: "worktree",
+                  defaultAutoPull: true,
+                },
+              },
+            })
+            .pipe(Effect.andThen(settings.updateSettings(patch))),
+      }),
+    );
+    yield* service.create({
+      commandId: CommandId.make("command:overlapping-save:create"),
+      projectId,
+      title: "Overlapping save",
+      workspaceRoot: "/work/overlapping-save",
+    });
+    yield* settings.updateSettings({
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultThreadPolicySelection: null,
+          defaultThreadEnvMode: "worktree",
+          defaultAutoPull: true,
+        },
+      },
+    });
+    yield* service.update({
+      commandId: CommandId.make("command:overlapping-save:update"),
+      projectId,
+      autoPull: false,
+      defaultThreadEnvMode: null,
+    });
+    assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+      defaultThreadPolicySelection: "distribution",
+      defaultAutoPull: false,
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        layerProjectServiceDependencies,
+        ServerSettings.layerTest({ projectSettingsFolded: true }),
+      ),
+    ),
+  ),
+);
+
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
   service: ProjectService.ProjectService["Service"],
   projectId: ProjectId,

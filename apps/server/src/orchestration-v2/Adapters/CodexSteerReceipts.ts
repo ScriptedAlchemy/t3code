@@ -10,6 +10,8 @@ export interface CodexSteerState {
   // Stop can drop a steer after acknowledgement. Only its recorded user message proves delivery.
   pendingSteers?: Map<string, CodexSteerUpdate>;
   carriedSteersRecorded?: true;
+  /** The turn ended. Codex records a steer before that, so one still pending was not read. */
+  steersClosed?: true;
 }
 
 type Turn = Pick<ProviderAdapter.ProviderAdapterTurnInput, "threadId" | "runId" | "message">;

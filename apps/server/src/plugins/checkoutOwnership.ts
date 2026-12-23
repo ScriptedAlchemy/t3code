@@ -162,12 +162,12 @@ const make = Effect.gen(function* () {
       return undefined;
     }
     const backlink = yield* readLink(path.join(gitDirectory.path, "gitdir"));
-    if (
-      path.basename(backlink) !== ".git" ||
-      (yield* directory(path.dirname(backlink))).identity !== root.identity
-    ) {
-      return undefined;
-    }
+    const named = yield* directory(path.dirname(backlink)).pipe(
+      // A worktree moved by hand: the repository still names the folder it left. Reading this
+      // folder again tells that from a worktree deleted since the check began.
+      Effect.catchIf(isMissing, () => directory(root.path).pipe(Effect.as(undefined))),
+    );
+    if (path.basename(backlink) !== ".git" || named?.identity !== root.identity) return undefined;
     return { root, common: source.common, gitDirectory };
   });
 
@@ -204,8 +204,6 @@ const make = Effect.gen(function* () {
     if (source.gitDirectory.identity !== source.common.identity) {
       return yield* resolveLinkedWorktree(source, source.root.path).pipe(
         Effect.map((linked) => linked !== undefined),
-        // A worktree moved by hand: the repository still names the folder it left.
-        Effect.catchIf(isMissing, () => Effect.succeed(false)),
       );
     }
     const placed = repoToolFolder(source.common.path);

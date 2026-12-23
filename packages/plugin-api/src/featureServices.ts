@@ -152,9 +152,13 @@ export class FeatureServiceInvocation extends Context.Service<
       input: typeof PluginOperationJson.Type,
     ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
     /** The project's registered Git repositories as checked out now. An id selects one checkout
-     * for `queryProjectRepository` and is refused once that checkout is replaced. */
+     * for `queryProjectRepository` and is refused once that checkout is replaced. The array itself
+     * carries `incomplete` when a folder is missing from it because it is gone, or its repository
+     * could not be read or proven. JSON drops the mark, and older hosts never set it. */
     readonly readProjectRepositories?: Effect.Effect<
-      ReadonlyArray<{ readonly id: string; readonly name: string }>,
+      ReadonlyArray<{ readonly id: string; readonly name: string }> & {
+        readonly incomplete?: boolean;
+      },
       FeatureServiceError
     >;
     /** Read from this activation's worker in a listed repository. A host without this member

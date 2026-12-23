@@ -440,14 +440,17 @@ describe("project-scoped feature operations", () => {
                 Effect.succeed(
                   list(names.filter((name) => folders?.includes(path.join(root, name)) !== false)),
                 ),
-              repositoryFolders: () =>
-                Effect.succeed(
-                  names.map((name) => ({
-                    host: "fixture",
-                    repository: name,
-                    folders: [path.join(root, name)],
-                  })),
-                ),
+              repositoryFolders: (_id, checkouts) =>
+                Effect.succeed({
+                  repositories: names
+                    .map((name) => ({
+                      host: "fixture",
+                      repository: name,
+                      folders: [path.join(root, name)],
+                    }))
+                    .filter(({ folders }) => checkouts?.has(folders[0]!) !== false),
+                  wasListed: () => true,
+                }),
             },
           },
         ).pipe(Effect.provide(context));
@@ -567,7 +570,7 @@ describe("project-scoped feature operations", () => {
                 }),
             },
             pullRequests: {
-              repositoryFolders: () => Effect.succeed([]),
+              repositoryFolders: () => Effect.succeed({ repositories: [], wasListed: () => true }),
               list: (input) =>
                 Effect.sync(() => {
                   calls.push(`pull requests of ${input.projectId}`);

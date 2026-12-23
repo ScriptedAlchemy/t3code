@@ -30,6 +30,10 @@ const isPlainWebUrl = (value: string) => {
   );
 };
 
+type OwnFolders = Effect.Success<ReturnType<FeatureProjectRepositories["Service"]["ownFolders"]>>;
+const describe = (own: OwnFolders | undefined) =>
+  own && [own.withheld, ...[...own.folders].flat()].join("\0");
+
 const repositoryKey = ({
   host,
   repository,
@@ -84,14 +88,27 @@ export function readOpenPullRequests(
 ): NonNullable<FeatureServiceInvocation["Service"]["readOpenPullRequests"]> {
   const verifyProject = verifyAdmittedProject(admitted, projects, isCurrent);
 
-  const ownFolders = (project: ProjectRow) =>
-    (repositories?.ownFolders(project) ?? Effect.undefined).pipe(Effect.mapError(unavailable));
+  const ownFolders = (
+    project: ProjectRow,
+  ): Effect.Effect<OwnFolders | undefined, FeatureServiceError> =>
+    repositories === undefined
+      ? Effect.undefined
+      : repositories.ownFolders(project).pipe(Effect.mapError(unavailable));
 
   return Effect.gen(function* () {
     const before = yield* verifyProject;
     // Another project's repository is never asked about, so its failures cannot hint at it either.
     const own = yield* ownFolders(before);
-    const page = yield* service.list({ projectId: admitted.projectId, state: "open" }, own).pipe(
+    // The list goes by a remembered repository per folder. This reads the one each folder leads to
+    // from the very checkout that was proven, and only a folder that is still that checkout after
+    // the list vouches for it.
+    const proven = yield* repositories?.readableFolders(before, own?.folders) ?? Effect.undefined;
+    const sources = yield* service
+      .repositoryFolders(admitted.projectId, proven?.folders)
+      .pipe(Effect.mapError(unavailable));
+    // Without a withheld folder this is the list T3 itself shows, so all readers share one read.
+    const only = own?.withheld ? [...own.folders.keys()] : undefined;
+    const page = yield* service.list({ projectId: admitted.projectId, state: "open" }, only).pipe(
       // A plugin may not spend the quota reserved for what the user does.
       Effect.provideService(SourceControlRateLimit.Interactive, false),
       // A host that answered for no repository still says why.
@@ -109,26 +126,31 @@ export function readOpenPullRequests(
     if (failures.size === 0 && page.providers.some((provider) => !provider.configured)) {
       failures.add("unsupported");
     }
-    // The list follows whatever remote a folder's `.git` leads to, so a folder that cannot prove
-    // its repository contributes nothing. Several folders can be checkouts of one repository.
-    const readable = yield* repositories?.readableFolders(before, own) ?? Effect.undefined;
-    let listed: ReadonlySet<string> | undefined;
-    if (readable?.complete === false) {
+    const still = yield* repositories?.readableFolders(before, own?.folders) ?? Effect.undefined;
+    const vouches = (folder: string) => {
+      const key = proven?.folders.get(folder)?.key;
+      return proven === undefined || (key !== undefined && key === still?.folders.get(folder)?.key);
+    };
+    // Several folders can be checkouts of one repository.
+    const approved = new Set(
+      sources.repositories.filter(({ folders }) => folders.some(vouches)).map(repositoryKey),
+    );
+    if (
+      !sources.wasListed(page) ||
+      proven?.complete === false ||
+      still?.complete === false ||
+      !sources.repositories.every(({ folders }) => folders.every(vouches))
+    ) {
       failures.add("failed");
-      const sources = yield* service
-        .repositoryFolders(admitted.projectId, own)
-        .pipe(Effect.mapError(unavailable));
-      listed = new Set(
-        sources
-          .filter(({ folders }) => folders.some((folder) => readable.folders.has(folder)))
-          .map(repositoryKey),
-      );
     }
     const pullRequests: FeatureOpenPullRequest[] = [];
     let oldest: number | undefined;
     let truncated = page.truncated;
     for (const row of page.entries) {
-      if (listed?.has(repositoryKey(row)) === false) continue;
+      if (!approved.has(repositoryKey(row))) {
+        failures.add("failed");
+        continue;
+      }
       const entry = row.projectId === admitted.projectId ? toOpenPullRequest(row) : undefined;
       if (entry === undefined) {
         failures.add("invalid");
@@ -144,7 +166,7 @@ export function readOpenPullRequests(
     const after = yield* verifyProject;
     if (
       !sameProjectFolders(before.trackedFolders, after.trackedFolders) ||
-      (yield* ownFolders(after))?.join("\0") !== own?.join("\0")
+      describe(yield* ownFolders(after)) !== describe(own)
     ) {
       return yield* unavailable();
     }

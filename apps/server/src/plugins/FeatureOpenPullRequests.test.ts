@@ -88,19 +88,28 @@ const page = (
   ...fields,
 });
 
+const every = [project.workspaceRoot, project.trackedFolders[0]!.path];
 const repositoryFolders = () =>
-  Effect.succeed([
-    { host: "github.example", repository: "owner/repo", folders: [project.workspaceRoot] },
-  ]);
+  Effect.succeed({
+    repositories: [
+      { host: "github.example", repository: "owner/repo", folders: [project.workspaceRoot] },
+    ],
+    wasListed: () => true,
+  });
+const foldersOf = (paths: ReadonlyArray<string>, checkout = "checkout") => ({
+  folders: new Map(paths.map((path) => [path, { key: checkout, gitDirectory: path + "/.git" }])),
+  complete: paths.length === every.length,
+});
+const ownsEvery = { folders: new Map(every.map((path) => [path, path])), withheld: false };
 const allReadable = {
-  ownFolders: () => Effect.undefined,
-  readableFolders: () => Effect.succeed({ folders: new Set<string>(), complete: true }),
+  ownFolders: () => Effect.succeed(ownsEvery),
+  readableFolders: () => Effect.succeed(foldersOf(every)),
 };
 
 /** `readable` lists the folders that proved their repository, once any other did not. */
 const read = (
   result: PullRequestListResult,
-  readable?: ReadonlyArray<string>,
+  readable: ReadonlyArray<string> = every,
   sources: ReturnType<typeof repositoryFolders> = repositoryFolders(),
 ) =>
   readOpenPullRequests(
@@ -108,9 +117,8 @@ const read = (
     { get: () => Effect.succeedSome(project) },
     { list: () => Effect.succeed(result), repositoryFolders: () => sources },
     {
-      ownFolders: () => Effect.undefined,
-      readableFolders: () =>
-        Effect.succeed({ folders: new Set(readable), complete: readable === undefined }),
+      ownFolders: () => Effect.succeed(ownsEvery),
+      readableFolders: () => Effect.succeed(foldersOf(readable)),
     },
     Effect.succeed(true),
   );
@@ -210,31 +218,65 @@ describe("readOpenPullRequests", () => {
         entry(2, { repository: "owner/api" }),
         // The same name on another host is another repository.
         entry(3, { repository: "owner/api", host: "forge.example" }),
-        // Listed before the folder led elsewhere, so no folder accounts for it now.
+        // Remembered from before a folder led elsewhere, so no folder accounts for it now.
         entry(4, { repository: "owner/earlier" }),
       ]);
       const sources = (shared: boolean) =>
-        Effect.succeed([
-          { host: "github.example", repository: "owner/repo", folders: [root] },
-          {
-            host: "github.example",
-            repository: "owner/api",
-            folders: shared ? [tracked, root] : [tracked],
-          },
-          { host: "forge.example", repository: "owner/api", folders: [tracked] },
-        ]);
-      const listed = (readable: ReadonlyArray<string> | undefined, shared = false) =>
+        Effect.succeed({
+          wasListed: () => true,
+          repositories: [
+            { host: "github.example", repository: "owner/repo", folders: [root] },
+            {
+              host: "github.example",
+              repository: "owner/api",
+              folders: shared ? [tracked, root] : [tracked],
+            },
+            { host: "forge.example", repository: "owner/api", folders: [tracked] },
+          ],
+        });
+      const listed = (readable: ReadonlyArray<string>, shared = false) =>
         read(rows, readable, sources(shared)).pipe(
           Effect.map(({ pullRequests, failures }) => ({
             numbers: pullRequests.map(({ number }) => number),
             failures,
           })),
         );
-      expect(yield* listed(undefined)).toEqual({ numbers: [1, 2, 3, 4], failures: [] });
+      expect(yield* listed(every)).toEqual({ numbers: [1, 2, 3], failures: ["failed"] });
       expect(yield* listed([root])).toEqual({ numbers: [1], failures: ["failed"] });
       // A proven checkout of the same repository still leads to it.
       expect(yield* listed([root], true)).toEqual({ numbers: [1, 2], failures: ["failed"] });
       expect(yield* listed([])).toEqual({ numbers: [], failures: ["failed"] });
+    }),
+  );
+
+  it.effect("vouches for a repository only while its folder stays the same checkout", () =>
+    Effect.gen(function* () {
+      const attempt = (after: ReturnType<typeof foldersOf>, listed = true) => {
+        const looks = [foldersOf(every), after];
+        return readOpenPullRequests(
+          project,
+          { get: () => Effect.succeedSome(project) },
+          {
+            list: () => Effect.succeed(page([entry(1)])),
+            repositoryFolders: () =>
+              repositoryFolders().pipe(
+                Effect.map((sources) => ({ ...sources, wasListed: () => listed })),
+              ),
+          },
+          {
+            ownFolders: () => Effect.succeed(ownsEvery),
+            readableFolders: () => Effect.sync(() => looks.shift()!),
+          },
+          Effect.succeed(true),
+        ).pipe(
+          Effect.map(({ pullRequests, failures }) => [pullRequests.length, failures] as const),
+        );
+      };
+      expect(yield* attempt(foldersOf(every))).toEqual([1, []]);
+      expect(yield* attempt(foldersOf(every, "replaced"))).toEqual([0, ["failed"]]);
+      expect(yield* attempt(foldersOf([]))).toEqual([0, ["failed"]]);
+      // Listed from a remembered repository, which can also have nothing open to show for it.
+      expect(yield* attempt(foldersOf(every), false)).toEqual([1, ["failed"]]);
     }),
   );
 
@@ -340,8 +382,8 @@ describe("readOpenPullRequests", () => {
     Effect.gen(function* () {
       const changes: ReadonlyArray<{
         readonly row?: Partial<ProjectRow>;
+        readonly own?: typeof ownsEvery;
         readonly revoke?: true;
-        readonly own?: ReadonlyArray<string>;
       }> = [
         { revoke: true },
         { row: { archivedAt: now } },
@@ -350,13 +392,13 @@ describe("readOpenPullRequests", () => {
         { row: { workspaceRoot: "/elsewhere" } },
         { row: { trackedFolders: [] } },
         // Another project opened one of its repositories.
-        { own: [project.workspaceRoot] },
+        { own: { folders: new Map([[every[0]!, every[0]!]]), withheld: true } },
       ];
       for (const change of changes) {
         let current = true;
         let row = project;
         let calls = 0;
-        let own: ReadonlyArray<string> | undefined;
+        let own = ownsEvery;
         const attempt = readOpenPullRequests(
           project,
           { get: () => Effect.sync(() => Option.some(row)) },
@@ -366,7 +408,7 @@ describe("readOpenPullRequests", () => {
                 calls += 1;
                 if (change.revoke) current = false;
                 row = { ...row, ...change.row };
-                own = change.own;
+                own = change.own ?? own;
                 return page([entry(1)]);
               }),
             repositoryFolders,

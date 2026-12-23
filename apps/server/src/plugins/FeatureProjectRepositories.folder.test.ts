@@ -91,6 +91,26 @@ const makeProject = Effect.fn("ProjectFolderTest.makeProject")(function* (
   return Option.getOrThrow(yield* projects.get(projectId));
 });
 
+const moveProject = Effect.fn("ProjectFolderTest.moveProject")(function* (
+  projectId: ProjectId,
+  workspaceRoot: string,
+) {
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  yield* projects.apply({
+    aggregateKind: "project",
+    aggregateId: projectId,
+    occurredAt: at,
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    sequence: 1_000,
+    eventId: EventId.make(`event:${projectId}:moved`),
+    type: "project.meta-updated",
+    payload: { projectId, workspaceRoot, updatedAt: at },
+  });
+});
+
 /** A plain folder with loose files and two repositories. `onStat` runs while files are measured. */
 const fixture = Effect.gen(function* () {
   const services = yield* Layer.build(NodeServices.layer);
@@ -253,11 +273,11 @@ it.live("counts a project's plain folder as readable, not as a missing repositor
       const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
       const readable = yield* repositories.readableFolders(project);
       expect(readable.complete).toBe(true);
-      expect([...readable.folders].toSorted()).toEqual([root, alpha, beta]);
+      expect([...readable.folders.keys()].toSorted()).toEqual([root, alpha, beta]);
       yield* fs.writeFileString(path.join(beta, ".git", "config"), "[broken");
       const missing = yield* repositories.readableFolders(project);
       expect(missing.complete).toBe(false);
-      expect([...missing.folders].toSorted()).toEqual([root, alpha]);
+      expect([...missing.folders.keys()].toSorted()).toEqual([root, alpha]);
     }),
   ),
 );
@@ -274,7 +294,7 @@ it.live("does not read a folder that cannot prove its repository as a plain one"
       yield* separate(unproven, inside("store"));
       const own = yield* makeProject(unproven, ProjectId.make("project:unproven"));
       expect(yield* repositories.readableFolders(own)).toEqual({
-        folders: new Set(),
+        folders: new Map(),
         complete: false,
       });
       expect(yield* Effect.isFailure(read(own))).toBe(true);
@@ -809,58 +829,161 @@ it.live("answers for a folder of withheld repositories as for one without any", 
   ),
 );
 
-it.live("keeps a repository this project has a checkout of, in every read", () =>
-  withFixture((built) =>
+it.live(
+  "keeps an added repository and an own clone, and only the worktree of a task checkout",
+  () =>
+    withFixture((built) =>
+      Effect.gen(function* () {
+        const { fs, init, inside, path, read, repositories, root } = built;
+        const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
+        yield* makeProject(beta, ProjectId.make("project:beta"));
+        const both = { listed: ["acme/alpha", "acme/beta"], failures: [], truncated: false };
+        const added = yield* makeProject(root, ProjectId.make("project:added"), [
+          found(alpha),
+          beta,
+        ]);
+        expect(yield* readPullRequests(built, added)).toMatchObject(both);
+
+        // Another clone of the same repository, which no other project has.
+        const clone = path.join(root, "copies", "beta");
+        yield* init(clone);
+        const cloned = yield* makeProject(
+          root,
+          ProjectId.make("project:cloned"),
+          [alpha, beta, clone].map(found),
+        );
+        expect(yield* readPullRequests(built, cloned)).toMatchObject(both);
+        yield* fs.remove(path.dirname(clone), { recursive: true });
+
+        const project = yield* makeProject(root, primaryProjectId, [found(alpha), found(beta)]);
+        expect(yield* readPullRequests(built, project)).toEqual(onlyAlpha);
+        const task = inside("tasks", "one");
+        const worktree = path.join(task, "beta");
+        yield* (yield* TaskFolderStore.TaskFolderStore).put({
+          root: task,
+          projectId: primaryProjectId,
+          projectRoot: root,
+          anchor: task,
+          projectPath: task,
+          projectIsWorktree: false,
+          repositories: [{ repositoryPath: beta, worktreePath: worktree, name: "beta" }],
+        });
+        yield* git(
+          beta,
+          "-c",
+          "user.name=T",
+          "-c",
+          "user.email=t@example.invalid",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "start",
+        );
+        yield* git(beta, "worktree", "add", "-b", "one", worktree);
+        yield* git(beta, "worktree", "add", "-b", "secret", inside("beta-fix"));
+        const { worktrees, partial } = yield* repositories.projectWorktrees(project);
+        expect(worktrees.map(({ branch }) => branch)).toEqual(["one"]);
+        expect(partial).toBe(false);
+        // The worktree is this project's. The repository is not.
+        expect(yield* readPullRequests(built, project)).toEqual(onlyAlpha);
+        expect((yield* read(project)).repositories).toEqual(["alpha"]);
+        const listed = yield* repositories.projectRepositories(project, undefined, true);
+        expect(listed.map(({ root }) => root)).toEqual([alpha]);
+      }),
+    ),
+);
+
+it.live("does not mark a list for a repository it withholds", () =>
+  withFixture(({ fs, path, repositories, root }) =>
     Effect.gen(function* () {
-      const { fs, init, inside, path, read, root } = built;
       const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
-      yield* makeProject(beta, ProjectId.make("project:beta"));
-      const both = { listed: ["acme/alpha", "acme/beta"], failures: [], truncated: false };
-      const added = yield* makeProject(root, ProjectId.make("project:added"), [found(alpha), beta]);
-      expect(yield* readPullRequests(built, added)).toMatchObject(both);
-
-      // Another clone of the same repository, which no other project has.
-      const clone = path.join(root, "copies", "beta");
-      yield* init(clone);
-      const cloned = yield* makeProject(
-        root,
-        ProjectId.make("project:cloned"),
-        [alpha, beta, clone].map(found),
-      );
-      expect(yield* readPullRequests(built, cloned)).toMatchObject(both);
-      yield* fs.remove(path.dirname(clone), { recursive: true });
-
       const project = yield* makeProject(root, primaryProjectId, [found(alpha), found(beta)]);
-      expect(yield* readPullRequests(built, project)).toEqual(onlyAlpha);
-      const task = inside("tasks", "one");
-      const worktree = path.join(task, "beta");
-      yield* (yield* TaskFolderStore.TaskFolderStore).put({
-        root: task,
-        projectId: primaryProjectId,
-        projectRoot: root,
-        anchor: task,
-        projectPath: task,
-        projectIsWorktree: false,
-        repositories: [{ repositoryPath: beta, worktreePath: worktree, name: "beta" }],
-      });
-      // A record alone is not a checkout, and neither is another repository in its place.
-      yield* init(worktree);
-      expect(yield* readPullRequests(built, project)).toEqual(onlyAlpha);
-      yield* fs.remove(worktree, { recursive: true });
-      yield* git(
-        beta,
-        "-c",
-        "user.name=T",
-        "-c",
-        "user.email=t@example.invalid",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "start",
-      );
-      yield* git(beta, "worktree", "add", "-b", "one", worktree);
-      expect(yield* readPullRequests(built, project)).toMatchObject(both);
-      expect((yield* read(project)).repositories).toEqual(["alpha", "beta"]);
+      yield* fs.writeFileString(path.join(beta, ".git", "config"), "[broken");
+      const list = repositories.projectRepositories(project, undefined, true);
+      expect((yield* list).incomplete).toBe(true);
+      yield* makeProject(beta, ProjectId.make("project:beta"));
+      const listed = yield* list;
+      expect(listed.map(({ root }) => root)).toEqual([alpha]);
+      expect(listed.incomplete).toBeUndefined();
+      expect((yield* repositories.projectWorktrees(project)).partial).toBe(false);
+    }),
+  ),
+);
+
+it.live.each(["claimed", "released", "replaced"] as const)(
+  "answers nothing when a repository is %s while the repositories are read",
+  (change) =>
+    withFixture((built) =>
+      Effect.gen(function* () {
+        const { fs, hook, init, inside, path, repositories, root } = built;
+        const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
+        const project = yield* makeProject(root, primaryProjectId, [found(alpha), found(beta)]);
+        const other = ProjectId.make("project:other");
+        if (change === "released") yield* makeProject(beta, other);
+        if (change === "replaced") yield* init(inside("theirs"));
+        const services = yield* Effect.context<ProjectStore.ProjectStoreV2>();
+        const list = repositories.projectRepositories(project, undefined, true);
+        let changed = false;
+        // Alpha's proof runs after ownership was decided.
+        hook.path = path.join(alpha, ".git");
+        hook.run = Effect.gen(function* () {
+          changed = true;
+          if (change === "claimed") yield* makeProject(beta, other);
+          if (change === "released") yield* moveProject(other, inside("elsewhere"));
+          if (change === "replaced") {
+            yield* fs.rename(beta, inside("moved"));
+            yield* fs.rename(inside("theirs"), beta);
+          }
+        }).pipe(Effect.provide(services), Effect.asVoid, Effect.orDie);
+        expect(yield* Effect.flip(list)).toMatchObject({ reason: "unavailable" });
+        expect(changed).toBe(true);
+        expect((yield* list).length).toBe(change === "claimed" ? 1 : 2);
+      }),
+    ),
+);
+
+it.live.each(["repository claimed", "folder claimed", "folder released"] as const)(
+  "answers nothing when a %s while the folder is read",
+  (change) =>
+    withFixture((built) =>
+      Effect.gen(function* () {
+        const { hook, inside, path, read, root, write } = built;
+        yield* write("team/readme.md");
+        const target = path.join(root, change === "repository claimed" ? "beta" : "team");
+        const project = yield* makeProject(root);
+        const other = ProjectId.make("project:other");
+        if (change === "folder released") yield* makeProject(target, other);
+        const services = yield* Effect.context<ProjectStore.ProjectStoreV2>();
+        let changed = false;
+        // Reached last, after both the repositories and the folder were listed.
+        hook.path = path.join(root, "docs", "deep", "plan.txt");
+        hook.run = Effect.gen(function* () {
+          changed = true;
+          if (change === "folder released") yield* moveProject(other, inside("elsewhere"));
+          else yield* makeProject(target, other);
+        }).pipe(Effect.provide(services), Effect.asVoid, Effect.orDie);
+        expect(yield* Effect.flip(read(project))).toMatchObject({ reason: "unavailable" });
+        expect(changed).toBe(true);
+        yield* read(project);
+      }),
+    ),
+);
+
+it.live("does not take another folder for the one ownership was decided about", () =>
+  withFixture(({ fs, init, inside, path, repositories, root }) =>
+    Effect.gen(function* () {
+      const [alpha, beta] = [path.join(root, "alpha"), path.join(root, "beta")];
+      const project = yield* makeProject(root, primaryProjectId, [found(alpha), found(beta)]);
+      const { folders, withheld } = yield* repositories.ownFolders(project);
+      expect([...folders.keys()].toSorted()).toEqual([root, alpha, beta]);
+      expect(withheld).toBe(false);
+      expect((yield* repositories.readableFolders(project, folders)).complete).toBe(true);
+      yield* init(inside("theirs"));
+      yield* fs.rename(beta, inside("moved"));
+      yield* fs.rename(inside("theirs"), beta);
+      const readable = yield* repositories.readableFolders(project, folders);
+      expect([...readable.folders.keys()].toSorted()).toEqual([root, alpha]);
+      expect(readable.complete).toBe(false);
     }),
   ),
 );

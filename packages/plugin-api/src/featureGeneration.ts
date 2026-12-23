@@ -41,6 +41,10 @@ export class FeatureGenerationError extends Schema.TaggedError<
     "invalid-output",
     "internal",
     "dispatch-already-claimed",
+    /** The user has model use off for this plugin, or paused for every plugin. Nothing was sent. */
+    "background-off",
+    /** The plugin used its calls for today. Nothing was sent; the count resets at midnight on the server. */
+    "daily-limit",
   ]),
   retryable: Schema.Boolean,
 }) {}

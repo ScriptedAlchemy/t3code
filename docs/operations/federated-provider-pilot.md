@@ -244,6 +244,10 @@ vp test run --config test/federation.vite.config.ts
 
 Ordinary web tests do not require a federation build. The explicit configuration checks both real producers after staging their artifacts.
 
+### Delegated Stop and recovery
+
+The federation workflow exercises the server's Stop and recovery suites with controlled providers. The Stop cases verify that cleanup preserves later child work, that a legacy Stop without a saved scope cannot interrupt the current child, and that a captured source run that cleanup stops or marks cannot delegate locally or start a remote follow-up afterwards. They also verify that a workspace preparation the user retries after the Stop is neither interrupted nor kept from delegating once cleanup finishes. A finished child with no later work and nothing left to stop is skipped by cleanup and gets no marker, so the suite makes no claim about it. The replacement cases exercise exact child interruption after the routing plugin unloads and owned execution recovery after SQLite reopens. These cases run inside the host test harness and use no live provider calls.
+
 ### Packaged desktop evidence
 
 The packaged workflow builds both the pilot and stock Linux app. The pilot selects both provider releases and the composer UI fixtures at build time. It uses the actual application archive and native dependencies, and runs four isolated launches:
@@ -263,6 +267,22 @@ Build the fixture before running these checks against a stock package. The packa
 node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --installed-provider-fixture
 node scripts/smoke-desktop-app.ts --executable "$APP_EXECUTABLE" --remote-provider-fixture
 ```
+
+### Policy recovery across launches
+
+This check opens a stock package three times with one temporary home. A thread's routing plugin is available in the first launch, missing in the second and restored in the third. Stop and Decline must work without the plugin. Approval must wait for it, then start the original request once. The provider and plugin are fixtures and call no model.
+
+```sh
+vp run --filter @t3tools/provider-fixture build:federation
+vp run --filter @t3tools/plugin-thread-context build:policy-recovery
+vp run --filter @t3tools/plugin-thread-context build:context
+vp run --filter @t3tools/plugin-thread-context build:conversation
+node scripts/smoke-policy-recovery.ts --executable "$APP_EXECUTABLE" --artifacts-dir policy-recovery-check
+```
+
+A fourth launch runs one conversation through the app's own controls with three other plugins. Two add context to each prompt, and the third delegates a review and proposes follow-ups. The check compares each accepted context plan with the stored user text and the input the provider reports. It does not cover composer or index plugins.
+
+The artifacts directory holds the public state compared at each stage, screenshots and the process IDs of each launch. CI includes it in `federated-provider-stock-linux`. The fixture cannot resume a session, so this does not cover turns that continue after a restart.
 
 ## Composer UI composition
 
@@ -396,18 +416,21 @@ Treat a missing member as unavailable. Worktree and folder reads need the caller
 
 - A worktree is listed only when the link is proven from both ends, starting at the project's own folder. The folder must contain its repository or be named back by it, and the repository and the worktree must name each other. A folder whose `.git` only points at a repository elsewhere proves nothing. Project and thread worker queries, thread repository lists and automatic context queries apply the same check to the folder they read. Linked worktrees, submodules and checkouts made by Android's `repo` tool pass. A repository made with `--separate-git-dir` passes once its `core.worktree` names the folder.
 - Worktrees T3 records under another project are left out without notice: those at or inside its registered root, its task folders or the folders it tracks. The innermost recorded folder decides, and a project's root or task folder counts before a project that only tracks the same folder. A project registered around this one therefore does not claim what sits in this project's folder. A worktree is also left out when only other projects were opened in, or track, a folder somewhere below its root, or when only other projects' threads work in it. Archived threads count and deleted threads do not. One thread of this project working there outweighs other projects' threads, but not their folders. Read the rest through their own project.
+- Another project's repository can sit in this project's folder. Its worktrees are listed only where this project's own task folders or threads work in them, unless someone added the repository to this project by hand. A problem with such a repository does not set `partial`, because the mark would tell of it. Task records of deleted projects claim nothing.
+- The host decides who owns each worktree before it reads one and again before it answers. If that changed, or another folder took its place, the read fails with `unavailable` and can be tried again.
 - Deleted and pruned worktrees are left out, as are main checkouts and repositories the project already registers. A locked worktree is listed while its folder exists.
 - `partial` on a worktree list means one of the project's folders is missing, has a repository Git cannot read, or has one the folder cannot prove is its own, or that a worktree this project may see could not be read. It never reports worktrees withheld for another project. Any entry in a pull request list's `failures` means a repository or row is missing. In both cases, do not treat what is absent as removed. `truncated` means the host stopped at its limit.
 - Worktree IDs are opaque. An ID is refused once its checkout is removed, replaced or moved, or its repository leaves the project. List again after an `unavailable` query. Your worker receives the checkout as `repositoryRoot`, as it does for `queryProjectRepository`.
-- `queryProjectRoot`, `queryProjectRepository` and `queryProjectWorker` fail with the reason `unproven-checkout` when the check finished and the folder's repository does not name it back. The folder is the project's own root, one of its repositories or the thread's checkout. The reason lasts until someone repairs the folder, so offer to check again. Settings shows the folder and the repair in the project's **Repositories** section once a plugin has been refused. Timeouts, Git failures, folders that belong to another project and all worktree reads stay `unavailable`. `readProjectRepositories` leaves an unproven folder out and returns the rest. Keep a default branch for reasons you do not know.
+- `queryProjectRoot`, `queryProjectRepository` and `queryProjectWorker` fail with the reason `unproven-checkout` when the check finished and the folder's repository does not name it back. The folder is the project's own root, one of its repositories or the thread's checkout. The reason lasts until someone repairs the folder, so offer to check again. Settings shows the folder and the repair in the project's **Repositories** section once a plugin has been refused. Timeouts, Git failures, folders that belong to another project and all worktree reads stay `unavailable`. `readProjectRepositories` leaves an unproven folder out, returns the rest and sets `incomplete: true` on the array. The mark also covers a missing folder or unreadable repository. JSON drops it, so copy it before you serialize the list. Keep a default branch for reasons you do not know.
 - The host checks a checkout before your worker runs and again before returning the reply. A checkout still replaced at the second check yields nothing. The worker reads by path, so the host cannot detect a folder that is swapped and put back while it runs. Do not treat a reply as an atomic snapshot of one checkout.
 - `readProjectFolder` serves only a folder that no Git repository contains. `queryProjectRoot` still reads checkouts and nothing else, so a plugin that expects Git never receives a plain folder. The host lists the folder itself and returns names and sizes, because a worker reads by path and would see what T3 withholds. It fails with `unavailable` for a checkout, a folder with a broken or unreadable `.git`, and a folder replaced or turned into a checkout during the read. It also refuses the user's home folder, the folders around it, and hidden or application data folders inside it, however the path is spelled. It stays on the project folder's volume and leaves out other volumes without notice.
 - A plain folder has no `.gitignore`, so hidden names, `node_modules`, links and names that look like credentials are left out without notice. This is a list of well-known names. It cannot recognize a secret in an ordinary file name.
-- Folders registered as another project's are left out of the listing without notice. With `projectFolder` declared, `readProjectRepositories` also leaves out repositories found in the project folder that another project holds, whatever the project folder is.
-- Another project holds a repository through the innermost recorded folder at or around it. This project keeps one that someone added to it by hand, and one that a task folder of this project has a worktree of. What another project opens below a repository, or its threads working there, does not take the repository away. A worker that reads the repository can still read that subfolder, because it reads by path.
+- Folders registered as another project's are left out of the listing without notice. The host decides who holds each folder it reads and decides again before it answers. Any change fails with `unavailable`. With `projectFolder` declared, `readProjectRepositories` also leaves out repositories found in the project folder that another project holds, whatever the project folder is.
+- Another project holds a repository through the innermost recorded folder at or around it. This project keeps one that someone added to it by hand. A worktree of it in one of this project's task folders does not make the repository this project's: `readProjectWorktrees` shows that worktree and nothing else of it. What another project opens below a repository, or its threads working there, does not take the repository away. A worker that reads the repository can still read that subfolder, because it reads by path.
 - Pull requests come from the host's own project list, with its credentials, cache and rate limits. Reads close together share one request. `observedAt` is when the code host was read for the oldest row.
 - Repositories found in the project folder that T3 records as another project's are left out of the pull request list without notice, whether or not `projectFolder` is declared. The rule is the same as for `readProjectRepositories`. The host does not ask the code host about them, so they add nothing to `failures` or `truncated`. A repository also stays listed when another folder of this project is a checkout of it.
-- The list follows the Git remote each project folder is configured with, so whoever can edit that configuration chooses which repository is listed, within what the host's credentials can read. A folder that cannot prove its repository contributes nothing and adds `failed`.
+- The list follows the Git remote each project folder is configured with, so whoever can edit that configuration chooses which repository is listed, within what the host's credentials can read. T3 looks the remote up again on every read. A folder that cannot prove its repository, or changes while the list is read, contributes nothing and adds `failed`. After a repair, `failed` can stay for about a minute until T3's own list catches up. The remote is read in the Git directory that was proven, so repointing `.git` during the read has no effect. The host cannot detect a real Git directory that is swapped and put back while it reads.
+- `readOpenIssues` checks the project's own folder in the same way. If the folder cannot prove its repository, only trackers connected in Settings answer and `partial` is true. With none connected, the read fails with `unavailable`.
 - An empty pull request list with `failures` means nothing could be read. `rate-limited`, `unauthenticated` and the other named reasons come from the code host. `failed` means the cause is not known, such as being offline. The read itself fails with `unavailable` when access ended, the project changed, the code host took over 30 seconds or the project has no repository on a code host.
 - `headSha` is null when the code host's list does not report a full commit. No link to a thread or worktree is implied. A fork can reuse a branch name, so do not match a worktree on `headBranch` alone.
 
@@ -438,7 +461,7 @@ Open a saved thread and choose **Insert thread context**. The project and thread
 
 To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. To add or update the verified companion, run `t3 plugins feature enable <directory> --manifest-sha256 <digest>` with the same digest. Other installed features stay selected. The host refuses unsupported capabilities before loading any code from the release.
 
-To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host.
+To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host, and disable or uninstall the ones it has installed.
 
 ```json
 [
@@ -456,6 +479,7 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 - `t3 plugins feature install <directory> --lock-sha256 <digest>` replaces the entire feature selection.
 - `t3 plugins feature status` shows the saved selection and whether a previous one exists.
 - `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
+- `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Removing the last feature also clears the rollback selection.
 - `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
@@ -526,6 +550,19 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.
 
 The packaged Linux checks use `--feature-plugins` for a matching release, `--feature-server-unavailable` for a missing artifact and `--feature-release-mismatch` for a different release. The checks capture the loaded browser assets, composer screenshots and server spans.
 
+### Policy composition and process loss
+
+This check loads two built plugins into one host: one routes messages and one continues finished runs. It needs no provider account.
+
+```sh
+(cd examples/plugin-thread-context && vp exec rslib build --config rslib.policy-composition-node.config.ts)
+node apps/server/scripts/check-policy-composition.ts
+```
+
+It covers approvals, a missing plugin and its return, in both plugin orders. It also kills four hosts with `SIGKILL` and reopens their database. Three kills follow a SQLite commit and come before the worker or caller gets a result. The fourth lands while a worker holds leases on decisions it has not committed. The next host must wait for those leases to expire, reclaim each once and refuse the dead worker's claims.
+
+A killed process is not a power loss. Provider workers stay off and the check ends runs itself, so it proves nothing about live delivery. The check sets the host clock to reach a lease's expiry, so it does not measure real waiting.
+
 ### Project worker evidence
 
 Workers that declare canonical project evidence can read inactive threads without a client opening them. T3 owns the transcripts, thread relationships and linked pull requests. Keep source references in derived indexes and hydrate through scoped host reads. A move or deletion invalidates evidence selected through the old project. Use the query page’s whole-thread revision when reading all chunks of a record.
@@ -535,6 +572,12 @@ Capture the project cursor before enumerating current worktrees. When a page rep
 Linked PR detail, activity and checks are separate observations from the host’s provider service. Each can be unavailable, stale or truncated. A changed link, workspace or worker lifetime invalidates in-flight results. Attribute code to explicit Git revisions, since the provider may omit the exact base SHA or return checks from a different head.
 
 The Node check above loads the emitted Thread Context container, binds the scoped host service over temporary SQLite, reads a canonical message across chunks, and resumes from the original cursor after a committed edit. The federation workflow also runs the host evidence, linked-PR race, worker lifecycle and project-change suites. Those tests use controlled provider responses.
+
+### Suggest a default thread type
+
+A `T3CODE_FEATURE_PLUGINS` selection with `format: 2` can declare a `defaultThreadPolicySelection`: the `kind`, `configVersion` and `config` of a thread kind that one of its enabled releases declares. The server refuses to start with a default that no enabled release matches, or with a default in a `format: 1` selection. Installed features (`t3 plugins feature`) cannot declare one.
+
+Declaring a default changes nothing by itself. Someone must choose **Distribution default** under **Settings → Threads → Default thread type**, for the environment or one project. That needs both `settings:write` and `orchestration:operate`. New threads then save the resolved kind, so changing the distribution later does not affect existing threads. While the declared kind cannot run, new threads that use the default are refused rather than started as ordinary chats.
 
 ### Thread policy recovery
 
@@ -651,11 +694,11 @@ Helpers are trusted plugin code. A format 29 companion declares Node scripts in 
 
 The same example builds a second paired release, `t3/result-scoring-fixture`. When a run completes and its checkpoint commits, a generation task sends the committed final answer to one configured model API with no tools, thread history or workspace files. The task stores the score in the plugin's domain. **Read result score** in the composer and the plugin's read-only MCP tool return the same stored result. The release's `clear` command empties the score and cancels a pending task, so a reply that arrives after Clear never lands.
 
-The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. The task never falls back to a provider session.
+The release names the text generator `scoring-fixture-http`. Add an OpenAI-compatible text generator with that ID in **Settings → Providers** before you enable the release, or every task fails as unavailable. Then turn on `t3/result-scoring-fixture` under **Settings → Labs → Zack → Plugin model use**. While it is off, paused or at its daily limit, each task ends without a model request and is not retried later. The task never falls back to a provider session.
 
 To run both features in the explicit pilot, generate the selection with `node scripts/feature-plugin-smoke-selection.ts --scoring`. Omit `--scoring` to return to Thread Context alone. Each plugin needs its own compiled containers. On port 3103, Thread Context uses `/mf-manifest.json` and scoring uses `/scoring/mf-manifest.json`. The browser loads scoring from `/federation/result-scoring-fixture/mf-manifest.json`.
 
-The Node check loads both releases in one host and recovers a ready checkpoint from a temporary copy of the desktop fixture. It checks the loopback request, receipts, event, notice and both plugin reads. It also covers duplicate capture, edits after capture, missing code, matching UI and MCP reads, disable and Clear during generation. The browser check loads both actions in a narrow composer.
+The Node check loads both releases in one host and recovers a ready checkpoint from a temporary copy of the desktop fixture. It checks the loopback request, receipts, event, notice and both plugin reads. It also covers duplicate capture, edits after capture, missing code, matching UI and MCP reads, disable, a refused model call and Clear during generation. The browser check loads both actions in a narrow composer.
 
 The packaged Linux pilot builds with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring` and checks scoring in its own launch with `--feature-scoring-smoke`. The transaction check runs in a separate launch because each one expects a single settled task. The smoke runner seeds a pending checkpoint task in a disposable copy of the launch database and configures a loopback text generator with a fixture key. The packaged worker must send one request with the committed answer, save 87/100 with trigger and completion receipts, and publish a scoring notice. The composer must read the saved score while keeping the draft, attachment and submit control. Look for `scoring/feature-scoring.json` and the before and after screenshots in the `federated-provider-packaged-linux` artifact.
 
@@ -717,10 +760,20 @@ When rules are active, the server bypasses service workers for the tab and denie
 
 If the desktop or server cannot read its feature selection, it blocks preview navigation. Run `t3 plugins feature status` on the host that runs the browser and correct the selection before restarting it. A host with no selection has no plugin restrictions.
 
-Browser credential fill and submit are outside the pilot on both the native and streamed paths.
-A browser credential pilot needs a synthetic vault and checks on both execution hosts for changes
-to the target or control during approval, one-use delivery, lost replies, separate submission,
-and redacted observations.
+Agents can ask for one approved fill in the server-owned browser. `preview_prepare_credential`
+captures the field, `request_secret` shows the user the website and field the browser host observed,
+and `preview_fill_credential` writes the value once without submitting. The page gets one `input`
+event and may react to it. Tabs drawn by the desktop app
+refuse the capture. Browser snapshots are not redacted, so an agent can read a filled text or email
+field back, and can read any field through a script. Submitting stays an ordinary browser action with
+no separate approval.
+
+Check it against a synthetic page in Chromium:
+
+```sh
+node apps/server/scripts/check-browser-credential.ts
+```
+
 See the [browser and secret provider boundary](../internals/01_architecture.md#browser-and-secret-provider-extensions).
 
 ## Secret provider plugins
@@ -774,8 +827,21 @@ The federation workflow runs `node apps/server/scripts/check-federated-onepasswo
 emitted artifact using a temporary `op` executable at an absolute path. Build the secret provider fixture too to exercise
 release mismatch.
 
+To check a real vault, make a test item with a field that holds exactly
+`t3-federated-vault-canary-v1`. On a computer where `op` is signed in, build the plugin and read that
+one field:
+
+```sh
+vp run --filter @t3tools/secret-provider-onepassword build:federation
+node apps/server/scripts/check-live-vault.ts --account my.1password.com --reference 'op://Private/T3 canary/credential'
+```
+
+The command prints `PASS` or a reason, never the value. It reads nothing else and uses temporary T3
+data. To check the unlock prompt too, lock the 1Password app first and note whether it asks you to
+approve. A pass alone does not show that a prompt appeared.
+
 The fixture and 1Password checks cover read-only vault drivers. The approved-delivery broker
-currently supports MCP servers, scheduled tasks, and private files. Keep writable credentials in
+currently supports MCP servers, scheduled tasks, private files, and one captured browser field. Keep writable credentials in
 the current store. External vault writes and rotation would require an explicit provider
 capability and separate verification.
 LastPass and Chrome extension compatibility are outside the pilot. Verify compatibility against
