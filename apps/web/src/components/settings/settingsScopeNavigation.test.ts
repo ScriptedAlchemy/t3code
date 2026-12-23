@@ -100,13 +100,26 @@ describe("settings scope navigation", () => {
     );
   });
 
-  it.each(["peekaboo-access", "feature-companions", "mcp-servers"])(
+  it.each([
+    ["/settings/tools", "feature-companions", "/settings/plugins", undefined],
+    ["/settings/providers", "provider-plugins", "/settings/plugins", undefined],
+    ["/settings/tools", "peekaboo-access", "/settings/plugins/$", { _splat: "t3/peekaboo" }],
+  ])("sends the old plugin link %s#%s to %s", (pathname, hash, to, params) => {
+    const location = { pathname, hash } as ParsedLocation;
+    expect(() => redirectSettingsEntry({ location })).toThrow(
+      expect.objectContaining({
+        options: expect.objectContaining({ to, ...(params && { params }) }),
+      }),
+    );
+  });
+
+  it.each(["mcp-servers"])(
     "offers connected machines for #%s with an explicit or implicit offline selection",
     async (hash) => {
       const offline = EnvironmentId.make("offline");
       const mac = EnvironmentId.make("mac");
       const serverConfig = {
-        environment: { capabilities: { featureCompanionManagement: true, peekabooAccess: true } },
+        environment: { capabilities: {} },
         settings: { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled: true },
       };
       const machines = [

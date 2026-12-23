@@ -70,6 +70,7 @@ import {
   reconcileRowsDraft,
   seedRowsDraft,
 } from "./ProviderSettingsForm";
+import { PluginDetailsLink } from "./PluginsLink";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
@@ -1093,6 +1094,7 @@ export function ProviderInstanceCard({
   const preparationLabel = gt`Provider preparation`;
   const direct = gt({ context: "provider preparation" })`Direct`;
   const missing = hasPreparation && !preparation;
+  const preparationPluginId = preparation?.pluginId ?? selectedId?.split("#")[0];
   const selectPreparation = (pluginId: string | null) => {
     if (pluginId === null || pluginId === "unavailable") return;
     onUpdate(withProviderPreparationSelection(instance, pluginId === "" ? undefined : pluginId));
@@ -1581,7 +1583,19 @@ export function ProviderInstanceCard({
                           ? preparation.description
                           : empty?.emptyDescription
                   }
-                  status={missing && selectedId?.includes("/") ? selectedId : catalogMessage}
+                  status={
+                    <>
+                      {missing && selectedId?.includes("/") ? selectedId : catalogMessage}
+                      {preparationPluginId && environmentId ? (
+                        <PluginDetailsLink
+                          environmentId={environmentId}
+                          pluginId={preparationPluginId}
+                        >
+                          {gt`${{ plugin: preparation?.label ?? preparationPluginId }} plugin settings`}
+                        </PluginDetailsLink>
+                      ) : null}
+                    </>
+                  }
                   control={
                     <Select
                       disabled={!hasPreparation && choices.length === 0}

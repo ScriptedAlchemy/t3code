@@ -151,17 +151,15 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   );
   const missing = { state: "unknown", reason: "peekaboo-not-installed" } as const;
   await using screen = await render(details("absent", missing));
-  await expect
-    .element(page.getByText(/Install and enable Peekaboo under Feature companions/))
-    .toBeVisible();
+  await expect.element(page.getByText(/Install and enable the Peekaboo plugin/)).toBeVisible();
   await expect.element(page.getByText(/Peekaboo CLI/)).not.toBeInTheDocument();
   await screen.rerender(
     details("installed", { state: "unknown", reason: "peekaboo-companion-unavailable" }),
   );
-  await expect.element(page.getByText(/companion could not load/)).toBeVisible();
+  await expect.element(page.getByText(/plugin could not load/)).toBeVisible();
   await screen.rerender(details("installed", missing));
   await expect.element(page.getByText(/Install the Peekaboo CLI/)).toBeVisible();
-  await expect.element(page.getByText(/Feature companions/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Install and enable/)).not.toBeInTheDocument();
   await screen.rerender(
     details("installed", { state: "unknown", reason: "peekaboo-bridge-unavailable" }),
   );

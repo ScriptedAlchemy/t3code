@@ -903,22 +903,36 @@ ${scoringSeed.resultText}
       if (remoteFixture && fixtureArtifacts) {
         step = "managing the live provider in Settings";
         await settings.getByRole("button", { name: "Plugins", exact: true }).click();
-        const plugins = page.getByRole("dialog", { name: "Provider plugins", exact: true });
-        const fixture = plugins.getByRole("listitem").filter({ hasText: "t3/reference-provider" });
-        await fixture.getByText("Reference Provider", { exact: true }).waitFor();
-        await fixture.getByText("Example federated provider", { exact: false }).waitFor();
-        await plugins.getByRole("button", { name: "Disable all" }).click();
-        await fixture.getByText("Disabled", { exact: true }).waitFor();
-        await plugins.getByRole("button", { name: "Roll back" }).click();
-        await fixture.getByText("Enabled", { exact: true }).waitFor();
-        const url = plugins.getByLabel("Plugin URL");
-        await url.fill(fixtureArtifacts.providerUrl);
-        await plugins.getByRole("button", { name: "Add plugin" }).click();
-        await url.and(plugins.locator(":placeholder-shown")).waitFor();
+        const openFixture = () =>
+          settings.getByRole("link", { name: "Reference Provider", exact: true }).click();
+        const openList = () =>
+          settings
+            .getByRole("navigation", { name: "Settings breadcrumb" })
+            .getByRole("link", { name: "Plugins", exact: true })
+            .click();
+        const confirm = (name: string) =>
+          page.getByRole("alertdialog").getByRole("button", { name, exact: true }).click();
+        await openFixture();
+        await settings.getByText("Example federated provider", { exact: false }).waitFor();
+        await settings.getByRole("button", { name: "Disable", exact: true }).click();
+        // The saved account depends on this plugin, so disabling it names the account first.
+        await confirm("Disable");
+        await settings.getByRole("button", { name: "Enable", exact: true }).waitFor();
+        await openList();
+        await settings.getByRole("button", { name: "More plugin actions" }).click();
+        await page.getByRole("menuitem", { name: "Roll back provider plugins" }).click();
+        await confirm("Roll back");
+        await settings.getByText("Disabled", { exact: true }).waitFor({ state: "hidden" });
+        await settings.getByRole("button", { name: "Add source", exact: true }).click();
+        const source = page.getByRole("dialog", { name: "Add a plugin source", exact: true });
+        await source.getByLabel("Address").fill(fixtureArtifacts.providerUrl);
+        await source.getByRole("button", { name: "Continue", exact: true }).click();
+        const install = page.getByRole("dialog", { name: "Install this plugin?", exact: true });
+        await install.getByRole("button", { name: "Install plugin", exact: true }).click();
+        await install.waitFor({ state: "hidden" });
         NodeFS.mkdirSync(artifactsDir, { recursive: true });
         await page.screenshot({ path: NodePath.join(artifactsDir, "provider-plugins.png") });
-        await plugins.getByRole("button", { name: "Done" }).click();
-        await plugins.waitFor({ state: "hidden" });
+        await settings.getByRole("button", { name: "Providers", exact: true }).click();
       }
       await settings.getByRole("button", { name: `Select ${accountName}`, exact: true }).click();
       const fieldNames = checksFixture ? ["Endpoint", "Model", "Account note"] : [];
