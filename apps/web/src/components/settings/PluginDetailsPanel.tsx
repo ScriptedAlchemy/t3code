@@ -385,20 +385,34 @@ function InstalledPluginOptions(
   return (
     <>
       {mismatch && !catalog.restartRequired ? (
-        <Notice title={gt`This app and ${{ environment: environment.label }} don't match`}>
+        <Alert variant={mismatch.appRelease === null ? "warning" : "error"}>
+          <TriangleAlertIcon />
+          <AlertTitle>
+            {gt`This app and ${{ environment: environment.label }} don't match`}
+          </AlertTitle>
+          <AlertDescription>
+            {mismatch.appRelease === null ? (
+              <T>
+                <Var>{environment.label}</Var> runs this plugin, but this app hasn't loaded it.
+                Reload the app. If that doesn't help, install the plugin on the machine that serves
+                the app.
+              </T>
+            ) : (
+              <T>
+                <Var>{environment.label}</Var> runs release <Var>{mismatch.serverRelease}</Var> and
+                this app has <Var>{mismatch.appRelease}</Var>. Its accounts stay unavailable until
+                both use the same release.
+              </T>
+            )}
+          </AlertDescription>
           {mismatch.appRelease === null ? (
-            <T>
-              <Var>{environment.label}</Var> runs this plugin, but this app hasn't loaded it. Reload
-              the app. If that doesn't help, install the plugin on the machine that serves the app.
-            </T>
-          ) : (
-            <T>
-              <Var>{environment.label}</Var> runs release <Var>{mismatch.serverRelease}</Var> and
-              this app has <Var>{mismatch.appRelease}</Var>. Its accounts stay unavailable until
-              both use the same release.
-            </T>
-          )}
-        </Notice>
+            <AlertAction>
+              <Button size="xs" variant="outline" onClick={() => window.location.reload()}>
+                <T>Reload</T>
+              </Button>
+            </AlertAction>
+          ) : null}
+        </Alert>
       ) : null}
       {editors.length > 0 ? (
         <SettingsSection id="plugin-composer-editor" title={gt`Composer`}>
