@@ -107,7 +107,11 @@ describe("getLocalEnvironmentBootstraps", () => {
         Effect.provide([
           Layer.mock(DesktopBackendPool.DesktopBackendPool, {
             list: Effect.succeed([primary]),
-            attachedHomeOwner: Effect.succeedSome({ port: 3782, token: "private-session" }),
+            attachedHomeOwner: Effect.succeedSome({
+              port: 3782,
+              token: "private-session",
+              environmentId: "environment",
+            }),
           }),
           backendConfigurationLayer,
         ]),
