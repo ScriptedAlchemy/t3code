@@ -137,6 +137,50 @@ const removeCacheDirectory = Effect.fn("FeatureWorkerCache.removeDirectory")(fun
 export const removeWorkerCache = (cacheRoot: string, cache: WorkerCache) =>
   removeCacheDirectory(cacheRoot, cache.directory, false);
 
+/**
+ * Removes deleted projects' caches of every plugin found on disk, so one that is disabled or
+ * uninstalled leaves nothing behind. The `loaded` plugins remove their own after stopping their
+ * workers. Failures are ignored; the next start tries again.
+ */
+export const removeDeletedProjectCaches = Effect.fn("FeatureWorkerCache.removeDeletedProjects")(
+  function* (input: {
+    readonly cacheRoot: string;
+    readonly projectIds: ReadonlyArray<ProjectId>;
+    readonly loaded: Iterable<string>;
+  }) {
+    if (input.projectIds.length === 0) return;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cacheRoot = path.resolve(input.cacheRoot);
+    const loaded = new Set(
+      Array.from(input.loaded, (pluginId) =>
+        path.join(cacheRoot, featureResourceDirectory(pluginId, "").split("/release/")[0]!),
+      ),
+    );
+    // Long plugin IDs span nested `id-` directories, and one ID can be a prefix of another.
+    const pending = [path.join(cacheRoot, "plugin")];
+    for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
+      const isDirectory = yield* fs.lstat(directory).pipe(
+        Effect.map((info) => info.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!isDirectory) continue;
+      const names = yield* fs
+        .readDirectory(directory)
+        .pipe(Effect.orElseSucceed((): string[] => []));
+      for (const name of names) {
+        if (name.startsWith("id")) pending.push(path.join(directory, name));
+      }
+      if (!names.includes("release") || loaded.has(directory)) continue;
+      for (const projectId of input.projectIds) {
+        // The part below `release` names the project whatever the plugin is.
+        const project = featureResourceDirectory("", projectId).split("/release/")[1]!;
+        yield* removeCacheDirectory(cacheRoot, path.join(directory, "release", project), true);
+      }
+    }
+  },
+);
+
 /** Removes every worker cache a plugin keeps for one project. Missing paths and removal failures are ignored. */
 export const removeProjectCaches = Effect.fn("FeatureWorkerCache.removeProject")(function* (input: {
   readonly cacheRoot: string;

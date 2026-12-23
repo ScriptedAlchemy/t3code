@@ -151,10 +151,13 @@ const layerSource = (
     Layer.succeed(VcsProcess.VcsProcess, { run: git }),
   );
 
-const sqliteLayer = Layer.effectDiscard(migrateDispatches).pipe(
-  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-  Layer.orDie,
-);
+const sqliteLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT)`;
+    yield* migrateDispatches;
+  }),
+).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })), Layer.orDie);
 
 export const layer = ({
   onGenerator = Effect.void,

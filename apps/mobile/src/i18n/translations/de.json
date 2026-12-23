@@ -8027,7 +8027,8 @@
   "d4c2ae84e841347e": ["Dadurch werden ", ["count"], " gruppierte Projekteinträge entfernt."],
   "883dcb0264d65bf1": "Diese Threads und alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
   "f8991a490732b907": "Alle archivierten Threads werden aus T3 Code gelöscht. Anbietersitzungen bleiben erhalten.",
-  "bebcd316dae945d9": "Dadurch werden nur die Projekteinträge entfernt, nicht die Dateien auf der Festplatte.",
+  "f0f93e6377406b2d": "Von Plugins für dieses Projekt gespeicherte Daten werden ebenfalls gelöscht. Dateien auf der Festplatte bleiben erhalten.",
+  "4fa595c89e45eb46": "Von Plugins für diesen Checkout gespeicherte Daten werden ebenfalls gelöscht. Dateien auf der Festplatte bleiben erhalten.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
   "fc2ffe5f298d89fa": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende T3 Code und öffne es erneut.",
@@ -12287,8 +12288,8 @@
   "ae211d5b43d0bd29": "Blendet das Projekt in der Projektauswahl aus. Threads und Dateien bleiben erhalten.",
   "fbc4eeaff3065c7c": "Gefahrenzone",
   "728196a992e71c49": "Dieses Projekt überall entfernen",
-  "d58cd2a76b084587": "Löscht die Checkout-Einträge des ausgewählten Rechners und ihre Threads. Andere Rechner und Dateien auf der Festplatte bleiben unberührt.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Löscht die Checkout-Einträge des ausgewählten Rechners, ihre Threads und zugehörige Plugin-Daten. Andere Rechner und Dateien auf der Festplatte bleiben unberührt.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
@@ -12296,17 +12297,17 @@
         "one": [
           "Löscht ",
           ["count"],
-          " Checkout-Eintrag und seine Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."
+          " Checkout-Eintrag, seine Threads und zugehörige Plugin-Daten auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."
         ],
         "other": [
           "Löscht alle ",
           ["count"],
-          " Checkout-Einträge und ihre Threads auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."
+          " Checkout-Einträge, ihre Threads und zugehörige Plugin-Daten auf jedem Rechner. Dateien auf der Festplatte bleiben unberührt."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Löscht den Projekteintrag und seine Threads. Dateien auf der Festplatte bleiben unberührt.",
+  "e02c97ba72a92cc5": "Löscht den Projekteintrag, seine Threads und zugehörige Plugin-Daten. Dateien auf der Festplatte bleiben unberührt.",
   "f6847180c0cc3391": ["Checkout ", ["path"], " entfernen"],
   "82c158f932fbb0db": "Wähle mit dem Filter oben ein Projekt, um Name, Checkouts und Entfernen zu verwalten.",
   "fa38c677c3af4f00": "Dieses Projekt hat keinen Checkout in den ausgewählten verbundenen Umgebungen. Ändere den Filter oben.",

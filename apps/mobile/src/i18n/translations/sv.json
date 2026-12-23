@@ -7937,7 +7937,8 @@
   "d4c2ae84e841347e": ["Det här tar bort ", ["count"], " grupperade projektposter."],
   "883dcb0264d65bf1": "De trådarna och eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
   "f8991a490732b907": "Eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
-  "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
+  "f0f93e6377406b2d": "Data som insticksprogram har sparat för det här projektet tas också bort. Filer på disken behålls.",
+  "4fa595c89e45eb46": "Data som insticksprogram har sparat för den här utcheckningen tas också bort. Filer på disken behålls.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
   "fc2ffe5f298d89fa": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna T3 Code igen.",
@@ -12152,8 +12153,8 @@
   "ae211d5b43d0bd29": "Döljer projektet i projektväljare. Trådar och filer behålls.",
   "fbc4eeaff3065c7c": "Fara",
   "728196a992e71c49": "Ta bort projektet överallt",
-  "d58cd2a76b084587": "Tar bort den valda datorns utcheckningsposter och deras trådar. Andra datorer och filer på disken berörs inte.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Tar bort den valda datorns utcheckningsposter, deras trådar och data som insticksprogram har sparat. Andra datorer och filer på disken berörs inte.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
@@ -12161,17 +12162,17 @@
         "one": [
           "Tar bort ",
           ["count"],
-          " utcheckningspost och dess trådar på alla datorer. Filer på disken berörs inte."
+          " utcheckningspost, dess trådar och data som insticksprogram har sparat på alla datorer. Filer på disken berörs inte."
         ],
         "other": [
           "Tar bort alla ",
           ["count"],
-          " utcheckningsposter och deras trådar på alla datorer. Filer på disken berörs inte."
+          " utcheckningsposter, deras trådar och data som insticksprogram har sparat på alla datorer. Filer på disken berörs inte."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Tar bort projektposten och dess trådar. Filer på disken berörs inte.",
+  "e02c97ba72a92cc5": "Tar bort projektposten, dess trådar och data som insticksprogram har sparat. Filer på disken berörs inte.",
   "f6847180c0cc3391": ["Ta bort utcheckningen ", ["path"]],
   "82c158f932fbb0db": "Välj ett projekt med filtret ovan för att hantera dess namn, utcheckningar och borttagning.",
   "fa38c677c3af4f00": "Projektet har ingen utcheckning i de valda anslutna miljöerna. Ändra filtret ovan.",

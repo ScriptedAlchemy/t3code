@@ -39,6 +39,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import {
@@ -476,6 +477,31 @@ it.effect("deletes an upload only a proposal holds and keeps one a live fork sho
     assert.deepEqual(yield* deleted(ThreadId.make(`${id}:fork`)), [claimed[0]!.id]);
   }).pipe(
     Effect.provide(Layer.merge(layerRuntime("approval-file-delete"), layerAttachments)),
+    Effect.scoped,
+  ),
+);
+
+it.effect("refuses to hold a message whose file is already being removed", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* proposeEach();
+    yield* createProject();
+    const { initialMessage: _initialMessage, ...thread } = create("approval-removed-file");
+    yield* orchestrator.dispatch(thread);
+    const { attachment } = yield* pendingUpload();
+    const [id] = yield* projections.claimUnusedFiles(["earlier-file"]);
+    const held = yield* Effect.exit(
+      intake({
+        ...send(thread.threadId, "approval-removed-file:source", sourceText),
+        attachments: [{ ...attachment, id: ChatAttachmentId.make(id!) }],
+      }),
+    );
+    assert.equal(held._tag, "Failure");
+    assert.lengthOf(yield* sql`SELECT 1 FROM plugin_thread_policy_approvals`, 0);
+  }).pipe(
+    Effect.provide(Layer.merge(layerRuntime("approval-removed-file"), layerAttachments)),
     Effect.scoped,
   ),
 );
