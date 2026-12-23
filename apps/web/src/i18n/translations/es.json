@@ -3466,6 +3466,15 @@
   "4fa595c89e45eb46": "También se eliminan los datos que los plugins guardaron para este checkout. Los archivos del disco se conservan.",
   "35dbd4fa0d95b57e": "Las demás entradas de este proyecto agrupado no se ven afectadas.",
   "0e54bead1984a4c7": "Esta acción no se puede deshacer.",
+  "59cc440ad0fe73ac": [
+    "Los plugins no pueden leer ",
+    ["path"],
+    ". Su .git apunta a un repositorio que no menciona esta carpeta. Si moviste un worktree, ejecuta ",
+    ["repair"],
+    " en la carpeta. Si su directorio de Git está en otro lugar, establece ",
+    ["setting"],
+    " en la ruta de la carpeta."
+  ],
   "fc2ffe5f298d89fa": "Esta sesión del entorno ya no es válida (invalid_credential). Actualiza la página o cierra y vuelve a abrir T3 Code.",
   "f35ed412353e4761": "El entorno no respondió a la solicitud de la PR.",
   "fbd8f6c6e68baa18": "Se eliminó el entorno.",

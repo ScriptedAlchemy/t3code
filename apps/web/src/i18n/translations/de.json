@@ -3512,6 +3512,15 @@
   "4fa595c89e45eb46": "Von Plugins für diesen Checkout gespeicherte Daten werden ebenfalls gelöscht. Dateien auf der Festplatte bleiben erhalten.",
   "35dbd4fa0d95b57e": "Andere Einträge in diesem gruppierten Projekt sind nicht betroffen.",
   "0e54bead1984a4c7": "Diese Aktion kann nicht rückgängig gemacht werden.",
+  "59cc440ad0fe73ac": [
+    "Plugins können ",
+    ["path"],
+    " nicht lesen. Die .git-Datei dort verweist auf ein Repository, das diesen Ordner nicht nennt. Wenn du einen Worktree verschoben hast, führe im Ordner ",
+    ["repair"],
+    " aus. Wenn das Git-Verzeichnis an einem anderen Ort liegt, setze ",
+    ["setting"],
+    " auf den Ordner."
+  ],
   "fc2ffe5f298d89fa": "Diese Umgebungssitzung ist nicht mehr gültig (invalid_credential). Lade die Seite neu oder beende T3 Code und öffne es erneut.",
   "f35ed412353e4761": "Die Umgebung hat nicht auf die PR-Anfrage geantwortet.",
   "fbd8f6c6e68baa18": "Die Umgebung wurde entfernt.",

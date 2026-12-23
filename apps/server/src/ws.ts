@@ -163,6 +163,8 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  type WorkspaceListFoldersInput,
+  type WorkspaceListFoldersResult,
   WS_METHODS,
   WsRpcGroup,
   WsProjectKnowledgeRpcGroup,
@@ -2418,6 +2420,19 @@ export const resolveSearchThreadInput = Effect.fn("ws.orchestrationV2.resolveSea
     return { ...input, skills };
   },
 );
+
+/** A project's repositories, with the folders of it that plugins were refused. */
+export const listWorkspaceFolders = (
+  input: WorkspaceListFoldersInput,
+  workspaceFolders: Pick<WorkspaceFolders.WorkspaceFolders["Service"], "list">,
+  features: Pick<FeatureRuntime.FeatureRuntime["Service"], "refusedFolders">,
+) =>
+  Effect.zipWith(
+    workspaceFolders.list(input),
+    features.refusedFolders(input.projectId),
+    (listing, refused): WorkspaceListFoldersResult =>
+      refused.length === 0 ? listing : { ...listing, pluginRefusedFolders: refused },
+  );
 
 export const refreshGitStatus = (
   vcsStatusBroadcaster: Pick<VcsStatusBroadcaster.VcsStatusBroadcaster["Service"], "refreshStatus">,
@@ -5269,7 +5284,8 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [WS_METHODS.workspaceListFolders]: (input) => workspaceFolders.list(input),
+          [WS_METHODS.workspaceListFolders]: (input) =>
+            listWorkspaceFolders(input, workspaceFolders, featureRuntime),
           [WS_METHODS.workspaceScanFolders]: (input) => workspaceFolders.scan(input),
           [WS_METHODS.workspaceTaskFolder]: (input) =>
             taskFolders.find(input.worktreePath).pipe(Effect.map((taskFolder) => ({ taskFolder }))),

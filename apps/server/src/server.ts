@@ -859,6 +859,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   FeatureRuntime.layer.pipe(
     Layer.provide(FeatureHostLayers.layerProjects.pipe(Layer.provide(layerPullRequestService))),
     Layer.provide(layerIssueService),
+    Layer.provide(layerPullRequestService),
     Layer.provide(ProjectionStoreV2.layer),
   ),
   AgentAwarenessRelay.layer,

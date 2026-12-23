@@ -36,6 +36,7 @@ import {
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
+import { RepositoryIdentityUnavailableError } from "../project/RepositoryIdentityResolver.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
 
 function project(input: {
@@ -73,7 +74,7 @@ function project(input: {
   };
 }
 
-function changeRequest(number: number, updatedAt: string): ProviderChangeRequest {
+function changeRequest(number: number, updatedAt: string): Omit<ProviderChangeRequest, "headSha"> {
   return {
     number,
     title: `Change request ${number}`,
@@ -322,6 +323,289 @@ it.effect(
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),
+);
+
+it.effect("names a project whose repository could not be identified in its list", () =>
+  Effect.gen(function* () {
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [{ name: "api", path: "/api" }],
+    };
+    const service = yield* makeService({
+      projects: [tracking],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.fail(new RepositoryIdentityUnavailableError({ cwd })),
+    });
+    const result = yield* service.list({ state: "open", projectId: tracking.id });
+    assert.deepStrictEqual(
+      result.entries.map(({ number }) => number),
+      [1],
+    );
+    assert.deepStrictEqual(
+      result.errors.map(({ projectId }) => projectId),
+      [tracking.id],
+    );
+  }),
+);
+
+it.effect("names every folder that leads to a listed repository", () =>
+  Effect.gen(function* () {
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [
+        { name: "copy", path: "/copy" },
+        { name: "api", path: "/api" },
+        { name: "plain", path: "/plain" },
+      ],
+    };
+    const identities = new Map(
+      [
+        ["/copy", "acme/web"],
+        ["/api", "acme/api"],
+      ].map(([workspaceRoot, repository]) => [
+        workspaceRoot,
+        project({ id: "x", title: "x", workspaceRoot: workspaceRoot!, repository: repository! })
+          .repositoryIdentity,
+      ]),
+    );
+    const service = yield* makeService({
+      projects: [tracking],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
+      resolveRepositoryIdentity: (cwd) => Effect.succeed(identities.get(cwd) ?? null),
+    });
+    assert.deepStrictEqual((yield* service.repositoryFolders(tracking.id)).repositories, [
+      { host: "github.com", repository: "acme/web", folders: ["/web", "/copy"] },
+      { host: "github.com", repository: "acme/api", folders: ["/api"] },
+    ]);
+  }),
+);
+
+it.effect("looks a folder's repository up again, and tells a list made from another", () =>
+  Effect.gen(function* () {
+    const identityOf = (repository: string) =>
+      project({ id: "x", title: "x", workspaceRoot: "/api", repository }).repositoryIdentity!;
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [{ name: "api", path: "/api" }],
+    };
+    let actual = "acme/other";
+    let remembered: string | undefined;
+    const service = yield* makeService({
+      projects: [tracking],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.succeed({
+              items: [{ ...changeRequest(1, "2026-07-02T00:00:00Z"), title: repository }],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd, options) => {
+        if (cwd !== "/api") return Effect.succeed(null);
+        if (options?.refresh || remembered === undefined) remembered = actual;
+        return Effect.succeed(identityOf(remembered));
+      },
+    });
+    const list = service.list({ state: "open", projectId: tracking.id });
+    const read = Effect.gen(function* () {
+      const folders = yield* service.repositoryFolders(tracking.id);
+      const page = yield* list;
+      return {
+        folders: folders.repositories.map(({ repository }) => repository),
+        listed: page.entries.map(({ title }) => title).toSorted(),
+        wasListed: folders.wasListed(page),
+      };
+    });
+    yield* list;
+    assert.deepStrictEqual(yield* read, {
+      folders: ["acme/web", "acme/other"],
+      listed: ["acme/other", "acme/web"],
+      wasListed: true,
+    });
+    actual = "acme/api";
+    // The list is still within its cache lifetime.
+    assert.deepStrictEqual(yield* read, {
+      folders: ["acme/web", "acme/api"],
+      listed: ["acme/other", "acme/web"],
+      wasListed: false,
+    });
+    yield* TestClock.adjust("31 seconds");
+    assert.deepStrictEqual(yield* read, {
+      folders: ["acme/web", "acme/api"],
+      listed: ["acme/api", "acme/web"],
+      wasListed: true,
+    });
+  }),
+);
+
+it.effect("lists a project as if it had only the given folders, apart from its full list", () =>
+  Effect.gen(function* () {
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [
+        { name: "api", path: "/api" },
+        { name: "broken", path: "/broken" },
+      ],
+    };
+    const { repositoryIdentity } = project({
+      id: "x",
+      title: "x",
+      workspaceRoot: "/api",
+      repository: "acme/api",
+    });
+    const service = yield* makeService({
+      projects: [tracking],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        cwd === "/api"
+          ? Effect.succeed(repositoryIdentity ?? null)
+          : Effect.fail(new RepositoryIdentityUnavailableError({ cwd })),
+    });
+    const list = (folders?: ReadonlyArray<string>) =>
+      service
+        .list({ state: "open", projectId: tracking.id }, folders)
+        .pipe(
+          Effect.map(({ entries, errors }) => [
+            entries.map(({ repository }) => repository).toSorted(),
+            errors.length,
+          ]),
+        );
+    const full = [["acme/api", "acme/web"], 1];
+    assert.deepStrictEqual(yield* list(), full);
+    assert.deepStrictEqual(yield* list(["/web"]), [["acme/web"], 0]);
+    assert.deepStrictEqual(yield* list(), full);
+  }),
+);
+
+it.effect("says why a repository is missing when the host cannot tell who is signed in", () =>
+  Effect.gen(function* () {
+    const reasons = ["rate-limited", "unauthenticated", "failed"] as const;
+    for (const reason of reasons) {
+      const kind = SourceControlProviderKind.make("github");
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(kind, {
+            getViewer: () =>
+              Effect.fail(
+                new PullRequestProviderError({
+                  provider: kind,
+                  operation: "getViewer",
+                  reason,
+                  detail: "The host did not answer.",
+                }),
+              ),
+          }),
+        ],
+      });
+      const error = yield* Effect.flip(service.list({ state: "open" }));
+      assert.deepStrictEqual(
+        "listResult" in error ? error.listResult?.errors.map((entry) => entry.reason) : null,
+        [reason === "failed" ? undefined : reason],
+      );
+    }
+  }),
+);
+
+it.effect("keeps every project's plain list cached while many projects are polled", () =>
+  Effect.gen(function* () {
+    const reads: Array<string> = [];
+    const polled = Array.from({ length: 80 }, (_, index) =>
+      project({
+        id: `p${index}`,
+        title: `p${index}`,
+        workspaceRoot: `/p${index}`,
+        repository: `acme/r${index}`,
+      }),
+    );
+    const service = yield* makeService({
+      projects: polled,
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.sync(() => {
+              reads.push(repository);
+              return { items: [], truncated: false, continues: false };
+            }),
+        }),
+      ],
+    });
+    const poll = Effect.forEach(polled, ({ id }) => service.list({ projectId: id, state: "open" }));
+    yield* poll;
+    yield* poll;
+    assert.strictEqual(reads.length, polled.length);
+  }),
+);
+
+it.effect("stops serving a repository's cached rows once the project no longer tracks it", () =>
+  Effect.gen(function* () {
+    const tracking = {
+      ...project({ id: "p1", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      trackedFolders: [{ name: "api", path: "/api" }],
+    };
+    const { repositoryIdentity } = project({
+      id: "x",
+      title: "x",
+      workspaceRoot: "/api",
+      repository: "acme/api",
+    });
+    const reads: Array<string> = [];
+    const { service, bumpProjectTopology } = yield* makePullRequestServiceHarness({
+      projects: [tracking],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: ({ repository }) =>
+            Effect.sync(() => {
+              reads.push(repository);
+              return {
+                items: [
+                  { ...changeRequest(1, "2026-07-02T00:00:00Z"), headSha: `head-of-${repository}` },
+                ],
+                truncated: false,
+                continues: false,
+              };
+            }),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(cwd === "/api" ? (repositoryIdentity ?? null) : null),
+    });
+    const list = service
+      .list({ state: "open", projectId: tracking.id })
+      .pipe(Effect.map(({ entries }) => entries.map(({ headSha }) => headSha).toSorted()));
+    // Readers asking together, and again within the cache lifetime, cost one read per repository.
+    const together = yield* Effect.all([list, list, list], { concurrency: "unbounded" });
+    for (const heads of [...together, yield* list]) {
+      assert.deepStrictEqual(heads, ["head-of-acme/api", "head-of-acme/web"]);
+    }
+    assert.deepStrictEqual(reads.toSorted(), ["acme/api", "acme/web"]);
+
+    yield* bumpProjectTopology({ ...tracking, trackedFolders: [] });
+    assert.deepStrictEqual(yield* list, ["head-of-acme/web"]);
+  }),
 );
 
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>

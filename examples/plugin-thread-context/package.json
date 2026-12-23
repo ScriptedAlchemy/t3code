@@ -59,6 +59,14 @@
       "types": "./src/server.ts",
       "import": "./src/server.ts"
     },
+    "./project-reads-metadata": {
+      "types": "./src/projectReadsMetadata.ts",
+      "import": "./src/projectReadsMetadata.ts"
+    },
+    "./project-reads-server": {
+      "types": "./src/projectReadsServer.ts",
+      "import": "./src/projectReadsServer.ts"
+    },
     "./preview-metadata": {
       "types": "./src/previewMetadata.ts",
       "import": "./src/previewMetadata.ts"
@@ -90,6 +98,7 @@
   },
   "scripts": {
     "build:node-services": "rslib build --config rslib.node-services.config.ts",
+    "build:project-reads": "rslib build --config rslib.project-reads-node.config.ts",
     "build:thread-policy": "rslib build --config rslib.thread-policy-node.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction.config.ts && rslib build --config rslib.scoring.config.ts",

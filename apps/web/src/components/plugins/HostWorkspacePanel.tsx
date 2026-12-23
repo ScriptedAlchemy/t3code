@@ -867,7 +867,7 @@ function WorkspacePanelInstance(props: {
         resourceAllowed,
       }}
     >
-      <HostFeatureClientProvider scope={scope}>
+      <HostFeatureClientProvider pluginId={props.entry.pluginId} scope={scope}>
         <div
           className="flex min-h-0 min-w-0 flex-1 flex-col"
           data-operator-activity="focused"
