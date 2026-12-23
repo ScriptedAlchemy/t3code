@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -41,7 +42,9 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
-import { reportUnattendedPrompt } from "./UnattendedPrompt.ts";
+import { UNATTENDED_PROMPT_WAKE_PREFIX } from "./UnattendedPrompt.ts";
+import { reportUnattendedPrompt } from "./UnattendedPromptReport.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 
 const environmentId = EnvironmentId.make("context-delivery-environment");
 const projectId = ProjectId.make("context-delivery-project");
@@ -486,8 +489,10 @@ it.live.each(cases)(
 
       assert.equal(seen.copies, 1, "copies of the prompt the provider got");
       // A restart that cuts the wake's own turn offers it again, as for every child result.
-      if (kind === "delegated")
+      if (kind === "delegated") {
         assert.equal(seen.wakes, at.endsWith("twice") ? 2 : 1, "times the parent was woken");
+        assert.isEmpty(seen.reports, "the parent is not also woken as a sender");
+      }
       if (seen.runs[0] === "completed" || at === "after the answer") return;
       // The thread says why the run ended. A schedule's watch records the ended run itself.
       assert.isEmpty(seen.notices);
@@ -516,4 +521,238 @@ it.live.each(cases)(
         assert.equal(seen.copiesAfterResume, 2, "copies after someone pressed Resume twice");
       }
     }).pipe(Effect.scoped),
+);
+
+/** Hands PROMPT over, cuts it with a crash, and runs `after` on a new host over the copy. */
+const cutPrompt = Effect.fn("cutPrompt")(function* (
+  kind: "agent-sent" | "scheduled",
+  options: {
+    /** Runs just before the crash. */
+    readonly during?: Effect.Effect<
+      void,
+      never,
+      EventSink.EventSinkV2 | Orchestrator.OrchestratorV2
+    >;
+  } = {},
+) {
+  const filename = yield* temporaryDatabase;
+  const got: Array<{ readonly to: ThreadId; readonly text: string }> = [];
+  const started: Array<{ readonly runId: RunId; readonly to: ThreadId }> = [];
+  const entered = yield* Deferred.make<void>();
+  let hold = true;
+  const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+    beforeStart: ({ runId, threadId: to, message }) =>
+      Effect.suspend(() => {
+        if (hold && message.text.endsWith(LAST_LINE))
+          return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
+        got.push({ to, text: message.text });
+        started.push({ runId, to });
+        return Effect.void;
+      }),
+  });
+  const finishAll = Effect.gen(function* () {
+    yield* drain;
+    for (let run = started.shift(); run !== undefined; run = started.shift()) {
+      yield* provider.finish(run.runId, "completed").pipe(Effect.orDie);
+      yield* awaitRunStatus(run.to, run.runId, "completed", 0);
+      yield* drain;
+    }
+  });
+  const copyTo = (file: string) => SqlClient.SqlClient.use((sql) => sql`VACUUM INTO ${file}`);
+  const host = (file: string) => layerHost(file, provider.layer, false);
+  let crashes = 1;
+  yield* Effect.gen(function* () {
+    const api = yield* Orchestrator.OrchestratorV2;
+    yield* createThread;
+    yield* api.dispatch({ ...send("earlier", "Earlier work."), threadId: targetId });
+    yield* finishAll;
+    yield* api.dispatch({
+      ...send("unattended", PROMPT),
+      threadId: targetId,
+      ...(kind === "agent-sent"
+        ? { createdBy: "agent", creationSource: "mcp", senderThreadId: threadId }
+        : { scheduledTaskId: ScheduledTaskId.make("unattended-schedule") }),
+    });
+    const working = yield* drain.pipe(Effect.forkChild);
+    yield* Deferred.await(entered);
+    yield* options.during ?? Effect.void;
+    yield* copyTo(`${filename}.1`);
+    yield* Fiber.interrupt(working);
+  }).pipe(Effect.provide(host(filename)), Effect.scoped);
+  hold = false;
+  got.length = 0;
+  started.length = 0;
+  return {
+    got,
+    finishAll,
+    /** Starts a host on the last copy, as startup does. `crashAfter` leaves another copy. */
+    restart: <A, E, R>(use: Effect.Effect<A, E, R>, crashAfter = false) =>
+      Effect.gen(function* () {
+        yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
+        yield* (yield* Orchestrator.OrchestratorV2).recoverDelegatedTasks;
+        const result = yield* use;
+        if (crashAfter) yield* copyTo(`${filename}.${crashes + 1}`);
+        return result;
+      }).pipe(
+        Effect.provide(host(`${filename}.${crashes}`)),
+        Effect.scoped,
+        Effect.tap(() => Effect.sync(() => void (crashes += 1))),
+      ),
+  };
+});
+
+it.live.each([
+  { next: "planned run", kind: "scheduled" },
+  { next: "queued message", kind: "agent-sent" },
+  { next: "agent-sent message", kind: "agent-sent" },
+] as const)("tells the next run what happened, not the cut prompt: $next", ({ next, kind }) =>
+  Effect.gen(function* () {
+    const { got, finishAll, restart } = yield* cutPrompt(kind);
+    yield* restart(
+      Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        yield* api.dispatch({
+          ...send("next", "The next task."),
+          threadId: targetId,
+          ...(next === "planned run"
+            ? { scheduledTaskId: ScheduledTaskId.make("unattended-schedule") }
+            : next === "queued message"
+              ? { dispatchMode: { type: "queue_after_active" } }
+              : { createdBy: "agent", creationSource: "mcp", senderThreadId: threadId }),
+        });
+        yield* finishAll;
+        const { messages } = yield* api.getThreadProjection(targetId);
+        assert.isTrue(
+          messages.some(({ text }) => text === PROMPT),
+          "still in the thread",
+        );
+      }),
+    );
+    const [told, ...others] = got.filter(({ to }) => to === targetId);
+    assert.isEmpty(others);
+    assert.isTrue(told!.text.endsWith("The next task."));
+    assert.include(told!.text, 'Prompt: "Update the changelog, and check every entry');
+    assert.include(told!.text, "It was not sent again.");
+    assert.notInclude(told!.text, LAST_LINE);
+  }).pipe(Effect.scoped),
+);
+
+it.live.each(["settled", "archived", "deleted", "stopped"] as const)(
+  "leaves a sender alone that was %s just before the wake arrived",
+  (state) =>
+    Effect.gen(function* () {
+      const { got, finishAll, restart } = yield* cutPrompt("agent-sent");
+      yield* restart(
+        Effect.gen(function* () {
+          const api = yield* Orchestrator.OrchestratorV2;
+          const commandId = CommandId.make("unattended:close");
+          if (state === "stopped") {
+            yield* api.dispatch(send("sender", "Keep working."));
+            yield* EffectWorker.OrchestrationEffectWorkerV2.use((worker) =>
+              worker.runOnce({ lane: "turns" }),
+            );
+            const { id: runId } = (yield* api.getThreadProjection(threadId)).runs[0]!;
+            yield* awaitProviderTurn(threadId, runId);
+            yield* api.dispatch({ type: "run.interrupt", commandId, threadId, runId });
+          } else {
+            const close = { settled: "settle", archived: "archive", deleted: "delete" } as const;
+            yield* api.dispatch({ type: `thread.${close[state]}`, commandId, threadId });
+          }
+          // The wake as the report sends it, with nothing between it and the close.
+          const wake = yield* api
+            .dispatch({
+              ...send("wake", WAKE),
+              messageId: MessageId.make(`${UNATTENDED_PROMPT_WAKE_PREFIX}late`),
+              createdBy: "agent",
+              creationSource: "server",
+              dispatchMode: { type: "queue_after_active" },
+              notification: { source: { kind: "system" }, outcome: "failed", summary: "Cut" },
+            })
+            .pipe(Effect.result);
+          // Nothing can be written to a deleted thread. The report then finds it gone.
+          assert.equal(wake._tag, state === "deleted" ? "Failure" : "Success");
+          if (state === "deleted") return;
+          const { thread, runs } = yield* api.getThreadProjection(threadId);
+          assert.lengthOf(runs, state === "stopped" ? 1 : 0, "the wake started no run");
+          if (state === "settled") assert.equal(thread.settledOverride, "settled");
+          if (state === "stopped") return;
+          yield* finishAll;
+        }),
+      );
+      assert.isFalse(got.some(({ to, text }) => to === threadId && text.includes(WAKE)));
+    }).pipe(Effect.scoped),
+);
+
+it.live.each(["before the report finished", "before the wake started"] as const)(
+  "still wakes the sender once when a second crash comes %s",
+  (crash) =>
+    Effect.gen(function* () {
+      const { got, finishAll, restart } = yield* cutPrompt("agent-sent");
+      yield* restart(
+        Effect.gen(function* () {
+          const lane = "maintenance";
+          if (crash === "before the wake started") {
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            yield* worker.runOnce({ lane }).pipe(Effect.repeat({ while: (worked) => worked }));
+            const { runs } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+              threadId,
+            );
+            assert.deepEqual(
+              runs.map(({ status }) => status),
+              ["starting"],
+            );
+            return;
+          }
+          // What a worker that dies while it runs the report leaves behind.
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          yield* outbox.claimNext({ workerId: "dead", lane }).pipe(
+            Effect.repeat({
+              until: Option.exists(({ request }) => request.type === "unattended-prompt.report"),
+            }),
+          );
+        }),
+        true,
+      );
+      assert.isEmpty(got);
+      yield* restart(finishAll);
+      assert.lengthOf(
+        got.filter(({ to, text }) => to === threadId && text.includes(WAKE)),
+        1,
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.live("does not resend a prompt that an older version's shutdown set back to starting", () =>
+  Effect.gen(function* () {
+    const { got, finishAll, restart } = yield* cutPrompt("agent-sent", {
+      during: Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        const run = (yield* api.getThreadProjection(targetId)).runs.at(-1)!;
+        assert.equal(run.status, "running");
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("older-version:rewind"),
+              type: "run.updated",
+              threadId: targetId,
+              runId: run.id,
+              occurredAt: yield* DateTime.now,
+              payload: { ...run, status: "starting", startedAt: null },
+            },
+          ],
+        });
+      }).pipe(Effect.orDie),
+    });
+    const cut = yield* restart(
+      Effect.gen(function* () {
+        yield* finishAll;
+        return (yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(targetId)).runs.at(
+          -1,
+        );
+      }),
+    );
+    assert.equal(cut?.status, "interrupted");
+    assert.isFalse(got.some(({ to }) => to === targetId));
+    assert.lengthOf(got, 1, "the sender's wake");
+  }).pipe(Effect.scoped),
 );

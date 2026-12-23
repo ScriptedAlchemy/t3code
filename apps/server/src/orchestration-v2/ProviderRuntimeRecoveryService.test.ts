@@ -18,6 +18,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -522,6 +523,8 @@ it.effect.each([
   "starting-other-request",
   "starting-own-request",
   "starting-scheduled",
+  "starting-scheduled-sent-before",
+  "starting-scheduled-unrecorded",
   "starting-steered",
   "running",
   "running-delegated",
@@ -538,7 +541,17 @@ it.effect.each([
       : scenario;
   const resent = scenario === "starting-scheduled" || scenario === "starting-delegated-shut-down";
   // Its agent may already have the prompt, so it is not sent again.
-  const uncertain = scenario === "running-delegated";
+  const uncertain =
+    scenario === "running-delegated" ||
+    scenario === "starting-scheduled-sent-before" ||
+    scenario === "starting-scheduled-unrecorded";
+  const history =
+    scenario === "starting-scheduled-unrecorded"
+      ? []
+      : scenario === "starting-scheduled-sent-before"
+        ? ["starting", "running", "starting"]
+        : ["starting", status];
+  const requestedAt = DateTime.makeUnsafe("2026-11-01T19:34:00.000Z");
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
@@ -610,6 +623,7 @@ it.effect.each([
         : [],
     runs: [
       {
+        requestedAt,
         id: runId,
         status,
         startedAt,
@@ -672,7 +686,9 @@ it.effect.each([
                 : scenario === "running-resume"
                   ? { createdBy: "agent", creationSource: "server" }
                   : { createdBy: "user" }),
-              ...(scenario === "starting-scheduled" ? { scheduledTaskId: "scheduled-task" } : {}),
+              ...(scenario.startsWith("starting-scheduled")
+                ? { scheduledTaskId: "scheduled-task" }
+                : {}),
             },
           ]
         : [],
@@ -725,6 +741,16 @@ it.effect.each([
           getThreadRecords: () => Effect.succeed(projection),
         }),
         Layer.mock(EventSink.EventSinkV2)({
+          latestSequence: () => Effect.succeed(1),
+          stream: (input) =>
+            Stream.fromIterable(input?.eventType === "run.updated" ? history : []).pipe(
+              Stream.map(
+                (stored) =>
+                  ({
+                    event: { type: "run.updated", payload: { id: runId, status: stored } },
+                  }) as never,
+              ),
+            ),
           commitCommand: (input) => {
             committedInput = input;
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -774,7 +800,11 @@ it.effect.each([
           : resent
             ? "starting"
             : "queued",
-      startedAt: uncertain || scenario === "starting-steered" ? startedAt : null,
+      startedAt: uncertain
+        ? (startedAt ?? requestedAt)
+        : scenario === "starting-steered"
+          ? startedAt
+          : null,
     });
     assert.isEmpty(command.effects);
     assert.deepEqual(

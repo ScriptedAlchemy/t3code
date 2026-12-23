@@ -48,7 +48,7 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
-import { reportUnattendedPrompt } from "./UnattendedPrompt.ts";
+import { reportUnattendedPrompt } from "./UnattendedPromptReport.ts";
 import {
   DeliveryScrubRunner,
   deliveryScrubEffect,
@@ -740,7 +740,7 @@ export const layerExecutor: Layer.Layer<
         }
         case "unattended-prompt.report":
           return reportUnattendedPrompt({
-            threadId: effect.threadId,
+            threadId: effect.request.threadId,
             runId: effect.request.runId,
             awaitSettled: options?.awaitSettled ?? (() => Effect.void),
           }).pipe(

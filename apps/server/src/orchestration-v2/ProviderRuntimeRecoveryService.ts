@@ -20,7 +20,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -235,8 +237,7 @@ export const make = Effect.gen(function* () {
             };
       const runIdByAttempt = new Map(
         projection.runs.flatMap((run) =>
-          (run.status === "running" || run.status === "starting") &&
-          !promptWasNeverSent(run) &&
+          (run.status === "running" || (run.status === "starting" && run.startedAt !== null)) &&
           run.activeAttemptId !== null
             ? [[run.activeAttemptId, run.id] as const]
             : [],
@@ -525,13 +526,42 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
-      // Its agent may already have an unattended prompt whose start got past "starting", so the
+      const storedStatuses = Effect.fnUntraced(
+        function* (run: OrchestrationV2Run) {
+          const threadId = projection.thread.id;
+          const throughSequence = yield* eventSink.latestSequence({ threadId });
+          const read = (eventType: "run.created" | "run.updated") =>
+            eventSink.stream({ threadId, afterSequence: 0, throughSequence, eventType });
+          return yield* Stream.concat(read("run.created"), read("run.updated")).pipe(
+            Stream.filterMap(({ event }) =>
+              (event.type === "run.created" || event.type === "run.updated") &&
+              event.payload.id === run.id
+                ? Result.succeed(event.payload.status)
+                : Result.failVoid,
+            ),
+            Stream.runCollect,
+          );
+        },
+        Effect.mapError(
+          (cause) =>
+            new ProviderRuntimeRecoveryError({
+              operation: "read-projections",
+              threadId: projection.thread.id,
+              cause,
+            }),
+        ),
+      );
+      // Unless an unattended prompt was certainly never sent, its agent may already have it. The
       // run ends, says why and can be resumed.
       const uncertainStarts = new Map<RunId, OrchestrationV2Run>();
       for (const run of unstartedRuns) {
         const before = stored.runs.find((candidate) => candidate.id === run.id);
-        if (before === undefined || promptWasNeverSent(before) || !isUnattended(run)) continue;
-        if (!(yield* stopRequested(run))) uncertainStarts.set(run.id, before);
+        if (before === undefined || !isUnattended(run) || (yield* stopRequested(run))) continue;
+        if (!promptWasNeverSent(before, yield* storedStatuses(run)))
+          uncertainStarts.set(run.id, {
+            ...before,
+            startedAt: before.startedAt ?? before.requestedAt,
+          });
       }
       // Nobody reviews a delegated, agent-sent or scheduled prompt, or a restart continuation, so
       // one that was certainly never sent is sent now. The same run keeps its context handoff.
@@ -1151,8 +1181,12 @@ export const make = Effect.gen(function* () {
                 {
                   id: `effect:unattended-prompt:${message.runId}`,
                   commandId,
-                  threadId: projection.thread.id,
-                  request: { type: "unattended-prompt.report" as const, runId: message.runId },
+                  threadId: ThreadId.make(`unattended-prompt:${message.runId}`),
+                  request: {
+                    type: "unattended-prompt.report" as const,
+                    threadId: projection.thread.id,
+                    runId: message.runId,
+                  },
                 },
               ]
             : [],

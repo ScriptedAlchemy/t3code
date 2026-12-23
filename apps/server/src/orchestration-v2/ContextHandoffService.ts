@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { withoutRestartCutPrompts } from "@t3tools/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -648,7 +649,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
       });
-      const messages = input.items.flatMap((item) => {
+      const messages = withoutRestartCutPrompts(input.items).flatMap((item) => {
         if ("skipped" in item) return [];
         const message = historicalMessage(limitCommandOutput(withReplySources(item)));
         if (message === null) return [];

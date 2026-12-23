@@ -241,8 +241,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     runId: RunId,
     scopeId: CheckpointScopeId,
   }),
+  // Its own `threadId` is made up, so a version that cannot read this job blocks no thread on it.
   Schema.Struct({
     type: Schema.Literal("unattended-prompt.report"),
+    threadId: ThreadId,
     runId: RunId,
   }),
   Schema.Struct({
@@ -327,8 +329,6 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
  * slow generation never holds back the thread's next turn.
  */
 const SIDE_LANE_EFFECT_TYPES = [
-  // Not a model call, but it can wait for the sender's own restart.
-  "unattended-prompt.report",
   "thread-title.generate",
   "project-knowledge.extract",
   "project-knowledge.scrub-deliveries",

@@ -311,6 +311,7 @@ import {
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion, threadOwnedAttachmentIds } from "./ThreadDeletion.ts";
+import { isUnattendedPromptWake } from "./UnattendedPrompt.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { assistedLearningEffects } from "../project/knowledge/assistedLearningSchedule.ts";
@@ -3095,6 +3096,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...queuedRun, status: "failed", queuePosition: null, completedAt: now },
       },
     ]);
+  });
+
+  /** Checked under the thread's lock, so nobody can close or stop the thread in between. */
+  const refusesUnattendedPromptWake = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    { thread, runs }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  ) {
+    if (thread.archivedAt !== null || thread.settledOverride === "settled") return true;
+    const latest = latestExecutedRun(runs);
+    return latest !== null && (yield* stopReachedRun(command, thread.id, latest.id));
   });
 
   const isStaleQuestionWake = Effect.fn("Orchestrator.isStaleQuestionWake")(function* (
@@ -8895,7 +8906,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
-    if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
+    if (
+      (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) ||
+      (isUnattendedPromptWake(command.messageId) &&
+        (yield* refusesUnattendedPromptWake(command, projection)))
+    ) {
       yield* emit(
         events,
         command,
