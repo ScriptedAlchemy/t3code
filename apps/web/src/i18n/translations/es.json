@@ -17326,6 +17326,7 @@
   ],
   "fef2638aa5e797f4": "Mostrar error completo",
   "81f4297940e2e3fa": "No se pudieron consultar los complementos de funciones.",
+  "c69383bdc09b36ab": "No se pudo iniciar el plugin.",
   "ffc76c9049e315ab": "No se pudieron cambiar los complementos de funciones.",
   "3597eb24bddf2376": [
     "¿Desinstalar ",
@@ -17337,6 +17338,12 @@
   "73c2ae7a56f0cb77": "Complementos de funciones",
   "f035cb826ddb9cae": "Versiones del servidor",
   "98ce1a5adaeaf401": "Activa, desactiva o desinstala complementos verificados en este entorno, o restaura la selección anterior.",
+  "a4969565290fdef2": "Aún se está iniciando. Estará disponible aquí cuando esté listo.",
+  "78945b092c503d2d": "Esperando a otro plugin del que depende.",
+  "9dddf2448abea6b7": "No se inició. El registro del servidor muestra qué paso falló.",
+  "8629b6a1f81cbaa5": "No se inició. Reinicia T3 Code para volver a intentarlo.",
+  "35f731166a75fa9f": "Cambió mientras se iniciaba. Reinicia T3 Code para aplicar el cambio.",
+  "02219ce936e20269": "Listo. Recarga para usarlo aquí.",
   "de0d06f057459f58": "Gestionar complementos",
   "ea92a5fc43bd4333": "Complementos de funciones",
   "701aa1b1d2d4a0d4": [
@@ -25253,28 +25260,28 @@
     },
     " está configurado y verificado."
   ],
-  "a75dbb05f4f52168": [
+  "790bdf78f059f17c": [
     "Necesita el complemento ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Actívalo si aparece arriba o ejecuta ",
+    ". Ejecuta ",
     {
       "t": "code",
       "i": 2,
       "c": "t3 plugins feature companion"
     },
-    " en este servidor."
+    " en este servidor y luego elige «Volver a intentar» o reinicia T3 Code. Si aparece arriba, también puedes activarlo y reiniciar."
   ],
-  "d2b11c6218172633": [
+  "dfdc66141d3d22f1": [
     "Su complemento está dañado o le faltan archivos. Para repararlo, ejecuta ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 plugins feature companion"
     },
-    " en este servidor."
+    " en este servidor y luego elige «Volver a intentar» o reinicia T3 Code."
   ],
   "fcf1ff9d3971a6ba": "Usa el complemento elegido al iniciar T3 Code en este servidor.",
   "f7fc8db5c329ebab": "En este servidor solo están definidas algunas de las variables de entorno de su complemento. Define todas o ninguna y reinicia T3 Code."

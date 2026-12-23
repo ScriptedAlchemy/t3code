@@ -17368,6 +17368,7 @@
   ],
   "fef2638aa5e797f4": "Mostrar erro completo",
   "81f4297940e2e3fa": "Não foi possível consultar os complementos de recursos.",
+  "c69383bdc09b36ab": "Não foi possível iniciar o plugin.",
   "ffc76c9049e315ab": "Não foi possível alterar os complementos de recursos.",
   "3597eb24bddf2376": [
     "Desinstalar ",
@@ -17379,6 +17380,12 @@
   "73c2ae7a56f0cb77": "Complementos de recursos",
   "f035cb826ddb9cae": "Versões no host",
   "98ce1a5adaeaf401": "Ative, desative ou desinstale complementos verificados neste ambiente ou restaure a seleção anterior.",
+  "a4969565290fdef2": "Ainda iniciando. Ele ficará disponível aqui quando estiver pronto.",
+  "78945b092c503d2d": "Aguardando outro plugin do qual ele depende.",
+  "9dddf2448abea6b7": "Não iniciou. O log do servidor mostra qual etapa falhou.",
+  "8629b6a1f81cbaa5": "Não iniciou. Reinicie o T3 Code para tentar novamente.",
+  "35f731166a75fa9f": "Alterado durante a inicialização. Reinicie o T3 Code para aplicar a alteração.",
+  "02219ce936e20269": "Pronto. Recarregue para usar aqui.",
   "de0d06f057459f58": "Gerenciar complementos",
   "ea92a5fc43bd4333": "Complementos de recursos",
   "701aa1b1d2d4a0d4": [
@@ -25250,28 +25257,28 @@
     },
     " está configurado e verificado."
   ],
-  "a75dbb05f4f52168": [
+  "790bdf78f059f17c": [
     "Precisa do complemento ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Ative-o se ele estiver listado acima ou execute ",
+    ". Execute ",
     {
       "t": "code",
       "i": 2,
       "c": "t3 plugins feature companion"
     },
-    " neste host."
+    " neste host e depois escolha “Tentar novamente” ou reinicie o T3 Code. Se ele estiver listado acima, você também pode ativá-lo e reiniciar."
   ],
-  "d2b11c6218172633": [
+  "dfdc66141d3d22f1": [
     "O complemento necessário está danificado ou com arquivos ausentes. Para repará-lo, execute ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 plugins feature companion"
     },
-    " neste host."
+    " neste host e depois escolha “Tentar novamente” ou reinicie o T3 Code."
   ],
   "fcf1ff9d3971a6ba": "Usa o complemento escolhido quando o T3 Code foi iniciado neste host.",
   "f7fc8db5c329ebab": "Apenas algumas variáveis de ambiente do complemento estão definidas neste host. Defina todas ou nenhuma e reinicie o T3 Code."

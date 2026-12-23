@@ -17240,6 +17240,7 @@
   ],
   "fef2638aa5e797f4": "Visa hela felet",
   "81f4297940e2e3fa": "Det gick inte att läsa in funktionstilläggen.",
+  "c69383bdc09b36ab": "Det gick inte att starta insticksprogrammet.",
   "ffc76c9049e315ab": "Det gick inte att ändra funktionstilläggen.",
   "3597eb24bddf2376": [
     "Avinstallera ",
@@ -17251,6 +17252,12 @@
   "73c2ae7a56f0cb77": "Funktionstillägg",
   "f035cb826ddb9cae": "Versioner på värden",
   "98ce1a5adaeaf401": "Aktivera, inaktivera eller avinstallera verifierade tillägg i den här miljön eller återställ det föregående valet.",
+  "a4969565290fdef2": "Startar fortfarande. Det blir tillgängligt här när det är klart.",
+  "78945b092c503d2d": "Väntar på ett annat insticksprogram som det är beroende av.",
+  "9dddf2448abea6b7": "Startade inte. Serverloggen visar vilket steg som misslyckades.",
+  "8629b6a1f81cbaa5": "Startade inte. Starta om T3 Code för att försöka igen.",
+  "35f731166a75fa9f": "Ändrades under starten. Starta om T3 Code för att tillämpa ändringen.",
+  "02219ce936e20269": "Klart. Ladda om för att använda det här.",
   "de0d06f057459f58": "Hantera tillägg",
   "ea92a5fc43bd4333": "Funktionstillägg",
   "701aa1b1d2d4a0d4": [
@@ -25078,28 +25085,28 @@
     },
     " är konfigurerat och verifierat."
   ],
-  "a75dbb05f4f52168": [
+  "790bdf78f059f17c": [
     "Behöver tillägget ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Aktivera det om det finns i listan ovan, eller kör ",
+    ". Kör ",
     {
       "t": "code",
       "i": 2,
       "c": "t3 plugins feature companion"
     },
-    " på den här värden."
+    " på den här värden och välj sedan ”Försök igen” eller starta om T3 Code. Om det finns i listan ovan kan du i stället aktivera det och starta om."
   ],
-  "d2b11c6218172633": [
+  "dfdc66141d3d22f1": [
     "Tillägget som krävs är skadat eller saknar filer. Reparera det genom att köra ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 plugins feature companion"
     },
-    " på den här värden."
+    " på den här värden och välj sedan ”Försök igen” eller starta om T3 Code."
   ],
   "fcf1ff9d3971a6ba": "Använder tillägget som valdes när T3 Code startades på den här värden.",
   "f7fc8db5c329ebab": "Bara några av tilläggets miljövariabler är angivna på den här värden. Ange alla eller inga och starta sedan om T3 Code."

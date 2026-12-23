@@ -205,7 +205,7 @@ import { defineFeatureOperation } from "t3_api/feature";
 import { read } from "tools/read";
 ```
 
-T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
+T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL, but a running T3 Code [serves the types](./feature-types.md).
 
 Build `example_tools` with an expose named `./read`. Put its manifest, entry and chunks in `tools/` beside the importing manifest and include them in the same target's inventory. Each `./` path resolves from the manifest that declares it. Give every container a unique name. Local installs reject cycles, external child URLs, missing exports and files outside the verified tree.
 
@@ -434,6 +434,43 @@ For an unloaded owner, `actions.canOpenResource` indicates that the host can att
 
 The host reveals the existing composer controls. Responding still requires `orchestration:operate` and a live response capability, so a pending `not_resumable` request can be viewed with responses disabled.
 
+### Keep a scene across panels, pages and projects
+
+A page or panel that draws an expensive scene can avoid rebuilding it when the user moves. Both features are optional. Hosts that predate them ignore the flag and omit the prop, so the plugin must still work after an ordinary remount. The UI API version is unchanged.
+
+- `presentation` is the same opaque object for a release's `workspace.panel` and `navigation.page` in one window and environment. Use it as a `WeakMap` key to hand a renderer from the mount that closes to the one that opens. Clear all project data from the renderer first. The host replaces the object when the session, its permissions, the registration or the release generation changes, and about a minute after the last surface closes. A thread pop-out receives none.
+- `retainAcrossProjects: true` on the executable `navigation.page` contribution keeps the component mounted when only the project changes. The release manifest does not change. The host refuses the old project's client as soon as the route moves, then delivers the new `scope`, client, `projectNavigation` and `actions` in one render. Reads still in flight resolve as `cancelled`.
+
+A retained component keeps its own React state. Drop everything read from the previous project when `scope.projectId` changes, and call `useFeatureClient()` in render instead of storing the client. Thread-scoped pages, search results, a replaced checkout, a lost permission, a reload and a disabled plugin still unmount the page. [Page contract](../../packages/plugin-api/src/ui.ts)
+
+### Use the host from any component
+
+A component below a `navigation.page`, `settings.page` or `workspace.panel` can call hooks instead of taking those surfaces' props. The hooks return what the surface's own props hold, with the same limits.
+
+```tsx
+import * as T3 from "@t3tools/plugin-api/ui";
+
+function OpenElsewhere({ source }: { source: T3.WorkspaceSourceLocation }) {
+  const { projectId } = T3.usePluginScope();
+  const projects = T3.usePluginProjectNavigation()?.getSnapshot() ?? [];
+  const actions = T3.usePluginActions();
+  const listed = projects.some((project) => project.projectId === source.projectId);
+  if (!actions?.openSource || !listed) return null;
+  return (
+    <button onClick={() => void actions.openSource?.(source)}>
+      {source.projectId === projectId ? "Open" : "Open from another project"}
+    </button>
+  );
+}
+```
+
+Keep `@t3tools/plugin-api/ui` in `shared` with `import: false`, as [the sharing configuration](../../packages/plugin-api/src/uiSharing.ts) does. A nested remote can import the same instance from `t3_api/ui`. Do not add an `exposes` entry to the host for this: Module Federation gives an exposed module its own runtime, so a plugin would get a second copy with its own React contexts.
+
+- `openSource` and `openRuntimeRequest` accept a `projectId` from the current `projectNavigation` snapshot. The file or thread opens over the plugin page, which stays mounted, and closing it returns focus. The title names the other project. A later `openSource` or `openRuntimeRequest` replaces one that is still opening, which then resolves as `inactive`. From a panel, a request opens in the side panel, and the release must declare project execution evidence. Other projects are refused with `scope-mismatch`.
+- What a hook returned stops working when the plugin, its release, the session, the permission, the project or the page visit ends. Call the hooks in render rather than storing their results.
+- A hook throws outside those three surfaces. That includes a file view that another plugin's panel displays.
+- An older host lacks the hooks. Check `"usePluginScope" in T3` before rendering a component that calls them, and pass props instead. A host with the hooks also opens other projects' files and requests.
+
 ## Scoped feature queries
 
 The optional thread-context example pairs a composer action with a read-only server operation. It can run alongside installed providers and UI plugins. It does not register a provider.
@@ -478,7 +515,7 @@ Open a saved thread and choose **Insert thread context**. The project and thread
 
 To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. To add or update the verified companion, run `t3 plugins feature enable <directory> --manifest-sha256 <digest>` with the same digest. Other installed features stay selected. The host refuses unsupported capabilities before loading any code from the release.
 
-Some paired features, such as [symbol search](../../packages/plugin-tracedecay-search/README.md), run files from a companion without enabling it. After you add the feature, run `t3 plugins feature companion <plugin-id> <directory> --manifest-sha256 <digest>`. T3 keeps the verified copy and your digest in the T3 home, apart from the feature selection and its rollback history. Run the command again to repair or replace the companion, or `t3 plugins feature forget-companion <plugin-id>` to stop using it. Enabling the same companion as a feature also satisfies the paired feature. Uninstalling the paired feature forgets its saved digest and deletes a companion copy that nothing else uses. Uninstalling the companion as a feature keeps files that a saved digest still needs.
+Some paired features, such as [symbol search](../../packages/plugin-tracedecay-search/README.md), run files from a companion without enabling it. After you add the feature, run `t3 plugins feature companion <plugin-id> <directory> --manifest-sha256 <digest>`. T3 keeps the verified copy and your digest in the T3 home, apart from the feature selection and its rollback history. If the feature had failed to start, choose **Try again** in Settings or restart. Replacing the companion of a running feature needs a restart. Run the command again to repair or replace the companion, or `t3 plugins feature forget-companion <plugin-id>` to stop using it. Enabling the same companion as a feature also satisfies the paired feature. The saved digest is a permission: T3 forgets it when the paired feature leaves or joins the selection, or its files come from another source. Uninstalling the paired feature also deletes a companion copy that nothing else uses. Uninstalling the companion as a feature keeps files that a saved digest still needs.
 
 A paired feature names its companion in `node/t3-companion.json` with the companion's `pluginId` and the `environment` variables that override it. The file cannot carry a digest. Older T3 versions ignore both this file and the saved digest and still load every installed feature, so a downgrade needs no preparation. There, a paired feature runs only with its variables set.
 
@@ -500,7 +537,7 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 - `t3 plugins feature install <directory> --lock-sha256 <digest>` replaces the entire feature selection.
 - `t3 plugins feature status` shows the saved selection and whether a previous one exists.
 - `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
-- `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Removing the last feature also clears the rollback selection.
+- `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Whenever a plugin leaves the selection, T3 first removes what the user allowed it: model use and Codex tools allowed for a project. A reinstall starts without them. Updating from the same registry and publisher, or disabling, keeps them. Files from another source count as a new plugin. Removing the last feature also clears the rollback selection.
 - `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.

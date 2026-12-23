@@ -32,7 +32,9 @@ Pass the paired **search feature** to `plugins feature add` and the **native com
 
 If the TraceDecay workspace is already enabled as a feature on this host, search uses its verified files and needs no separate setup. A digest saved with `plugins feature companion` takes priority.
 
-`plugins feature status` shows whether the companion is verified, not set up or damaged. Run `plugins feature companion` again to repair or replace it, and `plugins feature forget-companion example/tracedecay-search` to stop using it. Adding, updating, disabling or rolling back features leaves the saved companion alone. Uninstalling the search feature also forgets it.
+`plugins feature status` shows whether the companion is verified, not set up or damaged. Run `plugins feature companion` again to repair or replace it, and `plugins feature forget-companion example/tracedecay-search` to stop using it. If search did not start, you can then choose **Try again** in **Settings → Tools → Feature companions** instead of restarting. Replacing the companion of a running search needs a restart.
+
+Updating search from the same source or disabling it keeps the saved companion. T3 forgets it whenever search leaves or joins the feature selection, including through `install`, `rollback` and `uninstall`, and when search is replaced from another source. Set it up again afterwards.
 
 To use a different companion for one launch, set both `T3_TRACEDECAY_PACKAGE_DIR` and `T3_TRACEDECAY_PACKAGE_SHA256` in the server's environment. They override the saved companion. If only one is set, search is unavailable. The CLI can report only the variables of the shell it runs in. Settings reports those of the running server. Installing the full TraceDecay workspace as the search feature can fail with `Invalid feature selection`. Leave `T3CODE_FEATURE_PLUGINS` unset.
 
@@ -73,5 +75,7 @@ vp run dev --no-seed --home-dir (New-Item -ItemType Directory -Path (Join-Path $
 Open a saved thread with `orchestration:read` and `filesystem:read` in a Git project. Choose **Find symbol**, enter a declaration name and press Enter. Escape closes the dialog and cancels the search. The plugin runs one worker at a time. A concurrent search, an unsupported checkout or a failed integrity check makes search unavailable.
 
 To test that state, set only one of the companion package variables and restart the server. For the environment-based pilot, remove this feature from `T3CODE_FEATURE_PLUGINS`, restart the web build and server, and stop the artifact server.
+
+If search does not start, the server log line `Feature plugin is unavailable` has a `problem` with the reason and the command to run.
 
 If a search fails, check the server's debug log for `TraceDecay search unavailable`. The reason distinguishes a busy worker or staging failure from a child process exit, an invalid reply or a worker reporting that it could not answer. After staging, `elapsed` shows how long the search ran. A killed process alone does not prove a timeout. The log omits queries, paths and worker output.

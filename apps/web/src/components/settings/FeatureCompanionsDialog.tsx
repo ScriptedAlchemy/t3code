@@ -5,12 +5,15 @@ import {
   type EnvironmentId,
   type FeatureCompanionManagementInput,
   type FeatureCompanionManagementResult,
+  type ServerFeaturePlugin,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { featureKey, unloadedFeaturesAtom } from "../../federation/unloadedFeatures";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -26,6 +29,7 @@ import {
 } from "../ui/dialog";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
+const NONE_UNLOADED: ReadonlySet<string> = new Set();
 const isManagementError = Schema.is(FeatureCompanionManagementError);
 
 type Dependent = NonNullable<FeatureCompanionManagementResult["dependents"]>[number];
@@ -44,15 +48,17 @@ function DependentStatus({
     case "missing":
       return (
         <T>
-          Needs the companion <Var>{companionPluginId}</Var>. Enable it if it is listed above, or
-          run <code>t3 plugins feature companion</code> on this host.
+          Needs the companion <Var>{companionPluginId}</Var>. Run{" "}
+          <code>t3 plugins feature companion</code> on this host, then choose Try again or restart
+          T3 Code. If it is listed above, you can enable it and restart instead.
         </T>
       );
     case "invalid":
       return (
         <T>
           Its companion is damaged or missing files. To repair it, run{" "}
-          <code>t3 plugins feature companion</code> on this host.
+          <code>t3 plugins feature companion</code> on this host, then choose Try again or restart
+          T3 Code.
         </T>
       );
     case "override":
@@ -67,6 +73,68 @@ function DependentStatus({
   }
 }
 
+function StartupDescription({
+  status,
+  canRetry,
+}: Pick<NonNullable<ServerFeaturePlugin["startup"]>, "status" | "canRetry">) {
+  switch (status) {
+    case "starting":
+      return <T>Still starting. It becomes available here when it is ready.</T>;
+    case "waiting":
+      return <T>Waiting for another plugin it depends on.</T>;
+    case "failed":
+      return canRetry ? (
+        <T>Did not start. The server log shows which step failed.</T>
+      ) : (
+        <T>Did not start. Restart T3 Code to try again.</T>
+      );
+    case "changed":
+      return <T>Changed while it was starting. Restart T3 Code to apply the change.</T>;
+  }
+}
+
+/** The plugins that need attention: not started yet, or started after this page loaded. */
+export function FeatureStartupRows({
+  plugins,
+  unloaded,
+  busy,
+  onRetry,
+  onReload,
+}: {
+  readonly plugins: ReadonlyArray<ServerFeaturePlugin>;
+  /** Keys of the releases this page can only pick up by reloading. */
+  readonly unloaded: ReadonlySet<string>;
+  readonly busy: boolean;
+  readonly onRetry: (pluginId: string) => void;
+  readonly onReload: () => void;
+}) {
+  return plugins.map((plugin) => {
+    const { pluginId, title, startup, available } = plugin;
+    if (!startup && !(available && unloaded.has(featureKey(plugin)))) return null;
+    return (
+      <SettingsRow
+        key={pluginId}
+        title={title ?? pluginId}
+        status={title && pluginId}
+        description={
+          startup ? <StartupDescription {...startup} /> : <T>Ready. Reload to use it here.</T>
+        }
+        control={
+          !startup ? (
+            <Button size="xs" variant="outline" onClick={onReload}>
+              <T>Reload</T>
+            </Button>
+          ) : startup.canRetry ? (
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => onRetry(pluginId)}>
+              <T>Try again</T>
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  });
+}
+
 export function FeatureCompanionsDialog({
   environmentId,
   environmentLabel,
@@ -77,12 +145,25 @@ export function FeatureCompanionsDialog({
   const gt = useGT();
   const command = serverEnvironment.manageFeatureCompanions;
   const canManage = useAtomValue(command.permissionAtom(environmentId));
+  const featurePlugins = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+  )?.featurePlugins;
   const manage = useAtomCommand(command, { reportFailure: false });
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<FeatureCompanionManagementResult>();
   const [pending, setPending] = useState<FeatureCompanionManagementInput["action"]>();
   const [error, setError] = useState<string>();
   const [changed, setChanged] = useState(false);
+  const unloaded = AsyncResult.getOrElse(
+    useAtomValue(
+      unloadedFeaturesAtom(
+        featurePlugins
+          ?.flatMap((plugin) => (plugin.available ? [featureKey(plugin)] : []))
+          .join() ?? "",
+      ),
+    ),
+    () => NONE_UNLOADED,
+  );
 
   if (!canManage) return null;
 
@@ -97,12 +178,14 @@ export function FeatureCompanionsDialog({
       const fallback =
         input.action === "status"
           ? gt`Could not read feature companions.`
-          : gt`Could not change feature companions.`;
+          : input.action === "retry"
+            ? gt`Could not start the plugin.`
+            : gt`Could not change feature companions.`;
       setError(isManagementError(cause) ? cause.message : fallback);
       return;
     }
     setSaved(result.value);
-    if (input.action !== "status") setChanged(true);
+    if (input.action !== "status" && input.action !== "retry") setChanged(true);
   };
 
   const uninstall = async (pluginId: string) => {
@@ -134,6 +217,20 @@ export function FeatureCompanionsDialog({
           <T>Manage companions</T>
         </Button>
       </SettingsRow>
+      {featurePlugins && (
+        <FeatureStartupRows
+          plugins={featurePlugins}
+          unloaded={unloaded}
+          busy={busy}
+          onRetry={(pluginId) => void run({ action: "retry", pluginId })}
+          onReload={() => window.location.reload()}
+        />
+      )}
+      {error && !open && (
+        <p role="alert" className="px-4 py-3 text-sm text-destructive">
+          {error}
+        </p>
+      )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup className="max-w-lg">
           <DialogHeader>

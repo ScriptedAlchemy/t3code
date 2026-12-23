@@ -17429,6 +17429,7 @@
   ],
   "fef2638aa5e797f4": "Afficher l’erreur complète",
   "81f4297940e2e3fa": "Impossible de consulter les modules complémentaires.",
+  "c69383bdc09b36ab": "Impossible de démarrer l’extension.",
   "ffc76c9049e315ab": "Impossible de modifier les modules complémentaires.",
   "3597eb24bddf2376": [
     "Désinstaller ",
@@ -17440,6 +17441,12 @@
   "73c2ae7a56f0cb77": "Modules complémentaires",
   "f035cb826ddb9cae": "Versions sur l’hôte",
   "98ce1a5adaeaf401": "Activez, désactivez ou désinstallez les modules vérifiés sur cet environnement, ou rétablissez la sélection précédente.",
+  "a4969565290fdef2": "Démarrage toujours en cours. L’extension sera disponible ici dès qu’elle sera prête.",
+  "78945b092c503d2d": "En attente d’une autre extension dont elle dépend.",
+  "9dddf2448abea6b7": "N’a pas démarré. Le journal du serveur indique l’étape qui a échoué.",
+  "8629b6a1f81cbaa5": "N’a pas démarré. Redémarrez T3 Code pour réessayer.",
+  "35f731166a75fa9f": "L’extension a été modifiée pendant son démarrage. Redémarrez T3 Code pour appliquer la modification.",
+  "02219ce936e20269": "Prêt. Rechargez pour l’utiliser ici.",
   "de0d06f057459f58": "Gérer les modules",
   "ea92a5fc43bd4333": "Modules complémentaires",
   "701aa1b1d2d4a0d4": [
@@ -25371,28 +25378,28 @@
     },
     " est configuré et vérifié."
   ],
-  "a75dbb05f4f52168": [
+  "790bdf78f059f17c": [
     "Nécessite le module complémentaire ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Activez-le s’il figure ci-dessus, ou exécutez ",
+    ". Exécutez ",
     {
       "t": "code",
       "i": 2,
       "c": "t3 plugins feature companion"
     },
-    " sur cet hôte."
+    " sur cet hôte, puis choisissez « Réessayer » ou redémarrez T3 Code. S’il figure ci-dessus, vous pouvez aussi l’activer et redémarrer."
   ],
-  "d2b11c6218172633": [
+  "dfdc66141d3d22f1": [
     "Son module complémentaire est endommagé ou incomplet. Pour le réparer, exécutez ",
     {
       "t": "code",
       "i": 1,
       "c": "t3 plugins feature companion"
     },
-    " sur cet hôte."
+    " sur cet hôte, puis choisissez « Réessayer » ou redémarrez T3 Code."
   ],
   "fcf1ff9d3971a6ba": "Utilise le module complémentaire choisi au démarrage de T3 Code sur cet hôte.",
   "f7fc8db5c329ebab": "Seules certaines variables d’environnement de son module complémentaire sont définies sur cet hôte. Définissez-les toutes ou aucune, puis redémarrez T3 Code."

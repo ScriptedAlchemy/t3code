@@ -56,6 +56,8 @@
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
+        // The server build runs the first by path, and that bundles the second by path.
+        "t3-api/{build,testing}.ts",
         "smoke-policy-recovery.ts",
         "verify-windows-desktop-artifact.ts",
       ],
@@ -124,11 +126,13 @@
       "ignoreDependencies": ["playwright-core", "electron-builder"],
     },
     "apps/web": {
-      // Rsbuild loads the HMR resolver by path. Evidence fixtures run under Node.
+      // Rsbuild loads the HMR resolver by path. Evidence fixtures run under Node. The plugin
+      // host fixture names its Federation entries by path.
       "entry": [
         "src/epubPreviewMain.tsx!",
         "rsbuild/hmrSocketUrl.ts!",
         "test/fixtures/**/*.mjs",
+        "test/fixtures/plugin-host/{alpha,beta,child}.tsx",
         "test/*.renders.tsx",
         "test/federation.vite.config.ts",
       ],

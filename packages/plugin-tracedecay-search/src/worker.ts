@@ -17,6 +17,7 @@ import {
   type FeatureCheckout,
   type FeatureCompanionFiles,
 } from "@t3tools/plugin-api/feature-server";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -49,7 +50,19 @@ function searchFailure(reason: SearchFailureReason) {
   );
 }
 
+// The host logs this code with the repair command. Other failures say nothing about the files.
+const isDamaged = Schema.is(FeatureResourceError);
+const damaged = () => new FeatureResourceError({ code: "integrity" });
+
 async function readVerified(path: string, maximum: number, sha256: string, signal: AbortSignal) {
+  try {
+    return await readPinned(path, maximum, sha256, signal);
+  } catch (cause) {
+    throw signal.aborted ? cause : damaged();
+  }
+}
+
+async function readPinned(path: string, maximum: number, sha256: string, signal: AbortSignal) {
   const info = await NodeFSP.lstat(path);
   if (!info.isFile() || info.size > maximum) throw new Error("Invalid artifact size or type");
   const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFS.constants;
@@ -133,8 +146,8 @@ async function resourcePins(companion: FeatureCompanionFiles | undefined, signal
   let directory = root;
   for (const part of [...installed, "files", ...resources.split("/")]) {
     directory = NodePath.join(directory, part);
-    if (!(await NodeFSP.lstat(directory)).isDirectory())
-      throw new Error("Invalid resource directory");
+    const info = await NodeFSP.lstat(directory).catch(() => undefined);
+    if (!info?.isDirectory()) throw damaged();
   }
   return { source: directory, engine: artifact.engine, addon: artifact.addon };
 }
@@ -166,7 +179,7 @@ async function stageResources(
     transform(chunk: Buffer, _encoding, callback) {
       size += chunk.length;
       if (size > addon.gzip.size) {
-        callback(new Error("Expanded addon exceeds its pinned size"));
+        callback(damaged());
         return;
       }
       hash.update(chunk);
@@ -180,8 +193,7 @@ async function stageResources(
     NodeFS.createWriteStream(NodePath.join(directory, "engine.node"), { flags: "wx", mode: 0o400 }),
     { signal },
   );
-  if (size !== addon.gzip.size || hash.digest("hex") !== addon.gzip.sha256)
-    throw new Error("Invalid expanded addon");
+  if (size !== addon.gzip.size || hash.digest("hex") !== addon.gzip.sha256) throw damaged();
   await NodeFSP.writeFile(NodePath.join(directory, "engine.mjs"), helper, {
     signal,
     flag: "wx",
@@ -201,10 +213,10 @@ export const stageWorker = Effect.fn("TraceDecay.stageWorker")(function* () {
     (path) =>
       Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true, maxRetries: 3 })),
   );
-  yield* Effect.callback<void, "unavailable">((resume, signal) => {
+  yield* Effect.callback<void, "unavailable" | FeatureResourceError>((resume, signal) => {
     const staged = stageResources(directory, companion, signal).then(
       () => resume(Effect.void),
-      () => resume(searchFailure("staging")),
+      (cause: unknown) => resume(isDamaged(cause) ? Effect.fail(cause) : searchFailure("staging")),
     );
     return Effect.promise(() => staged);
   });

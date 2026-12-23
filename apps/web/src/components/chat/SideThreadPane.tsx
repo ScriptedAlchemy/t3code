@@ -49,7 +49,6 @@ import {
 import { useOpenThreadFamily, useThreadLoadFailure } from "../ThreadRouteView";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadPopout } from "../../threadPopoutStore";
-import { textDirection } from "../../textDirection";
 import ChatView from "../ChatView";
 import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { Button } from "../ui/button";
@@ -57,6 +56,8 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { BackgroundThreadContext } from "./backgroundThread";
+import { TitleWithProject, useOtherProjectName } from "./otherProjectName";
+import { SideThreadShown } from "./sideThreadShown";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { closeThreadFindIn } from "./threadFindStore";
 import {
@@ -68,6 +69,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function SubagentPaneHeader(props: {
   readonly title: string;
+  /** Named when the thread belongs to another project than the one on screen. */
+  readonly project?: string | null;
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly onBackToSubagents?: (() => void) | undefined;
@@ -94,11 +97,8 @@ export function SubagentPaneHeader(props: {
         />
       ) : null}
       {props.leading}
-      <h2
-        className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
-        dir={textDirection(props.title)}
-      >
-        {props.title}
+      <h2 className="min-w-0 flex-1 text-xs font-medium text-foreground">
+        <TitleWithProject title={props.title} project={props.project ?? null} />
       </h2>
       {props.trailing}
       {props.onOpenInMainView ? (
@@ -331,6 +331,8 @@ export default function SideThreadPane(props: {
   const showSubagentElapsed =
     subagentTiming !== null && deriveSubagentElapsedMs(subagentTiming, 0) !== null;
 
+  const parentProjectId = useQuietThreadShell(parentRef)?.projectId;
+  const project = useOtherProjectName(parentRef.environmentId, thread?.projectId, parentProjectId);
   const title =
     thread === null
       ? isSideChat
@@ -348,8 +350,8 @@ export default function SideThreadPane(props: {
     >
       {isSideChat ? (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
-            {title}
+          <h2 className="min-w-0 flex-1 text-xs font-medium">
+            <TitleWithProject title={title} project={project} />
           </h2>
           <SharedTooltipTrigger
             render={
@@ -390,6 +392,7 @@ export default function SideThreadPane(props: {
       ) : (
         <SubagentPaneHeader
           title={title}
+          project={project}
           onBackToSubagents={props.onBackToSubagents}
           onOpenInMainView={thread !== null ? props.onOpenInMainView : undefined}
           onClose={props.onClose}
@@ -457,6 +460,9 @@ export default function SideThreadPane(props: {
             </>
           }
         />
+      )}
+      {thread === null && loadFailure === null && renderState !== "missing" ? null : (
+        <SideThreadShown threadRef={threadRef} />
       )}
       {renderState === "missing" ? (
         <p className="p-3 text-xs text-muted-foreground">

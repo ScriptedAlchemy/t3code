@@ -55,7 +55,11 @@ import * as ServerConfig from "./config.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
-import { InstalledFeatures, layerEmpty as layerEmptyFeatures } from "./plugins/FeatureRuntime.ts";
+import {
+  FeatureRuntime,
+  InstalledFeatures,
+  layerEmpty as layerEmptyFeatures,
+} from "./plugins/FeatureRuntime.ts";
 import { ProviderPluginSource } from "./plugins/ProviderPluginSource.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
@@ -587,6 +591,33 @@ it.layer(
         expect(yield* (yield* request(featureWeb)).text).toBe("feature");
         expect((yield* request(unreadyWeb)).status).toBe(404);
         expect((yield* request(featureWeb.replace("/web/", "/node/"))).status).toBe(404);
+        const { hostApiVersion, operations, releaseId } = feature;
+        const unready = {
+          pluginId: "example/unready",
+          releaseId,
+          hostApiVersion,
+          operations,
+          available: false,
+        };
+        let catalog: FeatureRuntime["Service"]["catalog"] = [unready];
+        const late = yield* serve.pipe(
+          Effect.updateService(FeatureRuntime, (runtime) => ({
+            ...runtime,
+            get catalog() {
+              return catalog;
+            },
+          })),
+          Effect.provide(layerEmptyFeatures),
+        );
+        const servedIds = Effect.gen(function* () {
+          const body = yield* (yield* late(featurePath)).text;
+          return [feature.pluginId, unready.pluginId].filter((id) => body.includes(id));
+        });
+        expect(yield* servedIds).toEqual([feature.pluginId]);
+        expect((yield* late(unreadyWeb)).status).toBe(404);
+        catalog = [{ ...unready, available: true }];
+        expect(yield* servedIds).toEqual([feature.pluginId, unready.pluginId]);
+        expect(yield* (yield* late(unreadyWeb)).text).toBe("unready");
         const response = yield* request(selectionPath);
         expect(response.headers["cache-control"]).toBe("no-store");
         expect(yield* response.json).toEqual(selection);

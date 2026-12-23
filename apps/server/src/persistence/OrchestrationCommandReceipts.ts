@@ -43,6 +43,10 @@ export type GetByCommandIdInput = typeof GetByCommandIdInput.Type;
 export class OrchestrationCommandReceiptRepository extends Context.Service<
   OrchestrationCommandReceiptRepository,
   {
+    /** The thread still exists, in whichever project it is now. */
+    readonly assertPolicyThread: (
+      threadId: ThreadPolicyScope["threadId"],
+    ) => Effect.Effect<void, ThreadPolicyOperationError>;
     readonly assertPolicyScope: (
       scope: ThreadPolicyScope,
     ) => Effect.Effect<void, ThreadPolicyOperationError>;
@@ -188,24 +192,32 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ),
     );
 
-  const assertPolicyScope = Effect.fn("OrchestrationCommandReceipts.assertPolicyScope")(function* (
-    scope: ThreadPolicyScope,
-  ) {
-    const matches = yield* sql`
+  const assertLivePolicyThread = Effect.fn("OrchestrationCommandReceipts.assertLivePolicyThread")(
+    function* (
+      threadId: ThreadPolicyScope["threadId"],
+      projectId: ThreadPolicyScope["projectId"] | null,
+    ) {
+      const matches = yield* sql`
       SELECT 1 FROM orchestration_v2_projection_threads AS thread
       JOIN projection_projects AS project ON project.project_id = thread.project_id
-      WHERE thread.thread_id = ${scope.threadId} AND thread.project_id = ${scope.projectId}
+      WHERE thread.thread_id = ${threadId}
+        AND (${projectId} IS NULL OR thread.project_id = ${projectId})
         AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
       LIMIT 1
     `.pipe(
-      Effect.tapError((error) =>
-        Effect.logWarning("Thread policy receipt read failed", { errorTag: error._tag }),
-      ),
-      Effect.mapError(() => new ThreadPolicyOperationError({ code: "internal" })),
-    );
-    if (matches.length !== 1)
-      return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
-  });
+        Effect.tapError((error) =>
+          Effect.logWarning("Thread policy receipt read failed", { errorTag: error._tag }),
+        ),
+        Effect.mapError(() => new ThreadPolicyOperationError({ code: "internal" })),
+      );
+      if (matches.length !== 1)
+        return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
+    },
+  );
+  const assertPolicyScope = (scope: ThreadPolicyScope) =>
+    assertLivePolicyThread(scope.threadId, scope.projectId);
+  const assertPolicyThread = (threadId: ThreadPolicyScope["threadId"]) =>
+    assertLivePolicyThread(threadId, null);
 
   const recoverPolicyCommand = Effect.fn("OrchestrationCommandReceipts.recoverPolicyCommand")(
     function* (request: ThreadPolicyRebindRequest) {
@@ -292,6 +304,7 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
 
   return {
     assertPolicyScope,
+    assertPolicyThread,
     getPolicyRequest,
     recoverPolicyCommand,
     recordPolicyCommand,
