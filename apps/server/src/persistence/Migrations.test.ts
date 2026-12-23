@@ -10,6 +10,8 @@ import { ProjectId } from "@t3tools/contracts";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
 import * as Console from "effect/Console";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A fresh process shows what an import loads.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import type { DatabaseMigrationProgress as Progress } from "@t3tools/contracts";
 import {
@@ -1497,6 +1499,43 @@ it.effect("registers every migration file", () =>
     );
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect.each([
+  ["core", "Migrations", migrationManifest],
+  ["federation", "FederationMigrations", federationManifest],
+] as const)("runs each %s migration from its own file", ([ledger, folder, manifest]) =>
+  Effect.gen(function* () {
+    const programs = yield* Effect.promise(() => import("./MigrationPrograms.ts"));
+    assert.deepStrictEqual(
+      [...programs[ledger].keys()],
+      manifest.map(([id]) => id),
+    );
+    for (const [id, name] of manifest) {
+      const file = `./${folder}/${String(id).padStart(3, "0")}_${name}.ts`;
+      const { default: expected } = yield* Effect.promise(() => import(file));
+      assert.strictEqual(programs[ledger].get(id), expected, file);
+    }
+  }),
+);
+
+it("loads no migration program until a migration runs", () => {
+  const loaded = NodeChildProcess.spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+import * as NodeModule from "node:module";
+const urls = [];
+NodeModule.registerHooks({ load: (url, context, next) => (urls.push(url), next(url, context)) });
+await import(${JSON.stringify(new URL("./Migrations.ts", import.meta.url).href)});
+console.log(JSON.stringify(urls.filter((url) => /Migrations\\/|MigrationPrograms/.test(url))));
+`,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.deepStrictEqual(JSON.parse(loaded.stdout), [], loaded.stderr);
+});
 
 it.effect(
   "backfills project recall frequencies and maintains current facts through lifecycle changes",
