@@ -16,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as ServerSettings from "../serverSettings.ts";
+import { startOfToday } from "./startOfToday.ts";
 
 export interface DispatchClaim {
   readonly taskId: string;
@@ -76,12 +77,6 @@ const alreadyClaimed = () =>
 
 const refused = (code: "background-off" | "daily-limit") =>
   new FeatureGenerationError({ code, retryable: false });
-
-const startOfToday = DateTime.now.pipe(
-  Effect.map((now) =>
-    DateTime.formatIso(DateTime.startOf(DateTime.setZone(now, DateTime.zoneMakeLocal()), "day")),
-  ),
-);
 
 export const usageToday = Effect.fn("FeatureProviderDispatches.usageToday")(
   function* (sql: SqlClient.SqlClient) {

@@ -13,11 +13,12 @@ import type * as Statement from "effect/sql/Statement";
 /** A thread would join, or start using, something whose removal has already begun. */
 export class RemovedTargetError extends Schema.TaggedError<RemovedTargetError>()(
   "RemovedTargetError",
-  { threadId: ThreadId, target: Schema.Literals(["project", "fork-source", "file"]) },
+  { threadId: ThreadId, target: Schema.Literals(["project", "thread", "fork-source", "file"]) },
 ) {
   override get message(): string {
     const reason = {
       project: "Its project was deleted.",
+      thread: "It was deleted.",
       "fork-source": "The thread it forks was deleted.",
       file: "An attached file was removed.",
     }[this.target];
@@ -45,21 +46,73 @@ export function causedByProjectStillUsed(error: unknown): boolean {
 
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
+/** A new event type does not compile until it is sorted here. */
 function filesUsedBy(event: OrchestrationV2DomainEvent): ReadonlyArray<string> {
   switch (event.type) {
     case "message.updated":
       return event.payload.attachments.map(({ id }) => id);
-    case "turn-item.updated":
-      return event.payload.type === "user_input_request"
-        ? Object.values(event.payload.questionAnswer?.attachmentsByQuestionId ?? {})
-            .flat()
-            .map(({ id }) => id)
-        : [];
+    case "turn-item.updated": {
+      const item = event.payload;
+      const answered =
+        item.type === "user_input_request"
+          ? Object.values(item.questionAnswer?.attachmentsByQuestionId ?? {}).flat()
+          : [];
+      const sent = "attachments" in item ? (item.attachments ?? []) : [];
+      return [...answered, ...sent].map(({ id }) => id);
+    }
     case "thread.guest-share-updated":
       return (event.payload.guestShare?.messages ?? []).flatMap((message) =>
         message.status === "pending" ? (message.attachments ?? []).map(({ id }) => id) : [],
       );
-    default:
+    case "thread.policy-summary-bound":
+    case "thread.created":
+    case "thread.archived":
+    case "thread.unarchived":
+    case "thread.deleted":
+    case "thread.settled":
+    case "thread.unsettled":
+    case "thread.snoozed":
+    case "thread.unsnoozed":
+    case "thread.pinned":
+    case "thread.auto-settle-set":
+    case "thread.unpinned":
+    case "thread.pin-reordered":
+    case "thread.active-reordered":
+    case "thread.tags-updated":
+    case "thread.tool-overrides-updated":
+    case "thread.visited":
+    case "thread.marked-unread":
+    case "thread.metadata-updated":
+    case "thread.pull-request-synced":
+    case "thread.issue-synced":
+    case "thread.runtime-mode-updated":
+    case "thread.interaction-mode-updated":
+    case "thread.model-selection-updated":
+    case "thread.provider-switched":
+    case "thread.pull-request-link-updated":
+    case "thread.visit-recorded":
+    case "run.created":
+    case "run.policy-released":
+    case "run.updated":
+    case "run.background-work-cancelled":
+    case "run.output-submitted":
+    case "run-attempt.created":
+    case "run-attempt.updated":
+    case "node.updated":
+    case "subagent.updated":
+    case "provider-session.attached":
+    case "provider-session.updated":
+    case "provider-session.detached":
+    case "provider-thread.updated":
+    case "provider-turn.updated":
+    case "runtime-request.updated":
+    case "plan.updated":
+    case "checkpoint-scope.created":
+    case "checkpoint.captured":
+    case "checkpoint.rollback-requested":
+    case "context-handoff.updated":
+    case "context-transfer.created":
+    case "context-transfer.updated":
       return [];
   }
 }
@@ -102,7 +155,15 @@ export const refuseRemovedTargets = Effect.fnUntraced(function* (
             AND current.project_id = ${thread.projectId})`;
     if (entersDeleted.length > 0)
       return yield* new RemovedTargetError({ threadId: thread.id, target: "project" });
-    if (event.type !== "thread.created" || thread.forkedFrom?.type !== "run") continue;
+    if (event.type !== "thread.created") {
+      // Built from a read before the deletion, it would bring the thread back without its content.
+      const deleted = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${thread.id} AND deleted_at IS NOT NULL`;
+      if (deleted.length > 0)
+        return yield* new RemovedTargetError({ threadId: thread.id, target: "thread" });
+      continue;
+    }
+    if (thread.forkedFrom?.type !== "run") continue;
     const source = yield* sql`
       SELECT 1 FROM orchestration_v2_projection_threads
       WHERE thread_id = ${thread.forkedFrom.threadId} AND deleted_at IS NOT NULL`;
@@ -174,7 +235,8 @@ const claimGroup = Effect.fnUntraced(function* <E, R>(
           SELECT file.value, approval.thread_id, NULL
           FROM plugin_thread_policy_approvals AS approval
           CROSS JOIN ${files} ON instr(approval.record_json, file.value) > 0
-          WHERE approval.status = 'pending'
+          -- Every card but an approved one offers to put its message back.
+          WHERE approval.status <> 'approved'
           UNION ALL
           -- History from before orchestration v2 that is not copied over yet.
           SELECT file.value, message.thread_id, -1
@@ -221,4 +283,26 @@ export const claimUnusedFiles = Effect.fn("RemovalGuards.claimUnusedFiles")(func
     claimed.push(...(yield* claimGroup(group, lastShownRun)));
   }
   return claimed;
+});
+
+/**
+ * The first id in `candidates` that is not claimed or queued for removal. An upload repeated while
+ * nothing else changed gets the same id, and one that was removed since gets a new one.
+ */
+export const firstUsableFileId = Effect.fn("RemovalGuards.firstUsableFileId")(function* (
+  candidate: (attempt: number) => string | null,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  for (let attempt = 0; ; attempt += 1) {
+    const id = candidate(attempt);
+    if (id === null) return null;
+    const leaving = yield* sql`
+      SELECT 1 FROM orchestration_v2_attachment_removals WHERE attachment_id = ${id}
+      UNION ALL
+      SELECT 1 FROM orchestration_v2_effect_outbox
+      WHERE effect_type = 'attachment.cleanup' AND status IN ('pending', 'running')
+        AND instr(payload_json, ${id}) > 0
+      LIMIT 1`;
+    if (leaving.length === 0) return id;
+  }
 });

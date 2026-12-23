@@ -1,4 +1,5 @@
 import * as WorktreeBranches from "./WorktreeBranches.ts";
+import { persistChatAttachments } from "../assets/PersistChatAttachments.ts";
 import {
   makeMessage,
   makeThread,
@@ -858,6 +859,121 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         yield* deleteThread(live.threadId);
         assert.isFalse(yield* file.exists);
       }),
+  );
+
+  it.effect.each(["pending", "declined", "expired", "cancelled", "stale", "approved"] as const)(
+    "a held message that is %s keeps its file while it can still be put back",
+    (status) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const gone = yield* seedThread(`held-${status}-gone`);
+        const live = yield* seedThread(`held-${status}-live`);
+        const file = yield* storeFile(gone.threadId);
+        yield* sendFile(gone.threadId, file.attachment);
+        yield* sql`INSERT INTO plugin_thread_policy_approvals VALUES (${`held:${status}`}, 'e',
+          ${live.projectId}, ${live.threadId}, ${`held:${status}`}, 'd', ${JSON.stringify({
+            payload: { command: { type: "message.dispatch", attachments: [file.attachment] } },
+          })}, ${status}, '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z', NULL, NULL)`;
+        yield* deleteThread(gone.threadId);
+        // An approved one was sent, so its message names the file instead.
+        assert.equal(yield* file.exists, status !== "approved");
+      }),
+  );
+
+  it.effect.each(["before", "after"] as const)(
+    "an image removed from a message can be added back %s its cleanup ran",
+    (moment) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const name = `readd-${moment}`;
+        const { threadId } = yield* seedThread(name);
+        const messageId = MessageId.make(`message:${name}`);
+        const upload = persistChatAttachments({
+          threadId,
+          messageId,
+          attachments: [
+            {
+              type: "image",
+              name: "map.png",
+              mimeType: "image/png",
+              sizeBytes: 3,
+              dataUrl: "data:image/png;base64,AQID",
+            },
+          ],
+        });
+        let saves = 0;
+        const save = Effect.fnUntraced(function* (attachments: Effect.Success<typeof upload>) {
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              messageUpdatedEvent(
+                `event:${name}:${(saves += 1)}`,
+                makeMessage(threadId, messageId, now, { role: "user", attachments }),
+              ),
+            ],
+          });
+        });
+        const stored = Effect.map(fileSystem.readDirectory(attachmentsDir), (files) =>
+          files.filter((file) => file.includes(name)),
+        );
+        const first = yield* upload;
+        yield* save(first);
+        // The edit that drops the image queues its cleanup, as `queued-run.edit` does.
+        yield* save([]);
+        yield* outbox.enqueue([
+          {
+            id: `effect:${name}`,
+            commandId: CommandId.make(`command:${name}`),
+            threadId,
+            request: { type: "attachment.cleanup", attachmentIds: first.map(({ id }) => id) },
+          },
+        ]);
+        if (moment === "after") yield* worker.drain();
+
+        const again = yield* upload;
+        // The same save sent twice stores one file.
+        assert.deepEqual(yield* upload, again);
+        yield* save(again);
+        yield* worker.drain();
+        assert.deepEqual(yield* stored, [`${again[0]!.id}.png`]);
+        assert.notEqual(again[0]!.id, first[0]!.id);
+      }),
+  );
+
+  it.effect("a late event cannot bring a deleted thread back, but an import can", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const gone = yield* seedThread("late-event");
+      const file = yield* storeFile(gone.threadId);
+      yield* sendFile(gone.threadId, file.attachment);
+      yield* deleteThread(gone.threadId);
+      const now = yield* DateTime.now;
+      const late = yield* Effect.exit(
+        sink.write({
+          events: [
+            {
+              id: EventId.make("late-event:title"),
+              type: "thread.metadata-updated",
+              threadId: gone.threadId,
+              occurredAt: now,
+              payload: { ...gone.thread, title: "Renamed too late" },
+            },
+          ],
+        }),
+      );
+      assert.equal(late._tag, "Failure");
+      assert.isNotNull((yield* projections.getThread(gone.threadId)).deletedAt);
+      // Its own last events may still name the file that went with it.
+      yield* sendFile(gone.threadId, file.attachment);
+
+      yield* sink.write({ events: [threadCreatedEvent("late-event:imported", gone.thread)] });
+      assert.isNull((yield* projections.getThread(gone.threadId)).deletedAt);
+    }),
   );
 
   it.effect("a deleted thread's file stays while a live fork shows it, and only that one", () =>

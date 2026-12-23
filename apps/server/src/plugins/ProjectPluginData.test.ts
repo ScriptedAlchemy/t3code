@@ -15,6 +15,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
@@ -26,6 +27,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as ProjectStorage from "./FeatureProjectStorageStore.ts";
+import { usageToday } from "../textGeneration/FeatureProviderDispatches.ts";
 import { purgeDeletedProjects } from "./ProjectPluginData.ts";
 
 const environmentId = EnvironmentId.make("environment:plugin-data");
@@ -159,7 +161,7 @@ const ownedRows = (projectId: ProjectId, threadId: ThreadId, pluginId: string) =
       "codex",
       "model",
       "1",
-      at,
+      "1969-12-01T00:00:00.000Z",
       at,
       "returned",
       null,
@@ -497,6 +499,45 @@ it.effect("a live thread keeps its data even when its project is deleted", () =>
     yield* maintenance.pruneEventStore(Effect.void);
     assert.deepEqual(yield* threadRows(stranded), before);
     assert.lengthOf((yield* readTables).plugin_project_records!, 0);
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("deleting a project keeps only the number of its plugin calls, until the day ends", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    yield* installPlugins;
+    const gone = yield* createProject("limited", "/work/limited");
+    yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00.000Z"));
+    yield* writeRows(gone);
+    yield* sql`UPDATE t3_feature_provider_dispatches SET started_at = '2026-12-02T11:00:00.000Z',
+      usage_json = '{"inputTokens":7}' WHERE plugin_id = ${plugins[0]}`;
+    yield* sql`UPDATE t3_feature_provider_dispatches SET started_at = '2026-11-30T11:00:00.000Z'
+      WHERE plugin_id = ${plugins[1]}`;
+    const calls = Effect.map(usageToday(sql), (usage) =>
+      usage.plugins.map(({ pluginId, calls }) => [pluginId, calls]),
+    );
+    assert.deepEqual(yield* calls, [[plugins[0], 1]]);
+
+    yield* deleteProject(gone);
+    yield* maintenance.purgeProjectPluginData(gone.projectId);
+    yield* maintenance.pruneEventStore(Effect.void);
+    assert.deepEqual(yield* calls, [[plugins[0], 1]]);
+    const kept = yield* sql<Record<string, unknown>>`SELECT * FROM t3_feature_provider_dispatches`;
+    assert.lengthOf(kept, 1);
+    const { dispatch_id, plugin_id, started_at, ...rest } = kept[0]!;
+    assert.equal(plugin_id, plugins[0]);
+    assert.notInclude(JSON.stringify(kept), "limited");
+    assert.notEqual(started_at, "2026-12-02T11:00:00.000Z");
+    assert.match(String(dispatch_id), /^deleted-project:/);
+    assert.deepEqual(
+      Object.values(rest).filter((value) => value !== "" && value !== null && value !== 0),
+      ["returned"],
+    );
+
+    yield* TestClock.setTime(Date.parse("2026-12-04T12:00:00.000Z"));
+    yield* maintenance.pruneEventStore(Effect.void);
+    assert.lengthOf(yield* sql`SELECT 1 FROM t3_feature_provider_dispatches`, 0);
   }).pipe(Effect.provide(layerFor())),
 );
 

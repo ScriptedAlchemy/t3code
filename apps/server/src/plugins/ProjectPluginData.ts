@@ -7,6 +7,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 
 import type { PendingOrchestrationEffectV2 } from "../orchestration-v2/EffectOutbox.ts";
+import { startOfToday } from "../textGeneration/startOfToday.ts";
 
 /** Commit this with `project.deleted`, so a crash cannot separate the deletion from its cleanup. */
 export function purgePluginDataEffect(projectId: ProjectId): PendingOrchestrationEffectV2 {
@@ -32,6 +33,7 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
   betweenBatches: Effect.Effect<void> = Effect.void,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const today = yield* startOfToday;
   const projects = sql`SELECT project_id FROM projection_projects WHERE deleted_at IS NOT NULL
     AND ${projectId === undefined ? sql`1 = 1` : sql`project_id = ${projectId}`}`;
   // A thread can move, and its rows keep the project they were written under. The project it is in
@@ -98,7 +100,15 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
     },
     { name: "plugin_thread_policy_approval_receipts", owner: ofThread },
     { name: "orchestration_v2_thread_policy_commands", owner: ofThread },
-    { name: "t3_feature_provider_dispatches", owner: ofScope },
+    {
+      name: "t3_feature_provider_dispatches",
+      owner: ofScope,
+      beforeDelete: (rows) => keepCallCount(sql, rows, today),
+    },
+    {
+      name: "t3_feature_provider_dispatches",
+      owner: () => sql`project_id = '' AND started_at < ${today}`,
+    },
     {
       name: "orchestration_v2_effect_outbox",
       owner: (table) => sql`effect_type = 'plugin.task' AND status IN ('succeeded', 'cancelled')
@@ -153,6 +163,17 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
   `;
   return purged + cleared.length;
 });
+
+/** Deleting a project must not reset a plugin's daily limit, so each call leaves a blank row. */
+const keepCallCount = (sql: SqlClient.SqlClient, calls: Statement.Fragment, today: string) =>
+  sql`
+    INSERT INTO t3_feature_provider_dispatches (dispatch_id, task_id, command_id, attempt_count,
+      plugin_id, domain_id, environment_id, project_id, thread_id, instance_id, model,
+      route_revision, started_at, outcome)
+    SELECT 'deleted-project:' || lower(hex(randomblob(16))), '', '', 0,
+      plugin_id, '', '', '', '', '', '', '', ${today}, 'returned'
+    FROM t3_feature_provider_dispatches WHERE ${calls} AND started_at >= ${today}
+  `;
 
 /** An approval can hold the only link to its uploads, so their removal is queued before it goes. */
 const queueUploadCleanup = Effect.fn("ProjectPluginData.queueUploadCleanup")(function* (
