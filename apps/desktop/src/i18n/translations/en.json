@@ -1,6 +1,16 @@
 {
   "eb8939d7f18bd058": "T3 Code failed to start",
   "eb7a98801da6a8d7": "This T3 home is unavailable",
+  "4e7ca2d345a64ffc": [
+    "Port ",
+    ["port"],
+    " is already in use. Close the app that uses it, or set T3CODE_PORT to a free port."
+  ],
+  "45e77c462d3907c1": [
+    "Other apps keep taking the ports T3 Code tries. The last one was ",
+    ["port"],
+    ". Close some of them, or restart T3 Code."
+  ],
   "f4946be9184fcf76": [
     "Another T3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. If `t3` is missing or outdated, download a current CLI from ",
     ["releaseUrl"],

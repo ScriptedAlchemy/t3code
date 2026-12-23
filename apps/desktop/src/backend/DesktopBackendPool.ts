@@ -28,7 +28,9 @@ import { ChildProcessSpawner } from "effect/process";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
+import * as DesktopBackendPort from "./DesktopBackendPort.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
+import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
@@ -44,6 +46,8 @@ import { m } from "../i18n/messages.ts";
 
 const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-pool");
+
+const MAX_PORT_MOVES = 5;
 
 const makeRecovery = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -157,6 +161,7 @@ export const layer = Layer.effect(
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
+    const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
     const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
@@ -207,11 +212,12 @@ export const layer = Layer.effect(
     const updateMarkerWait = yield* FiberHandle.make<void>();
 
     // The main window loads during startup and reads the primary endpoint once; a Windows fallback
-    // before the first readiness replaces the WSL endpoint it read.
+    // before the first readiness, or a new port, replaces the endpoint it read.
     let primaryWasReady = false;
     let reloadMainOnReady = false;
     const reloadStaleMain = Effect.suspend(() => {
       primaryWasReady = true;
+      portMoves = 0;
       if (!reloadMainOnReady) return Effect.void;
       reloadMainOnReady = false;
       return desktopWindow.runMainContentsCommand("reload");
@@ -284,6 +290,36 @@ export const layer = Layer.effect(
       Effect.withSpan("desktop.backendPool.connectToHomeOwner"),
     );
 
+    let portMoves = 0;
+    const handlePrimaryPortInUse = Effect.fn("desktop.backendPool.primaryPortInUse")(function* (
+      port: number,
+    ) {
+      if (Option.isSome(environment.configuredBackendPort)) {
+        return m(
+          msg`Port ${{ port: String(port) }} is already in use. Close the app that uses it, or set T3CODE_PORT to a free port.`,
+        );
+      }
+      // Two apps that find they share a port both leave it, so they must not try the same one next.
+      const step = (yield* serverExposure.backendConfig).bindHost === "127.0.0.1" ? 1 : 2;
+      const next =
+        portMoves < MAX_PORT_MOVES
+          ? yield* DesktopBackendPort.findFreePort(port + step).pipe(Effect.option)
+          : Option.none();
+      if (Option.isNone(next)) {
+        return m(
+          msg`Other apps keep taking the ports T3 Code tries. The last one was ${{ port: String(port) }}. Close some of them, or restart T3 Code.`,
+        );
+      }
+      portMoves += 1;
+      yield* serverExposure.configureFromSettings({ port: next.value });
+      reloadMainOnReady = true;
+      yield* logBackendPoolWarning("backend port was taken; using another", {
+        port,
+        nextPort: next.value,
+      });
+      return true;
+    });
+
     const primary = yield* DesktopBackendManager.makeBackendInstance({
       id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
       // Resolve lazily: startup loads persisted settings after pool initialization.
@@ -320,6 +356,8 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
+      onPortInUse: (port) =>
+        handlePrimaryPortInUse(port).pipe(Effect.provideContext(factoryContext)),
       onStateDirOwned: (run) => {
         if (run.runningDistro === undefined) {
           reloadMainOnReady = true;

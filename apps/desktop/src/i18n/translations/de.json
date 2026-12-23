@@ -1,6 +1,16 @@
 {
   "eb8939d7f18bd058": "T3 Code konnte nicht gestartet werden",
   "eb7a98801da6a8d7": "Dieses T3-Home ist nicht verfügbar",
+  "4e7ca2d345a64ffc": [
+    "Port ",
+    ["port"],
+    " wird bereits verwendet. Schließe die App, die ihn verwendet, oder setze T3CODE_PORT auf einen freien Port."
+  ],
+  "45e77c462d3907c1": [
+    "Andere Apps belegen immer wieder die Ports, die T3 Code versucht. Der letzte war ",
+    ["port"],
+    ". Schließe einige davon oder starte T3 Code neu."
+  ],
   "f4946be9184fcf76": [
     "Ein anderer T3-Code-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende eine aktuelle CLI von ",
     ["releaseUrl"],

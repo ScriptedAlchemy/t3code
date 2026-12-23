@@ -1,10 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
+import { SERVER_EXIT_CODE_PORT_IN_USE, SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
@@ -14,6 +15,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
@@ -31,6 +33,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
+import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
 
@@ -134,8 +137,11 @@ function layerPool(
     readonly onReady?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
+    readonly configuredPort?: string;
+    readonly serverExposure?: Partial<DesktopServerExposure.DesktopServerExposure["Service"]>;
+    readonly net?: Partial<NetService.NetServiceShape>;
   } = {},
-): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
+): Layer.Layer<DesktopBackendPool.DesktopBackendPool | DesktopState.DesktopState> {
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -150,7 +156,12 @@ function layerPool(
           resourcesPath: "/missing/resources",
           runningUnderArm64Translation: false,
         }).pipe(
-          Layer.provide(DesktopConfig.layerTest({ T3CODE_HOME: "/test-home" })),
+          Layer.provide(
+            DesktopConfig.layerTest({
+              T3CODE_HOME: "/test-home",
+              ...(options.configuredPort && { T3CODE_PORT: options.configuredPort }),
+            }),
+          ),
           Layer.provideMerge(
             Layer.merge(
               Path.layer,
@@ -198,7 +209,8 @@ function layerPool(
           updateCancellations: Stream.empty,
         }),
         DesktopBrowserHost.layer,
-        Layer.mock(NetService.NetService, {}),
+        Layer.mock(NetService.NetService, options.net ?? {}),
+        Layer.mock(DesktopServerExposure.DesktopServerExposure, options.serverExposure ?? {}),
         Layer.succeed(DesktopBackendConfiguration.DesktopBackendConfiguration, {
           resolvePrimary:
             options.resolvePrimary ??
@@ -394,6 +406,109 @@ describe("DesktopBackendPool", () => {
           assert.deepEqual(fixture.removed, [markerPath]);
         }).pipe(Effect.provide(fixture.layer));
       }),
+  );
+
+  it.effect.each([
+    { name: "moves to the next free port", configured: undefined, taken: 1, used: [3774, 3776] },
+    { name: "gives up after five moves", configured: undefined, taken: Infinity, used: 6 },
+    { name: "keeps a configured port and says it is taken", configured: "3774", taken: 1, used: 1 },
+  ])("when another app takes its port, $name", ({ configured, taken, used }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const portRef = yield* Ref.make(3774);
+        const started: number[] = [];
+        const reloaded = yield* Deferred.make<void>();
+        const layer = layerPool(Ref.makeUnsafe("Local"), {
+          ...(configured && { configuredPort: configured }),
+          resolvePrimary: Ref.get(portRef).pipe(
+            Effect.map((port) => ({
+              ...runningConfig,
+              // Only the app's own server can write to this pipe.
+              bootstrap: { ...runningConfig.bootstrap, port, desktopTelemetryControlFd: 5 },
+              httpBaseUrl: new URL(`http://127.0.0.1:${port}`),
+            })),
+          ),
+          serverExposure: {
+            backendConfig: Ref.get(portRef).pipe(
+              Effect.map((port) => ({
+                port,
+                bindHost: "127.0.0.1",
+                httpBaseUrl: new URL(`http://127.0.0.1:${port}`),
+                tailscaleServeEnabled: false,
+                tailscaleServePort: 443,
+              })),
+            ),
+            configureFromSettings: ({ port }) =>
+              Ref.set(portRef, port).pipe(
+                Effect.as({
+                  mode: "local-only" as const,
+                  endpointUrl: null,
+                  advertisedHost: null,
+                  tailscaleServeEnabled: false,
+                  tailscaleServePort: 443,
+                }),
+              ),
+          },
+          // Something else already listens on 3775.
+          net: { canListenOnHost: (port) => Effect.succeed(port !== 3775) },
+          // Another app's server answers on the taken port, so nothing may be asked there.
+          httpClient: HttpClient.make(() => Effect.die("a request to another app's server")),
+          onMainContentsCommand: () => Deferred.succeed(reloaded, undefined).pipe(Effect.asVoid),
+          spawner: ChildProcessSpawner.make(() =>
+            Effect.gen(function* () {
+              started.push(yield* Ref.get(portRef));
+              const exitCode =
+                started.length <= taken
+                  ? Effect.succeed(ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_PORT_IN_USE))
+                  : Effect.never;
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(started.length),
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                exitCode,
+                exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+                isRunning: Effect.succeed(true),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () =>
+                  started.length <= taken
+                    ? Stream.empty
+                    : Stream.make(new TextEncoder().encode('{"version":1,"type":"serverReady"}\n')),
+                unref: Effect.succeed(Effect.void),
+              });
+            }),
+          ),
+        });
+        yield* Effect.gen(function* () {
+          const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+          const { primaryBackendStartup } = yield* DesktopState.DesktopState;
+          yield* primary.start;
+          assert.isFalse((yield* primary.snapshot).ready);
+          if (Array.isArray(used)) {
+            assert.isTrue(yield* primary.waitForReady(Duration.infinity));
+            assert.deepStrictEqual(started, used);
+            // The main window read the old address while it loaded.
+            yield* Deferred.await(reloaded);
+            const config = Option.getOrThrow(yield* primary.currentConfig);
+            assert.equal(config.httpBaseUrl.port, "3776");
+            return;
+          }
+          const failure = yield* SubscriptionRef.changes(primaryBackendStartup).pipe(
+            Stream.filter((startup) => startup._tag === "Failing"),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust(Duration.millis(100));
+          const report = Option.getOrThrow(yield* Fiber.join(failure));
+          assert.equal(report.kind, "port-in-use");
+          assert.include(report.reason, String(started.at(-1)));
+          assert.equal(new Set(started).size, used);
+          assert.equal(started[0], 3774);
+        }).pipe(Effect.provide(layer));
+      }),
+    ).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("names the WSL distro's T3 home when a WSL primary finds it owned", () =>

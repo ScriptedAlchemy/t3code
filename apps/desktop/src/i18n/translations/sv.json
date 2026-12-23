@@ -1,6 +1,16 @@
 {
   "eb8939d7f18bd058": "T3 Code kunde inte starta",
   "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
+  "4e7ca2d345a64ffc": [
+    "Port ",
+    ["port"],
+    " används redan. Stäng appen som använder den eller ange en ledig port i T3CODE_PORT."
+  ],
+  "45e77c462d3907c1": [
+    "Andra appar tar hela tiden portarna som T3 Code försöker använda. Den senaste var ",
+    ["port"],
+    ". Stäng några av dem eller starta om T3 Code."
+  ],
   "f4946be9184fcf76": [
     "En annan T3 Code-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd ett aktuellt CLI från ",
     ["releaseUrl"],

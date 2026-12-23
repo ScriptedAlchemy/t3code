@@ -1,6 +1,16 @@
 {
   "eb8939d7f18bd058": "T3 Code no pudo iniciarse",
   "eb7a98801da6a8d7": "Este directorio de T3 no está disponible",
+  "4e7ca2d345a64ffc": [
+    "El puerto ",
+    ["port"],
+    " ya está en uso. Cierra la aplicación que lo usa o asigna un puerto libre a T3CODE_PORT."
+  ],
+  "45e77c462d3907c1": [
+    "Otras aplicaciones ocupan los puertos que prueba T3 Code. El último fue el ",
+    ["port"],
+    ". Cierra algunas o reinicia T3 Code."
+  ],
   "f4946be9184fcf76": [
     "Otro servidor de T3 Code, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa una CLI actual de ",
     ["releaseUrl"],

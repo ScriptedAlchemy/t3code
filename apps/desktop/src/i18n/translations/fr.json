@@ -1,6 +1,16 @@
 {
   "eb8939d7f18bd058": "Échec du démarrage de T3 Code",
   "eb7a98801da6a8d7": "Ce home T3 n’est pas disponible",
+  "4e7ca2d345a64ffc": [
+    "Le port ",
+    ["port"],
+    " est déjà utilisé. Fermez l’application qui l’utilise ou définissez T3CODE_PORT sur un port libre."
+  ],
+  "45e77c462d3907c1": [
+    "D’autres applications occupent les ports que T3 Code essaie. Le dernier était le ",
+    ["port"],
+    ". Fermez-en quelques-unes ou redémarrez T3 Code."
+  ],
   "f4946be9184fcf76": [
     "Un autre serveur T3 Code, comme le service en arrière-plan, utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou essayez `t3 update`. Si l’ancien lanceur ne peut pas se mettre à jour, exécutez `t3 service uninstall` puis, si besoin, réinstallez avec `t3 service install` depuis une CLI à jour. Utilisez une CLI à jour disponible sur ",
     ["releaseUrl"],

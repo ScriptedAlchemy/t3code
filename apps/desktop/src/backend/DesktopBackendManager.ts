@@ -21,6 +21,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
   SERVER_EXIT_CODE_MANAGED_POLICY,
+  SERVER_EXIT_CODE_PORT_IN_USE,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
@@ -260,7 +261,7 @@ export const PRIMARY_INSTANCE_ID: BackendInstanceId = BackendInstanceId(
 
 export interface BackendStartupFailure {
   readonly reason: string;
-  readonly kind: "generic" | "managed-policy" | "incompatible-database";
+  readonly kind: "generic" | "managed-policy" | "incompatible-database" | "port-in-use";
   /** Tail of the last run's stdout and stderr. */
   readonly output: string;
 }
@@ -289,6 +290,11 @@ export interface BackendInstanceSpec {
   readonly onStateDirOwned?: (
     run: Pick<DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
   ) => Effect.Effect<void>;
+  /**
+   * Another process holds the run's port. Returns true once the next config uses another port, or
+   * the reason to show the user when it will not.
+   */
+  readonly onPortInUse?: (port: number) => Effect.Effect<true | string>;
   /** Reports refusals immediately, as well as repeated crashes and readiness timeouts. */
   readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
   readonly onMigrationProgress?: (
@@ -1080,7 +1086,11 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     }
                     return;
                   }
-                  yield* scheduleRestart(reason, exitCode);
+                  const port =
+                    exitCode === SERVER_EXIT_CODE_PORT_IN_USE && !stopRequested
+                      ? yield* spec.onPortInUse?.(config.value.bootstrap.port) ?? Effect.undefined
+                      : undefined;
+                  yield* scheduleRestart(reason, exitCode, port);
                 }
               }),
             );
@@ -1217,12 +1227,18 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const scheduleRestart = Effect.fn("desktop.backendInstance.scheduleRestart")(function* (
     reason: string,
     exitCode?: number,
+    port?: true | string,
   ) {
+    const portChanged = port === true;
     const scheduled = yield* SubscriptionRef.modify(state, (latest) => {
       if (!latest.desiredRunning || Option.isSome(latest.restartFiber)) {
         return [Option.none<{ delay: Duration.Duration; attempt: number }>(), latest] as const;
       }
 
+      // Nothing is wrong with the server itself, so a new port needs no backoff.
+      if (portChanged) {
+        return [Option.some({ delay: Duration.zero, attempt: latest.restartAttempt }), latest];
+      }
       const attempt = latest.restartAttempt + 1;
       return [
         Option.some({ delay: calculateRestartDelay(latest.restartAttempt), attempt }),
@@ -1242,7 +1258,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         });
         // Retrying cannot fix a policy refusal, so say so at once; retries still pick up a fix.
         const managedPolicy = exitCode === SERVER_EXIT_CODE_MANAGED_POLICY;
-        if (managedPolicy || attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS) {
+        if (typeof port === "string") {
+          yield* reportStartupFailure(port, "port-in-use");
+        } else if (!portChanged && (managedPolicy || attempt >= STARTUP_FAILURE_RESTART_ATTEMPTS)) {
           yield* reportStartupFailure(
             `The server could not start (${reason}).`,
             managedPolicy ? "managed-policy" : "generic",
