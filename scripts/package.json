@@ -36,6 +36,7 @@
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@module-federation/rsbuild-plugin": "2.9.4",
+    "@module-federation/runtime": "2.9.4",
     "@rslib/core": "1.1.0",
     "@types/plist": "catalog:",
     "@types/pngjs": "6.0.5",

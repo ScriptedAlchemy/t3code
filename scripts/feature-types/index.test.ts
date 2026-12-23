@@ -49,6 +49,16 @@ it.live.each(["web", "node"] as const)(
         import { implementFeatureOperation } from "t3_api/feature-server";
         import { parseCliArgs } from "t3_api/cli-args";
         import type { ProviderHost } from "t3_api/provider-host";
+        import { federation, release } from "t3_api/build";
+        import { featureNodeShares, loadNodePluginArtifact } from "t3_api/testing";
+        const digest: string = release.apiDigest;
+        const filename: string = federation({ name: "plugin", exposes: {}, target: "node" }).filename;
+        // @ts-expect-error no such kind of plugin
+        federation({ name: "plugin", exposes: {}, host: "outside" });
+        const artifact = { entry: "http://127.0.0.1/mf-manifest.json", expose: "./server" };
+        loadNodePluginArtifact({ pluginId: "p", releaseId: "r", artifact }, featureNodeShares);
+        // @ts-expect-error a release ID is required
+        loadNodePluginArtifact({ pluginId: "p", artifact }, featureNodeShares);
         const positionals: string[] = parseCliArgs("a").positionals;
         // @ts-expect-error a host module keeps its real type
         const host: ProviderHost["Service"] = "host";
