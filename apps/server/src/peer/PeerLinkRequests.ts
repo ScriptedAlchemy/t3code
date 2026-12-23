@@ -246,7 +246,17 @@ const make = Effect.gen(function* () {
       const turnItemId = cardId(threadId, scope.requestNamespace, key);
       if (input.clientRequestId !== undefined) {
         const existing = yield* readCard(threadId, turnItemId).pipe(Effect.mapError(unreadable));
-        if (existing !== undefined) return resultOf(existing);
+        if (existing !== undefined) {
+          if (askedFor(existing) === askedFor(input)) return resultOf(existing);
+          const reused = new ThreadManagementService.ThreadManagementRequestKeyReusedError({
+            commandId: CommandId.make(turnItemId),
+            firstRequest: "different",
+          });
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: reused.message,
+          });
+        }
       }
       const parent = yield* threadManagement
         .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
@@ -419,6 +429,18 @@ const cardId = (threadId: ThreadId, requestNamespace: string, key: string) =>
   TurnItemId.make(
     `turn-item:link-request:${encodeURIComponent(threadId)}:${encodeURIComponent(requestNamespace)}:${encodeURIComponent(key)}`,
   );
+
+/** The machine a request names. A retry may leave out its reason or access, but not name another. */
+const askedFor = (request: {
+  readonly url?: string | undefined;
+  readonly environmentId?: string | undefined;
+  readonly hint?: string | undefined;
+}) =>
+  request.url !== undefined
+    ? `url:${request.url}`
+    : request.environmentId !== undefined
+      ? `environment:${request.environmentId}`
+      : `hint:${request.hint ?? ""}`;
 
 const pendingResult = (turnItemId: TurnItemId): OrchestratorMcpEnvironmentLinkResult => ({
   status: "pending",

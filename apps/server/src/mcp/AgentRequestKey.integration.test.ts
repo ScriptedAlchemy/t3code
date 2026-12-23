@@ -598,4 +598,22 @@ describe("a request key for delegated work, secrets and links", () => {
       assert.equal(yield* fs.readFileString(pasted.value.file as string), "first");
     }).pipe(Effect.provide(makeLayer())),
   );
+
+  it.effect("t3_environment_link never answers for another machine", () =>
+    Effect.gen(function* () {
+      const { orchestrator, call } = yield* setup();
+      const link = (args: Record<string, unknown>) =>
+        call("t3_environment_link", { reason: "Needed", ...args }, session1);
+      const first = yield* link({ url: "https://one.example" });
+      accepted(first);
+      refused(yield* link({ url: "https://two.example" }), different);
+      refused(yield* link({ hint: "the big one" }), different);
+      assert.deepEqual((yield* link({ url: "https://one.example" })).value, first.value);
+      const { turnItems } = yield* orchestrator.getThreadProjection(callerId);
+      assert.lengthOf(
+        turnItems.filter((item) => item.type === "link_request"),
+        1,
+      );
+    }).pipe(Effect.provide(makeLayer())),
+  );
 });
