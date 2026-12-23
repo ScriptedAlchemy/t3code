@@ -23,6 +23,7 @@ import { resolveServerInstallation } from "../cli/invocation.ts";
 import { readAlwaysOn } from "../cloud/alwaysOn.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
+import { hasSupervisor } from "../cloud/serverRestart.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
@@ -269,6 +270,7 @@ export const make = Effect.gen(function* () {
       skillsLibrary: true,
       providerPluginManagement: true,
       featureCompanionManagement: true,
+      pluginCatalog: true,
       textGeneratorUpdates: true,
       agentMcpServerUpdates: true,
       secretSourceCheck: true,
@@ -316,6 +318,7 @@ export const make = Effect.gen(function* () {
       triage: true,
       oneTimeSchedules: true,
       modelEvaluations: true,
+      pluginGenerationControls: true,
       freshContext: true,
       scheduledTaskThreadModes: true,
       scheduledTaskSendMode: true,
@@ -330,6 +333,7 @@ export const make = Effect.gen(function* () {
         ? { serverSelfUpdateProgress: true }
         : {}),
       ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
+      ...(hasSupervisor(serverConfig, launcher.managed) ? { serverRestart: true } : {}),
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       peerLinks: true,

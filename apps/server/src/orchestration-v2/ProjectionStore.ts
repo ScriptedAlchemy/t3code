@@ -8,6 +8,7 @@ import {
   ProviderRequestKind,
   BUILTIN_CHAT_POLICY_BINDING,
   isBuiltinChatPolicy,
+  sameThreadPolicy,
   threadPolicyOf,
   THREAD_POLICY_HISTORY_MAX_BYTES,
   ThreadPolicyBinding,
@@ -129,6 +130,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as RemovalGuards from "./RemovalGuards.ts";
 import type * as Statement from "effect/sql/Statement";
 
 import { turnStartHistoryTypes } from "@t3tools/provider-core/server/conversationEvidence";
@@ -232,6 +234,15 @@ export class ProjectionStoreReadError extends Schema.TaggedError<ProjectionStore
 ) {
   override get message(): string {
     return `Failed to read orchestration projection for thread ${this.threadId}.`;
+  }
+}
+
+export class ProjectionStoreFilesError extends Schema.TaggedError<ProjectionStoreFilesError>()(
+  "ProjectionStoreFilesError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Failed to decide which stored files are still used.";
   }
 }
 
@@ -775,6 +786,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options?: { readonly includeShownByLiveFork?: boolean },
   ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
+  /** Claims the files no live thread or fork uses, so they can be removed. */
+  readonly claimUnusedFiles: (
+    attachmentIds: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreFilesError>;
   readonly getThreadHistoryPage: (
     threadId: ThreadId,
     cursor: string,
@@ -967,6 +982,7 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadPolicyBinding: (
     thread: OrchestrationV2AppThread,
   ) => Effect.Effect<ThreadPolicyBinding, ProjectionStoreV2Error>;
+  /** Refuses with `busy` while only the parent's own queue keeps the work from starting. */
   readonly assertThreadPolicyWork: (
     run: OrchestrationV2Run,
     childThread: OrchestrationV2AppThread,
@@ -1211,6 +1227,10 @@ export interface ProjectionStoreV2Shape {
   readonly canStartQueuedRun: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** Policy-owned runs that have not reached a provider, for one parent thread or for all. */
+  readonly getUnstartedPolicyRuns: (
+    parentThreadId?: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
@@ -1818,6 +1838,7 @@ type ShellThreadRow = {
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
+  readonly pending_policy_approval_json: string | null;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
@@ -1886,8 +1907,31 @@ const shellIndexLineage = (row: {
   ...(row.side_chat === null ? {} : { sideChat: row.side_chat === 1 }),
 });
 
+const PendingPolicyApproval = Schema.Struct({
+  id: Schema.String,
+  requestedAt: Schema.String,
+  expiresAt: Schema.String,
+});
+const decodePendingPolicyApproval = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PendingPolicyApproval),
+);
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
+
+/** What ended owned work before it started; absent when its parent no longer allows it. */
+const PolicyWorkEnd = Schema.Literals([
+  "stopped",
+  "parent-failed",
+  "parent-stopped",
+  "parent-ended",
+]);
+export type PolicyWorkEnd = typeof PolicyWorkEnd.Type;
+
+/** A stale refusal that keeps its cause inside the server, for the notice in the child's thread. */
+export class PolicyWorkEndedRefusal extends ThreadPolicyRefusal.extend<PolicyWorkEndedRefusal>(
+  "PolicyWorkEndedRefusal",
+)({ end: Schema.optional(PolicyWorkEnd) }) {}
+export const isPolicyWorkEndedRefusal = Schema.is(PolicyWorkEndedRefusal);
 const policyOwnersEqual = Schema.toEquivalence(ThreadPolicyWorkOwner);
 const runPolicyWorkEqual = Schema.toEquivalence(ThreadPolicyRunWork);
 
@@ -2398,6 +2442,17 @@ function secretRequestAsPendingInput(
     userOnly: true,
   };
 }
+
+/** Carries no proposal text: thread lists and notifications show it outside the thread. */
+const policyApprovalAsPendingRequest = (
+  approval: typeof PendingPolicyApproval.Type,
+): OrchestrationV2PendingRuntimeRequestSummary => ({
+  id: RuntimeRequestId.make(policyApprovalNoticeId(approval.id)),
+  kind: "permission",
+  createdAt: DateTime.makeUnsafe(approval.requestedAt),
+  blocking: false,
+  userOnly: true,
+});
 
 /**
  * A secret card is answered while its agent waits in the run. A link card's
@@ -8650,10 +8705,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (run, childThread) {
         const work = run.policyWork;
         if (work === undefined) return undefined;
-        const refusal = new ThreadPolicyRefusal({
-          threadId: childThread.id,
-          reason: "stale-decision",
-        });
         const rows = yield* sql<{
           readonly parent_json: string;
           readonly child_json: string;
@@ -8662,12 +8713,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly execution_json: string | null;
           readonly parent_stop: number;
           readonly child_stop: number;
+          readonly parent_interrupted: number;
+          readonly child_interrupted: number;
         }>`
           SELECT parent.payload_json AS parent_json, child.payload_json AS child_json,
             task.payload_json AS task_json, source.payload_json AS source_json,
             execution.payload_json AS execution_json,
             COALESCE(parent_fence.stopped_run_ordinal, 0) AS parent_stop,
-            COALESCE(child_fence.stopped_run_ordinal, 0) AS child_stop
+            COALESCE(child_fence.stopped_run_ordinal, 0) AS child_stop,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
+              WHERE interruption.thread_id = parent.thread_id AND interruption.run_id = source.run_id
+                AND interruption.type = 'run_interrupt_request' AND interruption.status <> 'cancelled'
+            ) AS parent_interrupted,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
+              WHERE interruption.thread_id = child.thread_id AND interruption.run_id = ${run.id}
+                AND interruption.type = 'run_interrupt_request' AND interruption.status <> 'cancelled'
+            ) AS child_interrupted
           FROM orchestration_v2_projection_threads AS parent
           JOIN orchestration_v2_projection_threads AS child ON child.thread_id = ${childThread.id}
           JOIN orchestration_v2_projection_subagents AS task
@@ -8678,23 +8741,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           LEFT JOIN plugin_thread_policy_stop_fences AS parent_fence ON parent_fence.thread_id = parent.thread_id
           LEFT JOIN plugin_thread_policy_stop_fences AS child_fence ON child_fence.thread_id = child.thread_id
           WHERE parent.thread_id = ${work.parentThreadId}
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
-              WHERE interruption.thread_id = parent.thread_id AND interruption.run_id = source.run_id
-                AND interruption.type = 'run_interrupt_request'
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
-              WHERE interruption.thread_id = child.thread_id AND interruption.run_id = ${run.id}
-                AND interruption.type = 'run_interrupt_request'
-            )
         `;
         const row = rows[0];
-        if (row === undefined) return yield* refusal;
+        const stale = { threadId: childThread.id, reason: "stale-decision" } as const;
+        if (row === undefined) return yield* new PolicyWorkEndedRefusal(stale);
         const parent = yield* decodeThreadPayload(row.parent_json);
         const child = yield* decodeThreadPayload(row.child_json);
         const task = yield* decodeSubagentPayload(row.task_json);
-        const source = yield* decodeRunPayload(row.source_json);
+        let source = yield* decodeRunPayload(row.source_json);
+        // A turn that a restart cut goes on in its continuation, which then speaks for the request.
+        if (source.status === "cancelled") {
+          const continued = yield* sql<PayloadRow>`
+            WITH RECURSIVE continuation(run_id) AS (
+              SELECT ${source.id}
+              UNION
+              SELECT next.run_id FROM continuation
+              JOIN orchestration_v2_projection_runs AS next ON next.thread_id = ${parent.id}
+                AND json_extract(next.payload_json, '$.restartContinuationOfRunId') = continuation.run_id
+            )
+            SELECT run.payload_json FROM continuation
+            JOIN orchestration_v2_projection_runs AS run ON run.run_id = continuation.run_id
+            ORDER BY run.ordinal DESC LIMIT 1
+          `;
+          if (continued[0] !== undefined)
+            source = yield* decodeRunPayload(continued[0].payload_json);
+        }
+        const parentStopped = row.parent_interrupted === 1 || row.parent_stop >= source.ordinal;
+        // A parent's Stop marks its child's run too, so then only the child's own fence counts.
+        const stopped =
+          row.child_stop >= work.queuedOrdinal || (row.child_interrupted === 1 && !parentStopped);
         const execution =
           row.execution_json === null ? undefined : yield* decodeRunPayload(row.execution_json);
         const binding = threadPolicyOf(parent);
@@ -8721,7 +8796,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           task.origin !== "app_owned" ||
           task.remoteChild !== undefined ||
           task.childThreadId !== child.id ||
-          task.runId !== source.id ||
+          task.runId !== work.parentRunId ||
           task.result !== null ||
           task.completedAt !== null ||
           task.cancelledRunId !== undefined ||
@@ -8729,15 +8804,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           task.policyOwnership === undefined ||
           !policyOwnersEqual(task.policyOwnership, work.owner) ||
           run.delegatedTaskId !== task.id ||
-          ["queued", "interrupted", "cancelled", "failed", "rolled_back"].includes(source.status) ||
+          ["interrupted", "cancelled", "failed", "rolled_back"].includes(source.status) ||
           (source.delegatedCompletion !== undefined &&
             source.delegatedCompletion.disposition !== "open") ||
           binding.revision !== work.owner.bindingRevision ||
           binding.kind.pluginId !== work.owner.pluginId ||
           binding.kind.localId !== work.owner.kindLocalId ||
           binding.kind.contractVersion !== work.owner.kindContractVersion ||
-          row.parent_stop >= source.ordinal ||
-          row.child_stop >= work.queuedOrdinal ||
+          parentStopped ||
+          stopped ||
           (execution !== undefined &&
             (execution.threadId !== child.id ||
               execution.userMessageId !== run.userMessageId ||
@@ -8747,7 +8822,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               execution.policyWork === undefined ||
               !runPolicyWorkEqual(execution.policyWork, work)))
         )
-          return yield* refusal;
+          return yield* new PolicyWorkEndedRefusal({
+            ...stale,
+            end: stopped
+              ? "stopped"
+              : source.status === "failed"
+                ? "parent-failed"
+                : parentStopped || source.status === "interrupted"
+                  ? "parent-stopped"
+                  : source.status === "cancelled" || source.status === "rolled_back"
+                    ? "parent-ended"
+                    : undefined,
+          });
+        // The parent has not started yet, so its work is early rather than out of date.
+        if (source.status === "queued")
+          return yield* new ThreadPolicyRefusal({ threadId: childThread.id, reason: "busy" });
         return parent;
       },
       (effect, _run, childThread) =>
@@ -8900,6 +8989,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT 1 AS found FROM orchestration_v2_projection_turn_items
             INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
           WHERE thread_id = ${threadId} AND run_id = ${runId} AND type = 'run_interrupt_request' AND status <> 'cancelled'
+          UNION ALL
+          SELECT 1 AS found FROM orchestration_v2_projection_runs
+          WHERE run_id = ${runId} AND thread_id = ${threadId}
+            AND (json_extract(payload_json, '$.delegatedCompletion.disposition') = 'stopped'
+              OR json_extract(payload_json, '$.delegatedCompletion.reopenedAfterStop') = 1)
           LIMIT 1`;
         return rows.length > 0;
       },
@@ -9744,6 +9838,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const unknownThreadId = ThreadId.make("thread:policy-work");
+    const getUnstartedPolicyRuns: ProjectionStoreV2Shape["getUnstartedPolicyRuns"] = (
+      parentThreadId,
+    ) =>
+      (parentThreadId === undefined
+        ? sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_runs
+        WHERE status IN ('queued', 'starting')
+          AND json_type(payload_json, '$.policyWork') = 'object'
+        ORDER BY thread_id, ordinal`
+        : sql<PayloadRow>`
+        SELECT run.payload_json FROM orchestration_v2_projection_subagents AS task
+        JOIN orchestration_v2_projection_runs AS run
+          ON run.thread_id = task.child_thread_id AND run.status IN ('queued', 'starting')
+        WHERE task.thread_id = ${parentThreadId}
+          AND json_type(task.payload_json, '$.policyOwnership') = 'object'
+          AND json_extract(run.payload_json, '$.policyWork.taskId') = task.subagent_id
+        ORDER BY run.thread_id, run.ordinal`
+      ).pipe(
+        Effect.flatMap(decodeRows(decodeRunPayload, parentThreadId ?? unknownThreadId)),
+        Effect.mapError(controlReadError(parentThreadId ?? unknownThreadId)),
+      );
+
     const getHeldQueuedRuns: ProjectionStoreV2Shape["getHeldQueuedRuns"] = (threadId) =>
       sql<PayloadRow>`
         SELECT payload_json FROM orchestration_v2_projection_runs
@@ -10112,6 +10229,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (effect, threadId) =>
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
+
+    const claimUnusedFiles: ProjectionStoreV2Shape["claimUnusedFiles"] = (attachmentIds) =>
+      RemovalGuards.claimUnusedFiles(attachmentIds, (threadId) =>
+        lastRunsShownByLiveForks(threadId, threadId).pipe(Effect.map((shown) => shown.with_fork)),
+      ).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError((cause) => new ProjectionStoreFilesError({ cause })),
+      );
 
     const getMessagesById = Effect.fn("ProjectionStore.getMessagesById")(
       function* (threadId: ThreadId, messageIds: ReadonlyArray<MessageId>) {
@@ -12286,8 +12411,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const detachedPrompt = yield* readDetachedPrompt(threadId, projection, options);
             const pendingPolicyApprovalItems =
               historyAnchor !== undefined ||
-              projection.thread.policy === undefined ||
-              isBuiltinChatPolicy(projection.thread.policy)
+              // A thread reset to built-in chat has a later revision and can still hold a proposal.
+              sameThreadPolicy(threadPolicyOf(projection.thread), BUILTIN_CHAT_POLICY_BINDING)
                 ? []
                 : yield* readPendingPolicyApprovalItems(threadId);
             // Pending requests outlive their turn's window; clients read their prompt from the card.
@@ -12535,6 +12660,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND link.type = 'link_request' AND link.status = 'waiting'
     ) THEN ${latestUserAuthoredMessageAt} END`;
 
+    // A thread moved to another project can no longer answer the proposal it left behind.
+    const pendingPolicyApprovals = sql`
+      FROM plugin_thread_policy_approvals approval
+        INDEXED BY plugin_thread_policy_approvals_pending
+      WHERE approval.thread_id = t.thread_id AND approval.status = 'pending'
+        AND approval.project_id = t.project_id
+    `;
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -12669,6 +12802,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY link.updated_at DESC, link.turn_item_id DESC
                 LIMIT 1
               ) AS pending_link_request_payload_json,
+              (
+                SELECT json_object('id', approval.proposal_id,
+                  'requestedAt', approval.requested_at, 'expiresAt', approval.expires_at)
+                ${pendingPolicyApprovals}
+                ORDER BY approval.expires_at DESC
+                LIMIT 1
+              ) AS pending_policy_approval_json,
               ${awarenessOnly ? sql`NULL` : latestUserMessageAt} AS latest_user_message_at,
               ${awarenessOnly ? linkReplyAt : latestUserAuthoredMessageAt} AS latest_user_authored_message_at,
               EXISTS (
@@ -13094,6 +13234,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               )
+              AND NOT EXISTS (SELECT 1 ${pendingPolicyApprovals})
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
@@ -13361,6 +13502,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 DateTime.toEpochMillis(pendingRuntimeRequest.createdAt))
           ) {
             pendingRuntimeRequest = waitingCard;
+          }
+        }
+        if (
+          row.pending_policy_approval_json !== null &&
+          (pendingRuntimeRequest === null ||
+            pendingRuntimeRequest.kind === "user_input" ||
+            pendingRuntimeRequest.kind === "auth_refresh")
+        ) {
+          const approval = yield* decodePendingPolicyApproval(row.pending_policy_approval_json);
+          // The expiry worker runs a moment late, or not at all while the server is down.
+          if (approval.expiresAt > DateTime.formatIso(yield* DateTime.now)) {
+            pendingRuntimeRequest = policyApprovalAsPendingRequest(approval);
           }
         }
         let terminalFailureItem =
@@ -13690,6 +13843,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       OR t.thread_id IN (
         SELECT request.thread_id FROM orchestration_v2_projection_runtime_requests request
         WHERE request.status = 'pending'
+      )
+      OR t.thread_id IN (
+        SELECT approval.thread_id FROM plugin_thread_policy_approvals approval
+        WHERE approval.status = 'pending'
       )
       -- Same predicates as the shell's pending item and link reads, for their partial indexes.
       OR t.thread_id IN (
@@ -14331,6 +14488,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getRun: readOnReader(getRun),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
+      getUnstartedPolicyRuns: readOnReader(getUnstartedPolicyRuns),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeRequests: readOnReader(getPendingNativeRequests),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
@@ -14369,6 +14527,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       searchThread: readOnReader(searchThread),
       searchThreadStream,
       getThreadAttachmentIds: readOnReader(getThreadAttachmentIds),
+      claimUnusedFiles,
     } satisfies ProjectionStoreV2Shape;
   }),
 );

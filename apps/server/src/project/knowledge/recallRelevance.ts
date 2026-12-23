@@ -1,9 +1,10 @@
-import { planMemory } from "@t3tools/plugin-memory-plan/recall";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2MessageProvenance,
   OrchestrationV2NotificationSource,
 } from "@t3tools/contracts";
+
+import { planMemory } from "./recallPlanner.ts";
 
 /** How much of a message recall reads. A delegate brief's task starts after the boilerplate. */
 export const RECALL_MESSAGE_CHARS = 8_192;

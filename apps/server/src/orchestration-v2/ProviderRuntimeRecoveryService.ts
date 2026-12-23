@@ -27,12 +27,14 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  isCurrentContinuation,
   restartContinuationBlocked,
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { assistedLearningEffects } from "../project/knowledge/assistedLearningSchedule.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+import { queuedMessageOwner } from "./queuedMessageAuthor.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
@@ -44,7 +46,6 @@ import {
   cancelledTurnItemWork,
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
-  neverStarted,
 } from "./RestartBackgroundNote.ts";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
@@ -63,6 +64,9 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 
 const MAX_RESENDS = 3;
+
+const cancelledDetail = (trigger: "startup" | "shutdown") =>
+  `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
 
 export interface ProviderRuntimeRecoverySummary {
   readonly terminalizedRuns: number;
@@ -266,7 +270,14 @@ export const make = Effect.gen(function* () {
       return {
         ...projection,
         runs: projection.runs.map((run) =>
-          unaccepted.has(run.id) ? { ...run, status: "starting" as const, startedAt: null } : run,
+          unaccepted.has(run.id)
+            ? {
+                ...run,
+                status: "starting" as const,
+                // A continuation marked running may have been prompted, so it is continued, not resent.
+                startedAt: run.restartContinuationOfRunId === undefined ? null : run.startedAt,
+              }
+            : run,
         ),
       };
     },
@@ -365,7 +376,7 @@ export const make = Effect.gen(function* () {
           item.type === "subagent" && isAppOwnedDelegation(item) ? [item.subagentId] : [],
         ),
       ]);
-      const detail = `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
+      const detail = cancelledDetail(trigger);
       const commandId = CommandId.make(
         `command:runtime-reconcile:${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
       );
@@ -435,7 +446,7 @@ export const make = Effect.gen(function* () {
       const unstartedRuns = runs.filter(
         (run) =>
           run.status === "starting" &&
-          neverStarted(run) &&
+          run.startedAt === null &&
           !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId) &&
           !projection.runtimeRequests.some(
             (request) =>
@@ -472,7 +483,7 @@ export const make = Effect.gen(function* () {
         queuedMessages
           .filter(
             (message) =>
-              message.createdBy === "user" &&
+              queuedMessageOwner(message) === "user" &&
               message.scheduledTaskId === undefined &&
               message.notification === undefined &&
               message.delegatedCompletion === undefined,
@@ -483,20 +494,22 @@ export const make = Effect.gen(function* () {
       const retryableRuns = unstartedRuns.filter((run) =>
         retryableMessageIds.has(run.userMessageId),
       );
-      // Nobody reviews a delegated, agent-sent or scheduled prompt, so it is sent again instead.
+      // Nobody reviews a delegated, agent-sent or scheduled prompt, or a restart continuation, so
+      // it is sent again instead. The same run keeps its pending context handoff.
       const unattendedRuns = continueAfterRestart
         ? unstartedRuns.filter(
             (run) =>
               // Owned work resumes only from its exact, durable before-I/O admission wait.
               run.policyWork === undefined &&
-              queuedMessages.some(
-                (message) =>
-                  message.id === run.userMessageId &&
-                  !retryableMessageIds.has(message.id) &&
-                  message.notification === undefined &&
-                  message.delegatedCompletion === undefined &&
-                  (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
-              ),
+              (isCurrentContinuation(projection, run) ||
+                queuedMessages.some(
+                  (message) =>
+                    message.id === run.userMessageId &&
+                    !retryableMessageIds.has(message.id) &&
+                    message.notification === undefined &&
+                    message.delegatedCompletion === undefined &&
+                    (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
+                )),
           )
         : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
@@ -527,8 +540,15 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
-        // A prompt whose start keeps crashing the server would otherwise be sent forever.
-        if (earlierResends.filter((effect) => effect.attemptCount > 0).length >= MAX_RESENDS) {
+        // A prompt whose start keeps crashing the server would otherwise be sent forever. A start
+        // that an orderly shutdown cut crashed nothing.
+        const crashes = earlierResends.filter(
+          (effect) =>
+            effect.attemptCount > 0 &&
+            effect.lastError !== cancelledDetail("shutdown") &&
+            !(trigger === "shutdown" && effect.status === "running"),
+        );
+        if (crashes.length >= MAX_RESENDS) {
           yield* Effect.logWarning("Not resending a prompt that restarts cut too many times", {
             threadId: projection.thread.id,
             runId: run.id,

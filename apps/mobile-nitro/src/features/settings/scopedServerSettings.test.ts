@@ -67,6 +67,7 @@ describe("scopedServerSettings", () => {
           projectSettingsOverrides: {
             [proj1]: { branchNamePrefix: "feat/", branchNameInstructions: "Use ticket IDs" },
           },
+          projectSettingsOverrideKeys: { [proj1]: ["branchNameInstructions"] },
         },
       },
     ]);
@@ -79,6 +80,7 @@ describe("scopedServerSettings", () => {
           projectSettingsOverrides: {
             [proj1]: null,
           },
+          projectSettingsOverrideKeys: { [proj1]: ["branchNamePrefix"] },
         },
       },
     ]);

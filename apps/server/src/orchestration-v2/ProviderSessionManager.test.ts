@@ -51,8 +51,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { InstalledFeatures } from "../plugins/FeatureRuntime.ts";
-import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import { release as peekaboo } from "../../../../packages/plugin-peekaboo/src/release.ts";
+import { peekabooRelease } from "../../testkit/FeatureTools.ts";
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
@@ -3158,7 +3157,11 @@ it.effect(
 
         assert.isFalse(yield* captured!.hasPendingWake!);
 
+        const presented = resolved?.thread.providerSessionId;
+        assert.notEqual(presented, providerSessionId);
+        assert.equal(yield* manager.mcpCredentialFor({ providerSessionId, threadId }), presented);
         yield* manager.close(providerSessionId);
+        assert.isUndefined(yield* manager.mcpCredentialFor({ providerSessionId, threadId }));
         assert.isUndefined(yield* mcpSessions.read(threadId));
         assert.isUndefined(yield* registry.resolve(token!));
       });
@@ -3486,12 +3489,13 @@ it.effect("reuses Peekaboo credentials only while the selected skill is allowed"
     const installed = {
       selection: {
         format: 1,
-        plugins: [{ enabled: true, release: { ...featureHostCompatibility, ...peekaboo } }],
+        plugins: [{ enabled: true, release: peekabooRelease }],
       },
       unavailable: [],
       nodeFiles: new Map(),
       webFiles: new Map(),
       resourceRoots: new Map(),
+      companionUses: new Map(),
     } as const;
     yield* Effect.gen(function* () {
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3544,6 +3548,45 @@ it.effect("reuses Peekaboo credentials only while the selected skill is allowed"
       }).pipe(Effect.provideService(InstalledFeatures, installed)))?.peekaboo,
       "unavailable",
     );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 knows which attached thread each MCP credential is for", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const now = yield* DateTime.now;
+      const first = ThreadId.make("thread-shared-credential-first");
+      const second = ThreadId.make("thread-shared-credential-second");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      for (const threadId of [first, second]) {
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      }
+      const credential = (threadId: ThreadId) =>
+        manager.mcpCredentialFor({ providerSessionId, threadId });
+      const issued = (threadId: ThreadId) =>
+        mcpSessions.read(threadId).pipe(Effect.map((session) => session?.providerSessionId));
+
+      assert.isDefined(yield* credential(first));
+      assert.notEqual(yield* credential(first), yield* credential(second));
+      assert.equal(yield* credential(first), yield* issued(first));
+      assert.equal(yield* credential(second), yield* issued(second));
+
+      // The shared process keeps the detached thread's credential, but no longer acts for it.
+      yield* manager.detach({ providerSessionId, threadId: first });
+      assert.isDefined(yield* issued(first));
+      assert.isUndefined(yield* credential(first));
+      assert.equal(yield* credential(second), yield* issued(second));
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
   }),
 );
 

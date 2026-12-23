@@ -3,10 +3,7 @@
 import * as NodeModule from "node:module";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { appRemoteName, appShareKey } from "@t3tools/plugin-api/federation";
-import { featureClientShareKeys, featureNodeShareKeys } from "@t3tools/plugin-api/feature-sharing";
-import { providerClientShareKeys } from "@t3tools/plugin-api/sharing";
-import { uiClientShareKeys } from "@t3tools/plugin-api/ui-sharing";
+import { appModules, appRemoteName, appShareKey } from "@t3tools/plugin-api/federation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -31,19 +28,26 @@ class FeatureTypesError extends Schema.TaggedError<FeatureTypesError>()("Feature
   message: Schema.String,
 }) {}
 
-function exposesFor(target: Target) {
-  const shares =
-    target === "web"
-      ? [...featureClientShareKeys, ...uiClientShareKeys, ...providerClientShareKeys]
-      : featureNodeShareKeys;
-  return [...new Set(shares)].flatMap((key) => {
-    if (!key.startsWith("@t3tools/")) return [];
-    const name = key.slice(key.lastIndexOf("/") + 1);
-    return appShareKey(name) === key ? [name] : [];
-  });
-}
+const exposesFor = (target: Target) =>
+  Object.entries(appModules).flatMap(([name, entry]) => (target in entry ? [name] : []));
+
+/** Modules only the published remote has. Their types are in `t3-api/types`, not in a package. */
+const remoteOnly = (target: Target) => (target === "node" ? ["build", "testing"] : []);
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodePackage = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      types: Schema.optionalKey(Schema.String),
+      exports: Schema.optionalKey(
+        Schema.Record(
+          Schema.String,
+          Schema.Union([Schema.String, Schema.Struct({ types: Schema.String })]),
+        ),
+      ),
+    }),
+  ),
+);
 
 function mfCli() {
   // The workspace installs Federation under the example. An extracted SDK hoists it.
@@ -86,8 +90,9 @@ const nonempty = Effect.fn("FeatureTypes.nonempty")(function* (file: string) {
   return bytes;
 });
 
-// Some Effect schemas exceed TypeScript's declaration serialization limit (TS7056).
-// Keep their inferred types by shipping the reachable public TS files behind types-only exports.
+// Declarations keep a module's implementation, and the packages only that uses, out of a plugin's
+// type check. TypeScript cannot declare some files, such as contracts whose Effect schemas exceed
+// its serialization limit (TS7056). Those ship as source, which keeps their inferred types.
 const stageContracts = Effect.fn("FeatureTypes.stageContracts")(function* (
   names: string[],
   modules: string,
@@ -95,48 +100,89 @@ const stageContracts = Effect.fn("FeatureTypes.stageContracts")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const packages = yield* path.fromFileUrl(new URL("../../packages", import.meta.url));
-  const entries: Record<string, string> = {};
+  // plugin-api depends on every package that provides a t3_api module.
+  const importer = path.join(packages, "plugin-api/src/federation.ts");
+  const entries: string[] = [];
   for (const name of names) {
-    entries[name] = yield* path.fromFileUrl(new URL(import.meta.resolve(appShareKey(name))));
+    const { resolvedModule } = ts.resolveModuleName(
+      appShareKey(name),
+      importer,
+      { moduleResolution: ts.ModuleResolutionKind.Bundler },
+      ts.sys,
+    );
+    if (!resolvedModule)
+      return yield* new FeatureTypesError({ message: `Cannot resolve ${appShareKey(name)}.` });
+    entries.push(resolvedModule.resolvedFileName);
   }
-  const program = ts.createProgram(Object.values(entries), {
+  const options: ts.CompilerOptions = {
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
-    types: [],
-    noLib: true,
-  });
+    target: ts.ScriptTarget.ESNext,
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    allowImportingTsExtensions: true,
+    resolveJsonModule: true,
+    skipLibCheck: true,
+    types: ["node"],
+    typeRoots: [path.join(packages, "plugin-api/node_modules/@types")],
+    declaration: true,
+    emitDeclarationOnly: true,
+  };
+  const workspaceFiles = ts
+    .createProgram(entries, options)
+    .getSourceFiles()
+    .flatMap(({ fileName }) => {
+      const relative = path.relative(packages, fileName).split(path.sep).join("/");
+      return /^\.\.|node_modules\//.test(relative) ? [] : [{ fileName, relative }];
+    });
+  // TypeScript emits nothing for a file it found through a node_modules link, unless it is a root.
+  const program = ts.createProgram(
+    workspaceFiles.map(({ fileName }) => fileName),
+    options,
+  );
+  const declarationsFor = (file: ts.SourceFile) => {
+    let text: string | undefined;
+    const { diagnostics } = program.emit(
+      file,
+      (_name, content) => {
+        text = content;
+      },
+      undefined,
+      true,
+    );
+    return diagnostics.length ? undefined : text;
+  };
   yield* fs.makeDirectory(modules, { recursive: true });
   yield* fs.copyFile(path.join(packages, "../LICENSE"), path.join(modules, "../LICENSE"));
-  const included = new Set<string>();
-  for (const file of program.getSourceFiles()) {
-    const relative = path.relative(packages, file.fileName).split(path.sep).join("/");
+  const included = new Map<string, Map<string, string>>();
+  for (const { fileName, relative } of workspaceFiles) {
+    const file = program.getSourceFile(fileName);
     const pkg = relative.split("/")[0];
-    if (!pkg || !["contracts", "plugin-api", "pr-review-plugin-api"].includes(pkg)) continue;
-    const dest = path.join(modules, "@t3tools", relative);
+    if (!file || !pkg) continue;
+    const source = pkg === "contracts" || file.isDeclarationFile || relative.endsWith(".json");
+    const declarations = source ? undefined : declarationsFor(file);
+    const name = declarations === undefined ? relative : relative.replace(/\.tsx?$/, ".d.ts");
+    const dest = path.join(modules, "@t3tools", name);
     yield* fs.makeDirectory(path.dirname(dest), { recursive: true });
-    yield* fs.writeFileString(dest, file.text);
-    included.add(pkg);
+    yield* fs.writeFileString(dest, declarations ?? file.text);
+    const files = included.get(pkg) ?? new Map<string, string>();
+    included.set(pkg, files.set("." + relative.slice(pkg.length), "." + name.slice(pkg.length)));
   }
-  for (const pkg of included) {
+  for (const [pkg, files] of included) {
     if (pkg === "pr-review-plugin-api")
       yield* fs.copyFile(
         path.join(packages, pkg, "LICENSE"),
         path.join(modules, "@t3tools", pkg, "LICENSE"),
       );
-    const exports =
-      pkg === "plugin-api"
-        ? Object.fromEntries(
-            Object.entries(entries)
-              .filter(([name]) => name !== "contracts")
-              .map(([name, entry]) => [
-                "./" + name,
-                {
-                  types:
-                    "./" + path.relative(path.join(packages, pkg), entry).split(path.sep).join("/"),
-                },
-              ]),
-          )
-        : { ".": { types: pkg === "contracts" ? "./src/index.ts" : "./index.d.ts" } };
+    const source = yield* decodePackage(
+      yield* fs.readFileString(path.join(packages, pkg, "package.json")),
+    );
+    const exports = Object.fromEntries(
+      Object.entries(source.exports ?? { ".": source.types ?? "" }).flatMap(([name, entry]) => {
+        const types = files.get(typeof entry === "string" ? entry : entry.types);
+        return types ? [[name, { types }]] : [];
+      }),
+    );
     yield* fs.writeFileString(
       path.join(modules, "@t3tools", pkg, "package.json"),
       yield* encodeJson({ name: "@t3tools/" + pkg, type: "module", exports }),
@@ -178,12 +224,22 @@ export const generate = Effect.fn("FeatureTypes.generate")(function* (
     yield* fs.writeFileString(entry, `export * from "${appShareKey(name)}";\n`);
     exposes["./" + name] = entry;
   }
+  for (const name of remoteOnly(target)) {
+    const entry = path.join(rootDir, name + ".ts");
+    yield* fs.copyFile(
+      yield* path.fromFileUrl(new URL(`../t3-api/types/${name}.ts`, import.meta.url)),
+      entry,
+    );
+    exposes["./" + name] = entry;
+  }
   const dist = path.join(cwd, "dist");
   const modules = path.join(dist, "@mf-types/node_modules");
   yield* stageContracts(names, modules);
   yield* fs.symlink(path.join(modules, "@t3tools"), path.join(cwd, "node_modules/@t3tools"));
   const peers = NodeModule.createRequire(import.meta.resolve("@t3tools/plugin-api/federation"));
-  for (const peer of target === "web" ? ["effect", "react", "@types/react"] : ["effect"]) {
+  for (const peer of target === "web"
+    ? ["effect", "react", "@types/react"]
+    : ["effect", "@module-federation/runtime"]) {
     const link = path.join(cwd, "node_modules", peer);
     yield* fs.makeDirectory(path.dirname(link), { recursive: true });
     yield* fs.symlink(path.dirname(peers.resolve(peer + "/package.json")), link);
@@ -328,11 +384,14 @@ export const consume = Effect.fn("FeatureTypes.consume")(function* (
   yield* nonempty(index);
   yield* nonempty(apiFile);
   const paths: Record<string, string[]> = {};
-  for (const name of exposesFor(target)) {
+  for (const name of [...exposesFor(target), ...remoteOnly(target)]) {
     const key = appRemoteName + "/" + name;
     yield* nonempty(path.join(remote, name + ".d.ts"));
     const declaration = path.join(remote, "compiled-types", name + ".d.ts");
     yield* nonempty(declaration);
+    // MF 2.9.4 adds a default re-export even for named-only modules.
+    paths[key] = ["./" + appRemoteName + "/compiled-types/" + name + ".d.ts"];
+    if (remoteOnly(target).includes(name)) continue;
     const pkg = ts.resolveModuleName(
       appShareKey(name),
       declaration,
@@ -342,8 +401,6 @@ export const consume = Effect.fn("FeatureTypes.consume")(function* (
     if (!pkg || !path.resolve(pkg.resolvedFileName).startsWith(remote + path.sep))
       return yield* new FeatureTypesError({ message: `Missing bundled contract for ${key}.` });
     yield* nonempty(pkg.resolvedFileName);
-    // MF 2.9.4 adds a default re-export even for named-only modules.
-    paths[key] = ["./" + appRemoteName + "/compiled-types/" + name + ".d.ts"];
   }
   // A partial API file can list every RemoteKey but omit PackageType. Check MF's
   // actual overloads before publishing, even when the author uses skipLibCheck.

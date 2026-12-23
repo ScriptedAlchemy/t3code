@@ -648,7 +648,12 @@ export const layer = Layer.effect(
         allocatedIds: DomainPlanner.allocateIds(
           DomainPlanner.stableId(claim.taskId, claim.commandId),
         ),
-        coreRevisions: yield* readSet(claim.scope, snapshot),
+        // A thread commit between the two reads must not make the task look out of date.
+        coreRevisions: (yield* readSet(claim.scope, snapshot)).map((entry) =>
+          entry.threadId === claim.scope.threadId
+            ? { ...entry, revision: commandScopeFence.threadRevision }
+            : entry,
+        ),
       };
     });
 

@@ -41,6 +41,7 @@ import { act, render } from "./render";
 import { useCommandPaletteSettingsItems } from "~/components/CommandPaletteSettingsItems";
 import { usePluginPaletteItems } from "~/components/plugins/usePluginPaletteItems";
 import { pluginPageLink } from "~/components/plugins/pluginPageNavigation";
+import { pluginSettingsPageLink } from "~/components/plugins/pluginPageSettings";
 
 const guide = {
   kind: "navigation.page",
@@ -269,7 +270,7 @@ it("opens the sibling settings page for the project and returns to the same thre
 
   await expect(act(() => lastProps(guideProps).openPluginView(preferencesId))).resolves.toBe(true);
   await expect.element(settingsHeading()).toBeVisible();
-  expect(router.state.location.pathname).toBe(`/settings/extensions/${preferencesId}`);
+  expect(router.state.location.pathname).toBe(`/settings/plugins/${guideRelease.pluginId}`);
   expect(router.state.location.search).toMatchObject({
     machine: ENVIRONMENT_ID,
     checkout: expect.stringContaining("/workspace/render"),
@@ -296,7 +297,11 @@ it("carries a live thread without inferring a project write target", async () =>
   await using _app = app;
   await expect(act(() => lastProps(guideProps).openPluginView(preferencesId))).resolves.toBe(true);
   await expect.element(settingsHeading()).toBeVisible();
-  expect(router.state.location.search).toEqual({ machine: ENVIRONMENT_ID, threadId: thread.id });
+  expect(router.state.location.search).toEqual({
+    machine: ENVIRONMENT_ID,
+    threadId: thread.id,
+    page: preferencesId,
+  });
   const prefs = lastProps(preferencesProps);
   expect(prefs.scope).toEqual(origin);
   await expect(prefs.settings!.set("example", true)).resolves.toBe(true);
@@ -315,7 +320,7 @@ it("opens the environment target for an environment-wide page and unscoped Setti
 
   await expect(act(() => lastProps(guideProps).openPluginView(preferencesId))).resolves.toBe(true);
   await expect.element(settingsHeading()).toBeVisible();
-  expect(router.state.location.search).toEqual({ machine: ENVIRONMENT_ID });
+  expect(router.state.location.search).toEqual({ machine: ENVIRONMENT_ID, page: preferencesId });
   const settingsProps = lastProps(preferencesProps);
   expect(settingsProps.scope).toEqual({ environmentId: ENVIRONMENT_ID });
   await expect(settingsProps.settings!.set("example", true)).resolves.toBe(true);
@@ -326,11 +331,9 @@ it("opens the environment target for an environment-wide page and unscoped Setti
   expect(router.state.location.search).toEqual({ environmentId: ENVIRONMENT_ID });
 
   // The Settings sidebar and palette link without a scope and keep the target already selected.
-  await act(() =>
-    router.navigate({ to: "/settings/extensions/$", params: { _splat: preferencesId } }),
-  );
+  await act(() => router.navigate(pluginSettingsPageLink({ id: preferencesId })));
   await expect.element(settingsHeading()).toBeVisible();
-  expect(router.state.location.search).toEqual({});
+  expect(router.state.location.search).toEqual({ page: preferencesId });
   await expect(act(() => lastProps(preferencesProps).openPluginView(guideId))).resolves.toBe(true);
   expect(router.state.location.search).toEqual({ environmentId: ENVIRONMENT_ID });
 });
@@ -482,11 +485,7 @@ it("opens settings hits of a settings-only release and drops them when it unload
 
   // A key never reaches an environment target, which no search could have named.
   await act(() =>
-    router.navigate({
-      to: "/settings/extensions/$",
-      params: { _splat: tuningId },
-      search: { machine: ENVIRONMENT_ID, resultKey: keys[1] },
-    }),
+    router.navigate(pluginSettingsPageLink({ id: tuningId }, { machine: ENVIRONMENT_ID }, keys[1])),
   );
   await vi.waitFor(() => expect(lastProps(tuningProps).resultKey).toBeUndefined());
 
@@ -567,11 +566,7 @@ it("refuses a replacement project at the same checkout until the host selects a 
   expect(patches).toEqual([{ extensionSettings: { [exampleKey]: true } }]);
 
   await act(() =>
-    router.navigate({
-      to: "/settings/extensions/$",
-      params: { _splat: preferencesId },
-      search: { machine: ENVIRONMENT_ID },
-    }),
+    router.navigate(pluginSettingsPageLink({ id: preferencesId }, { machine: ENVIRONMENT_ID })),
   );
   await expect.element(settingsHeading()).toBeVisible();
   expect(await lastProps(preferencesProps).settings!.set("example", false)).toBe(true);
@@ -603,8 +598,8 @@ it("does not navigate from a retained plugin Settings row after its release unlo
   await retained.run!();
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(navigate.mock.lastCall![0]).toMatchObject({
-    to: "/settings/extensions/$",
-    search: { machine: ENVIRONMENT_ID },
+    to: "/settings/plugins/$",
+    search: { machine: ENVIRONMENT_ID, page: preferencesId },
   });
 
   await act(unload);
@@ -691,7 +686,7 @@ it("opens the emitted guide by keyword, keeps its scope in Preferences and revok
   await open.click();
   const toggle = page.getByRole("checkbox", { name: "Show context labels" });
   await expect.element(toggle).toBeVisible();
-  expect(router.state.location.pathname).toBe(`/settings/extensions/${preferencesId}`);
+  expect(router.state.location.pathname).toBe(`/settings/plugins/${release.pluginId}`);
   await expect
     .element(page.getByText(`${ENVIRONMENT_ID} / ${PROJECT_ID} / ${thread.id}`))
     .toBeVisible();
@@ -709,7 +704,11 @@ it("opens the emitted guide by keyword, keeps its scope in Preferences and revok
   await act(() => router.navigate(pluginPageLink({ id: guideId }, origin)));
   await open.click();
   await expect.element(page.getByText(`${ENVIRONMENT_ID} / ${thread.id}`)).toBeVisible();
-  expect(router.state.location.search).toEqual({ machine: ENVIRONMENT_ID, threadId: thread.id });
+  expect(router.state.location.search).toEqual({
+    machine: ENVIRONMENT_ID,
+    threadId: thread.id,
+    page: preferencesId,
+  });
   await act(() => registry.markUnavailable(release.pluginId, new Error("unloaded")));
   await expect.element(page.getByText("This extension page is unavailable.")).toBeVisible();
   await expect.element(toggle).not.toBeInTheDocument();
@@ -722,7 +721,7 @@ it("opens the emitted guide by keyword, keeps its scope in Preferences and revok
 
 it("opens two paginated results from the emitted search source on the same project settings page", async () => {
   await using stack = new AsyncDisposableStack();
-  const { router, preferencesId, scope, release } = await mountEmittedPages(stack);
+  const { router, scope, release } = await mountEmittedPages(stack);
   const reads: PluginOperationInput[] = [];
   using _reads = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) => {
     reads.push(input);
@@ -739,7 +738,7 @@ it("opens two paginated results from the emitted search source on the same proje
     openCommandPalette({ query: "lookup" });
     await page.getByRole("option", { name: `Lookup ${title}` }).click();
     await expect.element(page.getByText(`Selected labels:${key}`)).toBeVisible();
-    expect(router.state.location.pathname).toBe(`/settings/extensions/${preferencesId}`);
+    expect(router.state.location.pathname).toBe(`/settings/plugins/${release.pluginId}`);
     await expect
       .element(page.getByText(`${ENVIRONMENT_ID} / ${PROJECT_ID} / ${thread.id}`))
       .toBeVisible();

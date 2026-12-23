@@ -15,10 +15,13 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   CommandId,
   ComposerContextId,
+  type ComposerContextRecord,
   EnvironmentId,
   MessageId,
+  ProjectFactId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -178,6 +181,8 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import type { RestorableHeldMessage } from "@t3tools/client-runtime/thread-policy-approval";
+import { heldMessageDraftContent } from "../lib/heldMessageDraft";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
@@ -1867,5 +1872,187 @@ describe("mobile composer drafts", () => {
       },
     });
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe("putting a held approval message back", () => {
+  const file = { name: "notes.txt", mimeType: "text/plain", sizeBytes: 5 };
+  const fileRecord = (id: string) => ({
+    ...file,
+    version: 1 as const,
+    kind: "file" as const,
+    contextId: ComposerContextId.make(`chip-${id}`),
+    label: file.name,
+    attachmentId: id,
+  });
+  const commentRecord = (id: string, text: string) => ({
+    version: 1 as const,
+    kind: "review-comment" as const,
+    contextId: ComposerContextId.make(`review-comment_${id}`),
+    label: "App.tsx L10",
+    sectionId: "section",
+    sectionTitle: "App.tsx",
+    filePath: "src/App.tsx",
+    startIndex: 0,
+    endIndex: 1,
+    rangeLabel: "L10",
+    text,
+    diff: "+a",
+  });
+  const held = (
+    approvalId: string,
+    text: string,
+    records: ReadonlyArray<ComposerContextRecord> = [],
+    attachmentIds: ReadonlyArray<string> = [],
+  ): RestorableHeldMessage => ({
+    approvalId,
+    createdBy: "user",
+    text,
+    context: { version: 1, records },
+    attachments: attachmentIds.map((id) => ({
+      ...file,
+      type: "file",
+      id: ChatAttachmentId.make(id),
+    })),
+  });
+  const withFile = (approvalId: string, id: string) =>
+    held(
+      approvalId,
+      `Read ${formatComposerContextReference(fileRecord(id))} first`,
+      [fileRecord(id)],
+      [id],
+    );
+  const key = "env:thread";
+  type Drafts = Record<string, ComposerDraft>;
+  let copies = 0;
+  const contentFor = (drafts: Drafts, message: RestorableHeldMessage) => {
+    copies += 1;
+    const id = `copy-${copies}`;
+    return heldMessageDraftContent(
+      message,
+      message.attachments.map(() => ({ ...file, id, type: "file", fileUri: `file:///${id}.txt` })),
+      drafts[key] ?? { text: "", attachments: [] },
+      () => `chip-${id}`,
+    );
+  };
+  const restore = (drafts: Drafts, message: RestorableHeldMessage): Drafts => {
+    const content = contentFor(drafts, message);
+    return content === null ? drafts : mergeComposerDraftContentState(drafts, key, content);
+  };
+
+  it("adds it once, and again once the draft is cleared", () => {
+    const message = withFile("a", "held-notes");
+    const typed: Drafts = { [key]: { text: "Typed since", attachments: [] } };
+    const once = restore(typed, message);
+    expect(once[key]!.text).toMatch(/^Typed since\n\nRead \[notes\.txt\]\(\S+\) first$/);
+    expect(once[key]!.attachments).toHaveLength(1);
+    expect(restore(once, message)).toBe(once);
+
+    const cleared = clearComposerDraftContentState(once, key);
+    expect(restore(cleared, message)[key]).toMatchObject({
+      text: expect.stringMatching(/^Read /),
+      attachments: [{ name: "notes.txt" }],
+    });
+    // Clearing the text alone can leave the file, which the new chip then names.
+    const textCleared = { [key]: { ...once[key]!, text: "", context: undefined } } as Drafts;
+    const again = restore(textCleared, message)[key]!;
+    expect(again.attachments).toEqual(once[key]!.attachments);
+    expect(again.context?.records).toMatchObject([{ attachmentId: again.attachments[0]!.id }]);
+  });
+
+  it("adds it once when two restores choose their content before either is merged", () => {
+    const message = withFile("a", "held-notes");
+    const first = contentFor({}, message)!;
+    const second = contentFor({}, message)!;
+    const once = mergeComposerDraftContentState({}, key, first);
+    expect(mergeComposerDraftContentState(once, key, second)).toBe(once);
+  });
+
+  it("remembers it with the saved draft", () => {
+    const drafts = restore({}, withFile("a", "held-notes"));
+    const saved = decodePersistedComposerState(
+      JSON.parse(JSON.stringify({ schemaVersion: 1, drafts })),
+    );
+    expect(saved.drafts[key]?.restoredMessages).toEqual(drafts[key]!.restoredMessages);
+    expect(restore(saved.drafts, withFile("a", "held-notes"))).toBe(saved.drafts);
+  });
+
+  it("puts back every message that only looks like what the draft holds", () => {
+    for (const [text, typed] of [
+      ["yes", "yes, but wait until Friday"],
+      ["1", "use version 1.5"],
+      ["delete the branch", "Do not delete the branch"],
+      ["continue", "continue"],
+    ] as const)
+      expect(restore({ [key]: { text: typed, attachments: [] } }, held("a", text))[key]!.text).toBe(
+        `${typed}\n\n${text}`,
+      );
+
+    const files = restore(restore({}, withFile("a", "first")), withFile("b", "second"))[key]!;
+    expect(new Set(files.attachments.map(({ id }) => id)).size).toBe(2);
+    expect(files.text.split("Read").length - 1).toBe(2);
+
+    const comments = (["Rename this", "Delete this instead"] as const).reduce<Drafts>(
+      (drafts, text, index) => {
+        const record = commentRecord(String(index), text);
+        return restore(drafts, held(text, formatComposerContextReference(record), [record]));
+      },
+      {},
+    )[key]!;
+    expect(comments.context?.records).toMatchObject([
+      { text: "Rename this" },
+      { text: "Delete this instead" },
+    ]);
+  });
+
+  const knowledgeRecord = (factId: string): ComposerContextRecord => ({
+    version: 1,
+    kind: "project-knowledge",
+    contextId: ComposerContextId.make("project-knowledge"),
+    label: `Knowledge ${factId}`,
+    knowledge: {
+      environmentId: EnvironmentId.make("held-environment"),
+      projectId: ProjectId.make("held-project"),
+      selections: [{ kind: "fact", factId: ProjectFactId.make(factId), revision: 1 }],
+      maxBytes: 1000,
+    },
+  });
+
+  it("forgets it when the draft is cleared, and never saves words that were deleted", async () => {
+    const settings: ComposerDraft = { text: "", attachments: [], runtimeMode: "full-access" };
+    const once = restore({ [key]: settings }, held("a", "Rotate the key"));
+    expect(once[key]?.restoredMessages).toHaveLength(1);
+    expect(clearComposerDraftContentState(once, key)[key]).toEqual(settings);
+
+    appAtomRegistry.set(composerDraftsAtom, once);
+    setComposerDraftText(key, "Rotate the key\n\nTyped after");
+    expect(getComposerDraftSnapshot(key).restoredMessages).toHaveLength(1);
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getDocument()).toContain("Rotate the key");
+    setComposerDraftText(key, "Never mind");
+    await flushComposerDrafts();
+    expect(composerDraftFileMocks.getDocument()).toContain("Never mind");
+    expect(composerDraftFileMocks.getDocument()).not.toContain("Rotate the key");
+  });
+
+  it("recognises its text after an edit is undone", () => {
+    const message = held("a", "Rotate the key");
+    appAtomRegistry.set(composerDraftsAtom, restore({}, message));
+    for (const edited of ["Rotate the key!", "Rotate the", ""]) {
+      setComposerDraftText(key, edited);
+      setComposerDraftText(key, "Rotate the key");
+      const drafts = appAtomRegistry.get(composerDraftsAtom);
+      expect(restore(drafts, message)).toBe(drafts);
+    }
+  });
+
+  it("keeps the project knowledge of each message", () => {
+    const withKnowledge = (id: string) =>
+      held(id, `Use ${formatComposerContextReference(knowledgeRecord(id))}`, [knowledgeRecord(id)]);
+    const both = restore(restore({}, withKnowledge("one")), withKnowledge("two"))[key]!;
+    expect(both.context?.records.map(({ label }) => label)).toEqual([
+      "Knowledge one",
+      "Knowledge two",
+    ]);
   });
 });

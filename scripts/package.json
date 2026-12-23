@@ -16,8 +16,6 @@
     "@electron/osx-sign": "2.7.0",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/plugin-api": "workspace:*",
-    "@t3tools/plugin-composer-layout": "workspace:*",
-    "@t3tools/plugin-draft-action": "workspace:*",
     "@t3tools/plugin-thread-context": "workspace:*",
     "@t3tools/provider-cursor": "workspace:*",
     "@t3tools/provider-fixture": "workspace:*",
@@ -35,10 +33,14 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@module-federation/rsbuild-plugin": "2.9.4",
+    "@module-federation/runtime": "2.9.4",
+    "@rslib/core": "1.1.0",
     "@types/plist": "catalog:",
     "@types/pngjs": "6.0.5",
     "esbuild": "0.28.2",
     "jszip": "3.10.1",
+    "tla": "0.0.22",
     "typescript-legacy": "npm:typescript@~6.0.3",
     "vite-plus": "catalog:"
   }

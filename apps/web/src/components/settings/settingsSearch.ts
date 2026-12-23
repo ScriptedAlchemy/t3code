@@ -19,6 +19,7 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
+import { PEEKABOO_PLUGIN_ID } from "./pluginCatalog.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -32,6 +33,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/plugins"
   | "/settings/tools"
   | "/settings/threads"
   | "/settings/browser"
@@ -60,6 +62,10 @@ export interface SettingsSearchItem {
   readonly title: string | Msg;
   readonly to: SettingsPath;
   readonly targetId?: string;
+  /** Opens this plugin's details page instead of the list. */
+  readonly pluginId?: string;
+  /** The machine that plugin was found on, so the result opens there. */
+  readonly machine?: string;
   readonly searchTerms?: ReadonlyArray<string | Msg>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
@@ -79,6 +85,8 @@ export interface SettingsSearchItem {
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
+  readonly pluginsOnly?: boolean;
+  readonly peekabooOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
 }
@@ -99,6 +107,8 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
+  /** An environment that lists its plugins, or a plugin with settings already loaded. */
+  readonly hasPlugins?: boolean;
   readonly tools?: ReadonlyMap<string, readonly EnvironmentId[]>;
 }
 
@@ -116,6 +126,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
+  "/settings/plugins": msg("Plugins"),
   "/settings/tools": msg("Tools"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -161,6 +172,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/plugins",
       "/settings/tools",
       "/settings/threads",
       "/settings/browser",
@@ -185,29 +197,36 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 
 /**
  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools when at least one section is available.
+ * Tools and Plugins when at least one of their settings is available.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   items: ReadonlyArray<SettingsSearchItem>,
 ) {
-  const hasTools = items.some((item) => item.to === "/settings/tools");
-  return NAV_GROUPS_BY_AVAILABILITY[`${hasSecretProvidersEnvironment ? 1 : 0}${hasTools ? 1 : 0}`]!;
+  const hidden = OPTIONAL_NAV_PATHS.filter((path) =>
+    path === "/settings/secrets"
+      ? !hasSecretProvidersEnvironment
+      : !items.some((item) => item.to === path && !item.pluginId),
+  );
+  const key = hidden.join(" ");
+  // Built once per combination, so the sidebar gets a stable list.
+  let groups = navGroupsByHiddenPaths.get(key);
+  if (!groups) {
+    groups = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+      ...group,
+      paths: group.paths.filter((path) => !hidden.includes(path)),
+    }));
+    navGroupsByHiddenPaths.set(key, groups);
+  }
+  return groups;
 }
 
-const navGroupsWithout = (hidden: ReadonlySet<string>) =>
-  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-    ...group,
-    paths: group.paths.filter((path) => !hidden.has(path)),
-  }));
-
-/** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
-};
+const OPTIONAL_NAV_PATHS: ReadonlyArray<SettingsPath> = [
+  "/settings/secrets",
+  "/settings/tools",
+  "/settings/plugins",
+];
+const navGroupsByHiddenPaths = new Map<string, ReadonlyArray<SettingsNavGroup>>();
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -558,6 +577,15 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",
     searchTerms: [msg("beta folders project tree classic sidebar")],
+  },
+  {
+    id: "plugin-model-use",
+    title: msg("Pause plugin model use"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("plugins background generation model calls daily limit tokens usage spending turn off"),
+    ],
   },
   {
     id: "blind-model-evaluations",
@@ -1345,18 +1373,10 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "provider-plugins",
-    title: msg("Provider plugins"),
-    to: "/settings/providers",
-    targetId: "providers",
-    searchTerms: [msg("Add plugin")],
-    providerSettingsOnly: true,
-  },
-  {
     id: "provider-preparation",
-    title: msg("Provider preparation"),
+    title: msg("Provider connection"),
     to: "/settings/providers",
-    searchTerms: [msg("provider account route profile endpoint model catalog")],
+    searchTerms: [msg("provider account route profile endpoint model catalog preparation proxy")],
     providerSettingsOnly: true,
   },
   {
@@ -1412,21 +1432,33 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
-    id: "feature-companions",
-    title: msg("Feature companions"),
-    to: "/settings/tools",
-    scope: "environment",
-    searchTerms: [msg("plugins install enable disable roll back host releases")],
+    id: "plugins",
+    title: msg("Plugins"),
+    to: "/settings/plugins",
+    searchTerms: [
+      msg("extensions companions add install update enable disable uninstall roll back"),
+      msg("Provider plugins"),
+      msg("Feature companions"),
+    ],
+    pluginsOnly: true,
+  },
+  {
+    id: "plugin-sources",
+    title: msg("Plugin sources"),
+    to: "/settings/plugins",
+    searchTerms: [msg("registry url provider.json add official")],
+    pluginsOnly: true,
   },
   {
     id: "peekaboo-access",
     // oxlint-disable-next-line t3code/no-untranslated-copy -- Product name.
     title: "Peekaboo",
-    to: "/settings/tools",
-    scope: "environment",
+    to: "/settings/plugins",
+    pluginId: PEEKABOO_PLUGIN_ID,
     searchTerms: [
       msg("computer use full access observe windows click screen recording accessibility"),
     ],
+    peekabooOnly: true,
   },
   {
     id: "mcp-servers",
@@ -1868,6 +1900,21 @@ const SETTINGS_SEARCH_ITEMS = [
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
+/** Where a settings search result opens. */
+export function settingsSearchItemLocation(
+  item: Pick<SettingsSearchItem, "to" | "pluginId" | "machine">,
+) {
+  return item.pluginId === undefined
+    ? { to: item.to }
+    : {
+        to: "/settings/plugins/$" as const,
+        params: { _splat: item.pluginId },
+        ...(item.machine !== undefined && {
+          search: { machine: item.machine, project: undefined, checkout: undefined },
+        }),
+      };
+}
+
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
 
 const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item] as const));
@@ -1892,6 +1939,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
+  "/settings/plugins": null,
   "/settings/tools": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
@@ -1953,10 +2001,7 @@ interface ToolsEnvironment {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly environment: {
-      readonly capabilities: Pick<
-        ExecutionEnvironmentCapabilities,
-        "featureCompanionManagement" | "peekabooAccess"
-      >;
+      readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "peekabooAccess">;
     };
     readonly settings: ServerSettings;
   } | null;
@@ -1967,7 +2012,6 @@ export function getToolsSettingsEnvironments(
   writable: ReadonlySet<EnvironmentId>,
   failures: readonly { readonly environmentId: EnvironmentId }[],
 ) {
-  const companions: EnvironmentId[] = [];
   const peekaboo: EnvironmentId[] = [];
   const mcp: EnvironmentId[] = [];
   for (const { environmentId, connection, serverConfig } of environments) {
@@ -1976,10 +2020,7 @@ export function getToolsSettingsEnvironments(
       environment: { capabilities },
       settings,
     } = serverConfig;
-    if (writable.has(environmentId)) {
-      if (capabilities.featureCompanionManagement) companions.push(environmentId);
-      if (capabilities.peekabooAccess) peekaboo.push(environmentId);
-    }
+    if (writable.has(environmentId) && capabilities.peekabooAccess) peekaboo.push(environmentId);
     // A removed agent server still needs a way back in.
     if (
       settings.mcpGatewayEnabled ||
@@ -1995,7 +2036,6 @@ export function getToolsSettingsEnvironments(
     }
   }
   return new Map([
-    ["feature-companions", companions],
     ["peekaboo-access", peekaboo],
     ["mcp-servers", mcp],
   ]);
@@ -2091,6 +2131,8 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
+      (!item.pluginsOnly || availability.hasPlugins === true) &&
+      (!item.peekabooOnly || (availability.tools?.get("peekaboo-access")?.length ?? 0) > 0) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
       (item.to !== "/settings/tools" || (availability.tools?.get(item.id)?.length ?? 0) > 0),
   );

@@ -27,12 +27,14 @@ import {
 } from "@t3tools/provider-core/server/messageProvenance";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
+  EventId,
   MessageId,
   type ModelSelection,
   type NodeId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -43,7 +45,7 @@ import {
   sameThreadPolicy,
   threadPolicyOf,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -60,6 +62,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
 import { samePolicyRunWork, type PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
+import { unconfirmedSteerNotice } from "./unconfirmedSteer.ts";
 
 function withTurnUsage(
   thread: OrchestrationV2ProviderThread,
@@ -203,6 +206,47 @@ export const layer: Layer.Layer<
     // Plugin context is optional host composition; without it steering dispatches as before.
     const threadPolicies = yield* ThreadPolicyRegistry.optionalThreadPolicyRegistry;
     const featureContext = yield* Effect.serviceOption(ContextCoordinator.ContextCoordinator);
+
+    const reportUnconfirmedSteer = Effect.fn("ProviderTurnControlService.reportUnconfirmedSteer")(
+      function* (input: {
+        readonly run: Pick<OrchestrationV2Run, "id" | "rootNodeId" | "providerInstanceId">;
+        readonly message: OrchestrationV2ConversationMessage;
+        readonly threadId: ThreadId;
+        readonly providerThreadId: ProviderThreadId;
+        readonly providerTurnId: ProviderTurnId;
+      }) {
+        const { run, message, threadId } = input;
+        const now = yield* DateTime.now;
+        const nodeId = run.rootNodeId;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`event:unconfirmed-steer:${message.id}`),
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              ...(nodeId === null ? {} : { nodeId }),
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: unconfirmedSteerNotice({
+                threadId,
+                runId: run.id,
+                nodeId,
+                providerThreadId: input.providerThreadId,
+                providerTurnId: input.providerTurnId,
+                messageId: message.id,
+                text: message.text,
+                now,
+              }),
+            },
+          ],
+        });
+      },
+      // A lost notice must not turn into a second send.
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to report an unconfirmed steer", { cause }),
+      ),
+    );
 
     /**
      * Routes a steer through final plugin context delivery when the host composes it. Returns
@@ -1105,7 +1149,7 @@ export const layer: Layer.Layer<
             send: sendSteer,
           });
           if (dispatch === undefined) return;
-          yield* dispatch.pipe(
+          const outcome = yield* dispatch.pipe(
             Effect.catchTags({
               ProviderAdapterSteerDeclinedError: (cause) =>
                 Effect.fail(
@@ -1140,6 +1184,22 @@ export const layer: Layer.Layer<
                   return yield* cause;
                 }
                 yield* knowledgeDelivery?.settle("uncertain") ?? Effect.void;
+                // Child results and other wakes are offered until read, so those may repeat.
+                if (
+                  Predicate.isTagged(cause, "ProviderAdapterSteerRunError") &&
+                  cause.deliveryUnknown === true &&
+                  message.delegatedCompletion === undefined &&
+                  message.notification === undefined
+                ) {
+                  yield* reportUnconfirmedSteer({
+                    run,
+                    message,
+                    threadId: input.threadId,
+                    providerThreadId: loaded.providerThread.id,
+                    providerTurnId: loaded.providerTurn.id,
+                  });
+                  return "unconfirmed" as const;
+                }
                 const current = yield* projections.getProviderControlContext(input.threadId, input);
                 const status = current.providerTurn?.status;
                 return yield* new ProviderTurnControlError({
@@ -1152,7 +1212,7 @@ export const layer: Layer.Layer<
               }),
             ),
           );
-          yield* knowledgeDelivery?.settle("sent") ?? Effect.void;
+          if (outcome !== "unconfirmed") yield* knowledgeDelivery?.settle("sent") ?? Effect.void;
         },
         (effect, input) =>
           effect.pipe(

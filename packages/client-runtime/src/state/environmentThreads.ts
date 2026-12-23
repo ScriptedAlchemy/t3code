@@ -96,6 +96,11 @@ import {
   ThreadSyncError,
 } from "./threadState.ts";
 import { MAX_TEXT_DELTA_RESYNCS, THREAD_SUBSCRIPTION_RETRY_DELAY } from "./threadStream.ts";
+import {
+  applyUpdatesNewerThanPage,
+  NO_UNLOADED_ITEM_UPDATES,
+  recordItemUpdate,
+} from "./unloadedItemUpdates.ts";
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
@@ -558,6 +563,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // replacement even when both snapshots share a cursor (including null), without
   // invalidating loads on incremental reconciliations that keep history.loading.
   let snapshotGeneration = 0;
+  let unloadedItemUpdates = NO_UNLOADED_ITEM_UPDATES;
   // Set once a server ignores deferred-turn expansion (e.g. downgrade) so subsequent
   // snapshots and history pages stop requesting `deferTurns` / `acceptDeferredTurns`.
   const deferTurnsDisabled = yield* Ref.make(false);
@@ -576,7 +582,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // state when only the projection changes. Bounded installs pass history so
     // projection + cursor persist together in one enqueue.
     const next = yield* SubscriptionRef.updateAndGet(state, (previous) => {
-      if (replacesHistory) snapshotGeneration += 1;
+      if (replacesHistory) {
+        snapshotGeneration += 1;
+        unloadedItemUpdates = NO_UNLOADED_ITEM_UPDATES;
+      }
       const history =
         options?.history !== undefined
           ? options.history.loading
@@ -737,6 +746,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       // Expanded can remain true after the last page. Only unloaded history needs partial updates.
       const partial = partialFor(current);
       const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
+      if (partial !== undefined)
+        unloadedItemUpdates = recordItemUpdate(
+          unloadedItemUpdates,
+          item,
+          next !== current.data.value,
+        );
       if (next === null || next === current.data.value) {
         return [{ _tag: "noop" }, current];
       }
@@ -1511,6 +1526,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                       entry.messages,
                     ),
                     entry.items,
+                  );
+                  [projection, unloadedItemUpdates] = applyUpdatesNewerThanPage(
+                    projection,
+                    unloadedItemUpdates,
+                    entry,
                   );
                   pageCursor = entry.nextCursor ?? pageCursor;
                 }

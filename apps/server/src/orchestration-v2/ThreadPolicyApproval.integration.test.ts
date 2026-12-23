@@ -39,6 +39,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import {
@@ -480,6 +481,31 @@ it.effect("deletes an upload only a proposal holds and keeps one a live fork sho
   ),
 );
 
+it.effect("refuses to hold a message whose file is already being removed", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    yield* proposeEach();
+    yield* createProject();
+    const { initialMessage: _initialMessage, ...thread } = create("approval-removed-file");
+    yield* orchestrator.dispatch(thread);
+    const { attachment } = yield* pendingUpload();
+    const [id] = yield* projections.claimUnusedFiles(["earlier-file"]);
+    const held = yield* Effect.exit(
+      intake({
+        ...send(thread.threadId, "approval-removed-file:source", sourceText),
+        attachments: [{ ...attachment, id: ChatAttachmentId.make(id!) }],
+      }),
+    );
+    assert.equal(held._tag, "Failure");
+    assert.lengthOf(yield* sql`SELECT 1 FROM plugin_thread_policy_approvals`, 0);
+  }).pipe(
+    Effect.provide(Layer.merge(layerRuntime("approval-removed-file"), layerAttachments)),
+    Effect.scoped,
+  ),
+);
+
 it.effect(
   "replays a lost upload reply from the saved proposal without claiming the file again",
   () =>
@@ -526,31 +552,46 @@ it.effect(
     ),
 );
 
-it.effect("closing an unused side chat keeps a first message that awaits approval", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const staged = yield* stage("approval-unused");
-    const discard = (attempt: string) =>
-      orchestrator.dispatch({
-        type: "thread.delete",
-        commandId: CommandId.make(`approval-unused:${attempt}`),
-        threadId: staged.scope.threadId,
-        onlyIfUnused: true,
-      });
-    yield* discard("awaiting");
-    assert.deepEqual(
-      yield* orchestrator.listThreadPolicyApprovals({ scope: staged.scope }, scopes),
-      [staged.approval],
-    );
-    yield* orchestrator.respondThreadPolicyApproval(
-      response(staged.approval, "decline"),
-      scopes,
-      principal,
-    );
-    yield* discard("declined");
-    const { thread } = yield* orchestrator.getThreadProjection(staged.scope.threadId);
-    assert.isNotNull(thread.deletedAt);
-  }).pipe(Effect.provide(layerRuntime("approval-unused")), Effect.scoped),
+it.effect.each([
+  { end: "declined", kept: false },
+  { end: "expired", kept: true },
+] as const)(
+  "closing an unused side chat after its held message $end: kept $kept",
+  ({ end, kept }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const staged = yield* stage("approval-unused");
+      const discard = (attempt: string) =>
+        orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`approval-unused:${attempt}`),
+          threadId: staged.scope.threadId,
+          onlyIfUnused: true,
+        });
+      yield* discard("awaiting");
+      assert.deepEqual(
+        yield* orchestrator.listThreadPolicyApprovals({ scope: staged.scope }, scopes),
+        [staged.approval],
+      );
+      // Nobody chose to drop a message whose approval ran out, so it must stay recoverable.
+      if (end === "expired") yield* TestClock.adjust("24 hours");
+      const { approval } = yield* orchestrator.respondThreadPolicyApproval(
+        response(staged.approval, "decline"),
+        scopes,
+        principal,
+      );
+      assert.strictEqual(approval.status, end);
+      yield* discard(end);
+      const { thread } = yield* orchestrator.getThreadProjection(staged.scope.threadId);
+      assert.strictEqual(thread.deletedAt === null, kept);
+      if (kept)
+        assert.isNotNull(
+          yield* orchestrator.getThreadPolicyApprovalMessage(
+            { scope: staged.scope, proposalId: staged.approval.id },
+            scopes,
+          ),
+        );
+    }).pipe(Effect.provide(layerRuntime("approval-unused")), Effect.scoped),
 );
 
 it.effect("leaves a proposal pending while its plugin is unavailable", () =>

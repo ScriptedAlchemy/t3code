@@ -10,7 +10,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
-import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as ServerConfig from "../config.ts";
+import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PeekabooAccess from "./PeekabooAccess.ts";
 import { boot } from "./PeekabooAccess.testkit.ts";
 
@@ -210,66 +211,115 @@ it.layer(layer)("Peekaboo access", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("revokes only when companion selection disables or rolls away from Peekaboo", () =>
+  it.effect(
+    "revokes only when companion selection disables, uninstalls or rolls away from Peekaboo",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        for (const action of ["disable", "uninstall", "rollback"] as const) {
+          const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+          const access = yield* boot(baseDir);
+          const host = (yield* access.executionHost)!;
+          yield* access.enable(host, Effect.void);
+          const restricted = yield* access.setLevel(observeOnly, Effect.void);
+          const companion = {
+            pluginId: PEEKABOO_PLUGIN_ID,
+            enabled: true,
+            releaseId: "r1",
+            manifestSha256: "a".repeat(64),
+          };
+          const enabled = {
+            companions: [companion],
+            releases: [],
+            canRollback: true,
+            overridden: false,
+          };
+          const stopped: string[] = [];
+          const services = {
+            access,
+            previews: {
+              endPlugin: (id: string) =>
+                Effect.sync(() => {
+                  stopped.push(id);
+                }),
+            },
+            installer: { overridden: false, manageCompanions: () => Effect.succeed(enabled) },
+          };
+          yield* PeekabooAccess.manageCompanions(
+            { action: "disable", pluginId: "t3/other" },
+            services,
+          );
+          yield* PeekabooAccess.manageCompanions(
+            { action: "enable", manifestSha256: companion.manifestSha256 },
+            services,
+          );
+          yield* PeekabooAccess.manageCompanions({ action: "rollback" }, services);
+          yield* PeekabooAccess.manageCompanions(
+            { action: "uninstall", pluginId: PEEKABOO_PLUGIN_ID },
+            { ...services, installer: { ...services.installer, overridden: true } },
+          );
+          expect(access.current()).toEqual(restricted);
+          expect(stopped).toEqual([]);
+          yield* PeekabooAccess.manageCompanions(
+            action === "rollback" ? { action } : { action, pluginId: PEEKABOO_PLUGIN_ID },
+            {
+              ...services,
+              installer: {
+                overridden: false,
+                // The installer revokes before it saves a selection without Peekaboo.
+                manageCompanions: (_input, revoke) =>
+                  (revoke ?? Effect.void).pipe(Effect.as({ ...enabled, companions: [] })),
+              },
+            },
+          );
+          expect(stopped).toEqual([PEEKABOO_PLUGIN_ID]);
+          expect(access.current()).toBeUndefined();
+          yield* Effect.flip(access.enable(host, Effect.void));
+          expect((yield* boot(baseDir)).current()).toBeUndefined();
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["uninstall", "revoke"] as const)(
+    "%s deletes a grant that this start did not recognise",
+    (action) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+        const first = yield* boot(baseDir);
+        yield* first.enable((yield* first.executionHost)!, Effect.void);
+        const access = yield* boot(baseDir, { uuid: "00000000-0000-4000-8000-000000000000" });
+        expect(access.current()).toBeUndefined();
+        const result = { companions: [], releases: [], canRollback: false, overridden: false };
+        yield* action === "revoke"
+          ? access.revoke(Effect.void)
+          : PeekabooAccess.manageCompanions(
+              { action, pluginId: PEEKABOO_PLUGIN_ID },
+              {
+                access,
+                previews: { endPlugin: () => Effect.void },
+                installer: { overridden: false, manageCompanions: () => Effect.succeed(result) },
+              },
+            );
+        expect((yield* boot(baseDir)).current()).toBeUndefined();
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops access the command line removed before the plugin starts again", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      for (const action of ["disable", "rollback"] as const) {
-        const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-        const access = yield* boot(baseDir);
-        const host = (yield* access.executionHost)!;
-        yield* access.enable(host, Effect.void);
-        const restricted = yield* access.setLevel(observeOnly, Effect.void);
-        const companion = {
-          pluginId: PEEKABOO_PLUGIN_ID,
-          enabled: true,
-          releaseId: "r1",
-          manifestSha256: "a".repeat(64),
-        };
-        const enabled = {
-          companions: [companion],
-          releases: [],
-          canRollback: true,
-          overridden: false,
-        };
-        const stopped: string[] = [];
-        const services = {
-          access,
-          previews: {
-            endPlugin: (id: string) =>
-              Effect.sync(() => {
-                stopped.push(id);
-              }),
-          },
-          installer: { manageCompanions: () => Effect.succeed(enabled) },
-        };
-        yield* PeekabooAccess.manageCompanions(
-          { action: "disable", pluginId: "t3/other" },
-          services,
-        );
-        yield* PeekabooAccess.manageCompanions(
-          { action: "enable", manifestSha256: companion.manifestSha256 },
-          services,
-        );
-        yield* PeekabooAccess.manageCompanions({ action: "rollback" }, services);
-        expect(access.current()).toEqual(restricted);
-        expect(stopped).toEqual([]);
-        yield* PeekabooAccess.manageCompanions(
-          action === "disable" ? { action, pluginId: PEEKABOO_PLUGIN_ID } : { action },
-          {
-            ...services,
-            installer: {
-              manageCompanions: (input) =>
-                Effect.succeed(
-                  input.action === "status" ? enabled : { ...enabled, companions: [] },
-                ),
-            },
-          },
-        );
-        expect(stopped).toEqual([PEEKABOO_PLUGIN_ID]);
-        expect(access.current()).toBeUndefined();
-        yield* Effect.flip(access.enable(host, Effect.void));
-        expect((yield* boot(baseDir)).current()).toBeUndefined();
-      }
+      const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const access = yield* boot(baseDir);
+      const { stateDir } = yield* ServerConfig.ServerConfig.pipe(
+        Effect.provide(ServerConfig.layerTest(baseDir, baseDir)),
+      );
+      yield* access.enable((yield* access.executionHost)!, Effect.void);
+      yield* access.revokeIfForgotten(Effect.void);
+      expect(access.current()?.level).toBe("full");
+      yield* fs.remove(stateDir + "/" + PEEKABOO_ACCESS_FILE);
+      yield* access.revokeIfForgotten(Effect.void);
+      expect(access.current()).toBeUndefined();
+      expect((yield* boot(baseDir)).current()).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
@@ -298,6 +348,7 @@ it.layer(layer)("Peekaboo access", (it) => {
           access,
           previews: { endPlugin: () => Effect.void },
           installer: {
+            overridden: false,
             manageCompanions: () =>
               ++attempts === 1 ? Effect.fail(error) : Effect.succeed(result),
           },

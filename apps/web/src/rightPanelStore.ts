@@ -276,8 +276,16 @@ interface RightPanelStoreState {
       | "workflow-run"
     >,
   ) => void;
-  /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
-  openThread: (ref: ScopedThreadRef, threadId: ThreadId, returnToSurfaceId?: string) => void;
+  /**
+   * Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab.
+   * `automatic` shows it without counting as a user action, which would move focus.
+   */
+  openThread: (
+    ref: ScopedThreadRef,
+    threadId: ThreadId,
+    returnToSurfaceId?: string,
+    automatic?: boolean,
+  ) => void;
   openPluginPanel: (
     ref: ScopedThreadRef,
     contributionId: string,
@@ -1320,11 +1328,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         );
         return surface;
       },
-      openThread: (ref, threadId, returnToSurfaceId) =>
+      openThread: (ref, threadId, returnToSurfaceId, automatic = false) =>
         set((state) =>
           rightPanelHostRef(ref).threadId === threadId
             ? state
-            : userAction(state, scopedThreadKey(ref), (current) => {
+            : (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
                 const surface = threadSurface(threadId);
                 const next = upsertSurface(current, surface);
                 if (

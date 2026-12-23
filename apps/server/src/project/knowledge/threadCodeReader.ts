@@ -18,8 +18,8 @@ import * as Schema from "effect/Schema";
 
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 
-// PR Lens stops waiting for a code query after 20 seconds, the shortest wait of any caller.
-// Ending first lets it show why the query failed.
+// PR Lens stops waiting for a code query after 30 seconds.
+// Ending well before that lets it show why the query failed, even on a slow connection.
 const THREAD_CODE_DEADLINE_MS = 18_000;
 
 /** What to tell an agent or an operator about a plugin that gave no answer. */
@@ -34,7 +34,7 @@ const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailu
     case "not-installed":
       return `${plugin} is not installed. ${setting}`;
     case "not-running":
-      return `${plugin} is installed but not running. It may be disabled. ${setting}`;
+      return `${plugin} is installed but not running. It may be disabled or still starting. ${setting}`;
     case "no-code-query":
       return `${plugin} has no compatible 'code-query' tool. ${setting}`;
     case "thread-unavailable":
@@ -77,6 +77,14 @@ const selection = Effect.gen(function* () {
   const pluginId = (yield* HostProcess.Environment).T3CODE_THREAD_CODE_PLUGIN?.trim();
   if (!pluginId) return undefined;
   const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime));
+  return { pluginId, runtime };
+});
+
+/** Looked up for each read: a slow plugin can finish starting after the reader is made. */
+const findCodeQuery = (
+  pluginId: string,
+  runtime: FeatureRuntime.FeatureRuntime["Service"] | undefined,
+) => {
   const tool = runtime?.tools.find(
     (entry) =>
       entry.pluginId === pluginId &&
@@ -85,22 +93,24 @@ const selection = Effect.gen(function* () {
       entry.declaration.operationId === "code-query" &&
       entry.version === "1",
   );
-  if (runtime && tool) return { pluginId, runtime, tool };
+  if (runtime && tool) return { runtime, tool };
   const installed = runtime?.catalog.find((entry) => entry.pluginId === pluginId);
   const problem: ProjectCodePluginFailure = !installed
     ? "not-installed"
     : installed.available === false
       ? "not-running"
       : "no-code-query";
-  return { pluginId, problem };
-});
+  return { problem, startup: installed?.startup?.status };
+};
 
 /** Run once at startup. `selectedThreadCodeReader` runs again for every WebSocket session. */
 export const warnUnusableThreadCodePlugin = Effect.gen(function* () {
   const selected = yield* selection;
-  if (selected?.problem === undefined) return;
+  if (selected === undefined) return;
+  const { problem, startup } = findCodeQuery(selected.pluginId, selected.runtime);
+  if (problem === undefined || startup === "starting" || startup === "waiting") return;
   yield* Effect.logWarning(
-    `Code queries for saved threads will fail. ${describePluginFailure(selected.pluginId, selected.problem)}`,
+    `Code queries for saved threads will fail. ${describePluginFailure(selected.pluginId, problem)}`,
   );
 });
 
@@ -128,8 +138,9 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
           return yield* new ThreadCodePermissionDenied({ requiredScope });
       });
       yield* authorize;
-      if (selected.problem !== undefined) return yield* failed(selected.problem);
-      const { runtime, tool } = selected;
+      const found = findCodeQuery(pluginId, selected.runtime);
+      if (found.problem !== undefined) return yield* failed(found.problem);
+      const { runtime, tool } = found;
       const toFailure = (error: PluginOperationError): ProjectCodePluginFailure => {
         if (error.resultTooLarge) return "too-large";
         if (error.code === "deadline") return "timed-out";

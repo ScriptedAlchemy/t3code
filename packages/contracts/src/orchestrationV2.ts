@@ -1,3 +1,4 @@
+import { BrowserCredentialBinding } from "./browserCredential.ts";
 import { ConversationSummaryId } from "./conversationSummaries.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
@@ -61,6 +62,7 @@ import {
   ThreadPolicyConfiguration,
   ThreadPolicyApproval,
   ThreadPolicyApprovalListInput,
+  ThreadPolicyApprovalMessageInput,
   ThreadPolicyApprovalRecoveryResult,
   ThreadPolicyApprovalRespondRequest,
   ThreadPolicyApprovalRespondResult,
@@ -1744,6 +1746,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+  /** Who wrote a queued message an agent has since edited. Its author is that agent now. */
+  authorBeforeAgentEdit: Schema.optional(Schema.Struct(OrchestrationV2CreationFields)),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /**
    * The message is the script a provider-native workflow run executes, not prose. Clients show
@@ -1771,6 +1775,18 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   ),
 });
 export type OrchestrationV2ConversationMessage = typeof OrchestrationV2ConversationMessage.Type;
+
+/**
+ * The message a policy approval holds. Only its own read returns it: notices, snapshots, history
+ * and events carry the plugin's summary, so the text stays out of streams other readers receive.
+ */
+export const ThreadPolicyApprovalMessage = Schema.Struct({
+  createdBy: Schema.Literals(["user", "agent"]),
+  text: Schema.String,
+  context: Schema.optionalKey(OrchestrationMessageContext),
+  attachments: Schema.Array(ChatAttachment),
+});
+export type ThreadPolicyApprovalMessage = typeof ThreadPolicyApprovalMessage.Type;
 
 export const OrchestrationV2PlanStep = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -2126,8 +2142,11 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  browserUse: Schema.optional(BrowserCredentialBinding),
   secretStatus: OrchestrationV2SecretRequestStatus,
   secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
+  /** The value was sent to a web page, but it is unknown whether the page kept it. */
+  fillUncertain: Schema.optionalKey(Schema.Boolean),
 } as const;
 
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
@@ -2355,6 +2374,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("run_interrupt_request"),
       message: Schema.String,
+      /** The user's Stop, which ends the thread's work. A plain interrupt lets its queue go on. */
+      stopsThread: Schema.optionalKey(Schema.Literal(true)),
       /** Set when the provider did not confirm the stop in time; clients then offer Force stop. */
       unresponsiveAt: Schema.optionalKey(timestamp),
     }),
@@ -4070,6 +4091,11 @@ export const OrchestrationV2Command = Schema.Union([
     text: Schema.String,
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    /** Who edited, stamped by the server. What a client sends here is replaced or dropped. */
+    createdBy: Schema.optional(OrchestrationV2Actor),
+    creationSource: Schema.optional(OrchestrationV2CreationSource),
+    senderThreadId: Schema.optional(ThreadId),
+    linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),
@@ -4432,8 +4458,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     placeholder: Schema.optional(Schema.String),
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+    browserUse: Schema.optional(BrowserCredentialBinding),
     secretStatus: OrchestrationV2SecretRequestStatus,
     secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
+    fillUncertain: Schema.optionalKey(Schema.Boolean),
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({
@@ -4522,6 +4550,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   rebindThreadPolicy: "orchestration.rebindThreadPolicy",
   recoverThreadPolicy: "orchestration.recoverThreadPolicy",
   listThreadPolicyApprovals: "orchestration.listThreadPolicyApprovals",
+  getThreadPolicyApprovalMessage: "orchestration.getThreadPolicyApprovalMessage",
   respondThreadPolicyApproval: "orchestration.respondThreadPolicyApproval",
   recoverThreadPolicyApproval: "orchestration.recoverThreadPolicyApproval",
   getWorkflowScript: "orchestration.getWorkflowScript",
@@ -5345,6 +5374,10 @@ export const OrchestrationV2RpcSchemas = {
   listThreadPolicyApprovals: {
     input: ThreadPolicyApprovalListInput,
     output: Schema.Array(ThreadPolicyApproval),
+  },
+  getThreadPolicyApprovalMessage: {
+    input: ThreadPolicyApprovalMessageInput,
+    output: Schema.NullOr(ThreadPolicyApprovalMessage),
   },
   respondThreadPolicyApproval: {
     input: ThreadPolicyApprovalRespondRequest,

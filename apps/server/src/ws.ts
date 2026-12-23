@@ -16,6 +16,7 @@ import {
   type ProjectFileHistoryError,
   ProjectId as ProjectIdSchema,
   FeatureCompanionManagementError,
+  PluginCatalogError,
   ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
   ThreadPolicyOperationError,
@@ -46,8 +47,8 @@ import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
-import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -93,7 +94,6 @@ import {
   type GitManagerServiceError,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
-  type MessageId,
   type AcpRegistryDisableProviderInput,
   type AcpRegistryListProvidersInput,
   type AcpRegistrySetProviderInput,
@@ -140,6 +140,8 @@ import {
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type ServerDirectEndpoint,
+  type SettingsRejectedIssue,
+  replaceServerConfigIssues,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
   type ServerSettings as ContractServerSettings,
@@ -155,8 +157,6 @@ import {
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
   SOURCE_CONTROL_MEDIA_ASSET,
-  ChatAttachmentId,
-  PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
   ThreadId,
@@ -262,16 +262,22 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
+import * as ProviderPluginSettings from "./plugins/ProviderPluginSettings.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
+import { PluginSettingsLock } from "./plugins/pluginPermissions.ts";
+import { PEEKABOO_PLUGIN_ID } from "./plugins/Peekaboo.ts";
 import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import type * as ProviderInstanceRegistryMutator from "./provider/ProviderInstanceRegistryMutator.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
+import * as ServerRestart from "./cloud/serverRestart.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -293,12 +299,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
-import {
-  attachmentRelativePath,
-  chatAttachmentStableKey,
-  createDeterministicAttachmentId,
-} from "./attachmentStore.ts";
-import { parseBase64DataUrl } from "./imageMime.ts";
+import { persistChatAttachments } from "./assets/PersistChatAttachments.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
@@ -327,6 +328,7 @@ import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolve
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as FeatureProviderDispatches from "./textGeneration/FeatureProviderDispatches.ts";
 import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import { DomainCommit } from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -437,6 +439,38 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
+/** `next` is absent when a settings change left the file's issues as they were. */
+const withSettingsIssues = (
+  issues: ClientServerConfig["issues"],
+  next: ClientServerConfig["issues"] | undefined,
+) => (next === undefined ? issues : replaceServerConfigIssues(issues, "settings", next));
+
+interface FeaturePluginsUpdated {
+  readonly type: "featurePluginsUpdated";
+  readonly featurePlugins: NonNullable<ClientServerConfig["featurePlugins"]>;
+  readonly distributionDefaultAvailable: boolean | undefined;
+}
+
+interface ProviderPluginsUpdated {
+  readonly type: "providerPluginsUpdated";
+}
+
+/** Signals each saved plugin option, which can add or remove a choice accounts have. */
+const subscribeProviderPluginChanges = Effect.gen(function* () {
+  const { preparedInputs } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const changes = yield* Queue.sliding<void>(1);
+  const notify = () => {
+    Queue.offerUnsafe(changes, undefined);
+  };
+  for (const { onChange } of preparedInputs?.pluginSettings?.values() ?? []) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => onChange.add(notify)),
+      () => Effect.sync(() => onChange.delete(notify)),
+    );
+  }
+  return changes;
+});
+
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<
@@ -444,8 +478,11 @@ const withLateConfigDiscovery = <E, R>(
     | {
         readonly type: "pstackUpdated";
         readonly settings: ClientServerConfig["settings"];
+        readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
         readonly pstackSkills: ClientServerConfig["pstackSkills"];
-      },
+      }
+    | FeaturePluginsUpdated
+    | ProviderPluginsUpdated,
     E,
     R
   >,
@@ -467,8 +504,11 @@ const withLateConfigDiscovery = <E, R>(
         | {
             readonly type: "pstackUpdated";
             readonly settings: ClientServerConfig["settings"];
+            readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
             readonly pstackSkills: ClientServerConfig["pstackSkills"];
           }
+        | FeaturePluginsUpdated
+        | ProviderPluginsUpdated
         | {
             readonly type: "settingsUpdatedWithLabel";
             readonly event: Extract<ServerConfigStreamEvent, { type: "settingsUpdated" }>;
@@ -558,10 +598,31 @@ const withLateConfigDiscovery = <E, R>(
             const next = {
               ...rest,
               settings: event.settings,
+              issues: withSettingsIssues(current.issues, event.issues),
               ...(event.pstackSkills === undefined ? {} : { pstackSkills: event.pstackSkills }),
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
+          case "featurePluginsUpdated": {
+            // The first catalog is usually the one the snapshot already carries.
+            const { distributionThreadPolicyDefaultAvailable: available, ...rest } = current;
+            if (
+              event.featurePlugins === (current.featurePlugins ?? event.featurePlugins) &&
+              event.distributionDefaultAvailable === available
+            )
+              return [current, []];
+            const next = {
+              ...rest,
+              featurePlugins: event.featurePlugins,
+              ...(event.distributionDefaultAvailable !== undefined && {
+                distributionThreadPolicyDefaultAvailable: event.distributionDefaultAvailable,
+              }),
+            };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          // The catalog edits its presets in place, so the current config already has them.
+          case "providerPluginsUpdated":
+            return [current, [{ version: 1, type: "snapshot", config: current }]];
           case "snapshot":
             return [event.config, [event]];
           case "remoteOpenTargetsResolved": {
@@ -601,12 +662,24 @@ const withLateConfigDiscovery = <E, R>(
             const next = { ...current, scratchWorkspaceRoot: event.root };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
-          case "keybindingsUpdated":
-            return [{ ...current, ...event.payload }, [event]];
+          case "keybindingsUpdated": {
+            const { keybindings, issues } = event.payload;
+            const next = {
+              ...current,
+              keybindings,
+              issues: replaceServerConfigIssues(current.issues, "keybindings", issues),
+            };
+            return [next, [event]];
+          }
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const updated = { ...current, settings: event.event.payload.settings };
+            const { settings, issues } = event.event.payload;
+            const updated = {
+              ...current,
+              settings,
+              issues: withSettingsIssues(current.issues, issues),
+            };
             if (event.label === current.environment.label) return [updated, [event.event]];
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
@@ -959,7 +1032,12 @@ const withCompactServerConfigStream = (options: {
         }
         case "settingsUpdated": {
           const nextSettings = event.payload.settings;
-          if (!options.sparseSettings || lastSentSettings === undefined) {
+          // A patch cannot carry issues, which change rarely, so send those settings whole.
+          if (
+            !options.sparseSettings ||
+            lastSentSettings === undefined ||
+            event.payload.issues !== undefined
+          ) {
             return [nextSettings, [event]];
           }
           return [
@@ -1079,76 +1157,6 @@ export function sameProvidersIgnoringCheckedAt(
 function unexpectedCompatibilityError(error: never): never {
   throw new Error(`Unhandled compatibility error: ${String(error)}`);
 }
-
-const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (input: {
-  readonly threadId: ThreadId;
-  readonly messageId: MessageId;
-  readonly attachments: ReadonlyArray<{
-    readonly type: "image";
-    readonly name: string;
-    readonly mimeType: string;
-    readonly sizeBytes: number;
-    readonly dataUrl: string;
-  }>;
-}) {
-  const config = yield* ServerConfig.ServerConfig;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  return yield* Effect.forEach(
-    input.attachments.map((attachment, index) => ({ attachment, index })),
-    Effect.fn("ws.assets.persistChatAttachment")(function* ({ attachment, index }) {
-      const parsed = parseBase64DataUrl(attachment.dataUrl);
-      if (parsed === null || parsed.mimeType !== attachment.mimeType.toLowerCase()) {
-        return yield* new PersistChatAttachmentsError({
-          message: `Attachment ${attachment.name} has an invalid image payload.`,
-        });
-      }
-      const bytes = yield* Effect.fromResult(Base64.decode(parsed.base64)).pipe(
-        Effect.mapError(
-          (cause) =>
-            new PersistChatAttachmentsError({
-              message: `Attachment ${attachment.name} is not valid base64.`,
-              cause,
-            }),
-        ),
-      );
-      if (bytes.byteLength !== attachment.sizeBytes) {
-        return yield* new PersistChatAttachmentsError({
-          message: `Attachment ${attachment.name} size does not match its payload.`,
-        });
-      }
-      const rawId = createDeterministicAttachmentId(
-        input.threadId,
-        chatAttachmentStableKey(input.messageId, index, bytes),
-      );
-      if (rawId === null) {
-        return yield* new PersistChatAttachmentsError({
-          message: "Could not allocate an attachment identifier.",
-        });
-      }
-      const persisted = {
-        type: "image" as const,
-        id: ChatAttachmentId.make(rawId),
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.sizeBytes,
-      };
-      yield* fileSystem
-        .writeFile(path.join(config.attachmentsDir, attachmentRelativePath(persisted)!), bytes)
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new PersistChatAttachmentsError({
-                message: `Could not persist attachment ${attachment.name}.`,
-                cause,
-              }),
-          ),
-        );
-      return persisted;
-    }),
-    { concurrency: 2 },
-  );
-});
 
 function projectEntriesFailureContext(error: WorkspaceEntries.WorkspaceEntriesError): {
   readonly failure: ProjectEntriesFailure;
@@ -2508,6 +2516,17 @@ export const layerServerConfigWsRpc = (options: {
                 : { ...provider, mcpStartupFailures };
             });
 
+      // Everyone reading this config runs on the defaults, so everyone is told. Only a session
+      // that may change settings can act on the file's location.
+      const canWriteSettings = currentSession.scopes.includes(AuthSettingsWriteScope);
+      const currentSettingsIssues = serverSettings.getFileIssue.pipe(
+        Effect.map((issue): ReadonlyArray<SettingsRejectedIssue> => {
+          if (issue === undefined) return [];
+          const { path: _path, ...withoutPath } = issue;
+          return [canWriteSettings ? issue : withoutPath];
+        }),
+      );
+
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (loadOptions: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2523,6 +2542,7 @@ export const layerServerConfigWsRpc = (options: {
           keybindingsConfig,
           currentProviders,
           currentSettings,
+          settingsIssues,
           environment,
           auth,
           scratchWorkspaceRoot,
@@ -2540,6 +2560,7 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : providerRegistry.getProviders,
             currentSettings: serverSettings.getSettings,
+            settingsIssues: currentSettingsIssues,
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
@@ -2563,6 +2584,8 @@ export const layerServerConfigWsRpc = (options: {
           secretProviderCatalog,
         );
         const pstackSkills = yield* pstack.catalog;
+        const distributionDefaultAvailable =
+          yield* featureRuntime.distributionThreadPolicyDefaultAvailable;
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: loadOptions.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2604,13 +2627,19 @@ export const layerServerConfigWsRpc = (options: {
           homeDirectory: yield* HostProcess.HomeDirectory,
           keybindingsConfigPath: config.keybindingsConfigPath,
           keybindings: keybindingsConfig.keybindings,
-          issues: keybindingsConfig.issues,
+          issues: [...keybindingsConfig.issues, ...settingsIssues],
           providers,
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
           ...(featureRuntime.catalog.length > 0 &&
           currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { featurePlugins: featureRuntime.catalog }
             : {}),
+          ...(featureRuntime.distributionThreadPolicyDefault && {
+            distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault,
+          }),
+          ...(distributionDefaultAvailable !== undefined && {
+            distributionThreadPolicyDefaultAvailable: distributionDefaultAvailable,
+          }),
           ...(currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { pluginPreviews: true }
             : {}),
@@ -2907,6 +2936,7 @@ export const layerServerConfigWsRpc = (options: {
                 ? Stream.empty
                 : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              const providerPluginChanges = yield* subscribeProviderPluginChanges;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -3010,6 +3040,14 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
+              let sentSettingsIssues = serverConfig.issues.filter(
+                (issue) => issue.kind === "settings.rejected",
+              );
+              const changedSettingsIssues = Effect.map(currentSettingsIssues, (issues) => {
+                if (sameJsonValue(sentSettingsIssues, issues)) return {};
+                sentSettingsIssues = [...issues];
+                return { issues };
+              });
               const settingsUpdates = settingsChanges.pipe(
                 Stream.mapAccum(
                   () => serverConfig.settings.pstackEnabled,
@@ -3021,9 +3059,11 @@ export const layerServerConfigWsRpc = (options: {
                 ),
                 Stream.mapEffect(({ settings, changed }) =>
                   Effect.gen(function* () {
+                    const issues = yield* changedSettingsIssues;
                     if (changed)
                       return {
                         type: "pstackUpdated" as const,
+                        ...issues,
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
@@ -3035,6 +3075,7 @@ export const layerServerConfigWsRpc = (options: {
                       version: 1,
                       type: "settingsUpdated",
                       payload: {
+                        ...issues,
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
@@ -3046,8 +3087,32 @@ export const layerServerConfigWsRpc = (options: {
                 ),
               );
 
+              const featurePluginUpdates = currentSession.scopes.includes(
+                AuthOrchestrationReadScope,
+              )
+                ? featureRuntime.catalogChanges.pipe(
+                    Stream.mapEffect((featurePlugins) =>
+                      Effect.map(
+                        featureRuntime.distributionThreadPolicyDefaultAvailable,
+                        (distributionDefaultAvailable) => ({
+                          type: "featurePluginsUpdated" as const,
+                          featurePlugins,
+                          distributionDefaultAvailable,
+                        }),
+                      ),
+                    ),
+                  )
+                : Stream.empty;
+
+              const providerPluginUpdates = Stream.fromQueue(providerPluginChanges).pipe(
+                Stream.map(() => ({ type: "providerPluginsUpdated" as const })),
+              );
+
               const liveUpdates = Stream.merge(
-                keybindingsUpdates,
+                Stream.merge(
+                  keybindingsUpdates,
+                  Stream.merge(featurePluginUpdates, providerPluginUpdates),
+                ),
                 Stream.merge(
                   providerStatuses,
                   Stream.merge(
@@ -3744,6 +3809,7 @@ const layerWsRpc = (
         const config = yield* ServerConfig.ServerConfig;
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
+        const serverRestart = yield* ServerRestart.ServerRestart;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
         const peerLinks = yield* PeerLinks.PeerLinks;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -3763,7 +3829,15 @@ const layerWsRpc = (
         const skillsLibrary = yield* SkillsLibrary.SkillsLibrary;
         const secretCheck = yield* SecretCheck.SecretCheck;
         const providerPlugins = yield* ProviderPluginInstaller.ProviderPluginInstaller;
+        const pluginSettingsContext = yield* Effect.context<
+          | ServerSettings.ServerSettingsService
+          | SecretResolver.SecretResolver
+          | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator
+        >();
         const featureInstaller = yield* FeaturePluginInstaller.FeaturePluginInstaller;
+        const pluginCatalog = yield* PluginCatalog.PluginCatalog;
+        const settingsLock: typeof PluginSettingsLock.Service = (edit) =>
+          serverSettings.withSettingsSnapshot(() => edit);
         const peekabooAccess = yield* PeekabooAccess.PeekabooAccess;
         const installedFeatures = yield* FeatureRuntime.InstalledFeatures;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -3930,6 +4004,7 @@ const layerWsRpc = (
 
         const handlers = RemainingWsRpcGroup.of({
           [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
+          [WS_METHODS.pluginsGenerationUsage]: () => FeatureProviderDispatches.usageToday(sql),
           [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
           [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
           [WS_METHODS.pluginsPreviewWatch]: (input) =>
@@ -3992,6 +4067,15 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: (input) =>
             threadManagement
               .listThreadPolicyApprovals(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
+          [ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage]: (input) =>
+            threadManagement
+              .getThreadPolicyApprovalMessage(input, currentSession.scopes)
               .pipe(
                 Effect.provideService(
                   ServerEnvironment.ServerEnvironmentIdentity,
@@ -4661,6 +4745,7 @@ const layerWsRpc = (
           [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
           [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
           [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
+          [WS_METHODS.serverRestart]: () => serverRestart.request,
           [WS_METHODS.peerLinksList]: (_input) =>
             peerLinks.list.pipe(Effect.map((links) => ({ links }))),
           [WS_METHODS.peerLinksNames]: (_input) =>
@@ -4754,19 +4839,46 @@ const layerWsRpc = (
             ),
           [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
-          [WS_METHODS.serverManageFeatureCompanions]: (input) =>
-            PeekabooAccess.manageCompanions(input, {
-              installer: featureInstaller,
-              access: peekabooAccess,
-              previews: featurePreviews,
-            }).pipe(
+          [WS_METHODS.serverManageFeatureCompanions]: Effect.fnUntraced(function* (input) {
+            if (input.action === "retry") {
+              // A plugin started again must not find access the command line took away.
+              if (input.pluginId === PEEKABOO_PLUGIN_ID)
+                yield* peekabooAccess
+                  .revokeIfForgotten(featurePreviews.endPlugin(PEEKABOO_PLUGIN_ID))
+                  .pipe(
+                    Effect.mapError(
+                      ({ message }) => new FeatureCompanionManagementError({ message }),
+                    ),
+                  );
+              const outcome = yield* featureRuntime.retry(input.pluginId);
+              if (outcome !== "started")
+                return yield* new FeatureCompanionManagementError({
+                  message:
+                    outcome === "changed"
+                      ? "This plugin's saved release changed. Restart T3 Code to apply it."
+                      : "This plugin cannot be started again. Restart T3 Code.",
+                });
+            }
+            return yield* PeekabooAccess.manageCompanions(
+              input.action === "retry" ? { action: "status" } : input,
+              {
+                installer: featureInstaller,
+                access: peekabooAccess,
+                previews: featurePreviews,
+              },
+            ).pipe(
+              Effect.provideService(PluginSettingsLock, settingsLock),
+              input.action === "status" || input.action === "retry"
+                ? identity
+                : pluginCatalog.exclusive,
               Effect.mapError(
                 (error) =>
                   new FeatureCompanionManagementError({
                     message: error._tag === "PeekabooAccessError" ? error.message : error.problem,
                   }),
               ),
-            ),
+            );
+          }),
           [WS_METHODS.serverManagePeekabooAccess]: (input) =>
             PeekabooAccess.manage(input, {
               access: peekabooAccess,
@@ -4774,13 +4886,39 @@ const layerWsRpc = (
               installed: installedFeatures,
             }),
           [WS_METHODS.serverManageProviderPlugins]: (input) =>
-            providerPlugins
-              .manage(input)
-              .pipe(
-                Effect.mapError(
-                  ({ problem }) => new ProviderPluginManagementError({ message: problem }),
-                ),
+            providerPlugins.manage(input).pipe(
+              input.action === "status" ? identity : pluginCatalog.exclusive,
+              Effect.mapError(
+                ({ problem }) => new ProviderPluginManagementError({ message: problem }),
               ),
+            ),
+          [WS_METHODS.serverListPlugins]: ({ refresh }) =>
+            serverSettings.getSettings.pipe(
+              Effect.flatMap((settings) => pluginCatalog.list({ refresh, settings })),
+              Effect.mapError(({ message }) => new PluginCatalogError({ message })),
+            ),
+          [WS_METHODS.serverChangePlugins]: (input) =>
+            serverSettings.getSettings.pipe(
+              Effect.flatMap((settings) =>
+                pluginCatalog.change(input, {
+                  settings,
+                  beforeChange: PeekabooAccess.beforePluginChange({
+                    access: peekabooAccess,
+                    previews: featurePreviews,
+                  }),
+                }),
+              ),
+              Effect.provideService(PluginSettingsLock, settingsLock),
+              Effect.mapError(({ message }) => new PluginCatalogError({ message })),
+            ),
+          [WS_METHODS.serverReadPluginSettings]: (input) =>
+            ProviderPluginSettings.readPluginSettings(input).pipe(
+              Effect.provide(pluginSettingsContext),
+            ),
+          [WS_METHODS.serverChangePluginSettings]: (input) =>
+            ProviderPluginSettings.changePluginSettings(input).pipe(
+              Effect.provide(pluginSettingsContext),
+            ),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({
               traceFilePath: config.serverTracePath,
@@ -5582,6 +5720,7 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
+    const serverRestart = yield* ServerRestart.ServerRestart;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
     const pullRequests = yield* PullRequestService.PullRequestService;
@@ -5624,7 +5763,12 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
-              Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate),
+                  Layer.succeed(ServerRestart.ServerRestart, serverRestart),
+                ),
+              ),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
