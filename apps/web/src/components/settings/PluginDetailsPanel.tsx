@@ -42,7 +42,7 @@ import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
-import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
+import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
 import {
   OfficialBadge,
   PluginIcon,
@@ -163,7 +163,7 @@ function PluginDetails(props: ScopedProps) {
             </T>
           </p>
         )}
-        <PluginOptions {...props} />
+        <PluginOptions {...props} peekabooPlugin="absent" />
       </>
     );
   }
@@ -198,7 +198,7 @@ function PluginDetails(props: ScopedProps) {
         />
       ) : pluginId === PEEKABOO_PLUGIN_ID ? (
         // Access outlives the plugin, so it can still be turned off here.
-        <PluginOptions {...props} />
+        <PluginOptions {...props} peekabooPlugin="absent" />
       ) : null}
       {!plugin.installed && !plugin.available?.problem && api.canChange ? (
         <BeforeInstalling environmentLabel={label} />
@@ -317,15 +317,11 @@ function PluginSummary({
                   {installed.enabled ? gt`Disable` : gt`Enable`}
                 </Button>
               </>
-            ) : (
-              <Button
-                size="sm"
-                disabled={locked || !available || available.problem !== undefined}
-                onClick={() => actions.install(plugin)}
-              >
+            ) : available && available.problem === undefined ? (
+              <Button size="sm" disabled={locked} onClick={() => actions.install(plugin)}>
                 {installing ? gt`Installing…` : gt({ context: "verb, installs a plugin" })`Install`}
               </Button>
-            )}
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -491,11 +487,16 @@ function InstalledPluginOptions(
           actions={actions}
         />
       ) : null}
-      <PluginOptions {...props} />
+      <PluginOptions {...props} peekabooPlugin={enabled ? "enabled" : "disabled"} />
       {plugin.kind === "feature" && pages.length === 0 && (!enabled || catalog.restartRequired) ? (
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
           {enabled ? (
             <T>If this plugin has more options, they appear here after the restart.</T>
+          ) : plugin.pluginId === PEEKABOO_PLUGIN_ID ? (
+            <T>
+              Disabling Peekaboo also turned off its access. After you enable the plugin and
+              restart, turn access on again.
+            </T>
           ) : (
             <T>Enable this plugin to change its options. Your saved options are kept.</T>
           )}
@@ -517,7 +518,8 @@ function PluginOptions({
   threadId,
   resultKey,
   environment,
-}: ScopedProps) {
+  peekabooPlugin,
+}: ScopedProps & { readonly peekabooPlugin?: PeekabooPluginState }) {
   const pages = useSettingsPages().filter((page) => page.pluginId === pluginId);
   const peekaboo = useToolsSettingsEnvironments().get("peekaboo-access");
   return (
@@ -548,6 +550,7 @@ function PluginOptions({
         <PeekabooAccessSettings
           environmentId={environment.environmentId}
           environmentLabel={environment.label}
+          plugin={peekabooPlugin}
         />
       ) : null}
     </>

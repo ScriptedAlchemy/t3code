@@ -398,11 +398,11 @@ const AvailableRow = memo(function AvailableRow({
       description={plugin.description}
       status={problem}
     >
-      {canChange ? (
+      {canChange && problem === undefined ? (
         <Button
           size="xs"
           variant="outline"
-          disabled={pending !== null || problem !== undefined || catalog.overridden[plugin.kind]}
+          disabled={pending !== null || catalog.overridden[plugin.kind]}
           aria-label={gt`Install ${{ plugin: plugin.title }}`}
           onClick={() => actions.install(plugin)}
         >
