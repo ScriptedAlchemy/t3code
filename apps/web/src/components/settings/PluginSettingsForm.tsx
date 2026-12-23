@@ -1,5 +1,6 @@
 import {
   isSecretReference,
+  MAX_PLUGIN_SETTINGS_TEXT_LENGTH,
   type EnvironmentId,
   type PluginSettings,
   type PluginSettingsChangeResult,
@@ -90,7 +91,18 @@ export function PluginSettingsForm({
     );
   }
   // A replaced key looks the same as the old one here, so every save ends what was tested before.
-  const change = async (edit: PluginSettingsEdit) => {
+  const change: SettingsApi["change"] = async (edit) => {
+    const values =
+      edit.action === "set" ? [edit.value] : "values" in edit ? Object.values(edit.values) : [];
+    if (
+      values.some(
+        (value) => typeof value === "string" && value.length > MAX_PLUGIN_SETTINGS_TEXT_LENGTH,
+      )
+    )
+      return {
+        ok: false,
+        message: gt`Use at most ${{ count: MAX_PLUGIN_SETTINGS_TEXT_LENGTH }} characters.`,
+      };
     setTests({});
     const result = await api.change(edit);
     setTests({});
