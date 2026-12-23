@@ -41,6 +41,11 @@ import {
   projectServerFeatures,
 } from "@t3tools/plugin-api/feature-release";
 import { validateRemoteProviderUrl } from "@t3tools/plugin-api/release";
+import {
+  findInstallRecord,
+  readSavedRegistries,
+  releaseSource,
+} from "@t3tools/plugin-api/provider-sources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -55,7 +60,6 @@ import * as Schema from "effect/Schema";
 
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { forgetPluginPermissions, PluginSettingsLock } from "./pluginPermissions.ts";
-import { findInstallRecord, readInstallRecords, releaseSource } from "./PluginRegistries.ts";
 import { readCompanionCatalog } from "./companionCatalog.ts";
 import {
   type ExpectedRelease,
@@ -417,7 +421,10 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     if (updated.length === 0 || changesSource === false) return new Set<string>();
     if (changesSource) return new Set(updated.map(({ release }) => release.pluginId));
     // Unreadable records cannot vouch for an update.
-    const records = yield* readInstallRecords(stateDir).pipe(Effect.orElseSucceed(() => undefined));
+    const records = yield* readSavedRegistries(stateDir).pipe(
+      Effect.map(({ installs }) => installs),
+      Effect.orElseSucceed(() => undefined),
+    );
     return new Set(
       updated.flatMap(({ old, release }) =>
         records &&

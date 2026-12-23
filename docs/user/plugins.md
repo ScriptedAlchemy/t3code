@@ -25,7 +25,7 @@ that account in **Settings → Providers**, at the setting to change.
 Open a plugin from the list to see its options and what uses it. Settings search finds plugins, also
 ones you haven't installed, and the options of installed ones.
 
-- **Disable** turns a plugin off and keeps its options. If provider accounts depend on it, T3 Code
+- **Disable** turns a plugin off and keeps its options and its permission to use your accounts. If provider accounts depend on it, T3 Code
   names them first. Disabling Peekaboo also turns off the access you gave it, so turn that
   on again after you enable the plugin and restart.
 - **Uninstall** deletes it, and rolling back can't restore it. Account settings and data the
@@ -41,6 +41,11 @@ ones you haven't installed, and the options of installed ones.
 - **Update** switches to the version the source offers. Check the version shown beside yours
   first, because a source can offer an older release. Updates never install by themselves, and a
   disabled plugin stays disabled.
+- **Needs confirmation** means a provider plugin comes from another source than before, and could use
+  accounts you already have. It doesn't run. Open it and check the address of its source first,
+  because a source chooses its own name. **Allow accounts** lets it use those accounts and run with
+  full access after a restart. You can also uninstall it. Nothing is deleted while it waits. T3 Code
+  can't count sign-ins kept outside it, such as those of a provider's own command line tool.
 - **Files changed** means the source replaced the files of the version you installed. Your copy is
   not affected. Find out why before you accept the new files.
 - **Roll back**, in the menu beside **Check for updates**, undoes the last change, such as

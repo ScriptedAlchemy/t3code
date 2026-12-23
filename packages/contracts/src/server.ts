@@ -1195,6 +1195,8 @@ export const ServerProviderPlugin = Schema.Struct({
   hostApiVersion: TrimmedNonEmptyString,
   driverKinds: Schema.Array(ProviderDriverKind),
   available: Schema.Boolean,
+  /** The plugin comes from a new source and waits for the user. Written for users. */
+  heldReason: Schema.optionalKey(Schema.String),
 });
 export type ServerProviderPlugin = typeof ServerProviderPlugin.Type;
 

@@ -302,8 +302,11 @@ describe("DesktopBackendConfiguration", () => {
         const first = yield* configuration.resolvePrimary;
         yield* fs.remove(activation);
         const second = yield* configuration.resolvePrimary;
+        yield* environment.refreshActivations;
+        const requested = yield* configuration.resolvePrimary;
 
         assert.deepStrictEqual(first.bootstrap.featureActivation, pin);
+        assert.equal(requested.bootstrap.featureActivation, "none");
         const bootstrapJson = Schema.fromJsonString(DesktopBackendBootstrap);
         const encoded = yield* Schema.encodeEffect(bootstrapJson)(second.bootstrap);
         const decoded = yield* Schema.decodeEffect(bootstrapJson)(encoded);

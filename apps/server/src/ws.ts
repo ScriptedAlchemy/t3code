@@ -76,6 +76,7 @@ import {
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
+  ProviderInstanceId,
   type RpcScopeAuthorization,
   type ScheduledTaskListResult,
   WorkflowRequestError,
@@ -263,6 +264,7 @@ import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as ProviderPluginSettings from "./plugins/ProviderPluginSettings.ts";
+import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./plugins/PluginCatalog.ts";
 import { PluginSettingsLock } from "./plugins/pluginPermissions.ts";
@@ -270,7 +272,7 @@ import { PEEKABOO_PLUGIN_ID } from "./plugins/Peekaboo.ts";
 import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import type * as ProviderInstanceRegistryMutator from "./provider/ProviderInstanceRegistryMutator.ts";
+import * as ProviderInstanceRegistryMutator from "./provider/ProviderInstanceRegistryMutator.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -457,12 +459,13 @@ interface ProviderPluginsUpdated {
 
 /** Signals each saved plugin option, which can add or remove a choice accounts have. */
 const subscribeProviderPluginChanges = Effect.gen(function* () {
-  const { preparedInputs } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const { preparedInputs, held } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
   const changes = yield* Queue.sliding<void>(1);
   const notify = () => {
     Queue.offerUnsafe(changes, undefined);
   };
-  for (const { onChange } of preparedInputs?.pluginSettings?.values() ?? []) {
+  const sources = [...(preparedInputs?.pluginSettings?.values() ?? []), ...(held ? [held] : [])];
+  for (const { onChange } of sources) {
     yield* Effect.acquireRelease(
       Effect.sync(() => onChange.add(notify)),
       () => Effect.sync(() => onChange.delete(notify)),
@@ -3834,6 +3837,24 @@ const layerWsRpc = (
           | SecretResolver.SecretResolver
           | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator
         >();
+        const { held } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+        const rememberAccounts =
+          Option.getOrUndefined(
+            yield* Effect.serviceOption(ProviderPluginSource.ProviderPluginSource),
+          )?.rememberAccounts ?? Effect.void;
+        /** The accounts a plugin kept waiting now say that they need the restart. */
+        const markProviderAllowed = Effect.fnUntraced(function* (
+          pluginId: string,
+          { providerInstances }: ContractServerSettings,
+        ) {
+          held?.allow(pluginId);
+          const instances = yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
+          yield* instances.rebuild(
+            Object.entries(providerInstances).flatMap(([id, { driver }]) =>
+              held?.reason(driver) ? [ProviderInstanceId.make(id)] : [],
+            ),
+          );
+        }, Effect.provide(pluginSettingsContext));
         const featureInstaller = yield* FeaturePluginInstaller.FeaturePluginInstaller;
         const pluginCatalog = yield* PluginCatalog.PluginCatalog;
         const settingsLock: typeof PluginSettingsLock.Service = (edit) =>
@@ -4900,13 +4921,21 @@ const layerWsRpc = (
           [WS_METHODS.serverChangePlugins]: (input) =>
             serverSettings.getSettings.pipe(
               Effect.flatMap((settings) =>
-                pluginCatalog.change(input, {
-                  settings,
-                  beforeChange: PeekabooAccess.beforePluginChange({
-                    access: peekabooAccess,
-                    previews: featurePreviews,
-                  }),
-                }),
+                pluginCatalog
+                  .change(input, {
+                    settings,
+                    beforeChange: PeekabooAccess.beforePluginChange({
+                      access: peekabooAccess,
+                      previews: featurePreviews,
+                    }),
+                  })
+                  .pipe(
+                    Effect.tap(() =>
+                      input.action === "allowAccounts"
+                        ? markProviderAllowed(input.pluginId, settings)
+                        : Effect.void,
+                    ),
+                  ),
               ),
               Effect.provideService(PluginSettingsLock, settingsLock),
               Effect.mapError(({ message }) => new PluginCatalogError({ message })),
@@ -4918,6 +4947,8 @@ const layerWsRpc = (
           [WS_METHODS.serverChangePluginSettings]: (input) =>
             ProviderPluginSettings.changePluginSettings(input).pipe(
               Effect.provide(pluginSettingsContext),
+              // Its own keys count as an account, and are in no settings that are watched.
+              Effect.tap(() => rememberAccounts),
             ),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({
