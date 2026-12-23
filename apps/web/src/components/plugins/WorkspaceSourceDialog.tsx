@@ -10,17 +10,20 @@ import type { WorkspaceSourceLocation, WorkspaceSourceResult } from "@t3tools/pl
 import { VirtualizedFile } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
-import { lazy, Suspense, use, useLayoutEffect, useRef } from "react";
+import { lazy, Suspense, use, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { useAtomSubscribe } from "@effect/atom-react";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { subscribeProjects } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import { HiddenThreadContext } from "../chat/backgroundThread";
 import { FILE_LINK_REVEAL_ATTRIBUTE } from "../files/fileSurfaceChrome";
+import { TitleWithProject, useOtherProjectName } from "../chat/otherProjectName";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 const ReadOnlySourcePreview = lazy(() => import("../files/ReadOnlySourcePreview"));
@@ -67,6 +70,7 @@ type Destination = Source & {
   id: number;
   origin: Origin;
   settle: (outcome: Outcome) => void;
+  isPending: () => boolean;
   /** While the dialog is on screen, the way back waits until it has left the document. */
   setShown: (shown: boolean) => void;
   /** Returns to the origin if this source was closed rather than replaced; false otherwise. */
@@ -139,14 +143,19 @@ function originIsCurrent(source: Destination) {
 function returnToOrigin(source: Destination) {
   if (!originIsCurrent(source)) return;
   const { origin } = source;
+  const doc = origin.view.document;
+  const { invoker } = origin;
   if (origin.panel !== null && origin.surfaceId !== null) {
     const panels = useRightPanelStore.getState();
     const active = selectActiveRightPanelSurface(panels.byThreadKey, origin.panel);
-    // Not a new user action: the user is going back, and focus goes to the control below.
-    if (active?.id !== origin.surfaceId) panels.revealSurface(origin.panel, origin.surfaceId);
+    if (active?.id !== origin.surfaceId) {
+      // Not a new user action: the user is going back, and focus goes to the control below.
+      panels.revealSurface(origin.panel, origin.surfaceId);
+      // Showing the side chat unmounted the panel, so its control has to mount again first.
+      if (invoker && !invoker.isConnected && doc.hasFocus())
+        requestWorkspaceFocus({ area: "panel" }, doc);
+    }
   }
-  const doc = origin.view.document;
-  const { invoker } = origin;
   if (
     invoker?.isConnected &&
     invoker.ownerDocument === doc &&
@@ -193,6 +202,7 @@ export function revealWorkspaceSource(source: Source, reveal: () => void | Promi
       id: ++nextDestinationId,
       origin,
       settle,
+      isPending: () => pending,
       setShown: (value) => {
         shown = value;
       },
@@ -210,6 +220,12 @@ export function revealWorkspaceSource(source: Source, reveal: () => void | Promi
       settle("unavailable");
     }
   });
+}
+
+/** Ends a source that has not appeared yet, for a later choice in the same window. */
+export function supersedePendingSource(view: Window) {
+  const { source } = useDestination.getState();
+  if (source?.view === view && source.isPending()) source.settle("superseded");
 }
 
 export function WorkspaceSourceDialog(
@@ -250,11 +266,18 @@ function SourceDialog({ source }: { source: Destination }) {
     revalidate,
   );
   useAtomSubscribe(serverEnvironment.configValueAtom(source.target.environmentId), revalidate);
+  // Another project's source stays open over its page, so its project can go away on its own.
+  const isCurrent = useSyncExternalStore(subscribeProjects, source.isCurrent);
   const readFiles = useEnvironmentScope(source.target.environmentId, AuthFilesystemReadScope);
   const readThreads = useEnvironmentScope(source.target.environmentId, AuthOrchestrationReadScope);
+  const project = useOtherProjectName(
+    source.target.environmentId,
+    source.projectId,
+    source.origin.projectId,
+  );
   const mounted = useRef<Destination | null>(null);
   const revealed = useRef<Destination | null>(null);
-  const available = readFiles && readThreads && source.isCurrent();
+  const available = readFiles && readThreads && isCurrent;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retires the host navigation when the owner leaves or loses access
   useLayoutEffect(() => {
     if (available) {
@@ -271,6 +294,14 @@ function SourceDialog({ source }: { source: Destination }) {
   }, [source, available]);
   if (!available) return null;
   const { line, review } = source;
+  const title = [
+    gt`Read-only`,
+    review && `${review.host}/${review.repository}#${review.number}`,
+    review && `${review.side}@${review.commit.slice(0, 12)}`,
+    line ? `${source.path}:${line}` : source.path,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const revealLine: FileOptions<unknown, undefined>["onPostRender"] = (node, instance, phase) => {
     if (phase === "unmount") return;
     if (line === undefined) {
@@ -319,13 +350,7 @@ function SourceDialog({ source }: { source: Destination }) {
       >
         <div className="px-4 py-3 pr-12">
           <DialogTitle>
-            <span className="block truncate">
-              {gt`Read-only`} ·{" "}
-              {review &&
-                `${review.host}/${review.repository}#${review.number} · ${review.side}@${review.commit.slice(0, 12)} · `}
-              {source.path}
-              {line ? `:${line}` : ""}
-            </span>
+            <TitleWithProject stacked title={title} project={project} />
           </DialogTitle>
         </div>
         <Suspense fallback={null}>

@@ -11,6 +11,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
@@ -53,12 +54,20 @@ const THREAD_MESSAGE = "The release opens and shows this thread.";
 const STEP_TIMEOUT_MS = 60_000;
 
 const { values } = NodeUtil.parseArgs({
+  allowNegative: true,
   options: {
     executable: { type: "string" },
+    // The packaging workflow knows when the mounted Intel app runs on Apple silicon.
+    rosetta: { type: "boolean", default: false },
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
     "server-entry": { type: "string" },
     "artifacts-dir": { type: "string" },
+    // A Mac runner can share a login keychain with an installed copy of T3.
+    isolated: {
+      type: "boolean",
+      default: HostProcess.Platform.defaultValue() === "darwin" || !process.env.CI,
+    },
     "federated-grok": { type: "boolean", default: false },
     "grok-server-unavailable": { type: "boolean", default: false },
     "index-companion-sha256": { type: "string" },
@@ -77,7 +86,8 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--rosetta] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
+      "--isolated gives the app a mock keychain and a temporary home. This is the default on macOS and outside CI. A test build using the login keychain can block on a macOS password prompt. --no-isolated tests the real keychain. The installed and remote provider fixtures are always isolated.",
   );
 const installedFixture = values["installed-provider-fixture"];
 const indexPin = values["index-companion-sha256"];
@@ -175,29 +185,33 @@ const seededAccounts = {
 const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
   new Promise<string>((resolve, reject) => {
     let output = "";
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.stderr?.off("data", onData);
+      child.off("exit", onExit);
+      child.off("error", onError);
+    };
     const onData = (chunk: Buffer) => {
-      process.stderr.write(chunk);
       output += chunk.toString();
       const match = /DevTools listening on (ws:\/\/\S+)/.exec(output);
       if (match?.[1]) {
-        clearTimeout(timer);
-        child.off("exit", onExit);
+        cleanup();
         resolve(match[1]);
       }
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      clearTimeout(timer);
+      cleanup();
       reject(new Error(`The app exited (code ${code}, signal ${signal}) before DevTools opened.`));
     };
-    const onError = (error: Error) => {
-      clearTimeout(timer);
-      child.off("exit", onExit);
-      reject(error);
+    const onError = (cause: Error) => {
+      cleanup();
+      reject(cause);
     };
     const timer = setTimeout(() => {
-      child.off("exit", onExit);
+      cleanup();
       reject(new Error(`DevTools did not open within ${STEP_TIMEOUT_MS}ms.`));
     }, STEP_TIMEOUT_MS);
+    child.stderr?.pipe(process.stderr, { end: false });
     child.stderr?.on("data", onData);
     child.once("exit", onExit);
     child.once("error", onError);
@@ -210,9 +224,10 @@ let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefi
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
 const rendererErrors: string[] = [];
 const scoringScope = checksScoring ? await Effect.runPromise(Scope.make()) : undefined;
-const isolatedHome = stockFixture
-  ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
-  : { args: [], env: {} };
+const isolatedHome =
+  values.isolated || stockFixture
+    ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
+    : { args: [], env: {} };
 try {
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
   const scoringModel = scoringScope
@@ -232,6 +247,7 @@ try {
               enabled: true,
             },
           },
+          pluginGeneration: { [scoringIdentity.pluginId]: { enabled: true } },
         }),
       }),
     );
@@ -289,13 +305,16 @@ try {
     }
     step = "registering the fixture with the packaged CLI";
     const executableDir = NodePath.dirname(NodePath.resolve(executable));
+    const resourcesDir = NodePath.join(
+      executableDir,
+      NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
+    );
+    // Windows packages keep the server in its own archive.
+    const archive = NodeFS.existsSync(NodePath.join(resourcesDir, "server.asar"))
+      ? "server.asar"
+      : "app.asar";
     const serverEntry =
-      values["server-entry"] ??
-      NodePath.join(
-        executableDir,
-        NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
-        "app.asar/apps/server/dist/bin.mjs",
-      );
+      values["server-entry"] ?? NodePath.join(resourcesDir, archive, "apps/server/dist/bin.mjs");
     const install = (command: string[]) =>
       NodeUtil.promisify(NodeChildProcess.execFile)(
         NodePath.resolve(executable),
@@ -314,10 +333,10 @@ try {
           },
         },
       );
-    await install(args);
+    await install([...args, "--allow-accounts"]);
     if (indexPin) {
       step = "installing the packaged index companion";
-      const source = NodePath.join(executableDir, "resources", "feature-companion");
+      const source = NodePath.join(resourcesDir, "feature-companion");
       const enable = (pin: string) =>
         install(["feature", "enable", source, "--manifest-sha256", pin]);
       await NodeAssert.rejects(
@@ -398,10 +417,13 @@ try {
   try {
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
-    await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
+    // On an M1 Pro, Rosetta took nearly four minutes to show the sidebar and
+    // over a minute more to finish navigating after the click.
+    const threadTimeout = values.rosetta ? 180_000 : STEP_TIMEOUT_MS;
+    await thread.waitFor({ timeout: values.rosetta ? 360_000 : STEP_TIMEOUT_MS });
     step = "opening the thread";
-    await thread.click();
-    await page.getByText(THREAD_MESSAGE).waitFor({ timeout: STEP_TIMEOUT_MS });
+    await thread.click({ timeout: threadTimeout });
+    await page.getByText(THREAD_MESSAGE).waitFor({ timeout: threadTimeout });
 
     if (indexPin) {
       step = "running the packaged index helper";
@@ -890,22 +912,36 @@ ${scoringSeed.resultText}
       if (remoteFixture && fixtureArtifacts) {
         step = "managing the live provider in Settings";
         await settings.getByRole("button", { name: "Plugins", exact: true }).click();
-        const plugins = page.getByRole("dialog", { name: "Provider plugins", exact: true });
-        const fixture = plugins.getByRole("listitem").filter({ hasText: "t3/reference-provider" });
-        await fixture.getByText("Reference Provider", { exact: true }).waitFor();
-        await fixture.getByText("Example federated provider", { exact: false }).waitFor();
-        await plugins.getByRole("button", { name: "Disable all" }).click();
-        await fixture.getByText("Disabled", { exact: true }).waitFor();
-        await plugins.getByRole("button", { name: "Roll back" }).click();
-        await fixture.getByText("Enabled", { exact: true }).waitFor();
-        const url = plugins.getByLabel("Plugin URL");
-        await url.fill(fixtureArtifacts.providerUrl);
-        await plugins.getByRole("button", { name: "Add plugin" }).click();
-        await url.and(plugins.locator(":placeholder-shown")).waitFor();
+        const openFixture = () =>
+          settings.getByRole("link", { name: "Reference Provider", exact: true }).click();
+        const openList = () =>
+          settings
+            .getByRole("navigation", { name: "Settings breadcrumb" })
+            .getByRole("link", { name: "Plugins", exact: true })
+            .click();
+        const confirm = (name: string) =>
+          page.getByRole("alertdialog").getByRole("button", { name, exact: true }).click();
+        await openFixture();
+        await settings.getByText("Example federated provider", { exact: false }).waitFor();
+        await settings.getByRole("button", { name: "Disable", exact: true }).click();
+        // The saved account depends on this plugin, so disabling it names the account first.
+        await confirm("Disable");
+        await settings.getByRole("button", { name: "Enable", exact: true }).waitFor();
+        await openList();
+        await settings.getByRole("button", { name: "More plugin actions" }).click();
+        await page.getByRole("menuitem", { name: "Roll back provider plugins" }).click();
+        await confirm("Roll back");
+        await settings.getByText("Disabled", { exact: true }).waitFor({ state: "hidden" });
+        await settings.getByRole("button", { name: "Add source", exact: true }).click();
+        const source = page.getByRole("dialog", { name: "Add a plugin source", exact: true });
+        await source.getByLabel("Address").fill(fixtureArtifacts.providerUrl);
+        await source.getByRole("button", { name: "Continue", exact: true }).click();
+        const install = page.getByRole("dialog", { name: "Install this plugin?", exact: true });
+        await install.getByRole("button", { name: "Install plugin", exact: true }).click();
+        await install.waitFor({ state: "hidden" });
         NodeFS.mkdirSync(artifactsDir, { recursive: true });
         await page.screenshot({ path: NodePath.join(artifactsDir, "provider-plugins.png") });
-        await plugins.getByRole("button", { name: "Done" }).click();
-        await plugins.waitFor({ state: "hidden" });
+        await settings.getByRole("button", { name: "Providers", exact: true }).click();
       }
       await settings.getByRole("button", { name: `Select ${accountName}`, exact: true }).click();
       const fieldNames = checksFixture ? ["Endpoint", "Model", "Account note"] : [];

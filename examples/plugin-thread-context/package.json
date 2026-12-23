@@ -27,6 +27,18 @@
       "types": "./src/serviceProviderServer.ts",
       "import": "./src/serviceProviderServer.ts"
     },
+    "./conversation-metadata": {
+      "types": "./src/conversationMetadata.ts",
+      "import": "./src/conversationMetadata.ts"
+    },
+    "./draft-metadata": {
+      "types": "./src/draftMetadata.ts",
+      "import": "./src/draftMetadata.ts"
+    },
+    "./policy-recovery-metadata": {
+      "types": "./src/policyRecoveryMetadata.ts",
+      "import": "./src/policyRecoveryMetadata.ts"
+    },
     "./thread-routing-metadata": {
       "types": "./src/threadRoutingMetadata.ts",
       "import": "./src/threadRoutingMetadata.ts"
@@ -50,6 +62,14 @@
     "./server": {
       "types": "./src/server.ts",
       "import": "./src/server.ts"
+    },
+    "./project-reads-metadata": {
+      "types": "./src/projectReadsMetadata.ts",
+      "import": "./src/projectReadsMetadata.ts"
+    },
+    "./project-reads-server": {
+      "types": "./src/projectReadsServer.ts",
+      "import": "./src/projectReadsServer.ts"
     },
     "./preview-metadata": {
       "types": "./src/previewMetadata.ts",
@@ -82,9 +102,12 @@
   },
   "scripts": {
     "build:node-services": "rslib build --config rslib.node-services.config.ts",
+    "build:project-reads": "rslib build --config rslib.project-reads-node.config.ts",
     "build:thread-policy": "rslib build --config rslib.thread-policy-node.config.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction.config.ts && rslib build --config rslib.scoring.config.ts",
+    "build:conversation": "rslib build --config rslib.conversation-node.config.ts && rslib build --config rslib.draft-web.config.ts",
+    "build:policy-recovery": "rslib build --config rslib.policy-recovery-node.config.ts",
     "build:preview": "rslib build --config rslib.preview-node.config.ts",
     "build:thread-routing": "rslib build --config rslib.thread-routing-node.config.ts",
     "build:thread-continuation": "rslib build --config rslib.thread-continuation-node.config.ts",

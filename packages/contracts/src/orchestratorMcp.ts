@@ -657,7 +657,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
-  /** With `steered`: whether the provider has read the message yet. */
+  /** With `steered`: whether the provider has confirmed reading the message. False means unknown. */
   read: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
@@ -1064,6 +1064,10 @@ const RequestSecretFields = Schema.Array(
   );
 
 export const OrchestratorMcpRequestSecretInput = Schema.Struct({
+  browserUseId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))).annotate({
+    description:
+      "useId from preview_prepare_credential. The secretRef then works only with preview_fill_credential.",
+  }),
   label: TrimmedNonEmptyString.annotate({
     description: "Card title, such as 'GitHub webhook secret'.",
   }),

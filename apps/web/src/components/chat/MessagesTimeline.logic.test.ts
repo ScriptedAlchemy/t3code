@@ -1,7 +1,11 @@
 import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
   CheckpointRef,
+  CommandId,
+  EnvironmentId,
   NodeId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderTurnId,
@@ -10,6 +14,7 @@ import {
   RuntimeRequestId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
+  threadPolicySummaryOf,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import {
@@ -3827,6 +3832,126 @@ it("keeps compacted reasoning entries visible in work groups when textOmitted is
     }),
   ).toBe(true);
 });
+
+it.each([
+  ["showAll", ["pending", "declined", "ordinary"]],
+  ["hideSuccessful", ["pending", "declined", "ordinary"]],
+  ["hideAll", ["pending", "declined", "ordinary"]],
+  ["zen", ["pending"]],
+] as const)(
+  "shows delivery warnings, errors and pending policy approvals without expansion under %s",
+  (toolCallVisibility, expected) => {
+    const threadId = ThreadId.make("policy-approval");
+    const runId = RunId.make("policy-approval-run");
+    const at = DateTime.makeUnsafe("2026-01-01T00:00:01Z");
+    const requestedAt = DateTime.formatIso(at);
+    const base = (id: string, ordinal: number) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: null,
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+    });
+    const command = (id: string, ordinal: number): OrchestrationV2TurnItem => ({
+      ...base(id, ordinal),
+      runId,
+      type: "command_execution",
+      input: "pwd",
+      exitCode: 0,
+    });
+    const approval = (
+      status: "pending" | "declined",
+      ordinal: number,
+    ): OrchestrationV2TurnItem => ({
+      ...base(status, ordinal),
+      runId: null,
+      type: "system_notice",
+      message: "Run the proposed review.",
+      policyApproval: {
+        id: `approval:${status}`,
+        scope: {
+          environmentId: EnvironmentId.make("environment"),
+          projectId: ProjectId.make("project"),
+          threadId,
+        },
+        sourceCommandId: CommandId.make(`source:${status}`),
+        binding: threadPolicySummaryOf(BUILTIN_CHAT_POLICY_BINDING),
+        digest: "digest",
+        summary: "Run the proposed review.",
+        status,
+        requestedAt,
+        expiresAt: "2026-01-02T00:00:00Z",
+      },
+    });
+    const items: OrchestrationV2TurnItem[] = [
+      command("before", 1),
+      approval("pending", 2),
+      approval("declined", 3),
+      { ...base("ordinary", 4), runId: null, type: "system_notice", message: "Ordinary notice" },
+      command("after", 5),
+      {
+        ...base("steer", 6),
+        runId,
+        type: "system_notice",
+        title: "Steer delivery not confirmed",
+        message: "Check the steer.",
+      },
+      {
+        ...base("prompt", 7),
+        runId,
+        type: "system_notice",
+        title: "Message delivery not confirmed",
+        message: "Check the prompt.",
+      },
+      {
+        ...base("failed-prompt", 8),
+        runId,
+        type: "error",
+        status: "failed",
+        failure: {
+          class: "transport_error",
+          code: null,
+          retryable: false,
+          message: "Delivery uncertain.",
+        },
+      },
+    ];
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items.map((item, position) => ({
+          position,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: item.id,
+          item,
+        })),
+        optimisticMessages: [],
+      }),
+      latestRun: { runId, status: "completed", startedAt: requestedAt, completedAt: requestedAt },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility,
+    });
+    expect(
+      rows.flatMap((row) =>
+        row.kind === "work" && !row.isExpandedToolGroup
+          ? row.groupedEntries.flatMap((entry) =>
+              entry.itemType === "system_notice" || entry.itemType === "error" ? [entry.id] : [],
+            )
+          : [],
+      ),
+    ).toEqual([...expected, "steer", "prompt", "failed-prompt"]);
+  },
+);
 
 describe("deferredTurn anchors under toolCallVisibility", () => {
   const threadId = ThreadId.make("thread-deferred-turn-vis");

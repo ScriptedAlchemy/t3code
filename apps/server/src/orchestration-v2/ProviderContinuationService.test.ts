@@ -30,10 +30,15 @@ import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import {
+  makeProviderThread,
+  providerThreadUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
+const previousInstanceId = ProviderInstanceId.make("claudeAgent");
 const modelSelection = { instanceId, model: "gpt-5.4" };
 const projectId = ProjectId.make("project:provider-continuation");
 const threadId = ThreadId.make("thread:provider-continuation");
@@ -136,6 +141,135 @@ describe("ProviderContinuationService", () => {
       assert.equal(message.text, "Delegated task completed.");
       assert.deepEqual(message.notification, notification);
     }).pipe(Effect.provide(harnessLayer("continuation-message-text")), Effect.scoped),
+  );
+
+  it.effect.each([
+    { name: "after a handoff", selected: "codex", dropped: true },
+    { name: "returning to it", selected: "claudeAgent", dropped: false },
+    { name: "returning to a newer session", selected: "claudeAgent", newer: true, dropped: true },
+    {
+      name: "returning past a newer subagent session",
+      selected: "claudeAgent",
+      newer: true,
+      owned: true,
+      dropped: false,
+    },
+    { name: "a queued pick sends its text back", selected: "codex", queued: true, dropped: true },
+  ] as const)(
+    "drops a session's wake unless its run will drain it: $name",
+    ({ name, selected, newer = false, owned = false, queued = false, dropped }) =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const selectedInstance = ProviderInstanceId.make(selected);
+        const current = makeProviderThread(
+          threadId,
+          ProviderThreadId.make("provider-thread:current"),
+          now,
+          { driver, providerInstanceId: instanceId, lastRunOrdinal: 3 },
+        );
+        const replaced = makeProviderThread(threadId, providerThreadId, now, {
+          driver,
+          providerInstanceId: previousInstanceId,
+        });
+        yield* createThread(threadId);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        yield* sink.write({
+          events: [
+            providerThreadUpdatedEvent("evt:replaced-session", replaced),
+            ...(newer
+              ? [
+                  providerThreadUpdatedEvent(
+                    "evt:newer-session",
+                    makeProviderThread(
+                      threadId,
+                      ProviderThreadId.make("provider-thread:newer"),
+                      now,
+                      {
+                        driver,
+                        providerInstanceId: previousInstanceId,
+                        lastRunOrdinal: 2,
+                        ...(owned && { ownerNodeId: NodeId.make("node:subagent") }),
+                      },
+                    ),
+                  ),
+                ]
+              : []),
+            providerThreadUpdatedEvent("evt:current-session", current),
+            {
+              id: EventId.make("evt:selection"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                ...thread,
+                activeProviderThreadId: current.id,
+                providerInstanceId: selectedInstance,
+                modelSelection: { ...modelSelection, instanceId: selectedInstance },
+              },
+            },
+          ],
+        });
+
+        if (queued) {
+          const message = {
+            threadId,
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          } as const;
+          yield* orchestrator.dispatch({
+            ...message,
+            type: "message.dispatch",
+            commandId: CommandId.make("command:active"),
+            messageId: MessageId.make("message:active"),
+            text: "Active.",
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* orchestrator.dispatch({
+            ...message,
+            type: "message.dispatch",
+            commandId: CommandId.make("command:queued-pick"),
+            messageId: MessageId.make("message:queued-pick"),
+            text: "Queued.",
+            modelSelection: { ...modelSelection, instanceId: previousInstanceId },
+            dispatchMode: { type: "queue_after_active" },
+          });
+        }
+
+        const wasDropped = yield* Ref.make(false);
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        const request = { threadId, providerThreadId, driver, detail: "Command completed." };
+        const nextCommitted = yield* awaitEvent(
+          (event) => event.type === "message.updated" && event.payload.text === "Next.",
+        );
+        yield* requests.offer({ ...request, dropWake: () => Ref.set(wasDropped, true) });
+        // A thread's requests run in order, so the wake is handled once the next one commits.
+        yield* requests.offer({ ...request, detail: "Next.", delivery: "message_text" });
+        yield* Fiber.join(nextCommitted);
+
+        const { messages, runs } = yield* orchestrator.getThreadProjection(threadId);
+        const wake = messages.find(({ text }) => text === "Command completed.");
+        if (queued) {
+          const run = runs.find(({ userMessageId }) => userMessageId === wake?.id);
+          assert.equal(run?.providerThreadId, providerThreadId);
+        }
+        assert.equal(wake?.creationSource, dropped ? "server" : "provider");
+        assert.equal(yield* Ref.get(wasDropped), dropped);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: `continuation ${name}` },
+            ProviderAdapterRegistry.layerFromAdapters([
+              idleAdapter,
+              { ...idleAdapter, instanceId: previousInstanceId },
+            ]),
+            { runEffectWorker: false },
+          ),
+        ),
+        Effect.scoped,
+      ),
   );
 
   it.effect(

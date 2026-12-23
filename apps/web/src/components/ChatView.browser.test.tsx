@@ -5,8 +5,12 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
+  DESKTOP_RELAUNCH_EVENT,
+  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
+  PlanId,
   ThreadId,
+  TurnItemId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
@@ -14,6 +18,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -23,12 +28,18 @@ import { AppRoot } from "~/AppRoot";
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import { visibleDraftVersions } from "~/composerDraftRules";
+import { readDraftVersions } from "~/composerDraftVersions";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useOperatorPresenceSnapshot } from "~/components/plugins/useOperatorPresence";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
-import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { environmentThreadDetails } from "~/state/threads";
+import { restoreRelaunchState, saveStateOnRelaunch } from "~/relaunchState";
+import { openThreadPopout, threadPopoutWindow, useThreadPopoutStore } from "~/threadPopoutStore";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -38,7 +49,9 @@ import {
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
+import { openDraftTab } from "../../test/draftTab";
 import { act, render, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
@@ -487,12 +500,18 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
-it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
+it("a rejected send leaves the timeline and tells panels nothing, unlike an accepted one", async () => {
   const thread = threadWithHistory("rejected-send", 1);
+  let hold = true;
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    holdCommand: (command) => command.type === "message.dispatch",
+    holdCommand: (command) => hold && command.type === "message.dispatch",
   });
+  const actions = vi.fn((event: Event) => "detail" in event && event.detail);
+  document.addEventListener("t3:operator-action", actions);
+  using _actions = {
+    [Symbol.dispose]: () => document.removeEventListener("t3:operator-action", actions),
+  };
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -519,8 +538,23 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");
 
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
-  await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
+  // It is offered beside the new draft, once, and is nowhere in the timeline.
+  const failed = page.getByRole("region", { name: "Another version of this draft" });
+  await expect.element(failed.getByText("Failed prompt")).toBeVisible();
+  await expect.poll(() => page.getByText("Failed prompt").elements()).toHaveLength(1);
   expect(editor.element().textContent).toContain("Next draft");
+
+  expect(actions).not.toHaveBeenCalled();
+  hold = false;
+  // A script pressing the button sends, and tells panels nothing.
+  document
+    .querySelector<HTMLButtonElement>('[data-chat-composer-form] button[type="submit"]')!
+    .click();
+  await expect.poll(() => editor.element().textContent).toBe("");
+  await userEvent.click(editor);
+  await userEvent.keyboard("Typed by hand{Enter}");
+  await vi.waitFor(() => expect(actions).toHaveReturnedWith({ kind: "sent" }));
+  expect(actions).toHaveBeenCalledOnce();
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
@@ -719,6 +753,60 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   );
   expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
   expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
+});
+
+it("a desktop relaunch keeps the page, its pop-outs and text typed just before it", async () => {
+  const thread = threadWithHistory("relaunch-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const open = async () => {
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    return render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+  };
+  const address = window.location.href;
+  using _address = {
+    [Symbol.dispose]: () => window.history.replaceState(null, "", address),
+  };
+  using _saving = {
+    [Symbol.dispose]: saveStateOnRelaunch(() =>
+      useThreadPopoutStore.getState().popouts.map((popout) => popout.threadRef),
+    ),
+  };
+  {
+    await using _app = await open();
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+    window.history.replaceState(null, "", "#/settings/plugins");
+    useComposerDraftStore.getState().setPrompt(threadRef, "typed just before");
+    window.dispatchEvent(new Event(DESKTOP_RELAUNCH_EVENT));
+    const drafts = visibleDraftVersions(
+      readDraftVersions(localStorage),
+      scopedThreadKey(threadRef),
+    );
+    expect(drafts).toMatchObject([{ content: { prompt: "typed just before" } }]);
+  }
+  expect(threadPopoutWindow(threadRef)).toBeUndefined();
+
+  window.history.replaceState(null, "", address.split("#")[0]);
+  restoreRelaunchState();
+  expect(window.location.hash).toBe("#/settings/plugins");
+  await using _app = await open();
+  await vi.waitFor(() => expect(threadPopoutWindow(threadRef)).toBeDefined());
+
+  // A later start is not a relaunch.
+  window.history.replaceState(null, "", address.split("#")[0]);
+  restoreRelaunchState();
+  expect(window.location.hash).toBe("");
 });
 
 it("returns focus to the pop-out composer when one of its menus closes", async () => {
@@ -1047,6 +1135,123 @@ it("opening the right panel keeps the chat on screen", async () => {
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 });
 
+function ObservedActivity({ threadId }: { threadId: ThreadId }) {
+  const { activity } = useOperatorPresenceSnapshot(
+    window,
+    scopeThreadRef(ENVIRONMENT_ID, threadId),
+    PROJECT_ID,
+    "observer",
+  );
+  return <output aria-label={`${threadId} activity`}>{JSON.stringify(activity ?? null)}</output>;
+}
+
+it("reports what the user views to its own thread only", async () => {
+  const history = threadWithHistory("viewed", 1);
+  const { threadId, runId, startedAt, completedAt, updatedAt } = history.items[0]!;
+  const thread: FakeThread = {
+    ...history,
+    items: [
+      ...history.items,
+      {
+        id: TurnItemId.make("viewed-plan"),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: null,
+        startedAt,
+        completedAt,
+        updatedAt,
+        type: "proposed_plan",
+        planId: PlanId.make("viewed-plan"),
+        markdown: "# Fixture plan\n\nKeep the layout.",
+        streaming: false,
+      },
+    ],
+  };
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread, threadWithHistory("elsewhere", 1)]);
+  using _linkedThread = answerRpc(WS_METHODS.peerLinksSubscribeThread, () => {
+    const { data } = appAtomRegistry.get(environmentThreadDetails.stateAtom(ref));
+    const projection = Option.getOrThrow(data);
+    return Stream.concat(
+      Stream.make(
+        {
+          kind: "snapshot",
+          snapshotSequence: 1,
+          projection: {
+            ...projection,
+            thread: { ...projection.thread, id: ThreadId.make("linked"), title: "Linked thread" },
+          },
+        },
+        { kind: "synchronized" },
+      ),
+      Stream.never,
+    );
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("viewed: question 0")).toBeVisible();
+  await using observers = await render(
+    <>
+      <ObservedActivity threadId={thread.id} />
+      <ObservedActivity threadId={ThreadId.make("elsewhere")} />
+    </>,
+    // Observes the app's document from outside its router.
+    { router: false },
+  );
+  await userEvent.click(page.getByTestId("composer-editor"));
+
+  const panel = useRightPanelStore.getState();
+  const surface = "[data-right-panel-surface-content]";
+  const views = [
+    // The press also focuses the timeline around the plan, which must not replace it.
+    { target: "[data-timeline-row-kind='proposed-plan'] h3", activity: { kind: "plan" } },
+    { target: "[data-message-role='user']", activity: { kind: "history" } },
+    {
+      open: () =>
+        panel.openLinkedThread(ref, {
+          viaEnvironmentId: ENVIRONMENT_ID,
+          environmentId: EnvironmentId.make("linked-environment"),
+          threadId: ThreadId.make("linked"),
+          label: "Linked",
+          title: "Linked thread",
+        }),
+      target: `${surface} [data-message-role='user']`,
+      activity: null,
+    },
+    { target: `${surface} [data-timeline-row-kind='proposed-plan'] h3`, activity: null },
+  ];
+  for (const { open, target, activity } of views) {
+    if (open) await act(open);
+    const element = await vi.waitFor(() => {
+      const found = document.querySelector(target);
+      expect(found).toBeVisible();
+      return found!;
+    });
+    await userEvent.click(element);
+    await act(() => {});
+    expect(observers.getByLabelText("viewed activity")).toHaveTextContent(JSON.stringify(activity));
+    expect(observers.getByLabelText("elsewhere activity")).toHaveTextContent("null");
+  }
+});
+
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
   const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
   using _environment = installFakeEnvironment([deleted]);
@@ -1147,8 +1352,13 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   // The composer is empty again; a reload must still bring back the unsent prompt.
   expect(readComposerDraftPrompt(threadRef)).toBe("");
   window.dispatchEvent(new Event("beforeunload"));
-  await useComposerDraftStore.persist.rehydrate();
-  expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
+  const reloaded = await openDraftTab(threadRef);
+  await reloaded.run(
+    "for (const [name, value] of arg) sessionStorage.setItem(name, value);",
+    Object.entries(sessionStorage),
+  );
+  await reloaded.act("reload");
+  expect(await reloaded.text()).toContain("Summarise the slowest steps");
 });
 
 // regression: #57058 clicking the open thread's sidebar row again left focus on the row
@@ -1234,4 +1444,109 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   );
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
   expect(focusedKeys).toEqual([]);
+});
+
+it("Send in a tab whose draft was sent elsewhere sends nothing and says so", async () => {
+  const thread = threadWithHistory("thread-two-tabs-send", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Fix the build");
+  window.dispatchEvent(new Event("beforeunload"));
+  const other = await openDraftTab(threadRef);
+  expect(await other.text()).toBe("Fix the build");
+  // Nothing changes here while a menu is open, so this tab still shows the text, like one that slept.
+  const menu = document.body.appendChild(document.createElement("p"));
+  menu.role = "menu";
+  using _menu = { [Symbol.dispose]: () => menu.remove() };
+  await other.send();
+  await vi.waitFor(() => expect(Object.values(localStorage).join()).not.toContain("Fix the build"));
+  await expect.element(editor).toHaveTextContent("Fix the build");
+
+  const sent = () => dispatchedCommands().filter(({ type }) => type === "message.dispatch");
+  await userEvent.keyboard("{Enter}");
+  const notice = page.getByText("Nothing was sent.", { exact: false });
+  await expect.element(notice).toBeVisible();
+  expect(notice.element().closest('[role="status"]')).not.toBeNull();
+  menu.remove();
+  await expect.element(editor).toHaveTextContent("");
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(sent()).toEqual([]);
+
+  // The next message is sent once, and a second Enter sends nothing.
+  await insertText("Run the tests");
+  await expect.element(notice).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveTextContent("");
+  expect(sent()).toHaveLength(1);
+});
+
+it("a draft that two tabs changed shows both texts, to use or to discard", async () => {
+  const thread = threadWithHistory("thread-two-tabs-card", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const first = await openDraftTab(threadRef);
+  const second = await openDraftTab(threadRef);
+
+  // An unused composer takes over what another tab wrote, but not while a character is composed.
+  await userEvent.click(editor);
+  editor.element().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  await first.type("From the first tab");
+  // The other unused tab has it, so this one heard of it too.
+  await vi.waitFor(async () => expect(await second.text()).toBe("From the first tab"));
+  await expect.element(editor).toHaveTextContent("");
+  editor.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  await expect.element(editor).toHaveTextContent("From the first tab");
+
+  // All three change it before any of them saves.
+  await insertText(", and here");
+  await Promise.all([second.type("From the second tab"), first.type("From the first tab, more")]);
+  await second.save();
+  await first.save();
+  await expect.element(editor).toHaveTextContent("From the first tab, and here");
+  window.dispatchEvent(new Event("beforeunload"));
+  const card = page.getByRole("region", { name: "Another version of this draft" });
+  await expect.element(card.getByText("From the first tab, more")).toBeVisible();
+  await expect.element(editor).toHaveTextContent("From the first tab, and here");
+
+  await card.getByRole("button", { name: "Use this version" }).click();
+  await expect.element(editor).toHaveTextContent("From the first tab, more");
+  // What was here is kept, and the newest of the others is offered.
+  await expect.element(card.getByText("From the first tab, and here")).toBeVisible();
+  for (const text of ["From the first tab, and here", "From the second tab"]) {
+    await expect.element(card.getByText(text)).toBeVisible();
+    await card.getByRole("button", { name: "Discard" }).click();
+    // Without the app's styles the dialog's layers overlap, so a pointer cannot reach the button.
+    const confirm = page.getByRole("alertdialog").getByRole("button", { name: "Discard" });
+    await expect.element(confirm).toBeInTheDocument();
+    (confirm.element() as HTMLElement).click();
+    await expect.element(confirm).not.toBeInTheDocument();
+  }
+  await expect.element(card).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("From the first tab, more");
 });

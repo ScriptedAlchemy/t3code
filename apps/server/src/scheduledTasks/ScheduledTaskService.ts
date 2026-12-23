@@ -8,6 +8,7 @@ import {
   ScheduledTaskError,
   ScheduledTaskId,
   ThreadId,
+  ThreadPolicyRefusal,
   ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskDeleteInput,
   type ScheduledTaskDeleteResult,
@@ -53,6 +54,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { restartCutReason } from "@t3tools/provider-core/server/subagentProjection";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -115,6 +117,7 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const GATE_TIMEOUT = "60 seconds";
@@ -440,6 +443,9 @@ function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   // its message only names the command id and step.
   if (isThreadLaunchError(failure) && typeof failure.cause === "string") {
     return failure.cause;
+  }
+  if (isThreadLaunchError(failure) && isThreadPolicyRefusal(failure.cause)) {
+    return failure.cause.message;
   }
   return errorMessage(failure);
 }
@@ -1298,6 +1304,7 @@ export const layer = Layer.effect(
         );
         const error =
           latestRootProviderFailure(run, turnItems)?.message ??
+          restartCutReason(turnItems, run.id) ??
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);

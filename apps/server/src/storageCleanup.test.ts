@@ -453,7 +453,13 @@ const cleanupFixture = (
               thread.deletedAt === null &&
               (input?.includeArchived === true || thread.archivedAt === null) &&
               thread.worktreePath !== null
-                ? [{ threadId: thread.id, worktreePath: thread.worktreePath }]
+                ? [
+                    {
+                      threadId: thread.id,
+                      projectId: thread.projectId,
+                      worktreePath: thread.worktreePath,
+                    },
+                  ]
                 : [],
             ),
           ),

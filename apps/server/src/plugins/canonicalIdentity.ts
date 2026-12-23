@@ -15,6 +15,9 @@ function canonicalValue(value: unknown): unknown {
 
 /** JSON with sorted object keys, so equal values always persist and hash identically. */
 export const canonicalJson = (value: unknown): string => JSON.stringify(canonicalValue(value));
+/** The name agents see. It is the same for every release of a plugin. */
+export const featureToolName = (pluginId: string, localId: string): string =>
+  `t3_plugin_${stableId(pluginId, localId).slice("feature-".length, "feature-".length + 16)}_${localId}`;
 export const stableId = (...parts: ReadonlyArray<string>): string =>
   `feature-${NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex")}`;
 

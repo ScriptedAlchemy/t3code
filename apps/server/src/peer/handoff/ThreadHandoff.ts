@@ -17,6 +17,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -37,6 +38,7 @@ import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { unattendedPromptNotice } from "../../orchestration-v2/UnattendedPrompt.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -507,9 +509,14 @@ const make = Effect.gen(function* () {
                   message.text.trim() === ""
                 )
                   continue;
+                // An import has no marker, so a cut prompt moves as the reason it was not sent again.
+                const cut = !canReplayPrompt(message);
                 const imported = {
-                  role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-                  text: message.text.slice(0, 200_000),
+                  role:
+                    message.role === "user" && !cut ? ("user" as const) : ("assistant" as const),
+                  text: cut
+                    ? unattendedPromptNotice(message.text, "startup")
+                    : message.text.slice(0, 200_000),
                   createdAt: DateTime.formatIso(message.createdAt),
                 };
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;

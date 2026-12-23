@@ -20,7 +20,7 @@ import {
 } from "@t3tools/client-runtime/conversationSummaries";
 import { KNOWLEDGE_SOURCE_UNAVAILABLE_LABEL } from "@t3tools/client-runtime/projectKnowledge";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { projectOverridesPatch, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useState } from "react";
 
 import { conversationSummaries } from "../../state/conversationSummaries";
@@ -70,14 +70,15 @@ function SummariesToggle(props: Scope) {
     const result = await update({
       environmentId: props.environmentId,
       input: {
-        patch: {
-          projectSettingsOverrides: {
+        patch: projectOverridesPatch(
+          {
             [props.projectId]: {
               ...settings.projectSettingsOverrides[props.projectId],
               enableConversationSummaries: next,
             },
           },
-        },
+          ["enableConversationSummaries"],
+        ),
       },
     });
     setBusy(false);

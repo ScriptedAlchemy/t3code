@@ -28,14 +28,20 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
+/** The saved plugin, which a running server follows only after a restart. */
+export type PeekabooPluginState = "enabled" | "disabled" | "absent";
+
 const isAccessError = Schema.is(PeekabooAccessError);
 
 export function PeekabooAccessSettings({
   environmentId,
   environmentLabel,
+  plugin,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  /** Absent for a server that can't list its plugins. */
+  readonly plugin: PeekabooPluginState | undefined;
 }) {
   const gt = useGT();
   const command = serverEnvironment.managePeekabooAccess;
@@ -75,20 +81,21 @@ export function PeekabooAccessSettings({
       <SettingsRow
         title={gt`Computer Use access`}
         description={gt`Let agents observe and click Mac app windows on this environment.`}
-      >
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy}
-          onClick={() => {
-            setOpen(true);
-            setStatus(undefined);
-            void run({ action: "status" });
-          }}
-        >
-          <T>Manage access</T>
-        </Button>
-      </SettingsRow>
+        control={
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              setOpen(true);
+              setStatus(undefined);
+              void run({ action: "status" });
+            }}
+          >
+            <T>Manage access</T>
+          </Button>
+        }
+      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup className="max-w-lg">
           <DialogHeader>
@@ -125,6 +132,7 @@ export function PeekabooAccessSettings({
                 <PeekabooAccessDetails
                   canGrant={canGrant}
                   status={status}
+                  plugin={plugin}
                   busy={busy}
                   onRun={(input) => void run(input)}
                 />
@@ -151,11 +159,13 @@ export function PeekabooAccessSettings({
 export function PeekabooAccessDetails({
   canGrant,
   status,
+  plugin,
   busy,
   onRun,
 }: {
   readonly canGrant: boolean;
   readonly status: PeekabooAccessStatus;
+  readonly plugin?: PeekabooPluginState | undefined;
   readonly busy: boolean;
   readonly onRun: (input: PeekabooAccessInput) => void;
 }) {
@@ -177,7 +187,14 @@ export function PeekabooAccessDetails({
 
   const host = status.executionHost;
   const access = status.access;
-  const canWiden = canGrant && !status.pendingRestriction && status.companion !== "disabled";
+  const running = status.companion === "installed" || status.companion === "unavailable";
+  // Installing the plugin forgets earlier access, so access given without it would not last.
+  const canWiden =
+    canGrant &&
+    !status.pendingRestriction &&
+    status.companion !== "disabled" &&
+    plugin !== "absent" &&
+    plugin !== "disabled";
   return (
     <>
       {status.pendingRestriction && (
@@ -354,24 +371,25 @@ export function PeekabooAccessDetails({
                 <T>Recheck</T>
               </Button>
             </div>
-            {status.companion === "disabled" ? (
+            {!running && plugin === "enabled" ? (
               <p className="text-muted-foreground">
-                <T>Enable the Peekaboo companion and restart this environment to use it again.</T>
+                <T>Restart T3 Code to use the Peekaboo plugin.</T>
               </p>
-            ) : status.companion === "absent" ? (
+            ) : plugin === "disabled" ||
+              (status.companion === "disabled" && plugin !== "absent") ? (
               <p className="text-muted-foreground">
-                <T>
-                  Install and enable Peekaboo under Feature companions, then restart this
-                  environment.
-                </T>
+                <T>Enable the Peekaboo plugin and restart T3 Code to use it again.</T>
+              </p>
+            ) : !running || plugin === "absent" ? (
+              <p className="text-muted-foreground">
+                <T>Install and enable the Peekaboo plugin, then restart T3 Code.</T>
               </p>
             ) : status.companion === "unavailable" ||
               (status.os.state === "unknown" &&
                 status.os.reason === "peekaboo-companion-unavailable") ? (
               <p className="text-muted-foreground">
                 <T>
-                  The Peekaboo companion could not load. Check its installation and restart this
-                  environment.
+                  The Peekaboo plugin could not load. Check its installation and restart T3 Code.
                 </T>
               </p>
             ) : status.os.state === "ready" ? (

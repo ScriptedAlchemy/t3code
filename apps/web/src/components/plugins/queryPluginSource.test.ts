@@ -52,6 +52,27 @@ describe("extension search source", () => {
     expect(calls).toBe(1);
   });
 
+  it("keeps a long destination key whole while still bounding result IDs", async () => {
+    const destination = {
+      pageId: "example/plugin/view",
+      resultKey: "decision:9007199254740991:p:" + "55WM".repeat(360),
+    };
+    const results: PluginSearchResult[] = [];
+    await queryPluginSource(
+      async () => ({
+        results: [
+          { id: "saved", title: "Saved decision", destination },
+          { id: "x".repeat(129), title: "Oversized ID", destination },
+        ],
+      }),
+      "decision",
+      {},
+      new AbortController().signal,
+      (page) => results.push(...page),
+    );
+    expect(results).toEqual([{ id: "saved", title: "Saved decision", destination }]);
+  });
+
   it("caps page size and cursor count, skips malformed records, and deduplicates IDs", async () => {
     const pages: PluginSearchResult[][] = [];
     const cursors: (string | undefined)[] = [];

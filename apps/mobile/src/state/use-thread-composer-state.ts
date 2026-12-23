@@ -39,7 +39,6 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type ProviderInteractionMode,
-  type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -84,7 +83,7 @@ import {
 import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
-import type { SideChatMessage } from "../features/threads/useStartSideChat";
+import type { SideChatMessage, SideChatSettings } from "../features/threads/startSideChatTurn";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentUploadsAtom,
@@ -238,7 +237,7 @@ export function useThreadComposerState(input: {
   readonly startSideChat: (
     source: ScopedThreadRef,
     message: SideChatMessage,
-    settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
+    settings: SideChatSettings,
   ) => Promise<boolean>;
 }) {
   const {
@@ -699,6 +698,13 @@ export function useThreadComposerState(input: {
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     const modelSelection =
       draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+    const provider = serverConfig?.providers.find(
+      (entry) => entry.instanceId === modelSelection.instanceId,
+    );
+    const sendInteractionMode = resolveProviderInteractionMode(
+      provider,
+      draft.interactionMode ?? thread.interactionMode,
+    );
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
       isModelSelectionUnavailable(serverConfig, modelSelection, thread.projectId);
@@ -781,6 +787,7 @@ export function useThreadComposerState(input: {
             },
             {
               runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+              interactionMode: sendInteractionMode,
               modelSelection,
             },
           );
@@ -828,9 +835,6 @@ export function useThreadComposerState(input: {
       alertModelUnavailable();
       return null;
     }
-    const provider = serverConfig?.providers.find(
-      (entry) => entry.instanceId === modelSelection.instanceId,
-    );
     const feedbackCommand =
       attachments.length === 0 && provider?.driver === "codex"
         ? parseCodexFeedbackCommand(text)
@@ -944,10 +948,7 @@ export function useThreadComposerState(input: {
       context: draft.context,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-      interactionMode: resolveProviderInteractionMode(
-        provider,
-        draft.interactionMode ?? thread.interactionMode,
-      ),
+      interactionMode: sendInteractionMode,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
         : followUpDispatchMode === null

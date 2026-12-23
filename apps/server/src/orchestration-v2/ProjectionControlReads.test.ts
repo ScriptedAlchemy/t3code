@@ -18,6 +18,7 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -115,7 +116,7 @@ function fixtureEvents(now: DateTime.Utc): ReadonlyArray<OrchestrationV2DomainEv
         providerInstanceId,
         modelSelection,
         providerThreadId,
-        userMessageId: messageId,
+        userMessageId: MessageId.make("message:opener"),
         rootNodeId: nodeId,
         activeAttemptId: attemptId,
         status: "running",
@@ -176,6 +177,37 @@ function fixtureEvents(now: DateTime.Utc): ReadonlyArray<OrchestrationV2DomainEv
         createdBy: "user",
         creationSource: "web",
         createdAt: now,
+        updatedAt: now,
+      },
+    },
+    {
+      ...common,
+      id: EventId.make("control:steer"),
+      type: "turn-item.updated",
+      runId,
+      nodeId,
+      payload: {
+        id: derive.userTurnItem({ messageId }),
+        type: "user_message",
+        messageId,
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId,
+        providerTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        title: null,
+        status: "pending",
+        inputIntent: "steer",
+        steerUnsent: true,
+        text: "Use the smaller fix.",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        startedAt: now,
+        completedAt: null,
         updatedAt: now,
       },
     },
@@ -371,6 +403,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
         releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
         holdForTurnStart: (_input, effect) => effect,
+        mcpCredentialFor: () => Effect.undefined,
         subscribePromptSuggestion: () => Stream.empty,
       }),
     );

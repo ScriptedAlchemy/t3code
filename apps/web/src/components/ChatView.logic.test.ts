@@ -4,6 +4,7 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
+import * as rewindCopies from "../rewindCopies";
 import {
   environmentContextRecord,
   environmentContextReference,
@@ -11,7 +12,10 @@ import {
   terminalContextRecord,
   threadContextReference,
 } from "../lib/composerContextRecords";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
@@ -31,13 +35,18 @@ import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
 import {
+  ChatAttachmentId,
   CheckpointId,
   CheckpointScopeId,
+  ComposerContextId,
+  type ComposerContextRecord,
   ContextHandoffId,
   CommandId,
   EnvironmentId,
   MessageId,
+  ProjectFactId,
   ProjectId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   ProviderInstanceId,
   withProviderPreparationSelection,
   ProviderSessionId,
@@ -46,13 +55,16 @@ import {
   RunId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
+import { RpcClientError } from "effect/rpc";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
 
 import type { Thread } from "../types";
+import { toastManager } from "./ui/toast";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
@@ -481,8 +493,10 @@ describe("waitForRevertedMessage", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("restores the rewound message's mentions, terminal excerpts and review comments beside the existing draft", async () => {
+  it("restores the rewound message's mentions, terminal excerpts and review comments as a draft of their own", async () => {
     const { state, projection } = projectionAtom();
+    // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
+    vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
     vi.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
     } as never);
@@ -492,7 +506,6 @@ describe("waitForRevertedMessage", () => {
         { environmentId: threadRef.environmentId, threadId: ThreadId.make(id) },
         title,
       );
-    const drafted = thread("drafted-thread", "Drafted thread");
     const mentioned = thread("referenced-thread", "Other thread");
     const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
     const excerpt = terminalContextRecord({
@@ -516,8 +529,6 @@ describe("waitForRevertedMessage", () => {
       text: "Verify the release date.",
       diff: "+New release note",
     });
-    useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
-    const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
     const sentPrompt = ensureInlineContextReferences("Review", [
       threadContextReference(mentioned),
       environmentContextReference(machine),
@@ -564,14 +575,331 @@ describe("waitForRevertedMessage", () => {
       },
     });
 
-    const prompt = `${draftPrompt}\n\n${sentPrompt}`;
-    expect(result).toEqual({ error: null, prompt });
+    expect(result).toEqual({ error: null, prompt: sentPrompt });
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
-      prompt,
-      threadContexts: [drafted, mentioned],
+      prompt: sentPrompt,
+      threadContexts: [mentioned],
       environmentContexts: [machine],
       terminalContexts: [{ id: "excerpt", terminalId: "default", text: excerpt.text }],
       reviewComments: [{ id: "review", filePath: "notes.txt", text: review.text }],
+    });
+  });
+
+  describe("what a rewind puts back", () => {
+    const chip = formatComposerContextReference;
+    const reply = (id: string) => ({
+      version: 1 as const,
+      kind: "response" as const,
+      contextId: ComposerContextId.make(`response_${id}`),
+      label: `Reply ${id}`,
+      itemId: TurnItemId.make(`item-${id}`),
+      citation: {
+        version: 1 as const,
+        ...threadRef,
+        messageId: MessageId.make(id),
+        text: "Earlier answer",
+        start: 0,
+        end: 14,
+        prefix: "",
+        suffix: "",
+      },
+    });
+    const knowledge = {
+      version: 1 as const,
+      kind: "project-knowledge" as const,
+      contextId: ComposerContextId.make("project-knowledge"),
+      label: "Project knowledge (1)",
+      knowledge: {
+        environmentId: threadRef.environmentId,
+        projectId: ProjectId.make("project"),
+        selections: [{ kind: "fact" as const, factId: ProjectFactId.make("fact"), revision: 1 }],
+        maxBytes: 1000,
+      },
+    };
+    const annotation = {
+      version: 1 as const,
+      kind: "preview-annotation" as const,
+      contextId: ComposerContextId.make("preview-annotation_button"),
+      label: "Button",
+      annotationId: "button",
+      pageUrl: "http://localhost/",
+      pageTitle: "Home",
+      comment: "Make this blue",
+      targetSummary: "Button",
+      styleChanges: [],
+    };
+    const draft = () => useComposerDraftStore.getState().getComposerDraft(threadRef);
+    const otherFiles = (length: number) =>
+      Array.from({ length }, (_, index) => ({
+        type: "file" as const,
+        id: `file-${index}`,
+        name: `${index}.txt`,
+        mimeType: "text/plain",
+        sizeBytes: 1,
+        file: new File(["x"], `${index}.txt`),
+      }));
+
+    function setup() {
+      const { state, projection } = projectionAtom();
+      // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
+      vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
+      vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+        httpBaseUrl: "http://localhost",
+      } as never);
+      const toast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+      const confirm = async () => {
+        appAtomRegistry.set(state, {
+          data: Option.some({
+            ...projection,
+            providerThreads: projection.providerThreads.map((providerThread) => ({
+              ...providerThread,
+              lastRunOrdinal: 1,
+            })),
+            runs: projection.runs.map((run) =>
+              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+            ),
+          }),
+        });
+        return AsyncResult.success(undefined);
+      };
+      const revert =
+        vi.fn<Parameters<typeof rewindToMessage>[0]["revertThreadCheckpoint"]>(confirm);
+      const rewind = (
+        text: string,
+        records: ReadonlyArray<ComposerContextRecord> = [],
+        options: {
+          readonly withFile?: boolean;
+          readonly withScreenshot?: boolean;
+          readonly pending?: boolean;
+        } = {},
+      ) =>
+        rewindToMessage({
+          message: {
+            id: messageId,
+            role: "user",
+            runId: projection.messages[0]!.runId,
+            streaming: false,
+            createdAt: "2026-03-29T00:00:10.000Z",
+            updatedAt: "2026-03-29T00:00:10.000Z",
+            text,
+            context: { version: 1, records },
+            attachments: [
+              ...(options.withFile
+                ? [
+                    {
+                      type: "file" as const,
+                      id: ChatAttachmentId.make("sent-file"),
+                      name: "notes.txt",
+                      mimeType: "text/plain",
+                      sizeBytes: 5,
+                    },
+                  ]
+                : []),
+              ...(options.withScreenshot
+                ? [
+                    {
+                      type: "image" as const,
+                      id: ChatAttachmentId.make("sent-screenshot"),
+                      name: "button.png",
+                      mimeType: "image/png",
+                      sizeBytes: 5,
+                    },
+                  ]
+                : []),
+            ],
+          },
+          environmentId: threadRef.environmentId,
+          routeThreadRef: threadRef,
+          threadId: threadRef.threadId,
+          turnCount: 1,
+          restoreFiles: false,
+          checkpoint: undefined,
+          draftTarget: threadRef,
+          composerHasPendingAttachments: options.pending === true,
+          createAssetUrl: async () =>
+            AsyncResult.success({ relativeUrl: "data:text/plain,notes", expiresAt: 0 }) as never,
+          revertThreadCheckpoint: revert,
+        });
+      return { rewind, revert, confirm, toast };
+    }
+
+    it("a request to implement a plan, in full", async () => {
+      const { rewind } = setup();
+      const text = "PLEASE IMPLEMENT THIS PLAN:\n\nStep one";
+      expect(await rewind(text)).toEqual({ error: null, prompt: text });
+      expect(draft()?.prompt).toBe(text);
+    });
+
+    it("a message that is only a page annotation", async () => {
+      const { rewind, toast } = setup();
+      const screenshot = {
+        version: 1 as const,
+        kind: "image" as const,
+        contextId: ComposerContextId.make("image_button"),
+        label: "button.png",
+        attachmentId: "sent-screenshot",
+        name: "button.png",
+        mimeType: "image/png",
+        sizeBytes: 5,
+      };
+      const result = await rewind(
+        chip(annotation),
+        [{ ...annotation, screenshotContextId: screenshot.contextId }, screenshot],
+        { withScreenshot: true },
+      );
+      expect(result.prompt).toContain("t3-context://v1/preview-annotation/");
+      expect(draft()?.previewAnnotations).toMatchObject([{ comment: "Make this blue" }]);
+      expect(draft()?.images.map(({ id }) => id)).toEqual([draft()?.previewAnnotations[0]?.id]);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it("the reply and project knowledge", async () => {
+      const { rewind, toast } = setup();
+      const { prompt } = await rewind(`${chip(reply("sent"))} Use ${chip(knowledge)} here`, [
+        reply("sent"),
+        knowledge,
+      ]);
+      expect(prompt).toBe(`Use ${chip(knowledge)} here`);
+      expect(draft()).toMatchObject({ replyTo: reply("sent"), knowledgeContexts: [knowledge] });
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["text", () => useComposerDraftStore.getState().setPrompt(threadRef, "Typed since")],
+      ["a reply", () => useComposerDraftStore.getState().setReplyTo(threadRef, reply("mine"))],
+    ])("nothing in a composer that has %s, which stays as it is", async (_name, write) => {
+      const { rewind, toast } = setup();
+      write();
+      const before = draft();
+      expect(await rewind("Check the build", [reply("sent")])).toEqual({ error: null });
+      expect(draft()).toEqual(before);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it("the rest of a message, naming the parts the composer cannot hold", async () => {
+      const { rewind, toast } = setup();
+      const plugin = {
+        version: 1 as const,
+        kind: "example-ticket" as const,
+        contextId: ComposerContextId.make("ticket"),
+        label: "Ticket 7",
+        payload: { id: 7 },
+      };
+      const text = `${chip(reply("sent"))} Look at ${chip(plugin)} today`;
+      expect(await rewind(text, [reply("sent"), plugin])).toEqual({
+        error: null,
+        prompt: "Look at today",
+      });
+      expect(draft()?.replyTo).toEqual(reply("sent"));
+      expect(toast.mock.calls).toEqual([
+        [
+          {
+            type: "warning",
+            title: "The composer could not take back: Ticket 7",
+          },
+        ],
+      ]);
+    });
+
+    it("the message when the server never confirms, since it may still rewind", async () => {
+      vi.useFakeTimers();
+      try {
+        const { rewind, revert } = setup();
+        revert.mockResolvedValue(AsyncResult.success(undefined));
+        const result = rewind("Check the build");
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(await result).toEqual({
+          error: "Timed out waiting for the thread to rewind.",
+          prompt: "Check the build",
+        });
+        expect(draft()?.prompt).toBe("Check the build");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    const lostConnection = AsyncResult.failure(
+      Cause.fail(
+        new RpcClientError.RpcClientError({
+          reason: new RpcClientError.RpcClientDefect({ message: "Socket closed", cause: null }),
+        }),
+      ),
+    ) as never;
+
+    it("the message when the connection drops before the server answers", async () => {
+      const { rewind, revert } = setup();
+      revert.mockResolvedValue(lostConnection);
+      const { error, prompt } = await rewind("Check the build");
+      expect(error).toContain("Socket closed");
+      expect(prompt).toBe("Check the build");
+      expect(draft()?.prompt).toBe("Check the build");
+    });
+
+    it("one copy when the user rewinds again after no answer", async () => {
+      const { rewind, revert, confirm } = setup();
+      revert.mockResolvedValue(lostConnection);
+      const again = () => rewind("Check the build", [], { withFile: true });
+      await again();
+      await again();
+      expect(draft()?.prompt).toBe("Check the build");
+      const [copy] = draft()!.files;
+      expect(draft()?.files).toEqual([copy]);
+
+      // Marked, so no approval can be taken for it.
+      expect(draft()?.restoredMessages?.map(({ approvalId }) => approvalId)).toEqual([
+        `rewind:${messageId}`,
+      ]);
+
+      // A full draft that already holds the file has room for it.
+      useComposerDraftStore
+        .getState()
+        .addFiles(threadRef, otherFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1));
+      revert.mockImplementation(confirm);
+      expect(await again()).toEqual({ error: null, prompt: "Check the build" });
+      expect(draft()?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+    });
+
+    it("one copy when the user rewinds again after a timeout, or a second once it was edited", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const { rewind, revert } = setup();
+        revert.mockResolvedValue(AsyncResult.success(undefined));
+        const timedOut = async () => {
+          const result = rewind("Check the build", [], { withFile: true });
+          await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+          await vi.advanceTimersByTimeAsync(120_000);
+          return result;
+        };
+        await timedOut();
+        await timedOut();
+        expect(draft()?.prompt).toBe("Check the build");
+        expect(draft()?.files).toHaveLength(1);
+
+        useComposerDraftStore.getState().setPrompt(threadRef, "Check the build twice");
+        await timedOut();
+        // The words are the user's own now, so the message waits on its card.
+        expect(draft()?.prompt).toBe("Check the build twice");
+        expect(draft()?.files).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("nothing when the rewind does not start or is refused", async () => {
+      const { rewind, revert } = setup();
+      expect(await rewind("Check the build", [], { pending: true })).toEqual({
+        error: "Wait for attachments to finish preparing before rewinding.",
+      });
+      useComposerDraftStore
+        .getState()
+        .addFiles(threadRef, otherFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS));
+      const before = draft();
+      expect(revert).not.toHaveBeenCalled();
+
+      revert.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Refused"))) as never);
+      expect(await rewind("Check the build")).toEqual({ error: "Refused" });
+      expect(draft()).toBe(before);
     });
   });
 

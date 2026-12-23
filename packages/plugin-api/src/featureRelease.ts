@@ -47,6 +47,8 @@ import {
   type BrowserUiPluginRelease,
 } from "./uiMetadata.ts";
 
+export { uiContributionId } from "./uiMetadata.ts";
+
 export const FEATURE_PLUGIN_API_VERSION = "1";
 
 const releaseFields = {
@@ -296,7 +298,7 @@ export function decodeFeaturePluginSelection(
 }
 
 /** A distribution default must name built-in chat or a kind its enabled, hosted release declares. */
-export function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
+function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
   const policy = selection.defaultThreadPolicySelection;
   if (policy === undefined) return;
   if (selection.format < 2)
@@ -499,6 +501,20 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   }
   if (release.evidence?.openIssues && release.evidence.version !== "3")
     throw new Error("Open issue evidence requires version 3.");
+  if (release.evidence?.openPullRequests && release.evidence.version !== "3")
+    throw new Error("Open pull request evidence requires version 3.");
+  if (release.evidence?.projectWorktrees) {
+    if (release.evidence.version !== "3")
+      throw new Error("Project worktree evidence requires version 3.");
+    if (!release.projectWorkers?.length)
+      throw new Error("Project worktree evidence requires a project worker to query.");
+  }
+  if (release.evidence?.projectFolder) {
+    if (release.evidence.version !== "3")
+      throw new Error("Project folder evidence requires version 3.");
+    if (!release.projectWorkers?.length)
+      throw new Error("Project folder evidence requires a project worker for its repositories.");
+  }
   if (release.evidence !== undefined && release.format < 22)
     throw new Error("Feature evidence requires manifest format 22 or later.");
   if (release.evidence?.version === "2" && release.format < 28)
@@ -707,10 +723,12 @@ export function validateFeatureHostCompatibility(
 ): void {
   if (release.hostApiVersion !== host.hostApiVersion) {
     throw new Error(
-      `Feature plugin '${release.pluginId}' requires a different feature API version.`,
+      `Feature plugin '${release.pluginId}' was built for a different version of T3 Code (feature API).`,
     );
   }
   if (release.effectVersion !== host.effectVersion) {
-    throw new Error(`Feature plugin '${release.pluginId}' requires a different Effect version.`);
+    throw new Error(
+      `Feature plugin '${release.pluginId}' was built for a different version of T3 Code (Effect).`,
+    );
   }
 }

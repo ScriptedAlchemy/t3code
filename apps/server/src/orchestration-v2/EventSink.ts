@@ -1,7 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  type MessageId,
   ThreadPolicyRefusal,
   ThreadPolicyOperationError,
+  EventId,
   type ThreadPolicyApproval,
   type ThreadPolicyApprovalRespondRequest,
   type ThreadPolicyScope,
@@ -11,6 +13,7 @@ import {
   CommandId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -55,20 +58,25 @@ import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventS
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
+import { purgePluginDataEffect } from "../plugins/ProjectPluginData.ts";
+import * as RemovalGuards from "./RemovalGuards.ts";
 import { deliveryScrubEffect } from "../project/knowledge/deliveryScrubSchedule.ts";
 
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 
+import { isActiveRun } from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { personalRunIds, policyChildRuns } from "./PolicyChildRuns.ts";
 import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { decideSteer, isPendingSteer, steerUpdates, type SteerSignal } from "./unconfirmedSteer.ts";
 import type * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
@@ -158,7 +166,17 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
       : [event.threadId],
   );
 
-type EffectCancellation = Omit<
+/** A delegated child that its parent's Stop settles in the same commit. */
+export interface SettledChild {
+  readonly threadId: ThreadId;
+  /** False when the child had nothing to stop, so its other thread work stays. */
+  readonly stopped: boolean;
+  /** A finished run closed by its cohort alone; a checkpoint may be updating the rest of it. */
+  readonly closedRunId?: RunId;
+  readonly cancelUnsettledEffects?: EffectCancellation;
+}
+
+export type EffectCancellation = Omit<
   Extract<
     Parameters<EffectOutbox.EffectOutboxV2Shape["cancelUnsettled"]>[0],
     { readonly effectTypes: ReadonlyArray<string> }
@@ -166,7 +184,27 @@ type EffectCancellation = Omit<
   "threadId"
 >;
 
+export type SteerTransition =
+  | { readonly signal: "offer"; readonly attemptId: RunAttemptId | null }
+  | { readonly signal: Exclude<SteerSignal, "offer"> };
+
 export interface EventSinkV2Shape {
+  /** Only a committed offer permits the adapter call. */
+  readonly updateSteer: (
+    input: {
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+      readonly providerTurnId: OrchestrationV2TurnItem["providerTurnId"];
+    } & SteerTransition,
+  ) => Effect.Effect<boolean, EventSinkV2Error>;
+  /**
+   * Cancels a thread's unsettled steers after their server process ended. One that was never
+   * attempted runs next; one that may have arrived is reported instead.
+   */
+  readonly settleSteersAfterProcessLoss: (input: {
+    readonly threadId: ThreadId;
+    readonly reason: string;
+  }) => Effect.Effect<number, EventSinkV2Error>;
   readonly commitFeatureCommand: (
     input: DomainPlanner.CompiledDomainPlan,
   ) => Effect.Effect<
@@ -193,6 +231,8 @@ export interface EventSinkV2Shape {
 
   readonly write: (input: {
     readonly skipUnchangedNode?: boolean;
+    /** Copies threads this database already held, which may sit in a deleted project. */
+    readonly importedHistory?: boolean;
     /** Return no events if another thread owns this native session at commit time. */
     readonly unlessNativeThreadOwned?: Pick<
       OrchestrationV2ProviderThread,
@@ -239,6 +279,8 @@ export interface EventSinkV2Shape {
       readonly isCurrent: Effect.Effect<boolean>;
       readonly isGenerationCurrent: () => boolean;
     };
+    /** A dropped replacement prompt proves these carried inputs were never read. */
+    readonly droppedSteerMessageIds?: ReadonlyArray<MessageId>;
     /** Cancel only this run's start after proving that its attempt never reached provider I/O. */
     readonly cancelUnstartedRun?: true;
     /** Also refuse while this run interrupt request is stored without its result. */
@@ -348,6 +390,8 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
+    /** Delegated children whose own Stop is in `events`; the caller holds their locks. */
+    readonly settledChildren?: ReadonlyArray<SettledChild>;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -726,9 +770,22 @@ const layerBase: Layer.Layer<
       );
     });
 
+    const withSql = Effect.provideService(SqlClient.SqlClient, sql);
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-      Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+      Effect.fnUntraced(function* (
+        storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+        {
+          importedHistory = false,
+          read,
+        }: {
+          readonly importedHistory?: boolean | undefined;
+          /** Threads this transaction has read and not changed since. */
+          readonly read?: ReadonlyArray<OrchestrationV2AppThread> | undefined;
+        } = {},
+      ) {
+        if (!importedHistory)
+          yield* withSql(RemovalGuards.refuseRemovedTargets(storedEvents, read));
         const enqueueFinalization =
           featureHooks?.prepareFinalization === undefined
             ? undefined
@@ -767,7 +824,8 @@ const layerBase: Layer.Layer<
           if (
             ["preparing", "starting", "running"].includes(run.status) &&
             (run.policyWork !== undefined || ownedRuns.has(run.id)) &&
-            (previous.get(run.id)?.status ?? "queued") === "queued"
+            // A late promotion may arrive after Stop has already cancelled a queued run.
+            ["queued", "cancelled"].includes(previous.get(run.id)?.status ?? "queued")
           )
             startingPolicyRuns.set(run.id, run);
         }
@@ -980,6 +1038,7 @@ const layerBase: Layer.Layer<
       input: PinnedThreadPolicies & { readonly events: ReadonlyArray<OrchestrationV2DomainEvent> },
       applied = false,
     ) {
+      const read: Array<OrchestrationV2AppThread> = [];
       for (const { threadId, pin } of input.threadPolicyPins ?? []) {
         if (!pin.isCurrent())
           return yield* new ThreadPolicyRefusal({ threadId, reason: "unavailable" });
@@ -996,6 +1055,7 @@ const layerBase: Layer.Layer<
         );
         if (applied && rebind === undefined) continue;
         const thread = yield* projectionStore.findThread(threadId);
+        if (thread !== null) read.push(thread);
         const current = thread === null ? undefined : threadPolicyOf(thread);
         const expectedRevision =
           !applied && rebind?.type === "thread.policy-summary-bound"
@@ -1019,11 +1079,15 @@ const layerBase: Layer.Layer<
       // Reads can yield while another activation closes. Recheck every generation
       // after the last read, without another asynchronous boundary in this fence.
       yield* checkThreadPolicyGenerations(input);
+      return read;
     });
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
-        Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd" | "skipUnchangedNode">,
+        Pick<
+          Parameters<EventSinkV2Shape["write"]>[0],
+          "moveTurnItemToEnd" | "skipUnchangedNode" | "importedHistory"
+        >,
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -1130,7 +1194,7 @@ const layerBase: Layer.Layer<
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
           });
-          const outcomes = yield* applyStoredEvents(committed);
+          const outcomes = yield* applyStoredEvents(committed, input);
           yield* effectOutbox.enqueue(input.effects);
           yield* checkThreadPolicyPins(input, true);
           return { committed, outcomes };
@@ -1157,6 +1221,149 @@ const layerBase: Layer.Layer<
       cancellation === undefined
         ? Effect.succeed([])
         : effectOutbox.cancelUnsettled({ threadId, ...cancellation });
+
+    const steerEvents = Effect.fnUntraced(function* (
+      item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+      transition: SteerTransition,
+    ) {
+      if (item.runId === null) return [];
+      const { signal } = transition;
+      const { runId, threadId } = item;
+      const now = yield* DateTime.now;
+      const updates = steerUpdates(item, signal, now);
+      if (updates.length === 0) return [];
+      const run = yield* projectionStore.getRun(threadId, runId);
+      // Preparation can outlive the turn. Once its end can queue a waiting message,
+      // an old worker must no longer be able to claim that same message.
+      if (
+        transition.signal === "offer" &&
+        (!run || !isActiveRun(run) || run.activeAttemptId !== transition.attemptId)
+      )
+        return [];
+      return yield* Effect.forEach(updates, (payload) =>
+        Effect.gen(function* () {
+          return {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            ...(run === undefined ? {} : { providerInstanceId: run.providerInstanceId }),
+            occurredAt: now,
+            payload,
+          } satisfies OrchestrationV2DomainEvent;
+        }),
+      );
+    });
+
+    // Read the live item on the writer. An older offer, receipt or failure cannot settle a
+    // message that Stop already reported or a different turn now owns.
+    const updateSteer = Effect.fn("orchestrationV2.EventSink.updateSteer")(function* (
+      input: Parameters<EventSinkV2Shape["updateSteer"]>[0],
+    ) {
+      const { threadId, messageId, signal } = input;
+      const result = yield* commitThenPublish(
+        [threadId],
+        Effect.gen(function* () {
+          const item = yield* projectionStore.getTurnItem({
+            threadId,
+            itemId: idAllocator.derive.userTurnItem({ messageId }),
+          });
+          if (
+            item?.type !== "user_message" ||
+            item.providerTurnId !== input.providerTurnId ||
+            !isPendingSteer(item)
+          )
+            return;
+          const decision = decideSteer(item, signal);
+          const events = yield* normalizeEvents(yield* steerEvents(item, input));
+          const storedEvents = events.length === 0 ? [] : yield* eventStore.append({ events });
+          const outcomes = yield* applyStoredEvents(storedEvents);
+          return { decision, storedEvents, outcomes };
+        }),
+        (result) =>
+          result === undefined
+            ? Effect.void
+            : publishStoredEvents(result.storedEvents, result.outcomes),
+        "background",
+      );
+      return result?.decision === "offer" && result.storedEvents.length > 0;
+    });
+
+    const closeSteers = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      signal: "end" | "stop" | "archive" | undefined,
+      runId?: RunId,
+      dropped?: ReadonlyArray<MessageId>,
+    ) {
+      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message"],
+        turnItemStatuses: ["pending"],
+        ...(runId === undefined ? {} : { turnItemRunIds: [runId] }),
+      });
+      const events: Array<OrchestrationV2DomainEvent> = [];
+      for (const item of turnItems) {
+        if (item.type !== "user_message") continue;
+        const ending = dropped?.includes(item.messageId) ? "refused" : signal;
+        if (ending !== undefined) events.push(...(yield* steerEvents(item, { signal: ending })));
+      }
+      return events;
+    });
+
+    const settleSteersAfterProcessLoss = Effect.fn(
+      "orchestrationV2.EventSink.settleSteersAfterProcessLoss",
+    )(function* (input: Parameters<EventSinkV2Shape["settleSteersAfterProcessLoss"]>[0]) {
+      const { cancelledEffectIds } = yield* commitThenPublish(
+        [input.threadId],
+        Effect.gen(function* () {
+          const { threadId } = input;
+          const updates = yield* closeSteers(threadId, "end");
+          // Older servers optimistically completed a steer when they enqueued it.
+          // Only an unclaimed outbox row proves that such a steer was never sent.
+          for (const { request, attemptCount } of yield* effectOutbox.listUnsettledSteers(
+            threadId,
+          )) {
+            if (request.type !== "provider-turn.steer") continue;
+            const item = yield* projectionStore.getTurnItem({
+              threadId,
+              itemId: idAllocator.derive.userTurnItem({ messageId: request.messageId }),
+            });
+            if (
+              item?.type !== "user_message" ||
+              item.status !== "completed" ||
+              item.steerUnsent !== undefined ||
+              item.providerTurnId !== request.providerTurnId ||
+              (item.completedAt !== null &&
+                item.startedAt !== null &&
+                DateTime.isGreaterThan(item.completedAt, item.startedAt))
+            )
+              continue;
+            updates.push(
+              ...(yield* steerEvents(
+                { ...item, status: "pending", completedAt: null },
+                { signal: attemptCount === 0 ? "refused" : "unknown" },
+              )),
+            );
+          }
+          const events = yield* normalizeEvents(updates);
+          const storedEvents = events.length === 0 ? [] : yield* eventStore.append({ events });
+          const outcomes = yield* applyStoredEvents(storedEvents);
+          const cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
+            threadId: input.threadId,
+            effectTypes: ["provider-turn.steer"],
+            reason: input.reason,
+            preservePolicyAdmission: true,
+          });
+          return { storedEvents, outcomes, cancelledEffectIds };
+        }),
+        ({ storedEvents, outcomes, cancelledEffectIds }) =>
+          effectOutbox
+            .signalCancellations(cancelledEffectIds)
+            .pipe(Effect.andThen(publishStoredEvents(storedEvents, outcomes))),
+        "background",
+      );
+      return cancelledEffectIds.length;
+    });
 
     const writeIfRunCurrentEffect = Effect.fn("orchestrationV2.EventSink.writeIfRunCurrent")(
       function* (input: Parameters<EventSinkV2Shape["writeIfRunCurrent"]>[0]) {
@@ -1199,10 +1406,10 @@ const layerBase: Layer.Layer<
               const pending = yield* sql<{ readonly pending: number }>`
                 SELECT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${requestId}
+                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${requestId} AND status <> 'cancelled'
                 ) AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${resultId}
+                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${resultId} AND status <> 'cancelled'
                 ) AS pending
               `;
               if (pending[0]?.pending === 1) {
@@ -1239,10 +1446,24 @@ const layerBase: Layer.Layer<
               });
             }
 
+            const failed =
+              input.cancelUnsettledEffects?.effectTypes.includes("provider-turn.steer");
+            const lostSteers =
+              failed || input.droppedSteerMessageIds?.length
+                ? yield* closeSteers(
+                    input.threadId,
+                    failed ? "end" : undefined,
+                    input.runId,
+                    input.droppedSteerMessageIds,
+                  )
+                : [];
             const normalized = yield* normalizeEvents(
-              input.guardPendingRequestCancellations === true
-                ? yield* guardRequestCancellations(input.events)
-                : input.events,
+              [
+                ...(input.guardPendingRequestCancellations === true
+                  ? yield* guardRequestCancellations(input.events)
+                  : input.events),
+                ...lostSteers,
+              ],
               undefined,
               input.keepStoredContextUsage,
             );
@@ -1469,12 +1690,15 @@ const layerBase: Layer.Layer<
 
     const captureDelegatedStopScope = Effect.fn("EventSink.captureDelegatedStopScope")(function* (
       rootThreadId: ThreadId,
+      settledThreadIds: ReadonlySet<ThreadId>,
     ) {
       const modeLimit = yield* DispatchModeLimit;
       const taskIds = new Set<NodeId>();
       const threads: Array<DelegatedStopScope["threads"][number]> = [];
       const policyWork: Array<PolicyWorkStopTarget> = [];
       const stopSources = new Map<RunId, OrchestrationV2Run>();
+      const policySources = new Set<RunId>();
+      const policyDescendantTaskIds = new Set<NodeId>();
       const pendingChildSources = new Set<RunId>();
       const visited = new Map<ThreadId, Set<RunId> | null>();
       const capturedRuns = new Set<RunId>();
@@ -1525,18 +1749,38 @@ const layerBase: Layer.Layer<
             }),
           );
         if (!records) continue;
+        const settled = runIds === undefined && settledThreadIds.has(next.threadId);
+        const capturedSources = new Map(records.runs.map((run) => [run.id, run]));
         if (next.threadId !== rootThreadId) {
-          // Ordinary children own their Stop event. Until their outbox walk runs,
-          // refuse late delegation without changing the child's activity or history.
+          // Ordinary children own their Stop event. The pending scope closes
+          // delegation while the outbox walk is in flight. A settled child is closed already.
           if (runIds === undefined) {
-            for (const run of records.runs) pendingChildSources.add(run.id);
             const executed = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
               runStatuses: [],
               includeLatestExecutedRun: true,
             });
-            for (const run of executed.runs) pendingChildSources.add(run.id);
+            for (const run of executed.runs) capturedSources.set(run.id, run);
             const sourceId = (yield* projectionStore.getThreadShell(next.threadId))?.latestRunId;
-            if (sourceId != null) pendingChildSources.add(sourceId);
+            if (sourceId != null) {
+              const source = yield* projectionStore.getRun(next.threadId, sourceId);
+              if (source !== undefined) capturedSources.set(source.id, source);
+            }
+            if (!settled) {
+              for (const runId of capturedSources.keys()) pendingChildSources.add(runId);
+              if (sourceId != null) pendingChildSources.add(sourceId);
+            }
+            if (
+              !settled &&
+              records.subagents.some(
+                (task) => task.origin === "app_owned" && task.remoteChild !== undefined,
+              )
+            ) {
+              // A remote follow-up may use the last executed run even after it
+              // completes and later queued work makes the cleanup walk skip the child.
+              for (const run of [...records.runs, ...executed.runs]) {
+                if (run.status !== "queued") stopSources.set(run.id, run);
+              }
+            }
           } else {
             const owned = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
               runIds,
@@ -1551,7 +1795,11 @@ const layerBase: Layer.Layer<
               (ordinal, run) => Math.max(ordinal, run.ordinal),
               0,
             ),
-            runs: records.runs.map((run) => ({ runId: run.id, attemptId: run.activeAttemptId })),
+            runs: Array.from(capturedSources.values(), (run) => ({
+              runId: run.id,
+              attemptId: run.activeAttemptId,
+            })),
+            ...(settled ? { settled: true as const } : {}),
           });
         const policyChildren = new Set(
           records.subagents.flatMap((task) =>
@@ -1566,25 +1814,27 @@ const layerBase: Layer.Layer<
           if (task.origin !== "app_owned") continue;
           if (task.policyOwnership === undefined) {
             if (task.childThreadId !== null && policyChildren.has(task.childThreadId)) continue;
-            taskIds.add(task.id);
-            if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
-            continue;
+            if (runIds === undefined || task.childThreadId === null) {
+              taskIds.add(task.id);
+              if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
+              continue;
+            }
+            policyDescendantTaskIds.add(task.id);
           }
-          // Legacy initial runs carry no immutable execution ownership. They never
-          // acquire broad control authority through a Stop replay.
           if (task.childThreadId === null || task.runId === null) continue;
           const child = yield* projectionStore.findThread(task.childThreadId);
           if (child === null || child.deletedAt !== null) continue;
-          const owned = yield* projectionStore.getThreadRecords(task.childThreadId, ["runs"], {
-            runPolicyWork: {
-              parentThreadId: next.threadId,
-              parentRunId: task.runId,
-              taskId: task.id,
-              owner: task.policyOwnership,
-              includeInitial: true,
-            },
-          });
-          for (const run of owned.runs) {
+          const records = yield* projectionStore.getThreadRecords(
+            task.childThreadId,
+            ["runs", "messages"],
+            { messageRoles: ["user"] },
+          );
+          const taskRuns = policyChildRuns(records, task);
+          const personal = personalRunIds(records);
+          // A turn a person wrote in keeps running, with everything it started.
+          const owned = taskRuns.filter((run) => !personal.has(run.id));
+          for (const run of owned) policySources.add(run.id);
+          for (const run of owned) {
             if (
               run.policyWork === undefined ||
               capturedRuns.has(run.id) ||
@@ -1612,8 +1862,15 @@ const layerBase: Layer.Layer<
           }
           // Descendants belong to the captured executions, not to later user runs
           // that happen to reuse this same child thread.
-          if (owned.runs.length > 0) {
-            pending.push({ threadId: task.childThreadId, runIds: owned.runs.map((run) => run.id) });
+          if (owned.length > 0) {
+            pending.push({ threadId: task.childThreadId, runIds: owned.map((run) => run.id) });
+          } else if (taskRuns.length > 0 && !visited.has(task.childThreadId)) {
+            // Cleanup still tells the parent why this child keeps running.
+            threads.push({
+              threadId: task.childThreadId,
+              lastRunOrdinal: Math.max(0, ...records.runs.map((run) => run.ordinal)),
+              runs: records.runs.map((run) => ({ runId: run.id, attemptId: run.activeAttemptId })),
+            });
           }
         }
       }
@@ -1622,18 +1879,24 @@ const layerBase: Layer.Layer<
           taskIds: [...taskIds],
           threads,
           policyWork,
+          ...(policyDescendantTaskIds.size === 0
+            ? {}
+            : { policyDescendantTaskIds: [...policyDescendantTaskIds] }),
           ...(pendingChildSources.size === 0
             ? {}
             : { pendingChildSources: [...pendingChildSources] }),
         } satisfies DelegatedStopScope,
-        stopSources: Array.from(stopSources.values()),
+        stopSources: Array.from(stopSources.values(), (run) => ({
+          run,
+          policy: policySources.has(run.id),
+        })),
         modeLimit,
       };
     });
 
     const delegatedStopMarkers = Effect.fn("EventSink.delegatedStopMarkers")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
-      sources: ReadonlyArray<OrchestrationV2Run>,
+      sources: ReadonlyArray<{ readonly run: OrchestrationV2Run; readonly policy: boolean }>,
     ) {
       const stop = input.effects.find((effect) => effect.request.type === "delegated-tasks.stop");
       const reason =
@@ -1647,7 +1910,7 @@ const layerBase: Layer.Layer<
         ),
       );
       const ordinals = new Map<ThreadId, number>();
-      for (const run of sources) {
+      for (const { run, policy } of sources) {
         if (
           planned.has(run.id) ||
           (yield* projectionStore.hasRunInterruptRequest(run.threadId, run.id))
@@ -1669,6 +1932,7 @@ const layerBase: Layer.Layer<
           runId: run.id,
           ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
           providerInstanceId: run.providerInstanceId,
+          ...(policy ? {} : { cleanup: true as const }),
           occurredAt: input.acceptedAt,
           payload: {
             id: idAllocator.derive.runSignalTurnItem({
@@ -1690,6 +1954,8 @@ const layerBase: Layer.Layer<
             updatedAt: input.acceptedAt,
             type: "run_interrupt_request",
             message: reason ?? "Stopped with its parent.",
+            // A wake that arrives before the child's interrupt lands must not start it again.
+            ...(policy ? { stopsThread: true as const } : {}),
           },
         });
       }
@@ -1723,10 +1989,21 @@ const layerBase: Layer.Layer<
           if (existing.length > 0) continue;
           const pendingStop = yield* sql`
             SELECT 1 FROM orchestration_v2_effect_outbox AS effect
-            WHERE effect.status IN ('pending', 'running') AND effect.effect_type = 'delegated-tasks.stop'
+            -- A cleanup that gave up never marked its sources, so it keeps them closed. A workspace
+            -- retry gives the run a new attempt, which that Stop does not cover.
+            WHERE effect.status IN ('pending', 'running', 'failed')
+              AND effect.effect_type = 'delegated-tasks.stop'
               AND EXISTS (
                 SELECT 1 FROM json_each(effect.payload_json, '$.scope.pendingChildSources')
                 WHERE value = ${task.runId}
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM json_each(effect.payload_json, '$.scope.threads') AS captured,
+                  json_each(captured.value, '$.runs') AS source
+                JOIN orchestration_v2_projection_runs AS run ON run.run_id = ${task.runId}
+                WHERE json_extract(source.value, '$.runId') = run.run_id
+                  AND json_extract(source.value, '$.attemptId')
+                    IS NOT json_extract(run.payload_json, '$.activeAttemptId')
               )
             LIMIT 1
           `;
@@ -1854,7 +2131,7 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
-          yield* checkThreadPolicyPins(input);
+          const read = yield* checkThreadPolicyPins(input);
           const domainPlan = input.domainPlan;
           const commitNow = yield* DateTime.now;
           const resolvedAt = DateTime.formatIso(commitNow);
@@ -2075,6 +2352,14 @@ const layerBase: Layer.Layer<
             } else if (claim !== undefined) {
               return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
             }
+            yield* withSql(
+              RemovalGuards.refuseRemovedFiles(
+                input.threadId,
+                "command" in payload && payload.command.type === "message.dispatch"
+                  ? payload.command.attachments.map(({ id }) => id)
+                  : [],
+              ),
+            );
             yield* approvals.insert(proposal.record);
           }
           const continuation = input.continuation;
@@ -2375,12 +2660,19 @@ const layerBase: Layer.Layer<
           // A request can finish planning before an ancestor Stop commits. Check
           // the source again with the new task, child, receipt and outbox still atomic.
           yield* assertDelegatedTaskAdmission(input);
+          const settledChildren = input.settledChildren ?? [];
+          const stoppedChildIds = settledChildren.flatMap((child) =>
+            child.stopped ? [child.threadId] : [],
+          );
           // Freeze cleanup authority before Stop changes the projections or closes
           // admission. This snapshot, the receipt and the Stop fence commit together.
           const stopCapture =
             (input.commandType === "thread.stop" || input.commandType === "run.interrupt") &&
             input.effects.some((effect) => effect.request.type === "delegated-tasks.stop")
-              ? yield* captureDelegatedStopScope(input.threadId)
+              ? yield* captureDelegatedStopScope(
+                  input.threadId,
+                  new Set(settledChildren.map((child) => child.threadId)),
+                )
               : undefined;
           const stopScope = stopCapture?.scope;
           const effects = input.effects.map((effect) =>
@@ -2406,7 +2698,7 @@ const layerBase: Layer.Layer<
             stopCapture === undefined
               ? [...input.events]
               : [...input.events, ...(yield* delegatedStopMarkers(input, stopCapture.stopSources))];
-          if (proposal !== undefined)
+          if (proposal !== undefined) {
             events.push(
               PolicyApproval.notice(
                 ThreadPolicyApprovalStore.toPublicApproval(proposal.record),
@@ -2414,6 +2706,25 @@ const layerBase: Layer.Layer<
                 commitNow,
               ),
             );
+            // Starting a run unsettles its thread, but a proposal starts none. Left settled, the
+            // thread would wait for its answer in the collapsed part of the list.
+            const thread = yield* projectionStore.getThread(input.threadId);
+            if (thread.settledOverride === "settled")
+              events.push({
+                type: "thread.unsettled",
+                id: EventId.make(`${input.commandId}:unsettle`),
+                threadId: thread.id,
+                providerInstanceId: thread.providerInstanceId,
+                occurredAt: commitNow,
+                payload: {
+                  ...thread,
+                  settledOverride: null,
+                  settledAt: null,
+                  unsettledAt: commitNow,
+                  updatedAt: commitNow,
+                },
+              });
+          }
           if (resolvingApproval !== undefined && resolution !== undefined)
             events.push(
               PolicyApproval.notice(
@@ -2437,7 +2748,8 @@ const layerBase: Layer.Layer<
               input.effects.length > 0
             )
               return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
-            yield* commandReceipts.assertPolicyScope(input.approvalExpiryScope);
+            // The thread may have become a project since it asked; its approval still runs out.
+            yield* commandReceipts.assertPolicyThread(input.approvalExpiryScope.threadId);
             for (const expired of yield* approvals.expire(input.approvalExpiryScope, resolvedAt))
               events.push(PolicyApproval.notice(expired, input.commandId, commitNow));
           }
@@ -2447,29 +2759,58 @@ const layerBase: Layer.Layer<
               input.commandType === "thread.delete" ||
               stopScope !== undefined)
           ) {
-            for (const cancelled of yield* approvals.cancelThread(input.threadId, resolvedAt)) {
-              if (input.commandType !== "thread.delete")
-                events.push(PolicyApproval.notice(cancelled, input.commandId, commitNow));
-            }
+            for (const threadId of [input.threadId, ...stoppedChildIds])
+              for (const cancelled of yield* approvals.cancelThread(threadId, resolvedAt)) {
+                if (input.commandType !== "thread.delete")
+                  events.push(PolicyApproval.notice(cancelled, input.commandId, commitNow));
+              }
           }
-          const runId = input.updateDelegatedCompletionOnlyRunId;
-          const normalized = yield* normalizeEvents(
-            runId === undefined
-              ? events
-              : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
+          // Settle with the command, including side chats and children, even if the provider
+          // never acknowledges its interrupt. A later Retry can clear the Stop marker.
+          const archived = new Set(
+            events.flatMap((event) =>
+              event.type === "thread.archived" || event.type === "thread.deleted"
+                ? [event.threadId]
+                : [],
+            ),
           );
-          const storedEvents = yield* eventStore.append({
-            commandId: input.commandId,
-            events: normalized,
-          });
+          for (const threadId of archived)
+            events.push(...(yield* closeSteers(threadId, "archive")));
+          for (const event of events) {
+            if (
+              event.type !== "turn-item.updated" ||
+              event.payload.type !== "run_interrupt_request" ||
+              event.payload.status !== "completed" ||
+              event.payload.runId === null ||
+              archived.has(event.threadId)
+            )
+              continue;
+            events.push(...(yield* closeSteers(event.threadId, "stop", event.payload.runId)));
+          }
+          const completionOnlyRunIds = new Set(
+            [
+              input.updateDelegatedCompletionOnlyRunId,
+              ...settledChildren.map((child) => child.closedRunId),
+            ].flatMap((runId) => (runId === undefined ? [] : [runId])),
+          );
+          const normalized = yield* normalizeEvents(
+            completionOnlyRunIds.size === 0
+              ? events
+              : yield* updateDelegatedCompletionOnly(events, (id) => completionOnlyRunIds.has(id)),
+          );
+          const storedEvents = [
+            ...(yield* eventStore.append({ commandId: input.commandId, events: normalized })),
+          ];
           const featureCancelled =
             featureDomains !== undefined &&
             (input.commandType === "thread.stop" ||
               input.commandType === "thread.delete" ||
               stopScope !== undefined)
-              ? yield* featureDomains.cancelThreadWork(input.threadId, {
-                  deleted: input.commandType === "thread.delete",
-                })
+              ? (yield* Effect.forEach([input.threadId, ...stoppedChildIds], (threadId) =>
+                  featureDomains.cancelThreadWork(threadId, {
+                    deleted: input.commandType === "thread.delete",
+                  }),
+                )).flat()
               : [];
           // A Stop that changes nothing can still queue the stop of its delegated tasks.
           const sequence =
@@ -2490,7 +2831,7 @@ const layerBase: Layer.Layer<
               new Error(`Command ${input.commandId} produced no orchestration events.`),
             );
           }
-          const outcomes = yield* applyStoredEvents(storedEvents);
+          const outcomes = yield* applyStoredEvents(storedEvents, { read });
           // Cancellation follows capture so Stop's own terminal updates cannot schedule a wake.
           if (
             continuations !== undefined &&
@@ -2498,20 +2839,34 @@ const layerBase: Layer.Layer<
               input.commandType === "thread.delete" ||
               stopScope !== undefined)
           )
-            yield* continuations.cancelThread(
-              input.threadId,
-              input.commandType === "thread.delete" ? "deleted" : "stopped",
-            );
+            for (const threadId of [input.threadId, ...stoppedChildIds])
+              yield* continuations.cancelThread(
+                threadId,
+                input.commandType === "thread.delete" ? "deleted" : "stopped",
+              );
+          if (continuations !== undefined && input.commandType === "prepared-run.retry")
+            for (const event of input.events)
+              if (event.type === "run.updated" && event.payload.status === "preparing")
+                yield* continuations.reopenRun(event.threadId, event.payload.ordinal);
           const domainCancelled =
             domainPlan === undefined || featureDomains === undefined
               ? []
               : yield* featureDomains.cancelOwnedWork(domainPlan.write);
           if (domainPlan !== undefined && featureDomains !== undefined)
             yield* featureDomains.persist(domainPlan.write, sequence);
-          const coreCancelled = yield* cancelUnsettledEffects(
-            input.threadId,
-            input.cancelUnsettledEffects,
-          );
+          const coreCancelled = [
+            ...(yield* Effect.forEach(archived, (threadId) =>
+              effectOutbox.cancelUnsettled({
+                threadId,
+                effectTypes: ["provider-turn.steer"],
+                reason: "Thread closed.",
+              }),
+            )).flat(),
+            ...(yield* cancelUnsettledEffects(input.threadId, input.cancelUnsettledEffects)),
+            ...(yield* Effect.forEach(settledChildren, (child) =>
+              cancelUnsettledEffects(child.threadId, child.cancelUnsettledEffects),
+            )).flat(),
+          ];
           yield* effectOutbox.enqueue(effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -2643,6 +2998,8 @@ const layerBase: Layer.Layer<
                 input.commandType === "thread.delete")
             ) {
               yield* stopThread(input.threadId, input.commandType === "thread.delete");
+              for (const child of input.settledChildren ?? [])
+                if (child.stopped) yield* stopThread(child.threadId, false);
               for (const { event } of result.storedEvents) {
                 if (event.type === "thread.deleted" && event.threadId !== input.threadId)
                   yield* stopThread(event.threadId, true);
@@ -2994,6 +3351,8 @@ const layerBase: Layer.Layer<
           if (!(yield* commandReceipts.insertIfAbsent(reserved))) {
             return { receipt: yield* existingProjectReceipt(input.commandId), event: undefined };
           }
+          if (input.event.type === "project.deleted")
+            yield* withSql(RemovalGuards.refuseWhileProjectHasThreads(input.projectId));
           const event = yield* eventStore.appendProjectEvent(input.event);
           yield* projectStore.apply(event);
           if (event.type === "project.deleted") {
@@ -3002,6 +3361,7 @@ const layerBase: Layer.Layer<
                 projectId: input.projectId,
                 removalId: String(event.sequence),
               }),
+              purgePluginDataEffect(input.projectId),
             ]);
           }
           const receipt = { ...reserved, resultSequence: event.sequence };
@@ -3012,7 +3372,7 @@ const layerBase: Layer.Layer<
           result.event === undefined
             ? Effect.void
             : (result.event.type === "project.deleted"
-                ? effectOutbox.notifyAvailable(["maintenance"])
+                ? effectOutbox.notifyAvailable(["maintenance", "housekeeping"])
                 : Effect.void
               ).pipe(Effect.andThen(eventStore.publishCommitted([result.event]))),
         "command",
@@ -3284,6 +3644,14 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
+      updateSteer: (input) =>
+        updateSteer(input).pipe(
+          Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 1, cause })),
+        ),
+      settleSteersAfterProcessLoss: (input) =>
+        settleSteersAfterProcessLoss(input).pipe(
+          Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
+        ),
       commitFeatureCommand,
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,

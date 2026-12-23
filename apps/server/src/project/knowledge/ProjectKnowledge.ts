@@ -42,6 +42,7 @@ import {
   messageEvidenceDigestInput,
   messageProvenance,
 } from "@t3tools/provider-core/server/messageProvenance";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
@@ -388,7 +389,7 @@ const make = Effect.gen(function* () {
     const excluded = new Set(rolledBack.map((row) => row.messageId));
     const messages = new Map(
       projection?.messages
-        .filter((message) => !excluded.has(message.id))
+        .filter((message) => canReplayPrompt(message) && !excluded.has(message.id))
         .map((message) => [message.id, message]),
     );
     return yield* Effect.forEach(

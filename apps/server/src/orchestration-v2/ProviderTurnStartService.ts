@@ -43,6 +43,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -327,7 +328,6 @@ export const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
 const isRunExecutionStartError = Schema.is(RunExecutionService.RunExecutionStartError);
 const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
-const isProviderAdapterTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
 const isProviderAdapterOpenSessionError = Schema.is(
   ProviderAdapter.ProviderAdapterOpenSessionError,
 );
@@ -348,7 +348,7 @@ const PROMPT_REFUSAL_TAGS = [
 
 const refusedBeforePrompt = (error: unknown): boolean =>
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
-  (isProviderAdapterTurnStartError(error) && error.refusedBeforePrompt === true) ||
+  ProviderAdapter.providerInputWasNotSent(error) ||
   (isProviderAdapterProtocolError(error) &&
     error.driver === CLAUDE_PROVIDER &&
     error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
@@ -572,7 +572,10 @@ export const layer: Layer.Layer<
           Effect.mapError(
             (refusal) =>
               new ThreadPolicyRegistry.ThreadPolicyResolutionError({
-                reason: refusal.reason === "unavailable" ? "unavailable" : "stale",
+                reason:
+                  refusal.reason === "unavailable" || refusal.reason === "busy"
+                    ? "unavailable"
+                    : "stale",
               }),
           ),
         );
@@ -1928,7 +1931,10 @@ export const layer: Layer.Layer<
         providerMessage,
         manualResume,
         supportsReceipts: session.supportsRestartSteerReceipts?.() === true,
-      }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      }).pipe(
+        Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+        Effect.provideService(EventSink.EventSinkV2, eventSink),
+      );
       const provenance = messageProvenance(providerMessage);
       const purpose = liveMessagePurpose(providerMessage, projection.thread);
       const renderMessage = (text: string) => {
@@ -2283,6 +2289,7 @@ export const layer: Layer.Layer<
           }
           const attachments = missedHistory.flatMap((item) =>
             item.type === "user_message" &&
+            canReplayPrompt(item) &&
             item.runId !== null &&
             (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal
               ? item.attachments
@@ -2344,16 +2351,42 @@ export const layer: Layer.Layer<
           return { handoff, transferId, createdAt };
         },
       );
-      const recoveryHandoff = yield* Effect.cached(prepareRecoveryHandoff());
+      // A context transition commits this thread's summary with the error status before opening the
+      // replacement. The abandoned session already holds that history, so it must not be resumed.
+      // Dispatch can also summarize a thread to itself (returning with a merge-back pending), but it
+      // lists its handoffs on the provider thread. An abandonment never does.
+      const abandonmentHandoff =
+        providerThread.status === "error"
+          ? handoffs.find(
+              (handoff) =>
+                handoff.strategy === "full_thread_summary" &&
+                handoff.delivery === undefined &&
+                handoff.toProviderThreadId === providerThread.id &&
+                handoff.fromProviderThreadIds.length === 1 &&
+                handoff.fromProviderThreadIds[0] === providerThread.id &&
+                !providerThread.handoffIds.includes(handoff.id),
+            )
+          : undefined;
+      // A retried run reuses the summary it committed, so its history is built and sent once.
+      const recoveryHandoff = yield* Effect.cached(
+        abandonmentHandoff?.targetRunId === run.id && abandonmentHandoff.transferId != null
+          ? Effect.succeed({
+              handoff: abandonmentHandoff,
+              transferId: abandonmentHandoff.transferId,
+              createdAt: abandonmentHandoff.createdAt,
+            })
+          : prepareRecoveryHandoff(),
+      );
       const withRecoveryHandoff = (handoff: OrchestrationV2ContextHandoff) => {
         if (handoff === rewoundHandoff) return effectiveHandoffs;
+        const others = effectiveHandoffs.filter((candidate) => candidate.id !== handoff.id);
         // Delivery ranks later handoffs as newer history. Pending handoffs from
         // earlier runs predate this summary; handoffs for this run (provider-switch
         // delta, merge-back) are newer and must stay last.
         return [
-          ...effectiveHandoffs.filter((candidate) => candidate.targetRunId !== run.id),
+          ...others.filter((candidate) => candidate.targetRunId !== run.id),
           handoff,
-          ...effectiveHandoffs.filter((candidate) => candidate.targetRunId === run.id),
+          ...others.filter((candidate) => candidate.targetRunId === run.id),
         ];
       };
       let resumedRetryHandoff: Effect.Success<ReturnType<typeof prepareRetryHandoff>> | undefined;
@@ -2917,10 +2950,12 @@ export const layer: Layer.Layer<
             retryRunId: run.id,
           });
         }
+        const abandonedForReplacement = abandonmentHandoff !== undefined;
         const resumed = yield* Effect.result(
           uncertainDelivery ||
             (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
-            rejectedHistory
+            rejectedHistory ||
+            abandonedForReplacement
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: session.driver,
@@ -2931,7 +2966,9 @@ export const layer: Layer.Layer<
                     ? "Uncertain native history injection"
                     : nativeSessionLacksKeptTurns
                       ? "Native session holds none of the kept conversation"
-                      : "Rejected native history",
+                      : rejectedHistory
+                        ? "Rejected native history"
+                        : "Native session abandoned for a replacement",
                 }),
               )
             : session.resumeThread({
@@ -3119,9 +3156,11 @@ export const layer: Layer.Layer<
                   ? "native_session_lacks_kept_turns"
                   : rejectedHistory
                     ? "rejected_native_history"
-                    : resumed._tag === "Success"
-                      ? "handoff_budget_exhausted"
-                      : "resume_failed",
+                    : abandonedForReplacement
+                      ? "abandoned_for_replacement"
+                      : resumed._tag === "Success"
+                        ? "handoff_budget_exhausted"
+                        : "resume_failed",
           ...(transition === undefined
             ? {
                 errorTag:

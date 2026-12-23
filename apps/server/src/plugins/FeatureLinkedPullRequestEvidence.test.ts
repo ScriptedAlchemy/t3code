@@ -120,7 +120,7 @@ const detail: PullRequestDetail = {
   mergeCapabilities: { merge: false, squash: false, rebase: false },
 };
 const activity: Effect.Success<ReturnType<Reads["activity"]>> = {
-  remarksReadAt: 122,
+  activityObservedAt: 122,
   comments: [],
   commentCount: 201,
   commentsTruncated: false,

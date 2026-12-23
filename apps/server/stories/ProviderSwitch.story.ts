@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
@@ -21,6 +22,13 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   });
   const { codex, claude } = story.providers;
+  const steerLost = (call: Parameters<ReturnType<typeof Provider.steerDeclined>>[0]) =>
+    new ProviderAdapter.ProviderAdapterSteerRunError({
+      driver: call.driver,
+      providerThreadId: call.providerThreadId,
+      providerTurnId: call.providerTurnId,
+      deliveryUnknown: true,
+    });
 
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
@@ -62,6 +70,60 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       }),
     );
   });
+
+  it.effect.each(["is refused", "is unread", "is unconfirmed", "loses its reply"] as const)(
+    "accounts once for a steer that %s when the user switches provider",
+    (outcome) => {
+      const t = Thread.ref(`switch-with-steer-${outcome.replaceAll(" ", "-")}`);
+      const steered = /redirect the work/;
+      const uncertain = outcome === "loses its reply" || outcome === "is unconfirmed";
+      return story(
+        Story.runningTurn(t, "first"),
+        Story.when(Thread.steer(t, "redirect the work")),
+        Story.call(codex.steerTurn, { threadId: t }),
+        ...(outcome === "is unread" || outcome === "is unconfirmed"
+          ? [
+              Story.succeed(codex.steerTurn),
+              Story.emit(
+                Provider.steerUpdated(t, {
+                  status: "pending",
+                  ...(outcome === "is unread" ? { declined: true } : {}),
+                }),
+              ),
+            ]
+          : []),
+        Story.when(Thread.restart(t, "start over", { modelSelection: claudeModel })),
+        ...(outcome === "is refused"
+          ? [Story.fail(codex.steerTurn, Provider.steerDeclined())]
+          : []),
+        ...(outcome === "loses its reply" ? [Story.fail(codex.steerTurn, steerLost)] : []),
+        Story.turnInterrupts(t, { provider: codex }),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /start over/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        ...(uncertain
+          ? []
+          : [
+              // It runs on the provider it was sent to.
+              Story.call(claude.unloadThread, { threadId: t }),
+              Story.succeed(claude.unloadThread),
+              Story.turnStarts(t, steered, { provider: codex }),
+              Story.emit(Provider.turnCompleted(t)),
+            ]),
+        Story.projection(t, ({ runs, turnItems }) => {
+          assert.lengthOf(runs, uncertain ? 1 : 2);
+          assert.lengthOf(
+            turnItems.filter(
+              (item) =>
+                item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+            ),
+            uncertain ? 1 : 0,
+          );
+        }),
+      );
+    },
+  );
 
   it.effect("hands conversation context to the new provider and back again across switches", () => {
     const t1 = Thread.ref("round-trip-switch");

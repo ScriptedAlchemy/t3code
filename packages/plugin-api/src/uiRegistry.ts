@@ -58,12 +58,14 @@ export interface RegisteredBrowserComponent {
 }
 
 export interface RegisteredPullRequestCodeView {
+  readonly pluginId: string;
   readonly id: string;
   readonly label: string;
   readonly Component: ComponentType<PullRequestCodeViewProps>;
 }
 
 export interface RegisteredPluginPage {
+  readonly retainAcrossProjects?: true;
   readonly id: string;
   readonly pluginId: string;
   readonly releaseId: string;
@@ -441,6 +443,7 @@ export function createComposerUiRegistry(
           pullRequestCodeViews.push(
             Object.freeze({
               id: entry.id,
+              pluginId: entry.release.pluginId,
               label: entry.declaration.label,
               Component: contribution.Component,
             }),
@@ -452,6 +455,9 @@ export function createComposerUiRegistry(
         if (entry.declaration.kind === contribution.kind) {
           pages.push(
             Object.freeze({
+              ...(contribution.retainAcrossProjects === true && {
+                retainAcrossProjects: true as const,
+              }),
               id: entry.id,
               pluginId: entry.release.pluginId,
               releaseId: entry.release.releaseId,

@@ -4,6 +4,7 @@ import {
   CheckpointScopeId,
   CommandId,
   EventId,
+  MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
@@ -509,6 +510,39 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:a-start", workerId });
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:b-title", workerId });
       assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt()));
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
+  it.effect("reschedules a resend whose launch wait fails instead of blocking its thread", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const runId = RunId.make("run:outbox-resend-wait");
+      const effectId = "effect:outbox-resend-wait";
+      yield* outbox.enqueue([
+        {
+          id: effectId,
+          commandId: CommandId.make(`command:restart-resend:${runId}`),
+          threadId: ThreadId.make("thread:outbox-resend-wait"),
+          request: { type: "provider-turn.start", runId },
+        },
+      ]);
+      const failure = new EffectWorker.OrchestrationEffectExecutionError({
+        effectId,
+        effectType: "provider-turn.start",
+        cause: "disk I/O error",
+      });
+      const layerWorker = makeWorkerLayer("resend-wait-worker", outbox, (_effect, options) =>
+        (options?.launchSlot?.setResendWaiting?.(true) ?? Effect.void).pipe(
+          Effect.orDie,
+          Effect.andThen(Effect.fail(failure)),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* worker.runOnce({ launchSlot: { capacity: 1, release: Effect.void } });
+      }).pipe(Effect.provide(layerWorker), Effect.ignore);
+
+      assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "pending");
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 
@@ -1266,7 +1300,20 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
             threadId: ThreadId.make("thread:outbox-reclaim-cleanup"),
             request: { type: "terminal.cleanup" },
           },
+          {
+            id: "effect:outbox-reclaim-c-steer",
+            commandId: reclaimCommand,
+            threadId: ThreadId.make("thread:unsettled-steer"),
+            request: {
+              type: "provider-turn.steer",
+              providerSessionId: ProviderSessionId.make("session:lost"),
+              providerThreadId: ProviderThreadId.make("thread:lost"),
+              providerTurnId: ProviderTurnId.make("turn:lost"),
+              messageId: MessageId.make("message:lost"),
+            },
+          },
         ]);
+        assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId: "crashed-worker" })));
         assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId: "crashed-worker" })));
         assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId: "crashed-worker" })));
         assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, {
@@ -1278,6 +1325,14 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
           "cancelled",
         );
 
+        // A failed settlement needs the original attempt count on the next pass.
+        assert.deepEqual(yield* outbox.listUnsettledSteerThreadIds(), [
+          ThreadId.make("thread:unsettled-steer"),
+        ]);
+        assert.deepInclude(Option.getOrThrow(yield* outbox.get("effect:outbox-reclaim-c-steer")), {
+          status: "running",
+          attemptCount: 1,
+        });
         const reclaimed = Option.getOrThrow(
           yield* outbox.claimNext({ workerId: "recovery-worker" }),
         );

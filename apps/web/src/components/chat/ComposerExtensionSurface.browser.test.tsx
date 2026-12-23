@@ -8,16 +8,16 @@ import {
 } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
 import { useLayoutEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
+import { composerLayoutRelease } from "../../../test/uiReleases.ts";
 import { act, render } from "../../../test/render";
 import { ComposerControl } from "./ComposerControl";
 
 it("revokes a removed composer contribution without revoking the host or active siblings", async () => {
   const release: UiPluginRelease = {
-    ...composerLayoutRelease(),
+    ...composerLayoutRelease,
     contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
   };
   const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };
@@ -121,6 +121,7 @@ it("revokes a removed composer contribution without revoking the host or active 
       <ComposerExtensionSurface
         registry={registry}
         controller={owner.controller}
+        renderContribution={(entry, children) => <div data-owner={entry.pluginId}>{children}</div>}
         ActionButton={ComposerControl}
       >
         <HostSend />
@@ -128,6 +129,14 @@ it("revokes a removed composer contribution without revoking the host or active 
     ) : null;
   // The public composition boundary needs no router or application connection.
   await using screen = await render(view(true), { router: false });
+  for (const [name, expected] of [
+    ["Primary", release],
+    ["Sibling", sibling],
+    ["Decorator", decorator],
+  ] as const) {
+    const element = screen.getByRole("button", { name }).element();
+    expect(element.closest("[data-owner]")?.getAttribute("data-owner")).toBe(expected.pluginId);
+  }
   await screen.getByRole("button", { name: "Primary" }).click();
   await screen.getByRole("button", { name: "Sibling" }).click();
   const first = captured.get("Primary")!;
@@ -174,7 +183,7 @@ it("revokes a removed composer contribution without revoking the host or active 
 
 it("gives the host ActionButton the host controller and plugin children their own lease", async () => {
   const release: UiPluginRelease = {
-    ...composerLayoutRelease(),
+    ...composerLayoutRelease,
     contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
   };
   const sibling: UiPluginRelease = { ...release, pluginId: "example/composer-sibling" };

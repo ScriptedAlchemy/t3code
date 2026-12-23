@@ -58,6 +58,10 @@ export class DesktopEnvironment extends Context.Service<
     readonly configuredT3Home: Option.Option<string>;
     readonly stateDir: string;
     readonly packagedPluginDefaults?: DesktopPackagedPluginDefaults;
+    /**
+     * The saved plugin selections when the app started. Its window uses the same ones, so a server
+     * that comes back after a crash matches it. Restart applies changes by relaunching the app.
+     */
     readonly featureActivation: Effect.Effect<
       FeatureInstallPointer | "none",
       ProviderInstallationError

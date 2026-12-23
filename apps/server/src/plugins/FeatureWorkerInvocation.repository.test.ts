@@ -1,7 +1,13 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it, vi } from "@effect/vitest";
-import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  PluginOperationError,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { FeatureProjectWorkerError } from "@t3tools/plugin-api/feature-project-workers";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -22,7 +28,11 @@ import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 import type { QueryProjectWorker } from "./FeatureProjectWorkers.ts";
-import { makeProjectWorkerQueries, makeThreadWorkerQuery } from "./FeatureWorkerInvocation.ts";
+import {
+  makeProjectWorkerQueries,
+  makeProjectWorktreeQueries,
+  makeThreadWorkerQuery,
+} from "./FeatureWorkerInvocation.ts";
 
 const environmentId = EnvironmentId.make("environment:worker-repository");
 const projectId = ProjectId.make("project:worker-repository");
@@ -57,6 +67,7 @@ const fixture = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const spawnCwd = yield* HostProcess.WorkingDirectory;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const taskFolders = yield* TaskFolderStore.TaskFolderStore;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const checkouts = yield* FeatureCheckoutIdentity.FeatureCheckoutIdentity;
   const repositories = yield* FeatureProjectRepositories.FeatureProjectRepositories;
@@ -142,8 +153,10 @@ const fixture = Effect.gen(function* () {
     verifyProject: Effect.Effect<ProjectStore.ProjectRow, FeatureServiceError> = Effect.succeed(
       zeroThreadProject,
     ),
+    withholdOthers = false,
   ) =>
     makeProjectWorkerQueries({
+      withholdOthers,
       query,
       project: zeroThreadProject,
       verifyProject,
@@ -151,10 +164,76 @@ const fixture = Effect.gen(function* () {
       repositories,
     });
 
+  const runGit = Effect.fn("test.workerRepository.git")(function* (
+    root: string,
+    ...args: ReadonlyArray<string>
+  ) {
+    yield* vcs.run({
+      operation: "test.workerRepository.git",
+      command: "git",
+      cwd: root,
+      spawnCwd,
+      args: ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args],
+      env: {
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
+      },
+    });
+  });
+  const worktreeRoot = path.join(tmp, "linked");
+
   return {
+    /** A separate Git directory that explicitly names a different worktree. */
+    separate: (root: string) =>
+      Effect.gen(function* () {
+        const store = path.join(tmp, "store-" + path.basename(root));
+        yield* fs.rename(path.join(root, ".git"), store);
+        yield* fs.writeFileString(path.join(root, ".git"), `gitdir: ${store}\n`);
+        yield* runGit(root, "--git-dir", store, "config", "core.worktree", tmp);
+      }).pipe(Effect.orDie),
+    /** Points the folder at the store that `separate` left behind for another one. */
+    pointAtStoreOf: (root: string, other: string) =>
+      fs
+        .writeFileString(
+          path.join(root, ".git"),
+          `gitdir: ${path.join(tmp, "store-" + path.basename(other))}\n`,
+        )
+        .pipe(Effect.orDie),
+    workspaceRoot,
+    recordForeignTask: (root: string) =>
+      taskFolders.put({
+        root,
+        projectId: zeroThreadProjectId,
+        projectRoot: zeroThreadRoot,
+        anchor: root,
+        projectPath: root,
+        projectIsWorktree: true,
+        repositories: [],
+      }),
     trackedRoot,
     zeroThreadRoot,
     makeProjectQueries,
+    zeroThreadProject,
+    worktreeRoot,
+    addWorktree: runGit(trackedRoot, "commit", "--allow-empty", "-m", "initial").pipe(
+      Effect.andThen(runGit(trackedRoot, "worktree", "add", "-b", "linked", worktreeRoot)),
+    ),
+    replaceWorktree: runGit(trackedRoot, "worktree", "remove", worktreeRoot).pipe(
+      Effect.andThen(runGit(trackedRoot, "worktree", "add", worktreeRoot, "linked")),
+      Effect.orDie,
+    ),
+    makeWorktreeQueries: (
+      query: QueryProjectWorker,
+      verifyProject: Effect.Effect<ProjectStore.ProjectRow, FeatureServiceError> = Effect.succeed(
+        zeroThreadProject,
+      ),
+    ) =>
+      makeProjectWorktreeQueries({
+        query,
+        project: zeroThreadProject,
+        verifyProject,
+        repositories,
+      }),
     replaceZeroThreadRoot: fs
       .rename(zeroThreadRoot, path.join(tmp, "retired-zero-thread"))
       .pipe(Effect.andThen(initRepository(zeroThreadRoot)), Effect.orDie),
@@ -162,13 +241,17 @@ const fixture = Effect.gen(function* () {
     replaceTrackedCheckout: fs
       .rename(trackedRoot, path.join(tmp, "retired-tracked"))
       .pipe(Effect.andThen(initRepository(trackedRoot)), Effect.orDie),
-    makeQuery: (query: QueryProjectWorker) =>
+    makeQuery: (
+      query: QueryProjectWorker,
+      worktreePath = thread.worktreePath,
+      verifyScope: Effect.Effect<void, PluginOperationError> = Effect.void,
+    ) =>
       makeThreadWorkerQuery({
         query,
         scope,
         workspaceRoot,
-        worktreePath: thread.worktreePath,
-        verifyScope: Effect.void,
+        worktreePath,
+        verifyScope,
         checkouts,
         repositories,
       }),
@@ -179,6 +262,24 @@ function assertUnavailable(error: FeatureProjectWorkerError) {
   assert.instanceOf(error, FeatureProjectWorkerError);
   assert.equal(error.reason, "unavailable");
 }
+
+it.live("withdraws a repository removed during the list", () =>
+  Effect.gen(function* () {
+    const { makeProjectQueries, zeroThreadProject } = yield* fixture;
+    let first = true;
+    const read = makeProjectQueries(
+      () => Effect.die("unused"),
+      Effect.sync(() => {
+        const row = first ? zeroThreadProject : { ...zeroThreadProject, trackedFolders: [] };
+        first = false;
+        return row;
+      }),
+    );
+    expect(yield* Effect.flip(read.readProjectRepositories)).toMatchObject({
+      reason: "unavailable",
+    });
+  }).pipe(Effect.provide(testLayer)),
+);
 
 it.live(
   "discards the worker reply if the selected tracked repository is replaced during the call",
@@ -259,6 +360,7 @@ it.live("reads a zero-thread project's root and registered repositories without 
     const queries = makeProjectQueries(worker);
 
     const listed = yield* queries.readProjectRepositories;
+    expect(listed.incomplete).toBeUndefined();
     expect(listed.map(({ name }) => name).toSorted()).toEqual(
       ["Registered project without threads", "Tracked repository"].toSorted(),
     );
@@ -337,6 +439,225 @@ it.live("refuses every project read once the admitted project changes", () =>
         queries.queryProjectRepository(workerId, resourceId, request, "a".repeat(64) + ".b"),
       ),
     );
+    expect(worker).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("queries a linked worktree by an opaque id and discloses no path", () =>
+  Effect.gen(function* () {
+    const { addWorktree, makeWorktreeQueries, worktreeRoot, trackedRoot } = yield* fixture;
+    yield* addWorktree;
+    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const queries = makeWorktreeQueries(worker);
+
+    const listed = yield* queries.readProjectWorktrees;
+    expect(listed).toEqual({
+      worktrees: [
+        {
+          id: expect.any(String),
+          repositoryId: expect.any(String),
+          name: "linked",
+          branch: "linked",
+          head: expect.stringMatching(/^[a-f0-9]{40}$/u),
+        },
+      ],
+      truncated: false,
+      partial: false,
+      observedAt: expect.any(String),
+    });
+    const id = listed.worktrees[0]!.id;
+    expect(yield* queries.queryProjectWorktree(workerId, resourceId, request, id)).toBe(reply);
+    expect(worker.mock.calls).toEqual([
+      [zeroThreadProjectId, null, workerId, resourceId, request, worktreeRoot],
+    ]);
+    // An absent id would otherwise list everything and select the first worktree.
+    for (const wrong of [
+      worktreeRoot,
+      trackedRoot,
+      listed.worktrees[0]!.repositoryId,
+      42,
+      undefined,
+    ]) {
+      assertServiceUnavailable(
+        yield* Effect.flip(
+          queries.queryProjectWorktree(workerId, resourceId, request, wrong as unknown as string),
+        ),
+      );
+    }
+    expect(worker).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("withholds worktree reads when the checkout or access changes while they run", () =>
+  Effect.gen(function* () {
+    const { addWorktree, makeWorktreeQueries, replaceWorktree, zeroThreadProject } = yield* fixture;
+    yield* addWorktree;
+    const { worktrees } = yield* makeWorktreeQueries(() => Effect.succeed(reply))
+      .readProjectWorktrees;
+    const id = worktrees[0]!.id;
+
+    let allowed = true;
+    let current = zeroThreadProject;
+    const verifyProject = Effect.suspend(() =>
+      allowed
+        ? Effect.succeed(current)
+        : Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+    );
+    const during = (change: () => void) =>
+      makeWorktreeQueries(() => Effect.sync(change).pipe(Effect.as(reply)), verifyProject)
+        .queryProjectWorktree(workerId, resourceId, request, id)
+        .pipe(Effect.flip);
+    assertServiceUnavailable(yield* during(() => (allowed = false)));
+    const never = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const revoked = makeWorktreeQueries(never, verifyProject);
+    assertServiceUnavailable(yield* Effect.flip(revoked.readProjectWorktrees));
+    assertServiceUnavailable(
+      yield* Effect.flip(revoked.queryProjectWorktree(workerId, resourceId, request, id)),
+    );
+    expect(never).not.toHaveBeenCalled();
+    allowed = true;
+    assertServiceUnavailable(
+      yield* during(() => (current = { ...zeroThreadProject, trackedFolders: [] })),
+    );
+
+    // The project stops tracking the folder, or loses access, between the listing's own checks.
+    for (const after of [
+      Effect.succeed({ ...zeroThreadProject, trackedFolders: [] }),
+      Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+    ]) {
+      let checks = 0;
+      const changing = Effect.suspend(() =>
+        checks++ === 0 ? Effect.succeed(zeroThreadProject) : after,
+      );
+      assertServiceUnavailable(
+        yield* Effect.flip(
+          makeWorktreeQueries(() => Effect.succeed(reply), changing).readProjectWorktrees,
+        ),
+      );
+    }
+    assertServiceUnavailable(
+      yield* makeWorktreeQueries(() => replaceWorktree.pipe(Effect.as(reply)))
+        .queryProjectWorktree(workerId, resourceId, request, id)
+        .pipe(Effect.flip),
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("says a project's or thread's own folder is unproven, and nothing more", () =>
+  Effect.gen(function* () {
+    const {
+      separate,
+      pointAtStoreOf,
+      trackedRoot,
+      workspaceRoot,
+      zeroThreadRoot,
+      worktreeRoot,
+      addWorktree,
+      recordForeignTask,
+      repositoryId,
+      makeProjectQueries,
+      makeWorktreeQueries,
+      makeQuery,
+      zeroThreadProject,
+    } = yield* fixture;
+    yield* addWorktree;
+    const worker = vi.fn<QueryProjectWorker>(() => Effect.succeed(reply));
+    const project = makeProjectQueries(worker);
+    const worktrees = makeWorktreeQueries(worker);
+    const query = makeQuery(worker);
+    const tracked = (yield* project.readProjectRepositories).find(
+      ({ name }) => name === "Tracked repository",
+    )!;
+    const worktree = (yield* worktrees.readProjectWorktrees).worktrees[0]!;
+
+    // A folder that breaks while the worker runs is only unavailable: the next read explains it.
+    const breaking = makeProjectQueries(() => separate(trackedRoot).pipe(Effect.as(reply)));
+    assertServiceUnavailable(
+      yield* Effect.flip(
+        breaking.queryProjectRepository(workerId, resourceId, request, tracked.id),
+      ),
+    );
+    const unproven = { _tag: "FeatureServiceError", reason: "unproven-checkout" };
+    expect(
+      yield* Effect.flip(project.queryProjectRepository(workerId, resourceId, request, tracked.id)),
+    ).toMatchObject(unproven);
+    const remaining = yield* project.readProjectRepositories;
+    expect(remaining.map(({ name }) => name)).toEqual(["Registered project without threads"]);
+    expect(remaining.incomplete).toBe(true);
+    // An id that names no folder of this project learns nothing about the one that failed.
+    assertServiceUnavailable(
+      yield* Effect.flip(
+        project.queryProjectRepository(workerId, resourceId, request, repositoryId),
+      ),
+    );
+    assertServiceUnavailable(
+      yield* Effect.flip(
+        worktrees.queryProjectWorktree(workerId, resourceId, request, worktree.id),
+      ),
+    );
+    expect(yield* worktrees.readProjectWorktrees).toMatchObject({ worktrees: [], partial: true });
+
+    yield* separate(zeroThreadRoot);
+    const scoped = makeProjectQueries(worker, undefined, true);
+    const marked = yield* scoped.readProjectRepositories;
+    expect(marked[0]).toMatchObject({
+      name: "Registered project without threads",
+      checkoutUnavailable: true,
+    });
+    expect(
+      yield* Effect.flip(
+        scoped.queryProjectRepository(workerId, resourceId, request, marked[0]!.id),
+      ),
+    ).toMatchObject(unproven);
+    expect(
+      yield* Effect.flip(project.queryProjectRoot(workerId, resourceId, request)),
+    ).toMatchObject(unproven);
+    // Access lost during the check hides the reason with everything else.
+    let checks = 0;
+    const revoked = Effect.suspend(() =>
+      checks++ === 0
+        ? Effect.succeed(zeroThreadProject)
+        : Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+    );
+    for (const read of [
+      makeProjectQueries(worker, revoked).queryProjectRoot(workerId, resourceId, request),
+      makeProjectQueries(worker, revoked).queryProjectRepository(
+        workerId,
+        resourceId,
+        request,
+        tracked.id,
+      ),
+    ]) {
+      checks = 0;
+      assertServiceUnavailable(yield* Effect.flip(read));
+    }
+
+    const unprovenWorker = { _tag: "FeatureProjectWorkerError", reason: "unproven-checkout" };
+    expect(yield* Effect.flip(query(workerId, resourceId, request, repositoryId))).toMatchObject(
+      unprovenWorker,
+    );
+    expect(worker).not.toHaveBeenCalled();
+    yield* separate(workspaceRoot);
+    expect(yield* Effect.flip(query(workerId, resourceId, request))).toMatchObject(unprovenWorker);
+    const deny = () =>
+      Effect.fail(
+        new PluginOperationError({ requestId: "request", code: "forbidden", retryable: false }),
+      );
+    for (const id of [undefined, repositoryId]) {
+      let admissions = 0;
+      const denied = makeQuery(
+        worker,
+        null,
+        Effect.suspend(() => (admissions++ === 0 ? Effect.void : deny())),
+      );
+      assertUnavailable(yield* Effect.flip(denied(workerId, resourceId, request, id)));
+    }
+    // The reason is for the thread's own folder, not for one in another project's task folder.
+    yield* pointAtStoreOf(worktreeRoot, trackedRoot);
+    const linked = makeQuery(worker, worktreeRoot);
+    expect(yield* Effect.flip(linked(workerId, resourceId, request))).toMatchObject(unprovenWorker);
+    yield* recordForeignTask(worktreeRoot);
+    assertUnavailable(yield* Effect.flip(linked(workerId, resourceId, request)));
     expect(worker).not.toHaveBeenCalled();
   }).pipe(Effect.provide(testLayer)),
 );

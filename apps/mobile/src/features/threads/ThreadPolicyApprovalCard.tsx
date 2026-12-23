@@ -1,11 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { threadPolicyApprovalDisplay } from "@t3tools/client-runtime/thread-policy-approval";
+import {
+  heldApprovalMessageDisplay,
+  threadPolicyApprovalDisplay,
+} from "@t3tools/client-runtime/thread-policy-approval";
 import {
   CommandId,
   type EnvironmentId,
   type ThreadId,
   type ThreadPolicyApproval,
 } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -15,9 +19,11 @@ import { Button } from "../../components/ui/Button";
 import { uuidv4 } from "../../lib/uuid";
 import { createThreadPolicyApprovalCommands } from "@t3tools/client-runtime/rpc/thread-policy-approvals";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { restoreHeldMessage } from "../../state/restore-held-message";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 const threadPolicyApprovals = createThreadPolicyApprovalCommands(connectionAtomRuntime);
+const noHeldMessageAtom = Atom.make(AsyncResult.initial<null, never>());
 
 export function ThreadPolicyApprovalCard(props: {
   readonly environmentId: EnvironmentId;
@@ -53,6 +59,34 @@ export function ThreadPolicyApprovalCard(props: {
     },
     m,
   );
+  const heldResult = useAtomValue(
+    display.showsHeldMessage && props.environmentId === props.approval.scope.environmentId
+      ? threadPolicyApprovals.messageAtom({
+          environmentId: props.environmentId,
+          input: { scope: props.approval.scope, proposalId: props.approval.id },
+        })
+      : noHeldMessageAtom,
+  );
+  const heldMessage = AsyncResult.getOrElse(heldResult, () => null);
+  const held = heldMessage === null ? null : heldApprovalMessageDisplay(heldMessage);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreNote, setRestoreNote] = useState<string | null>(null);
+  const restore = async () => {
+    if (heldMessage === null) return;
+    setRestoring(true);
+    setRestoreNote(null);
+    const note = await restoreHeldMessage({
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+      message: { ...heldMessage, approvalId: props.approval.id },
+    }).then(
+      () => gt`The message is back in the composer.`,
+      (error: unknown) =>
+        error instanceof Error ? error.message : gt`Could not put the message back.`,
+    );
+    setRestoring(false);
+    setRestoreNote(note);
+  };
   const answer = async (decision: "approve" | "decline") => {
     if (!display.canRespond) return;
     setFailed(false);
@@ -89,6 +123,24 @@ export function ThreadPolicyApprovalCard(props: {
       <Text selectable className="font-sans text-sm text-foreground">
         {props.approval.summary}
       </Text>
+      {held !== null ? (
+        <View className="gap-2 rounded-xl bg-subtle p-3">
+          {held.text !== "" ? (
+            <Text selectable className="font-sans text-sm text-foreground">
+              {held.text}
+            </Text>
+          ) : null}
+          {held.attachmentNames.length > 0 ? (
+            <Text className="font-sans text-xs text-foreground-muted">
+              {held.attachmentNames.join("\n")}
+            </Text>
+          ) : null}
+        </View>
+      ) : heldResult._tag === "Failure" ? (
+        <Text className="font-sans text-xs text-foreground-muted">
+          {gt`The message could not be loaded.`}
+        </Text>
+      ) : null}
       {display.message !== null ? (
         <Text accessibilityLiveRegion="polite" className="font-sans text-xs text-foreground-muted">
           {display.message}
@@ -123,6 +175,21 @@ export function ThreadPolicyApprovalCard(props: {
               />
             </>
           )}
+        </View>
+      ) : null}
+      {restoreNote !== null ? (
+        <Text accessibilityLiveRegion="polite" className="font-sans text-xs text-foreground-muted">
+          {restoreNote}
+        </Text>
+      ) : null}
+      {display.endedUnsent && held?.restorable ? (
+        <View className="flex-row justify-end">
+          <Button
+            label={gt`Put back in composer`}
+            tone="secondary"
+            loading={restoring}
+            onPress={() => void restore()}
+          />
         </View>
       ) : null}
     </View>

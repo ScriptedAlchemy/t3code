@@ -1,3 +1,4 @@
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   canonicalizeJson,
@@ -45,6 +46,7 @@ import {
   type FeaturePluginRelease,
   type InstalledFeatureSelection,
 } from "./featureRelease.ts";
+import type { FeatureCompanionFiles } from "./featureServer.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
 import { uiContributionId, validateUiReleaseCompatibility } from "./uiMetadata.ts";
 import {
@@ -103,6 +105,32 @@ const Lock = Schema.Struct({
   ).check(Schema.isMaxLength(128)),
 });
 
+/**
+ * A paired feature names its companion in this file. The lock covers it like any other file, so
+ * T3 versions that do not know it still accept the distribution.
+ */
+const FEATURE_COMPANION_DECLARATION = "node/t3-companion.json";
+/** Operator pins by feature. Kept out of the activation record, which older versions must read. */
+const FEATURE_COMPANION_PINS = "companions.json";
+
+const FeatureCompanionDeclaration = Schema.Struct({
+  format: Schema.Literal(1),
+  /** The companion's plugin ID. */
+  pluginId: ProviderPluginRelease.fields.pluginId,
+  /** Variables that together replace the saved companion. */
+  environment: Schema.Array(Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]{0,127}$/))).check(
+    Schema.isMaxLength(8),
+  ),
+});
+const decodeCompanionDeclaration = Schema.decodeUnknownSync(FeatureCompanionDeclaration);
+
+const FeatureCompanionPins = Schema.Struct({
+  format: Schema.Literal(1),
+  companions: Schema.Record(ProviderPluginRelease.fields.pluginId, Sha256),
+});
+const decodeCompanionPins = Schema.decodeUnknownSync(FeatureCompanionPins);
+const encodeCompanionPins = Schema.encodeEffect(Schema.fromJsonString(FeatureCompanionPins));
+
 const Activation = Schema.Struct({
   format: Schema.Literal(1),
   active: Schema.Unknown,
@@ -148,8 +176,16 @@ interface LocalInstallation<Selection> {
 }
 
 export type ProviderInstallation = LocalInstallation<ProviderPluginSelection>;
+export interface FeatureCompanionUse {
+  readonly companionPluginId: string;
+  readonly environment: ReadonlyArray<string>;
+  /** The same companion when it is also an enabled feature, with every file verified. */
+  readonly enabled: FeatureCompanionFiles | undefined;
+}
 export type FeatureInstallation = LocalInstallation<ActiveFeatureSelection> & {
   readonly resourceRoots: ReadonlyMap<string, string>;
+  /** Enabled features that declare a companion, by the feature's plugin ID. */
+  readonly companionUses: ReadonlyMap<string, FeatureCompanionUse>;
 };
 
 const decodeMetadata = <A>(problem: string, parse: () => A) =>
@@ -381,6 +417,64 @@ const readDistributionPointer = Effect.fn("PluginInstallation.readDistributionPo
   return pointer;
 });
 
+/** Reads a lock that a verified installation already matched to its pin. */
+export const readPluginLock = (bytes: Uint8Array) => decodeLock(parseJson(bytes), strict);
+
+/**
+ * Copies a published distribution into an empty directory. The pin covers the lock, and the lock
+ * covers every other file, so nothing unverified reaches the directory except `selection.json`,
+ * which `readProviderDistribution` and `readFeatureDistribution` check against the lock.
+ */
+export const downloadDistribution = Effect.fn("PluginInstallation.downloadDistribution")(function* <
+  E,
+  R,
+>(
+  directory: string,
+  pin: string,
+  readFile: (file: string, limit: number, exactSize?: number) => Effect.Effect<Uint8Array, E, R>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const write = Effect.fnUntraced(function* (file: string, bytes: Uint8Array, mode = 0o600) {
+    const target = path.join(directory, file);
+    yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+    yield* fs.writeFile(target, bytes, { mode });
+  });
+  const verify = Effect.fnUntraced(function* (bytes: Uint8Array, sha256: string) {
+    if ((yield* digest.digestHex(Digest.sha256, bytes)) !== sha256) {
+      return yield* new ProviderInstallationError({
+        problem: "The downloaded files do not match the published SHA-256.",
+      });
+    }
+  });
+  const lockBytes = yield* readFile("lock.json", MAX_METADATA_BYTES);
+  yield* verify(lockBytes, pin);
+  const lock = yield* decodeMetadata("Invalid plugin lock.", () => readPluginLock(lockBytes));
+  yield* write("lock.json", lockBytes);
+  yield* write("selection.json", yield* readFile("selection.json", MAX_METADATA_BYTES));
+  let remainingBytes = MAX_INSTALLATION_BYTES;
+  for (const { inventorySha256 } of lock.plugins) {
+    const base = `installed/${inventorySha256}`;
+    const inventoryBytes = yield* readFile(`${base}/inventory.json`, MAX_METADATA_BYTES);
+    yield* verify(inventoryBytes, inventorySha256);
+    const { files } = yield* decodeMetadata("Invalid plugin inventory.", () => {
+      const inventory = decodeInventory(parseJson(inventoryBytes), strict);
+      validateArtifactPaths(inventory.files, remainingBytes, false);
+      return inventory;
+    });
+    yield* write(`${base}/inventory.json`, inventoryBytes);
+    // One at a time: simple static servers reset parallel connections.
+    for (const file of files) {
+      const name = `${base}/files/${file.path}`;
+      const bytes = yield* readFile(name, file.size, file.size);
+      yield* verify(bytes, file.sha256);
+      yield* write(name, bytes, file.mode);
+      remainingBytes -= file.size;
+    }
+  }
+});
+
 export const readProviderDistribution = Effect.fn("ProviderInstallation.readDistribution")(
   function* (root: string, pin?: string) {
     const pointer = yield* readDistributionPointer(root, pin, decodeLocalProviderPointer);
@@ -399,7 +493,9 @@ export const readFeatureDistribution = Effect.fn("FeatureInstallation.readDistri
       return yield* new ProviderInstallationError({ problem: "Expected a trusted SHA-256 pin." });
     }
     const pointer = yield* readDistributionPointer(root, pin, decodeFeatureDistributionPointer);
-    return yield* verifyLocalFeatureInstallation(root, pointer, "distribution");
+    const distribution = yield* verifyLocalFeatureInstallation(root, pointer, "distribution");
+    yield* readCompanionDeclaration(distribution);
+    return distribution;
   },
   Effect.mapError((cause) =>
     isProviderInstallationError(cause)
@@ -442,6 +538,21 @@ export const featureInventoryName = Effect.fn("FeatureInstallation.inventoryName
     ),
   );
 });
+
+const readCompanionDeclaration = (local: {
+  readonly inventorySha256: string;
+  readonly installation: Pick<FeatureInstallation, "nodeFiles">;
+}) => {
+  const bytes = local.installation.nodeFiles.get(
+    `${WEB_INSTALLED_PREFIX}${local.inventorySha256}/${FEATURE_COMPANION_DECLARATION}`,
+  );
+  // Strict, so a distribution that names its own companion digest is refused.
+  return bytes === undefined
+    ? Effect.undefined
+    : decodeMetadata("Invalid feature companion declaration.", () =>
+        decodeCompanionDeclaration(parseJson(bytes), strict),
+      );
+};
 
 const verifyLocalFeatureInstallation = Effect.fn("FeatureInstallation.verifyLocal")(function* (
   root: string,
@@ -569,7 +680,7 @@ const verifyLocalInstallation = Effect.fn("PluginInstallation.verifyLocal")(
       }
       const installed = path.join(root, "installed");
       const result = yield* decodeMetadata(
-        "Feature release requires a different host API, Effect, or React version.",
+        "This plugin was built for a different version of T3 Code.",
         () => checkCompatibility?.(release),
       ).pipe(
         Effect.andThen(requireDirectory(installed)),
@@ -839,14 +950,19 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
     const resourceRoots = new Map<string, string>();
     const unavailable: Array<{ pluginId: string; reason: string }> = [];
     let plugin = requested;
+    let companionFiles: FeatureCompanionFiles | undefined;
     let companionBytes = 0;
     if (pointer.enabled) {
       const installed = path.join(canonicalRoot, "installed");
       const artifact = yield* validateCompanionHostCompatibility(variant).pipe(
         Effect.andThen(requireDirectory(installed)),
         Effect.andThen(featureInventoryName(installed, inventorySha256, pointer.lockSha256)),
+        Effect.map((name) => path.join(installed, name)),
         Effect.flatMap((directory) =>
-          verifyCompanionArtifact(path.join(installed, directory), variant),
+          Effect.map(verifyCompanionArtifact(directory, variant), (verified) => ({
+            ...verified,
+            directory,
+          })),
         ),
         Effect.result,
       );
@@ -859,7 +975,12 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
         });
         plugin = { ...plugin, enabled: false };
       } else {
-        const { files, targets, resourceRoot } = artifact.success;
+        const { files, targets, resourceRoot, directory } = artifact.success;
+        companionFiles = {
+          manifestPath: path.join(locks, pointer.lockSha256 + ".json"),
+          directory,
+          manifestSha256: pointer.lockSha256,
+        };
         const prefix = WEB_INSTALLED_PREFIX + inventorySha256 + "/";
         if (resourceRoot !== undefined) resourceRoots.set(release.pluginId, resourceRoot);
         for (const [file, bytes] of files) {
@@ -884,9 +1005,146 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
       resourceRoots,
       unavailable,
     };
-    return { pointer, installation, requestedSelection, companionBytes, inventorySha256 };
+    return {
+      pointer,
+      installation,
+      requestedSelection,
+      companionBytes,
+      inventorySha256,
+      companionFiles,
+    };
   },
 );
+
+/** The path of the saved pins. Refuses a link, because writing would replace its target. */
+const featureCompanionPinsFile = Effect.fn("FeatureInstallation.companionPinsFile")(function* (
+  root: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(root, FEATURE_COMPANION_PINS);
+  const info = yield* fs.lstat(file).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.undefined,
+    ),
+  );
+  if (info !== undefined && info.type !== "File") {
+    return yield* new ProviderInstallationError({
+      problem: `${file} must be a regular file, not a link or directory. Remove it and try again.`,
+    });
+  }
+  return { file, exists: info !== undefined };
+});
+
+/** Fails unless the pins are known. Treating unreadable ones as absent would hide approvals. */
+export const readFeatureCompanionPins = Effect.fn("FeatureInstallation.readCompanionPins")(
+  function* (root: string) {
+    const { file, exists } = yield* featureCompanionPinsFile(root);
+    if (!exists) return new Map<string, string>();
+    return yield* readPluginFile(file, MAX_METADATA_BYTES).pipe(
+      Effect.flatMap((bytes) =>
+        decodeMetadata("Invalid saved companion digests.", () =>
+          decodeCompanionPins(parseJson(bytes), strict),
+        ),
+      ),
+      Effect.map(({ companions }) => new Map(Object.entries(companions))),
+      Effect.mapError(
+        (cause) =>
+          new ProviderInstallationError({
+            problem: `Cannot read the saved companion approvals in ${file}. Move or delete that file and try again. Every feature's companion must then be set up again.`,
+            cause,
+          }),
+      ),
+    );
+  },
+  Effect.mapError((cause) =>
+    isProviderInstallationError(cause)
+      ? cause
+      : new ProviderInstallationError({
+          problem: "Cannot read the saved companion approvals.",
+          cause,
+        }),
+  ),
+);
+
+/** Call only while holding the feature activation lock. */
+export const writeFeatureCompanionPins = Effect.fn("FeatureInstallation.writeCompanionPins")(
+  function* (root: string, pins: ReadonlyMap<string, string>) {
+    const { file: filePath } = yield* featureCompanionPinsFile(root);
+    const contents = yield* encodeCompanionPins({
+      format: 1,
+      companions: Object.fromEntries(pins),
+    });
+    yield* writeFileStringAtomically({ filePath, contents, mode: 0o600 });
+  },
+);
+
+/**
+ * Finds the stored companion under an operator's pin. Only the manifest is checked here, so
+ * startup does not hash large files. Use `verifyFeatureCompanion` to report their state.
+ */
+const locateFeatureCompanion = Effect.fn("FeatureInstallation.locateCompanion")(function* (
+  root: string,
+  companionPluginId: string,
+  pin: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const canonicalRoot = yield* fs.realPath(root);
+  const locks = path.join(canonicalRoot, "locks");
+  const installed = path.join(canonicalRoot, "installed");
+  yield* requireDirectory(locks);
+  yield* requireDirectory(installed);
+  const manifestPath = path.join(locks, pin + ".json");
+  const variant = yield* readPinnedCompanionVariant(
+    yield* readPluginFile(manifestPath, MAX_METADATA_BYTES),
+    pin,
+  );
+  if (variant.release.pluginId !== companionPluginId) {
+    return yield* new ProviderInstallationError({
+      problem: `The feature requires the '${companionPluginId}' companion.`,
+    });
+  }
+  const name = yield* featureInventoryName(installed, variant.inventorySha256, pin);
+  const files: FeatureCompanionFiles = {
+    manifestPath,
+    directory: path.join(installed, name),
+    manifestSha256: pin,
+  };
+  return { files, variant };
+});
+
+const unreadableCompanion = Effect.mapError((cause: unknown) =>
+  isProviderInstallationError(cause)
+    ? cause
+    : new ProviderInstallationError({
+        problem: "Cannot read installed feature companion files.",
+        cause,
+      }),
+);
+
+/** The companion a feature runs: the operator's saved pin, else the same companion enabled as a feature. */
+export const resolveFeatureCompanion = Effect.fn("FeatureInstallation.resolveCompanion")(function* (
+  root: string,
+  use: FeatureCompanionUse,
+  pin: string | undefined,
+) {
+  if (pin === undefined || pin === use.enabled?.manifestSha256) return use.enabled;
+  return (yield* locateFeatureCompanion(root, use.companionPluginId, pin)).files;
+}, unreadableCompanion);
+
+/** Also verifies every stored file. */
+export const verifyFeatureCompanion = Effect.fn("FeatureInstallation.verifyCompanion")(function* (
+  root: string,
+  use: FeatureCompanionUse,
+  pin: string | undefined,
+) {
+  if (pin === undefined || pin === use.enabled?.manifestSha256) return use.enabled;
+  const { files, variant } = yield* locateFeatureCompanion(root, use.companionPluginId, pin);
+  yield* verifyCompanionArtifact(files.directory, variant);
+  return files;
+}, unreadableCompanion);
 
 export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")(
   function* (
@@ -906,14 +1164,18 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
     const webFiles = new Map<string, Uint8Array>();
     const nodeFiles = new Map<string, Uint8Array>();
     const resourceRoots = new Map<string, string>();
+    const declarations = new Map<string, typeof FeatureCompanionDeclaration.Type>();
+    const enabledCompanions = new Map<string, FeatureCompanionFiles>();
     let remainingBytes = MAX_INSTALLATION_BYTES;
     let remainingCompanionBytes = MAX_COMPANION_SELECTION_BYTES;
     const damagedInventories = new Map<string, string>();
+    const inventories: string[] = [];
     for (const entry of entries) {
       const source = staged?.lockSha256 === entry.lockSha256 ? staged.root : root;
       const local = yield* entry.format === 2
         ? verifyCompanionInstallation(source, entry)
         : verifyLocalFeatureInstallation(source, entry, "installed", remainingBytes);
+      inventories.push(local.inventorySha256);
       if (local.installation.unavailable.length > 0) {
         damagedInventories.set(local.inventorySha256, entry.lockSha256);
       }
@@ -926,6 +1188,16 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
         }
       } else {
         remainingBytes = local.remainingBytes;
+      }
+      const [selected] = local.installation.selection.plugins;
+      if (selected?.enabled) {
+        const { pluginId } = selected.release;
+        if ("companionBytes" in local) {
+          if (local.companionFiles) enabledCompanions.set(pluginId, local.companionFiles);
+        } else {
+          const declaration = yield* readCompanionDeclaration(local);
+          if (declaration) declarations.set(pluginId, declaration);
+        }
       }
       for (const [id, path] of local.installation.resourceRoots) resourceRoots.set(id, path);
       requested.push(...local.requestedSelection.plugins);
@@ -955,8 +1227,14 @@ export const verifyFeatureInstallation = Effect.fn("FeatureInstallation.verify")
       webFiles,
       nodeFiles,
       resourceRoots,
+      companionUses: new Map(
+        [...declarations].map(([id, { pluginId, environment }]) => [
+          id,
+          { companionPluginId: pluginId, environment, enabled: enabledCompanions.get(pluginId) },
+        ]),
+      ),
     };
-    return { pointer, entries, installation, requestedSelection, damagedInventories };
+    return { pointer, entries, installation, requestedSelection, damagedInventories, inventories };
   },
   Effect.mapError((cause) =>
     isProviderInstallationError(cause)

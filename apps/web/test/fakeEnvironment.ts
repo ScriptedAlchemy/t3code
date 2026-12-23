@@ -8,6 +8,7 @@ import {
   type CloudSpeechKeys,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
+  CommandId,
   MessageId,
   OrchestrationV2DispatchCommandError,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -251,6 +252,8 @@ export interface FakeThread {
   readonly deleted?: true;
   readonly id: ThreadId;
   readonly title: string;
+  /** Defaults to the project's own checkout. */
+  readonly worktreePath?: string;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -293,6 +296,50 @@ export function threadWithHistory(
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
 }
 
+export function threadWithPolicyApproval(
+  name: string,
+  status: "pending" | "cancelled",
+): FakeThread {
+  const thread = threadWithHistory(name, 1);
+  const parent = thread.runs[0]!;
+  const summary = "Approve this request.";
+  return {
+    ...thread,
+    runs: [{ ...parent, status: "cancelled" }],
+    items: [
+      ...thread.items,
+      {
+        ...base(thread.id, parent.id, "review-notice", thread.items.length),
+        type: "system_notice",
+        runId: null,
+        title: "Approval requested",
+        message: summary,
+        level: "info",
+        policyApproval: {
+          id: "review-approval",
+          scope: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: thread.id },
+          sourceCommandId: CommandId.make("review-request"),
+          digest: "review-digest",
+          binding: {
+            kind: {
+              pluginId: "example/thread-child-work",
+              localId: "review",
+              contractVersion: "1",
+            },
+            configVersion: 1,
+            revision: 1,
+          },
+          summary,
+          requestedAt: DateTime.formatIso(AT),
+          expiresAt: "2026-03-18T19:12:28.000Z",
+          status,
+          ...(status === "cancelled" ? { resolvedAt: DateTime.formatIso(AT) } : {}),
+        },
+      },
+    ],
+  };
+}
+
 const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;
 
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
@@ -307,7 +354,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: "main",
-    worktreePath: null,
+    worktreePath: thread.worktreePath ?? null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
@@ -441,6 +488,10 @@ export function publishFeaturePlugins(featurePlugins: NonNullable<ServerConfig["
   baseServerConfig = { ...baseServerConfig, featurePlugins };
   publishConfigSnapshot();
 }
+export function publishServerConfig(patch: Partial<ServerConfig>) {
+  baseServerConfig = { ...baseServerConfig, ...patch };
+  publishConfigSnapshot();
+}
 const publishSnapshots = () => {
   publishConfigSnapshot();
   if (shellSubscriber !== null) {
@@ -451,6 +502,32 @@ const publishSnapshots = () => {
 export function publishFakeThreads(fixtures: ReadonlyArray<FakeThread>) {
   threads = fixtures;
   publishSnapshots();
+}
+let heldCatchUp: ThreadId | null = null;
+/** Sends a thread's missed updates without the marker that ends them, until `finish`. */
+export function holdCatchUp(threadId: ThreadId) {
+  heldCatchUp = threadId;
+  const finish = () => {
+    if (heldCatchUp !== threadId) return;
+    heldCatchUp = null;
+    const subscriber = threadSubscribers.get(threadId);
+    if (subscriber) Effect.runSync(Queue.offer(subscriber, { kind: "synchronized" }));
+  };
+  return { finish, [Symbol.dispose]: finish };
+}
+
+/** Replaces one thread and sends it to the subscription that has it open. */
+export function publishFakeThread(thread: FakeThread) {
+  threads = threads.map((candidate) => (candidate.id === thread.id ? thread : candidate));
+  sequence += 1;
+  const subscriber = threadSubscribers.get(thread.id);
+  if (!subscriber) throw new Error(`${thread.id} is not open.`);
+  Effect.runSync(
+    Queue.offerAll(subscriber, [
+      { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
+      { kind: "synchronized" },
+    ]),
+  );
 }
 const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
 const subscribeConfig = () =>
@@ -543,7 +620,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     return subscribe<OrchestrationV2ThreadStreamItem>(
       [
         { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
-        { kind: "synchronized" },
+        ...(heldCatchUp === thread.id ? [] : [{ kind: "synchronized" as const }]),
       ],
       (queue) => {
         threadSubscribers.set(thread.id, queue);
@@ -663,6 +740,8 @@ export function installFakeEnvironment(
     readonly openSession?: OpenSession;
     readonly providers?: ReadonlyArray<unknown>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
+    readonly distributionThreadPolicyDefault?: ServerConfig["distributionThreadPolicyDefault"];
+    readonly distributionThreadPolicyDefaultAvailable?: boolean;
     readonly voiceTranscription?: boolean;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
@@ -678,6 +757,12 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
     ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
+    ...(options?.distributionThreadPolicyDefault && {
+      distributionThreadPolicyDefault: options.distributionThreadPolicyDefault,
+    }),
+    ...(options?.distributionThreadPolicyDefaultAvailable !== undefined && {
+      distributionThreadPolicyDefaultAvailable: options.distributionThreadPolicyDefaultAvailable,
+    }),
   };
   dispatched = [];
   if (options?.voiceTranscription) {

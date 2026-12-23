@@ -20,6 +20,7 @@ import {
 } from "./messageProvenance.ts";
 
 import {
+  canReplayPrompt,
   conversationEvidenceText,
   rawToolEvidenceBytes,
   summaryToolText,
@@ -307,6 +308,7 @@ export function historicalMessage(
   let text: string;
   switch (item.type) {
     case "user_message":
+      if (!canReplayPrompt(item)) return null;
       text = item.text;
       break;
     case "assistant_message":

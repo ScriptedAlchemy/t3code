@@ -93,6 +93,8 @@ export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
   modelEvaluations: Schema.optionalKey(Schema.Boolean),
+  /** Enforces pausePluginGeneration and pluginGeneration, and answers plugins.generationUsage. */
+  pluginGenerationControls: Schema.optionalKey(Schema.Boolean),
   projectKnowledge: Schema.optionalKey(Schema.Boolean),
   /** projectKnowledge.readFact, projectKnowledge.status and the supersede mutation. */
   projectKnowledgeHistory: Schema.optionalKey(Schema.Boolean),
@@ -151,6 +153,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   skillsLibrary: Schema.optionalKey(Schema.Boolean),
   providerPluginManagement: Schema.optionalKey(Schema.Boolean),
   featureCompanionManagement: Schema.optionalKey(Schema.Boolean),
+  /** Serves `server.listPlugins` and `server.changePlugins`; hide the Plugins page where absent. */
+  pluginCatalog: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which keep the user's Peekaboo consent for that Mac. */
   peekabooAccess: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `{ update }` text generator entries; older servers reject them. */
@@ -206,6 +210,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   serverInstallation: ForwardCompatibleOptional(ServerInstallation),
   serverSelfUpdateProgress: Schema.optionalKey(Schema.Boolean),
   serverUpdateStaging: Schema.optionalKey(Schema.Boolean),
+  /** Serves `server.restart`: a desktop app or service manager starts this server again. */
+  serverRestart: Schema.optionalKey(Schema.Boolean),
   serverUpdateThreadContinuation: Schema.optionalKey(Schema.Boolean),
   /** Only explicit false skips Live Activity seeding; older servers may still publish. */
   agentActivityPublishing: Schema.optionalKey(Schema.Boolean),

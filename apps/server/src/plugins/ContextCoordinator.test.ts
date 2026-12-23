@@ -38,6 +38,7 @@ import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
@@ -1229,6 +1230,26 @@ describe("session transition admission", () => {
     ),
   );
 
+  it.effect("a run added to the live range invalidates the prepared handoff", () =>
+    isolated(
+      Effect.gen(function* () {
+        yield* seedTransitionHistory;
+        const { coordinator } = yield* boot([{ pluginId: "example/context", transition: restart }]);
+        let throughRunOrdinal = 1;
+        const selected = Option.getOrThrow(
+          yield* coordinator.prepareSessionTransition({
+            ...transitionInput,
+            coverage: Effect.sync(() => ({ fromRunOrdinal: 1, throughRunOrdinal })),
+          }),
+        );
+        expect(yield* selected.isCurrent()).toBe(true);
+        // Nothing is written, so the evidence revision cannot catch this instead.
+        throughRunOrdinal = 2;
+        expect(yield* selected.isCurrent()).toBe(false);
+      }),
+    ),
+  );
+
   it.effect("never calls a contributor for missing, partial or replayed history", () =>
     isolated(
       Effect.gen(function* () {
@@ -1297,5 +1318,89 @@ describe("session transition admission", () => {
           expect(error.reason).toBe(failure === "revoked" ? "stale" : "invalid-source");
         }),
       ),
+  );
+
+  it.effect("skips an optional transition contributor that fails", () =>
+    isolated(
+      Effect.gen(function* () {
+        yield* seedTransitionHistory;
+        const { coordinator } = yield* boot([
+          {
+            pluginId: "example/failing",
+            policy: "optional",
+            transition: () => Effect.die("callback defect"),
+          },
+          { pluginId: "example/context", transition: restart },
+        ]);
+        const selected = Option.getOrThrow(
+          yield* coordinator.prepareSessionTransition(transitionInput),
+        );
+        expect(selected.pluginId).toBe("example/context");
+      }),
+    ),
+  );
+
+  it.effect("refuses two contributors that both propose a transition", () =>
+    isolated(
+      Effect.gen(function* () {
+        yield* seedTransitionHistory;
+        const { coordinator } = yield* boot([
+          { pluginId: "example/first", policy: "optional", transition: restart },
+          { pluginId: "example/second", policy: "optional", transition: restart },
+        ]);
+        const error = yield* Effect.flip(coordinator.prepareSessionTransition(transitionInput));
+        expect(error.reason).toBe("invalid-source");
+      }),
+    ),
+  );
+
+  it.effect("refuses a transition callback that runs past its allowance as unavailable", () =>
+    isolated(
+      Effect.gen(function* () {
+        yield* seedTransitionHistory;
+        const entered = yield* Deferred.make<void>();
+        const { coordinator } = yield* boot([
+          {
+            pluginId: "example/context",
+            transition: () =>
+              Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+          },
+        ]);
+        const fiber = yield* coordinator
+          .prepareSessionTransition(transitionInput)
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* TestClock.adjust("3 seconds");
+        // Bounded in real time, so a longer allowance fails here instead of hanging.
+        const error = yield* Fiber.join(fiber).pipe(
+          Effect.timeoutOption("3 seconds"),
+          TestClock.withLive,
+        );
+        expect(Option.getOrUndefined(error)?.reason).toBe("unavailable");
+      }),
+    ),
+  );
+
+  it.effect("refuses a transition whose plugin closes during the callback as unavailable", () =>
+    isolated(
+      Effect.gen(function* () {
+        yield* seedTransitionHistory;
+        const entered = yield* Deferred.make<void>();
+        const { coordinator, close } = yield* boot([
+          {
+            pluginId: "example/context",
+            transition: () =>
+              Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+          },
+        ]);
+        const fiber = yield* coordinator
+          .prepareSessionTransition(transitionInput)
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(entered);
+        // The clock never moves, so only the close can end the callback.
+        yield* close("example/context");
+        expect((yield* Fiber.join(fiber)).reason).toBe("unavailable");
+      }),
+    ),
   );
 });

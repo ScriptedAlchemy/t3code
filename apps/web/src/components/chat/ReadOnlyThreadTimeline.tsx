@@ -93,7 +93,8 @@ export function ReadOnlyThreadTimeline(props: {
   });
   return (
     <>
-      <div className="relative min-h-0 flex-1">
+      {/* No local thread owns activity in a linked environment's thread. */}
+      <div data-operator-owner-thread-key="" className="relative min-h-0 flex-1">
         <SideThreadsOpenContext value={false}>
           <MessagesTimeline
             listRef={listRef}

@@ -8,6 +8,7 @@ import {
   defaultProviderContinuationIdentity,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -16,7 +17,9 @@ import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSessionId,
   CALM_HOST_PRESSURE,
@@ -66,6 +69,7 @@ import {
   type OrchestrationProjectShell,
   type ProviderOptionDescriptor,
   type ServerProvider,
+  type SettingsRejectedIssue,
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
@@ -88,6 +92,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
@@ -113,11 +118,13 @@ import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
+import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import { createPreparedProviderInputs } from "./plugins/providerPreparation.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -528,11 +535,157 @@ const layerServerConfigRpcServices = (id: string) =>
     }),
   );
 
+it.effect("reports a rejected settings file as it changes, with its path only to writers", () =>
+  Effect.gen(function* () {
+    const config = pickWsRpcs([WS_METHODS.subscribeServerConfig]);
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const fileIssue = yield* Ref.make<SettingsRejectedIssue | undefined>(undefined);
+    const rejected: SettingsRejectedIssue = {
+      kind: "settings.rejected",
+      reason: "invalid-setting",
+      setting: "defaultAutoPull",
+      since: 1,
+      path: "/home/me/.t3/userdata/settings.json",
+    };
+    const { path: _path, ...withoutPath } = rejected;
+    const services = Layer.merge(
+      layerServerConfigRpcServices("rejected-settings"),
+      Layer.succeed(ServerSettings.ServerSettingsService, {
+        ...settings,
+        getFileIssue: Ref.get(fileIssue),
+      }),
+    );
+    const subscribe = Effect.fnUntraced(function* (
+      scopes: ReadonlyArray<AuthEnvironmentScope>,
+      input: { readonly sparseSettings?: true; readonly settingsDefaultsDigest?: string },
+    ) {
+      const client = yield* RpcTest.makeClient(config).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("rejected-settings", scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+      const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      yield* client[WS_METHODS.subscribeServerConfig](input).pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const snapshot = yield* Queue.take(events);
+      assert.include(["snapshot", "compactSnapshot"], snapshot.type);
+      return events;
+    });
+    const reader = yield* subscribe([AuthOrchestrationReadScope], {});
+    const writer = yield* subscribe([AuthOrchestrationReadScope, AuthSettingsWriteScope], {
+      sparseSettings: true,
+      settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+    });
+    const nextIssues = Effect.fnUntraced(function* (events: typeof reader) {
+      const event = yield* Queue.take(events);
+      return event.type === "settingsUpdated"
+        ? event.payload.issues
+        : event.type === "snapshot"
+          ? event.config.issues
+          : event.type === "compactSnapshot"
+            ? event.config.issues
+            : event.type;
+    });
+
+    yield* Ref.set(fileIssue, rejected);
+    yield* settings.updateSettings({ defaultAutoPull: true });
+    assert.deepEqual(yield* nextIssues(reader), [withoutPath]);
+    assert.deepEqual(yield* nextIssues(writer), [rejected]);
+
+    // An unchanged fault is not sent again, and a later snapshot still carries it.
+    yield* settings.updateSettings({ defaultAutoPull: false });
+    assert.isUndefined(yield* nextIssues(reader));
+    assert.equal(yield* nextIssues(writer), "settingsPatched");
+    const { pstackEnabled } = yield* settings.getSettings;
+    yield* settings.updateSettings({ pstackEnabled: !pstackEnabled });
+    assert.deepEqual(yield* nextIssues(reader), [withoutPath]);
+    assert.deepEqual(yield* nextIssues(writer), [rejected]);
+
+    yield* Ref.set(fileIssue, undefined);
+    yield* settings.updateSettings({ defaultAutoPull: true });
+    assert.deepEqual(yield* nextIssues(reader), []);
+    assert.deepEqual(yield* nextIssues(writer), []);
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect("a saved plugin option reaches connected clients without a reload", () =>
+  Effect.gen(function* () {
+    const choices: Array<{ id: string; label: string }> = [];
+    const onChange = new Set<() => void>();
+    const unused = () => Effect.die("unused");
+    const catalog = Layer.succeed(ProviderDriverCatalog.ProviderDriverCatalog, {
+      drivers: [],
+      usageDrivers: [],
+      providerPlugins: [
+        {
+          pluginId: "example/route",
+          releaseId: "1",
+          hostApiVersion: "1",
+          driverKinds: [],
+          available: true,
+          preparationPresets: [{ driverKinds: [ProviderDriverKind.make("codex")], choices }],
+        },
+      ],
+      preparedInputs: createPreparedProviderInputs(
+        new Map([
+          [
+            "example/route",
+            {
+              choices,
+              onChange,
+              read: () => ({ pluginId: "example/route", fields: [], values: {}, lists: {} }),
+              change: unused,
+              resolve: unused,
+              hold: unused,
+              testableChoice: () => undefined,
+            },
+          ],
+        ]),
+      ),
+    });
+    const scopes = [AuthOrchestrationReadScope];
+    const client = yield* RpcTest.makeClient(pickWsRpcs([WS_METHODS.subscribeServerConfig])).pipe(
+      Effect.provide(
+        makeServerConfigRpcLayer("plugin-options", scopes).pipe(
+          Layer.provide(Layer.merge(layerServerConfigRpcServices("plugin-options"), catalog)),
+          Layer.merge(RpcAuthorization.layer(scopes)),
+        ),
+      ),
+    );
+    const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+    yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
+      Stream.runForEach((event) => Queue.offer(events, event)),
+      Effect.forkScoped,
+    );
+    const nextChoices = Effect.gen(function* () {
+      const event = yield* Queue.take(events);
+      return event.type === "snapshot"
+        ? event.config.providerPlugins?.[0]?.preparationPresets?.[0]?.choices
+        : event.type;
+    });
+    assert.deepEqual(yield* nextChoices, []);
+
+    choices.push({ id: "home", label: "Home" });
+    for (const notify of onChange) notify();
+    assert.deepEqual(yield* nextChoices, [{ id: "home", label: "Home" }]);
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
 it.effect("advertises legacy code methods according to each connection's permissions", () =>
   Effect.gen(function* () {
     const config = pickWsRpcs([WS_METHODS.serverGetConfig]);
     const descriptor = yield* ServerEnvironment.ServerEnvironment;
     const environment = yield* descriptor.getDescriptor;
+    const distributionThreadPolicyDefault = {
+      pluginId: "example/review",
+      localId: "review",
+      contractVersion: "1",
+    };
     const legacy = {
       projectCode: true,
       projectCodeFreshness: true,
@@ -547,8 +700,18 @@ it.effect("advertises legacy code methods according to each connection's permiss
           ...descriptor,
           getDescriptor: Effect.succeed({
             ...environment,
-            capabilities: { ...environment.capabilities, ...legacy, projectCodeFileHistory: true },
+            capabilities: {
+              ...environment.capabilities,
+              ...legacy,
+              projectCodeFileHistory: true,
+            },
           }),
+        }),
+      ),
+      Layer.merge(
+        overrideService(FeatureRuntime.FeatureRuntime, {
+          distributionThreadPolicyDefault,
+          distributionThreadPolicyDefaultAvailable: Effect.succeed(false),
         }),
       ),
     );
@@ -562,13 +725,13 @@ it.effect("advertises legacy code methods according to each connection's permiss
             ),
           ),
         );
-        return (yield* client[WS_METHODS.serverGetConfig]({})).environment.capabilities;
+        return yield* client[WS_METHODS.serverGetConfig]({});
       });
-    assert.include(yield* read([AuthOrchestrationReadScope, AuthFilesystemReadScope]), {
-      ...legacy,
-      projectCodeFileHistory: true,
-    });
-    assert.include(yield* read([AuthOrchestrationReadScope]), {
+    const full = yield* read([AuthOrchestrationReadScope, AuthFilesystemReadScope]);
+    assert.include(full.environment.capabilities, { ...legacy, projectCodeFileHistory: true });
+    assert.deepEqual(full.distributionThreadPolicyDefault, distributionThreadPolicyDefault);
+    assert.isFalse(full.distributionThreadPolicyDefaultAvailable);
+    assert.include((yield* read([AuthOrchestrationReadScope])).environment.capabilities, {
       projectCode: false,
       projectCodeFreshness: false,
       projectCodeTests: false,
@@ -577,6 +740,116 @@ it.effect("advertises legacy code methods according to each connection's permiss
       projectCodeIndexEvents: false,
       projectCodeFileHistory: true,
     });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect(
+  "tells a connected client when the distribution's default starts, fails or recovers",
+  () =>
+    Effect.gen(function* () {
+      const plugin = {
+        pluginId: "example/review",
+        releaseId: "review-v1",
+        hostApiVersion: "1",
+        operations: [],
+        available: false,
+      };
+      const catalog = yield* SubscriptionRef.make<
+        FeatureRuntime.FeatureRuntime["Service"]["catalog"]
+      >([plugin]);
+      const available = yield* Ref.make<boolean | undefined>(undefined);
+      const stale = yield* Ref.make(true);
+      const reread = yield* Deferred.make<void>();
+      const services = Layer.merge(
+        layerServerConfigRpcServices("late-default"),
+        overrideService(FeatureRuntime.FeatureRuntime, {
+          catalog: yield* SubscriptionRef.get(catalog),
+          catalogChanges: SubscriptionRef.changes(catalog),
+          // The snapshot reads an answer that goes stale before it reads the catalog.
+          distributionThreadPolicyDefaultAvailable: Ref.getAndSet(stale, false).pipe(
+            Effect.flatMap((first) =>
+              first
+                ? Effect.succeed(false)
+                : Ref.get(available).pipe(Effect.tap(() => Deferred.succeed(reread, undefined))),
+            ),
+          ),
+        }),
+      );
+      const scopes = [AuthOrchestrationReadScope];
+      const client = yield* RpcTest.makeClient(pickWsRpcs([WS_METHODS.subscribeServerConfig])).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("late-default", scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+      const seen = yield* Queue.unbounded<{ readonly sent: boolean; readonly value?: boolean }>();
+      yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
+        Stream.runForEach((event) => {
+          if (event.type !== "snapshot") return Effect.void;
+          const value = event.config.distributionThreadPolicyDefaultAvailable;
+          return Queue.offer(seen, value === undefined ? { sent: false } : { sent: true, value });
+        }),
+        Effect.forkScoped,
+      );
+      const change = (value: boolean | undefined) =>
+        Ref.set(available, value).pipe(
+          Effect.andThen(SubscriptionRef.set(catalog, [{ ...plugin, available: value === true }])),
+        );
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
+      yield* Deferred.await(reread);
+      yield* change(false);
+      assert.deepEqual(yield* Queue.take(seen), { sent: false });
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
+      yield* change(undefined);
+      assert.deepEqual(yield* Queue.take(seen), { sent: false });
+      yield* change(true);
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: true });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect("only a session that can run tasks changes the policy new threads inherit", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const project = ProjectId.make("policy-project");
+    yield* settings.updateSettings({
+      projectSettingsOverrides: { [project]: { defaultThreadPolicySelection: "distribution" } },
+    });
+    const update = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+      RpcTest.makeClient(pickWsRpcs([WS_METHODS.serverUpdateSettings])).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("policy-default", scopes).pipe(
+            Layer.provide(layerServerConfigRpcServices("policy-default")),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+        Effect.map((client) => client[WS_METHODS.serverUpdateSettings]),
+      );
+    const savedOverride = settings.getSettings.pipe(
+      Effect.map((saved) => saved.projectSettingsOverrides[project]),
+    );
+    const reset = { patch: { projectSettingsOverrides: { [project]: null } } };
+    const withProvider = {
+      ...reset,
+      providerInstanceMutation: {
+        operation: "upsert" as const,
+        instanceId: ProviderInstanceId.make("policy_codex"),
+        instance: { driver: ProviderDriverKind.make("codex") },
+      },
+    };
+
+    const settingsOnly = yield* update([AuthSettingsWriteScope, AuthProvidersManageScope]);
+    for (const request of [reset, withProvider]) {
+      const refused = yield* settingsOnly(request).pipe(Effect.flip);
+      assert.include(refused, { operation: "write-thread-policy-default" });
+    }
+    assert.deepEqual(yield* savedOverride, { defaultThreadPolicySelection: "distribution" });
+    assert.notProperty((yield* settings.getSettings).providerInstances, "policy_codex");
+
+    const operator = yield* update([AuthSettingsWriteScope, AuthOrchestrationOperateScope]);
+    yield* operator(reset);
+    assert.isUndefined(yield* savedOverride);
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
@@ -4069,7 +4342,7 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-it.effect("on-demand clients refresh models for only the selected provider instance", () =>
+it.effect("model refresh reports a targeted failure and continues past it during refresh all", () =>
   Effect.gen(function* () {
     const driver = ProviderDriverKind.make("claudeAgent");
     const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -4116,35 +4389,31 @@ it.effect("on-demand clients refresh models for only the selected provider insta
         [unrelatedInstanceId]: { driver, enabled: true },
       },
     });
+    const unavailable = new ProviderDriverError({
+      driver,
+      instanceId: secondInstanceId,
+      detail: "Catalog unavailable",
+    });
+    const newModel = { slug: "new-model", name: "New model", isCustom: false, capabilities: null };
     const instances = [instanceId, secondInstanceId, unrelatedInstanceId].map((selectedId) =>
       makeTestProviderInstance({
         instanceId: selectedId,
         driverKind: driver,
         refreshModels: () =>
-          Ref.update(providers, (current) =>
-            current.map((entry) =>
-              entry.instanceId === selectedId
-                ? {
-                    ...entry,
-                    models: [
-                      {
-                        slug: "new-model",
-                        name: "New model",
-                        isCustom: false,
-                        capabilities: null,
-                      },
-                    ],
-                  }
-                : entry,
-            ),
-          ),
+          selectedId === secondInstanceId
+            ? Effect.fail(unavailable)
+            : Ref.update(providers, (current) =>
+                current.map((entry) =>
+                  entry.instanceId === selectedId ? { ...entry, models: [newModel] } : entry,
+                ),
+              ),
       }),
     );
-    const responses = yield* Queue.unbounded<unknown>();
     const configRpcServices = Layer.mergeAll(
       layerServerConfigRpcServices("config-test"),
       overrideService(ProviderRegistry.ProviderRegistry, {
         getProviders: Ref.get(providers),
+        refresh: () => Ref.get(providers),
         refreshWorkspaceSnapshot: () => Ref.get(providers),
         refreshInstance: () => Ref.get(providers),
         invalidateModelCaches: () => Effect.void,
@@ -4158,39 +4427,17 @@ it.effect("on-demand clients refresh models for only the selected provider insta
           Effect.succeed(instances.find((instance) => instance.instanceId === id)),
       }),
     );
-    const server = yield* RpcServer.makeNoSerialization(
-      RpcGroup.make(WsSubscribeServerConfigRpc, WsServerRefreshProvidersRpc),
-      {
-        ...WS_RPC_SERVER_OPTIONS,
-        onFromServer: (response) =>
-          response._tag === "Chunk"
-            ? Effect.forEach(response.values, (value) => Queue.offer(responses, value), {
-                discard: true,
-              })
-            : response._tag === "Exit" && response.exit._tag === "Success"
-              ? Queue.offer(responses, response.exit.value)
-              : Effect.void,
-      },
-    ).pipe(
+    const client = yield* RpcTest.makeClient(RpcGroup.make(WsServerRefreshProvidersRpc)).pipe(
       Effect.provide(
         makeServerConfigRpcLayer("config-test").pipe(Layer.provide(configRpcServices)),
       ),
     );
-    yield* server.write(0, {
-      _tag: "Request",
-      id: RpcMessage.RequestId("refresh-instance-models"),
-      tag: WS_METHODS.serverRefreshProviders,
-      payload: {
-        instanceId,
-        refreshModels: true,
-        workspaceSnapshotsOnDemand: true,
-      },
-      headers: Headers.empty,
+    const refresh = client[WS_METHODS.serverRefreshProviders];
+    const refreshedModels = yield* refresh({
+      instanceId,
+      refreshModels: true,
+      workspaceSnapshotsOnDemand: true,
     });
-    const refreshedModels = (yield* Queue.take(responses)) as {
-      readonly providers: ReadonlyArray<ServerProvider>;
-    };
-    assert.isArray(refreshedModels.providers);
     assert.deepEqual(
       refreshedModels.providers.map((entry) => [
         entry.instanceId,
@@ -4204,6 +4451,24 @@ it.effect("on-demand clients refresh models for only the selected provider insta
     );
     assert.isTrue(
       refreshedModels.providers.every((entry) => entry.workspaceSnapshots === undefined),
+    );
+    const failure = yield* Effect.flip(
+      refresh({ instanceId: secondInstanceId, refreshModels: true }),
+    );
+    assert.include(failure, {
+      _tag: "ProviderSetupError",
+      instanceId: secondInstanceId,
+      operation: "refresh-models",
+      detail: unavailable.detail,
+    });
+    const all = yield* refresh({ refreshModels: true });
+    assert.deepEqual(
+      all.providers.map((entry) => [entry.instanceId, entry.models.map((model) => model.slug)]),
+      [
+        [instanceId, ["new-model"]],
+        [secondInstanceId, ["old-model"]],
+        [unrelatedInstanceId, ["new-model"]],
+      ],
     );
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );

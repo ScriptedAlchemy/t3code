@@ -58,7 +58,7 @@ export function AssistantCitationCommentEditor({
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
   onSubmit: (comment: string) => boolean;
-  onSubmitAndSend?: (comment: string) => boolean;
+  onSubmitAndSend?: (comment: string, event: { readonly isTrusted: boolean }) => boolean;
   onCancel: () => void;
   onDraftChange?: (comment: string) => void;
   onVoiceSetupOpenChange?: (open: boolean) => void;
@@ -150,10 +150,10 @@ export function AssistantCitationCommentEditor({
       }
     });
   };
-  const submitAndSend = () => {
+  const submitAndSend = (event: { readonly isTrusted: boolean }) => {
     speech.submitAfterDictation((text) => {
       if (mountedRef.current && text.length <= ASSISTANT_CITATION_MAX_COMMENT_LENGTH) {
-        (onSubmitAndSend ?? onSubmit)(text);
+        (onSubmitAndSend ?? onSubmit)(text, event);
       }
     });
   };
@@ -204,7 +204,7 @@ export function AssistantCitationCommentEditor({
             ) {
               event.preventDefault();
               if (event.metaKey || event.ctrlKey) {
-                submitAndSend();
+                submitAndSend(event);
               } else {
                 submit();
               }

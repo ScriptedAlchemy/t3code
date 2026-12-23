@@ -251,6 +251,16 @@ export function subagentStopNotice(
   );
 }
 
+/** Why recovery ended a run whose prompt the agent may already have. */
+export function restartCutReason(
+  turnItems: OrchestrationV2ThreadProjection["turnItems"],
+  runId: OrchestrationV2Run["id"],
+): string | undefined {
+  const id = derive.runSignalTurnItem({ runId, signal: "server-recovery" });
+  const item = turnItems.find((candidate) => candidate.id === id);
+  return item?.type === "error" ? item.failure.message : undefined;
+}
+
 function withStopNotice(
   projection: Pick<OrchestrationV2ThreadProjection, "turnItems">,
   run: OrchestrationV2Run,
@@ -404,7 +414,8 @@ function resultOfRun(
       report ??
         (run.status === "completed"
           ? "Child run completed without an assistant result."
-          : `Child task ended with status ${run.status}.`),
+          : (restartCutReason(projection.turnItems, run.id) ??
+            `Child task ended with status ${run.status}.`)),
     );
   const executedModel = latestProviderTurnForAttempt(
     projection.providerTurns,

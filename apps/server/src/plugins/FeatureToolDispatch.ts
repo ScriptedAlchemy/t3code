@@ -29,6 +29,7 @@ import * as Schema from "effect/Schema";
 import type * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import type * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainCommit from "./DomainCommit.ts";
+import { featureToolName } from "./canonicalIdentity.ts";
 import { stableId } from "./DomainPlanner.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { FeaturePrincipal } from "./FeatureRuntime.ts";
@@ -61,9 +62,13 @@ export interface FeatureToolInput {
   readonly threadId: ThreadId;
   readonly requestId: string;
   readonly input: unknown;
+  readonly deadlineMs?: number;
 }
 
-interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer" | "projectId"> {
+interface FeatureCommandToolInput extends Omit<
+  FeatureToolInput,
+  "peer" | "projectId" | "deadlineMs"
+> {
   readonly commandId: CommandId;
   readonly expectedRevision?: number;
 }
@@ -110,11 +115,7 @@ export function compileFeatureTools(
   const names = new Set(registered.map(({ name }) => name));
   const tools: FeatureToolBinding[] = [];
   for (const declaration of release.tools ?? []) {
-    const key = stableId(release.pluginId, declaration.localId).slice(
-      "feature-".length,
-      "feature-".length + 16,
-    );
-    const name = `t3_plugin_${key}_${declaration.localId}`;
+    const name = featureToolName(release.pluginId, declaration.localId);
     if (names.has(name)) throw new Error("A feature tool name is already registered.");
     names.add(name);
     const definition =
@@ -221,6 +222,7 @@ export function makeToolDispatch(
         requestId,
         scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
         input: value,
+        ...(input.deadlineMs !== undefined && { deadlineMs: input.deadlineMs }),
       };
       if (media === undefined || previews === undefined)
         return yield* invoke(request, principal, input);

@@ -21,12 +21,15 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify Expo federation on ${{ matrix.runner }}
+    name: Verify Expo federation on ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON((github.event_name == 'pull_request' || inputs.simulator) && '["ubuntu-latest", "macos-15"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.runner }}
+        platform: ${{ fromJSON((github.event_name == 'pull_request' || inputs.simulator) && '["Linux", "macOS"]' || '["Linux"]') }}
+    runs-on: >-
+      ${{ matrix.platform == 'Linux' && 'ubuntu-latest' ||
+          (vars.MACBOOK_IOS_SIMULATOR != 'true' || github.repository != 'ScriptedAlchemy/t3code') && 'macos-15' ||
+          github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - name: Check out the exact fixture without credentials
@@ -41,16 +44,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "26.13.1"
-      - name: Boot an available iPhone
+      - name: Boot a temporary iPhone
         if: runner.os == 'macOS'
+        id: simulator
         run: |
-          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for key, devices in json.load(sys.stdin)["devices"].items() if "iOS" in key for d in devices if "iPhone" in d["name"]))')
-          xcrun simctl boot "$udid"
+          if [[ "${{ runner.environment }}" != "github-hosted" ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          udid=$(xcrun simctl create "Expo proof $GITHUB_RUN_ID" com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro)
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
           xcrun simctl bootstatus "$udid" -b
-          echo "EXPO_PROOF_SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
       - name: Verify iOS bundles and requested render
         working-directory: scripts/fixtures/expo-federation
         env:
+          EXPO_PROOF_SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
           NATIVE_RENDER: ${{ runner.os == 'macOS' }}
         run: |
           cp -R . "$RUNNER_TEMP/t3-expo-proof"
@@ -62,3 +70,8 @@ jobs:
           else
             node verify.mjs
           fi
+      - name: Remove the temporary iPhone
+        if: always() && steps.simulator.outputs.udid != ''
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl delete "$UDID"

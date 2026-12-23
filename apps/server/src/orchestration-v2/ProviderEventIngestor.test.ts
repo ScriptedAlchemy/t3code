@@ -1395,7 +1395,92 @@ layer("ProviderEventIngestorV2", (it) => {
     }),
   );
 
-  it.effect.each([false, true])("orders a pending steer when read (%s)", (atPromptStart) =>
+  it.effect.each(["user_message", "notification"] as const)(
+    "tells the user about a steer the agent may have, but keeps a wake pending (%s)",
+    (type) =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const threadEvent = yield* threadCreatedEvent(now);
+        const { threadId } = threadEvent;
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const runId = RunId.make("run:steer-unknown");
+        const messageId = MessageId.make("message:steer-unknown");
+        const steer: OrchestrationV2TurnItem = {
+          id: idAllocator.derive.userTurnItem({ messageId }),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "pending",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          ...(type === "user_message"
+            ? {
+                type,
+                createdBy: "user",
+                creationSource: "web",
+                messageId,
+                inputIntent: "steer",
+                text: "Also check the tests.",
+                attachments: [],
+              }
+            : {
+                type,
+                source: { kind: "monitor" },
+                outcome: "completed",
+                summary: "The build finished.",
+              }),
+        };
+        yield* eventSink.write({ events: [threadEvent] });
+        const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
+          ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+            event,
+          });
+        yield* ingest({ type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: steer });
+        yield* ingest({
+          type: "steer.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          runId,
+          messageId,
+          status: "completed",
+          deliveryUnknown: true,
+        });
+        const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"]);
+        assert.deepEqual(
+          turnItems.map((item) => [item.type, item.status]),
+          type === "user_message"
+            ? [
+                ["user_message", "cancelled"],
+                ["system_notice", "completed"],
+              ]
+            : [["notification", "pending"]],
+        );
+      }),
+  );
+
+  it.effect.each([
+    { atPromptStart: false },
+    { atPromptStart: true },
+    { atPromptStart: true, ending: "stop" as const },
+    { atPromptStart: false, ending: "archive" as const },
+  ])("orders a read only while the steer remains pending (%o)", ({ atPromptStart, ending }) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1419,10 +1504,10 @@ layer("ProviderEventIngestorV2", (it) => {
         nativeItemRef: null,
         parentItemId: null,
         ordinal: 1,
-        status: "completed",
+        status: "pending",
         title: null,
         startedAt: now,
-        completedAt: now,
+        completedAt: null,
         updatedAt: now,
         type: "user_message",
         createdBy: "user",
@@ -1444,7 +1529,7 @@ layer("ProviderEventIngestorV2", (it) => {
         threadId: threadEvent.threadId,
         itemId: steer.id,
       });
-      const steerUpdated = (status: "pending" | "completed") =>
+      const steerUpdated = (status: "pending" | "completed", declined = false) =>
         ingest({
           type: "steer.updated",
           driver: CODEX_DRIVER,
@@ -1453,11 +1538,60 @@ layer("ProviderEventIngestorV2", (it) => {
           messageId,
           status,
           ...(atPromptStart && status === "completed" ? { atPromptStart: true } : {}),
+          ...(declined ? { declined: true } : {}),
         });
 
       yield* ingest({ type: "turn_item.updated", driver: CODEX_DRIVER, turnItem: steer });
       yield* steerUpdated("pending");
       assert.deepInclude(yield* projected, { status: "pending", completedAt: null });
+      if (ending) {
+        // Commit the interruption after the provider event was normalized, before it writes.
+        const gated = EventSink.EventSinkV2.of({
+          ...eventSink,
+          write: (input) =>
+            eventSink
+              .updateSteer({
+                threadId: steer.threadId,
+                providerTurnId: null,
+                messageId,
+                signal: ending,
+              })
+              .pipe(Effect.andThen(eventSink.write(input))),
+        });
+        const racing = yield* ProviderEventIngestor.ProviderEventIngestorV2.pipe(
+          Effect.provide(Layer.fresh(ProviderEventIngestor.layer)),
+          Effect.provideService(EventSink.EventSinkV2, gated),
+        );
+        const stored = yield* racing.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: modelSelection.instanceId,
+          threadId: steer.threadId,
+          event: {
+            type: "steer.updated",
+            driver: CODEX_DRIVER,
+            threadId: steer.threadId,
+            runId,
+            messageId,
+            ...(ending === "stop"
+              ? { status: "completed" as const, atPromptStart: true as const }
+              : { status: "pending" as const, declined: true as const }),
+          },
+        });
+        assert.isEmpty(stored);
+        assert.equal((yield* projected)?.status, "cancelled");
+        const { turnItems } = yield* projectionStore.getThreadRecords(steer.threadId, [
+          "turnItems",
+        ]);
+        assert.lengthOf(
+          turnItems.filter((i) => i.title === "Steer delivery not confirmed"),
+          1,
+        );
+        return;
+      }
+      if (!atPromptStart) {
+        yield* steerUpdated("pending", true);
+        assert.deepInclude(yield* projected, { status: "pending", steerUnsent: true });
+      }
       const firstPosition = (yield* projected)!.ordinal;
       const answer: OrchestrationV2TurnItem = {
         id: TurnItemId.make("turn-item:answer-before-steer"),
@@ -1488,7 +1622,7 @@ layer("ProviderEventIngestorV2", (it) => {
       assert.isAbove(answerPosition, firstPosition);
       yield* steerUpdated("completed");
       const readSteer = yield* projected;
-      assert.equal(readSteer?.status, "completed");
+      assert.deepInclude(readSteer, { status: "completed", steerUnsent: false });
       assert.equal(readSteer?.ordinal, atPromptStart ? answerPosition + 1 : firstPosition);
       yield* steerUpdated("completed");
       assert.equal((yield* projected)?.ordinal, readSteer?.ordinal);

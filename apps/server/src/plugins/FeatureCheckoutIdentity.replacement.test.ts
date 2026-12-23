@@ -162,7 +162,10 @@ describe("feature checkout identity replacement", () => {
       const otherPointer = yield* fs.readFileString(paths.join(otherLinked, ".git"));
       yield* fs.writeFileString(paths.join(linked, ".git"), otherPointer);
 
-      yield* service.capture(linked);
+      // The other repository never named this folder, so it is not a checkout to capture either.
+      expect(yield* Effect.flip(service.capture(linked))).toMatchObject({
+        reason: "unproven-checkout",
+      });
       yield* expectReplacementRefused(identity);
     }).pipe(Effect.provide(layerTest)),
   );

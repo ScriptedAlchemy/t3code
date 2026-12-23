@@ -4,12 +4,13 @@ import {
   PeekabooAccessError,
   PeekabooAccessLevel,
   PeekabooExecutionHostId,
-  type FeatureCompanionManagementInput,
-  type FeatureCompanionManagementResult,
   type PeekabooAccessInput,
   type PeekabooAccessStatus,
 } from "@t3tools/contracts";
-import type { FeatureInstallation } from "@t3tools/plugin-api/installation";
+import {
+  type FeatureInstallation,
+  ProviderInstallationError,
+} from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -28,9 +29,8 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import type * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
-import { PEEKABOO_PLUGIN_ID, peekabooSelection } from "./Peekaboo.ts";
-
-const PEEKABOO_ACCESS_FILE = "peekaboo-access.json";
+import type { BeforeChange } from "./PluginCatalog.ts";
+import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID, peekabooSelection } from "./Peekaboo.ts";
 
 /** One user's consent on one execution Mac. Every change issues a new id. */
 export interface PeekabooGrant {
@@ -76,6 +76,10 @@ export class PeekabooAccess extends Context.Service<
       retire: Effect.Effect<void>,
     ) => Effect.Effect<PeekabooGrant, PeekabooAccessError>;
     readonly revoke: (retire: Effect.Effect<void>) => Effect.Effect<void, PeekabooAccessError>;
+    /** Follows an uninstall from the command line, which only reaches the saved grant. */
+    readonly revokeIfForgotten: (
+      retire: Effect.Effect<void>,
+    ) => Effect.Effect<void, PeekabooAccessError>;
   }
 >()("t3/plugins/PeekabooAccess") {}
 
@@ -277,7 +281,7 @@ const make = Effect.gen(function* () {
   ) {
     if (next && next.expected !== revision) return yield* changed();
     const expected = ++revision;
-    if (!grant && !pending && !savingFull) return yield* retire;
+    // Even with no grant loaded, the file may hold one this start could not recognise.
     grant = next?.grant;
     pending = next ? "observe" : "revoke";
     yield* retire;
@@ -321,6 +325,10 @@ const make = Effect.gen(function* () {
     enable,
     setLevel,
     revoke,
+    revokeIfForgotten: Effect.fn("PeekabooAccess.revokeIfForgotten")(function* (retire) {
+      if (grant && !(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))))
+        yield* revoke(retire);
+    }),
   });
 });
 
@@ -367,6 +375,7 @@ export const layerTest = (level: PeekabooAccessLevel | undefined) =>
       ) {
         return yield* set(input.level, retire);
       }),
+      revokeIfForgotten: Effect.fn("PeekabooAccess.revokeIfForgotten")(() => Effect.void),
       revoke: Effect.fn("PeekabooAccess.revoke")(function* (retire) {
         if (!grant) return;
         grant = undefined;
@@ -418,41 +427,50 @@ export const manage = Effect.fn("PeekabooAccess.manage")(function* (
   } satisfies PeekabooAccessStatus;
 });
 
-const peekabooEnabled = (result: FeatureCompanionManagementResult) =>
-  result.companions.some(
-    ({ pluginId, enabled, unavailable }) =>
-      pluginId === PEEKABOO_PLUGIN_ID && enabled && !unavailable,
-  );
+/** The same rule as `manageCompanions`, for changes that come through the plugin catalog. */
+export const beforePluginChange =
+  (services: {
+    readonly access: PeekabooAccess["Service"];
+    readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endPlugin">;
+  }): BeforeChange =>
+  (change, apply) => {
+    const revoke = services.access
+      .disableCompanion(services.previews.endPlugin(PEEKABOO_PLUGIN_ID))
+      .pipe(Effect.mapError(({ message }) => new ProviderInstallationError({ problem: message })));
+    return change.action === "rollback" ||
+      ((change.action === "disable" || change.action === "uninstall") &&
+        change.pluginId === PEEKABOO_PLUGIN_ID)
+      ? apply(revoke).pipe(Effect.uninterruptible)
+      : apply();
+  };
 
 /** Selection changes take effect on restart, but the old native runtime must stop now. */
 export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(function* (
-  input: FeatureCompanionManagementInput,
+  input: FeaturePluginInstaller.FeatureSelectionInput,
   services: {
     readonly installer: Pick<
       FeaturePluginInstaller.FeaturePluginInstaller["Service"],
-      "manageCompanions"
+      "manageCompanions" | "overridden"
     >;
     readonly access: PeekabooAccess["Service"];
     readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endPlugin">;
   },
 ) {
   const { installer, access, previews } = services;
-  if (input.action === "disable" && input.pluginId === PEEKABOO_PLUGIN_ID) {
+  if (
+    (input.action === "disable" || input.action === "uninstall") &&
+    input.pluginId === PEEKABOO_PLUGIN_ID
+  ) {
+    // The installer refuses this change, so the saved access must stay too.
+    if (installer.overridden) return yield* installer.manageCompanions(input);
     return yield* access.disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID)).pipe(
       Effect.andThen(() => installer.manageCompanions(input)),
       Effect.uninterruptible,
     );
   }
-  const rollingBack =
-    input.action === "rollback" &&
-    peekabooEnabled(yield* installer.manageCompanions({ action: "status" }));
-  if (!rollingBack) return yield* installer.manageCompanions(input);
-  return yield* installer.manageCompanions(input).pipe(
-    Effect.tap((result) =>
-      !peekabooEnabled(result)
-        ? access.disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID))
-        : Effect.void,
-    ),
-    Effect.uninterruptible,
-  );
+  if (input.action !== "rollback") return yield* installer.manageCompanions(input);
+  const revoke = access
+    .disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID))
+    .pipe(Effect.mapError(({ message }) => new ProviderInstallationError({ problem: message })));
+  return yield* installer.manageCompanions(input, revoke).pipe(Effect.uninterruptible);
 });

@@ -26,8 +26,6 @@ import { Suspense, lazy, useState, type ComponentType } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { AppRoot } from "~/AppRoot";
 // Transform the real composer before the test's timeout starts.
 import "~/components/ChatView";
@@ -48,8 +46,10 @@ import {
   publishFeaturePlugins,
   rejectPendingCommand,
   threadWithHistory,
+  threadWithPolicyApproval,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
+import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
 
 function acceptAttachmentUploads(): Disposable {
@@ -94,7 +94,7 @@ it("contains a suspended contribution and resumes it against the retained compos
   const LazyFooter = lazy(() => pending.promise);
   const Footer = (props: ComposerSurfaceProps) => <LazyFooter {...props} />;
   const release: UiPluginRelease = {
-    ...composerLayoutRelease(),
+    ...composerLayoutRelease,
     contributions: [
       { localId: "pending", kind: "replacement", order: 0, slots: ["controls", "toolbar"] },
     ],
@@ -162,12 +162,51 @@ it("contains a suspended contribution and resumes it against the retained compos
   await expect.element(screen.getByTestId("retained-host-controls")).toBeVisible();
 });
 
+it.each(["pending", "cancelled"] as const)(
+  "offers composer Stop only for unsettled work after the parent run ends (%s)",
+  async (status) => {
+    const thread = threadWithPolicyApproval(`held-review-${status}`, status);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using screen = await render(<AppRoot router={router} />, {
+      // AppRoot owns the real router.
+      router: false,
+    });
+    const card = screen.getByRole("region", {
+      name: status === "pending" ? "Approval requested" : "Cancelled",
+      exact: true,
+    });
+    await expect.element(card.getByText("Approve this request.", { exact: true })).toBeVisible();
+    const stop = screen.getByRole("button", { name: "Stop generation", exact: true });
+    if (status === "cancelled") {
+      await expect.element(screen.getByTestId("composer-editor")).toBeVisible();
+      await expect.element(stop).not.toBeInTheDocument();
+      return;
+    }
+    await expect.element(card.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
+    await expect.element(card.getByRole("button", { name: "Decline", exact: true })).toBeEnabled();
+    await stop.click();
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().filter((command) => command.type === "thread.stop")).toEqual([
+        expect.objectContaining({ threadId: thread.id }),
+      ]),
+    );
+  },
+);
+
 it("uses the built-in editor for structured drafts and when the selected editor unloads", async () => {
   createTestFederationHost();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     selectedEditor: "t3/composer-layout/plain-editor",
-    plugins: [{ enabled: true, release: composerLayoutRelease() }],
+    plugins: [{ enabled: true, release: composerLayoutRelease }],
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   const thread = threadWithHistory("composer-editor-replacement", 1);
@@ -219,8 +258,8 @@ it("composes independent UI artifacts around the real composer without replacing
     format: 1,
     selectedReplacement: "t3/composer-layout/compact",
     plugins: [
-      { enabled: true, release: composerLayoutRelease() },
-      { enabled: true, release: draftActionRelease() },
+      { enabled: true, release: composerLayoutRelease },
+      { enabled: true, release: draftActionRelease },
     ],
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };

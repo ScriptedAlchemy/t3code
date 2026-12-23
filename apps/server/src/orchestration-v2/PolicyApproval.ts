@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ServerCommand,
   type ThreadId,
   type ThreadPolicyApproval,
+  type ThreadPolicyApprovalMessage,
   type ThreadPolicyScope,
 } from "@t3tools/contracts";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -206,6 +207,24 @@ export function matchesSource(
     : payload.sourceFingerprint === input.sourceFingerprint;
 }
 
+/** The message approving would send, or null when it sends none. */
+export function heldMessage(payload: ApprovalPayload): ThreadPolicyApprovalMessage | null {
+  if ("continuation" in payload) {
+    const { decision } = payload.continuation;
+    return decision.type === "continue"
+      ? { createdBy: "agent", text: decision.message.text, attachments: [] }
+      : null;
+  }
+  if (!supportsSource(payload.command)) return null;
+  const { createdBy, text, context, attachments } = payload.command;
+  return {
+    createdBy: createdBy === "agent" ? "agent" : "user",
+    text,
+    ...(context === undefined ? {} : { context }),
+    attachments,
+  };
+}
+
 export function capturedPlan(payload: ApprovalPayload) {
   return "routing" in payload
     ? { plan: payload.routing.plan, logicalTime: payload.routing.request.logicalTime }
@@ -301,6 +320,24 @@ export function createProposal(input: {
     input.principal,
   );
 }
+
+export const expiryCommand = (scope: ThreadPolicyScope, now: DateTime.Utc) => ({
+  commandId: CommandId.make(
+    // A moved thread can have approvals from both projects due at once.
+    stableId(
+      "thread-policy-approval-expiry",
+      scope.projectId,
+      scope.threadId,
+      DateTime.formatIso(now),
+    ),
+  ),
+  threadId: scope.threadId,
+  commandType: "thread.policy.approvals.expire" as const,
+  acceptedAt: now,
+  approvalExpiryScope: scope,
+  events: [],
+  effects: [],
+});
 
 export function notice(
   approval: ThreadPolicyApproval,

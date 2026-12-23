@@ -27,6 +27,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -44,7 +45,11 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
+import { usageToday } from "../textGeneration/FeatureProviderDispatches.ts";
+import { makeScratchLedgerDatabase } from "../textGeneration/testing/FeatureDispatchLedger.fixture.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import type * as VcsProcess from "../vcs/VcsProcess.ts";
+import { FeatureProjectRepositoryError } from "./FeatureProjectRepositories.ts";
 import * as GenerationPort from "./GenerationPort.ts";
 import {
   claim,
@@ -167,6 +172,26 @@ it.effect("sends only completed message text from the claimed thread, oldest fir
         assert.notMatch(run!.prompt, /draft|private|deduplicated/);
       }),
     { source: { messages: () => threadMessages } },
+  ),
+);
+
+it.effect("leaves a prompt cut by a restart out of a plugin's generation", () =>
+  withGeneration(
+    (generation) =>
+      Effect.gen(function* () {
+        yield* generation.generate(withHistory);
+        const [run] = yield* (yield* GenerationIsolationHarness).generatorRuns;
+        assert.include(run!.prompt, "kept answer");
+        assert.notInclude(run!.prompt, "PUBLISH_EXACTLY_ONCE");
+      }),
+    {
+      source: {
+        messages: () => [
+          { type: "user_message", text: "PUBLISH_EXACTLY_ONCE", restartCut: true } as const,
+          { type: "assistant_message", text: "kept answer", streaming: false } as const,
+        ],
+      },
+    },
   ),
 );
 
@@ -395,6 +420,7 @@ it.effect("sends the provider only the claim, model, revision and prompt", () =>
         "outputSchema",
         "prompt",
         "revision",
+        "stillAllowed",
       ]);
       assert.deepStrictEqual(run.modelSelection, {
         instanceId: PROVIDER_CHOICE.instanceId,
@@ -425,6 +451,56 @@ it.effect("a native provider failure never dispatches to a configured HTTP gener
       }),
     },
   ),
+);
+
+it.effect.each(["admission", "files", "dispatch", "delivery"] as const)(
+  "stops workspace generation on a stale grant at %s",
+  (phase) => {
+    const cwds: string[] = [];
+    return Effect.gen(function* () {
+      const harness = yield* GenerationIsolationHarness;
+      const port = yield* GenerationPort.GenerationPort;
+      let captured = false;
+      const stale = () => Effect.fail(new FeatureProjectRepositoryError({ reason: "unavailable" }));
+      const generation = yield* port.forTask({
+        claim,
+        isCurrent: () => true,
+        admitted: Effect.succeed(true),
+        workspaceAccess: (id, folder) =>
+          Effect.gen(function* () {
+            assert.deepEqual([id, folder], [claim.scope.projectId, "/claimed-worktree"]);
+            assert.isEmpty(cwds);
+            captured = true;
+            if (phase === "admission") return yield* stale();
+            return {
+              checkout: { root: "/claimed-worktree", gitDirectory: "/claimed-worktree/.git" },
+              verify: Effect.gen(function* () {
+                const sent = (yield* harness.generatorRuns).length;
+                const reserved = yield* harness.dispatchCount;
+                if (
+                  (phase === "files" && cwds.length > 0 && !reserved) ||
+                  (phase === "dispatch" && reserved && !sent) ||
+                  (phase === "delivery" && sent)
+                )
+                  return yield* stale();
+              }),
+            };
+          }),
+      });
+      const result = yield* generation
+        .generate({ ...request, policy: workspace, workspaceFiles: ["a.md"] })
+        .pipe(Effect.result);
+      assert.isTrue(captured);
+      assert.strictEqual(cwds.length > 0, phase !== "admission");
+      assert.strictEqual(
+        yield* harness.dispatchCount,
+        phase === "admission" || phase === "files" ? 0 : 1,
+      );
+      assert.lengthOf(yield* harness.generatorRuns, phase === "delivery" ? 1 : 0);
+      assert(result._tag === "Failure");
+      assert.strictEqual(result.failure.code, "stale");
+    }).pipe(Effect.scoped, Effect.provide(layer({ source: readsWorkspace(cwds) })));
+  },
 );
 
 it.effect("revocation after the durable claim blocks HTTP dispatch and retry", () =>
@@ -745,6 +821,38 @@ it.effect.each(["account", "domain"] as const)(
   },
 );
 
+it.effect.each(["configuration", "unidentified account"] as const)(
+  "refuses consent saved before the provider's %s was replaced",
+  (changed) => {
+    let replaced = false;
+    const transport = layerTransport({
+      account: Effect.succeed(changed === "configuration" ? "fixture@example.invalid" : undefined),
+      replaced: () => replaced,
+    });
+    return Effect.gen(function* () {
+      const { generation, rows } = yield* bindTransport();
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      if (changed === "configuration") {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const { providerInstances } = yield* settings.getSettings;
+        const saved = providerInstances[modelSelection.instanceId]!;
+        yield* settings.updateSettings({
+          providerInstances: {
+            ...providerInstances,
+            [modelSelection.instanceId]: { ...saved, config: { homePath: "/other-account" } },
+          },
+        });
+      } else replaced = true;
+      const failure = yield* generation
+        .provider!.generate({ ...providerRequest, modelSelection })
+        .pipe(Effect.flip);
+      assert.strictEqual(failure.code, "stale");
+      assert.isEmpty(yield* rows);
+    }).pipe(Effect.scoped, Effect.provide(transport));
+  },
+);
+
 it.effect("an interrupted native send retains partial usage and blocks a configured retry", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
@@ -804,7 +912,7 @@ it.effect(
       yield* Deferred.await(entered);
       yield* TestClock.adjust(100);
       assert.strictEqual((yield* Fiber.join(pending)).code, "deadline");
-      assert.strictEqual((yield* rows)[0]?.outcome, "interrupted");
+      assert.strictEqual((yield* rows)[0]?.outcome, "unknown");
       assert.strictEqual(
         (yield* Effect.flip(generation.generate(request))).code,
         "dispatch-already-claimed",
@@ -896,6 +1004,7 @@ it.effect("withholds a paid reply after domain opt-out and keeps its reported us
     const [row] = yield* rows;
     assert.strictEqual(row?.outcome, "returned");
     assert.strictEqual(row?.usage_json?.outputTokens, 3);
+    assert.isUndefined(error.notSent);
   }).pipe(Effect.scoped, Effect.provide(transport));
 });
 
@@ -919,7 +1028,8 @@ it.effect("refuses a configured endpoint changed while checking citations", () =
       .withDispatchAdmission(change, generation.generate(request))
       .pipe(Effect.flip);
     assert.isFalse(failure.retryable);
-    assert.strictEqual((yield* rows)[0]?.outcome, "failed");
+    assert.isTrue(failure.notSent);
+    assert.strictEqual((yield* rows)[0]?.outcome, "unknown");
   }).pipe(Effect.scoped, Effect.provide(layerTransport({}))),
 );
 
@@ -956,3 +1066,385 @@ it.effect("sends the instructions saved on the configured generator only when as
     );
   }).pipe(Effect.scoped, Effect.provide(transport));
 });
+
+it.effect.each([
+  { name: "never turned on", settings: {} },
+  {
+    name: "paused with every plugin",
+    settings: {
+      pausePluginGeneration: true,
+      pluginGeneration: { [claim.pluginId]: { enabled: true } },
+    },
+  },
+])("a plugin that is $name reaches no model while T3's own titles still do", ({ settings }) => {
+  let sent = 0;
+  const transport = layerTransport({
+    settings,
+    native: ({ beforeDispatch }) =>
+      beforeDispatch.pipe(Effect.andThen(Effect.die("Unexpected send"))),
+    http: Effect.sync(() => {
+      sent += 1;
+      return Response.json({ choices: [{ message: { content: '{"title":"Kept"}' } }] });
+    }),
+  });
+  return Effect.gen(function* () {
+    const { generation, rows } = yield* bindTransport();
+    const [modelSelection] = yield* generation.provider!.models;
+    assert.isDefined(modelSelection);
+    for (const attempt of [
+      generation.generate(request),
+      generation.provider!.generate({ ...providerRequest, modelSelection }),
+    ]) {
+      const refusal = yield* Effect.flip(attempt);
+      assert.strictEqual(refusal.code, "background-off");
+      assert.isFalse(refusal.retryable);
+    }
+    assert.isEmpty(yield* rows);
+    assert.strictEqual(sent, 0);
+
+    const generators = yield* TextGenerators.TextGenerators;
+    const titles = yield* generators.runner(GENERATOR_ID);
+    const title = yield* titles!({
+      operation: "generateThreadTitle",
+      cwd: "",
+      modelSelection: request.modelSelection,
+      prompt: "Name this thread.",
+      outputSchema: Schema.Struct({ title: Schema.String }),
+    });
+    assert.deepStrictEqual(title, { title: "Kept" });
+    assert.strictEqual(sent, 1);
+  }).pipe(Effect.scoped, Effect.provide(transport));
+});
+
+it.effect.each(["native", "configured"] as const)(
+  "%s honors a switch-off after reservation without telling the plugin its call was sent",
+  (route) => {
+    const events: string[] = [];
+    const turnOff = ServerSettings.ServerSettingsService.pipe(
+      Effect.flatMap((settings) =>
+        settings.updateSettings({ pluginGeneration: { [claim.pluginId]: { enabled: false } } }),
+      ),
+      Effect.orDie,
+    );
+    return Effect.gen(function* () {
+      const settings = yield* Effect.context<ServerSettings.ServerSettingsService>();
+      const reserved = yield* Deferred.make<void>();
+      const off = yield* Deferred.make<void>();
+      let checks = 0;
+      const port = yield* GenerationPort.GenerationPort;
+      const generation = yield* port.forTask({
+        claim,
+        isCurrent: () => true,
+        admitted: Effect.succeed(true),
+        // The dispatch-phase evidence read is the last wait before the host checks its policy.
+        sourcesCurrent: (phase) =>
+          phase === "dispatch" && ++checks === 1
+            ? Deferred.succeed(reserved, undefined).pipe(
+                Effect.andThen(Deferred.await(off)),
+                Effect.as(true),
+              )
+            : Effect.succeed(true),
+      });
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      const pending = yield* Effect.forkChild(
+        generation
+          .withDispatchAdmission(
+            Effect.sync(() => void events.push("plugin admitted")),
+            route === "configured"
+              ? generation.generate(request)
+              : generation.provider!.generate({ ...providerRequest, modelSelection }),
+          )
+          .pipe(Effect.flip),
+      );
+      yield* Deferred.await(reserved);
+      yield* turnOff.pipe(Effect.provide(settings));
+      yield* Deferred.succeed(off, undefined);
+      assert.strictEqual((yield* Fiber.join(pending)).code, "background-off");
+      assert.isEmpty(events);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          native: ({ beforeDispatch }) =>
+            beforeDispatch.pipe(
+              Effect.andThen(Effect.sync(() => void events.push("sent"))),
+              Effect.as({ answer: "unexpected" }),
+            ),
+          http: Effect.sync(() => {
+            events.push("sent");
+            return Response.json({});
+          }),
+        }),
+      ),
+    );
+  },
+);
+
+const limited = (dailyCallLimit: number) => ({
+  pluginGeneration: { [claim.pluginId]: { enabled: true, dailyCallLimit } },
+});
+const taskFor = (taskId: string, sourcesCurrent?: Effect.Effect<boolean>) =>
+  GenerationPort.GenerationPort.pipe(
+    Effect.flatMap((port) =>
+      port.forTask({
+        claim: { ...claim, taskId, commandId: taskId },
+        isCurrent: () => true,
+        admitted: Effect.succeed(true),
+        ...(sourcesCurrent && { sourcesCurrent: () => sourcesCurrent }),
+      }),
+    ),
+  );
+const answers = () => Response.json({ choices: [{ message: { content: '{"answer":"ok"}' } }] });
+
+it.effect.each(["native", "configured"] as const)(
+  "%s: a pause saved during the last checks sends nothing, spends nothing and says so",
+  (route) =>
+    Effect.gen(function* () {
+      const sql = yield* (yield* makeScratchLedgerDatabase).open;
+      let sent = 0;
+      yield* Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        let admitted = false;
+        // The evidence read after the plugin's own check is the last one that can wait.
+        const generation = yield* taskFor(
+          "late-pause",
+          Effect.suspend(() =>
+            admitted
+              ? settings.updateSettings({ pausePluginGeneration: true }).pipe(Effect.orDie)
+              : Effect.void,
+          ).pipe(Effect.as(true)),
+        );
+        const [modelSelection] = yield* generation.provider!.models;
+        assert.isDefined(modelSelection);
+        const call =
+          route === "configured"
+            ? generation.generate(request)
+            : generation.provider!.generate({ ...providerRequest, modelSelection });
+        const refusal = yield* generation
+          .withDispatchAdmission(
+            Effect.sync(() => {
+              admitted = true;
+            }),
+            call,
+          )
+          .pipe(Effect.flip);
+        assert.strictEqual(refusal.code, "background-off");
+        assert.isTrue(refusal.notSent);
+        assert.strictEqual(sent, 0);
+        assert.isEmpty((yield* usageToday(sql)).plugins);
+
+        admitted = false;
+        yield* settings.updateSettings({ pausePluginGeneration: false });
+        assert.strictEqual((yield* Effect.flip(call)).code, "dispatch-already-claimed");
+        assert.strictEqual(sent, 0);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerTransport({
+            sql,
+            native: ({ beforeDispatch }) =>
+              beforeDispatch.pipe(
+                Effect.andThen(Effect.sync(() => void sent++)),
+                Effect.as({ answer: "ok" }),
+              ),
+            http: Effect.sync(() => {
+              sent++;
+              return answers();
+            }),
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+/** Runs `change` as the ledger starts its final write, the last wait before a call is sent. */
+const duringConfirm = (sql: SqlClient.SqlClient, change: Effect.Effect<void>) =>
+  new Proxy(sql, {
+    apply: (target, self, args: [TemplateStringsArray, ...unknown[]]) => {
+      const statement: Effect.Effect<unknown, SqlError.SqlError> = Reflect.apply(
+        target,
+        self,
+        args,
+      );
+      return Array.isArray(args[0]) && args[0].join("").includes("SET started_at = MAX")
+        ? change.pipe(Effect.andThen(statement))
+        : statement;
+    },
+  });
+
+it.effect.each(
+  (["native", "configured"] as const).flatMap((route) =>
+    (["task", "sources", "account"] as const).map((changed) => ({ route, changed })),
+  ),
+)("$route: a changed $changed during the ledger's final write sends nothing", (testCase) =>
+  Effect.gen(function* () {
+    const { route, changed } = testCase;
+    let sent = 0;
+    let done = false;
+    let change: Effect.Effect<void> = Effect.sync(() => {
+      done = true;
+    });
+    const sql = duringConfirm(
+      yield* (yield* makeScratchLedgerDatabase).open,
+      Effect.suspend(() => change),
+    );
+    yield* Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      if (changed === "account" && route === "configured")
+        change = settings
+          .updateSettings({
+            textGenerators: {
+              [GENERATOR_ID]: {
+                kind: "openaiCompatible",
+                baseUrl: "https://changed.invalid/v1",
+                enabled: true,
+                apiKey: "",
+              },
+            },
+          })
+          .pipe(Effect.orDie, Effect.asVoid);
+      const port = yield* GenerationPort.GenerationPort;
+      const generation = yield* port.forTask({
+        claim,
+        isCurrent: () => true,
+        admitted: Effect.sync(() => changed !== "task" || !done),
+        sourcesCurrent: () => Effect.sync(() => changed !== "sources" || !done),
+      });
+      const [modelSelection] = yield* generation.provider!.models;
+      assert.isDefined(modelSelection);
+      const refusal = yield* (
+        route === "configured"
+          ? generation.generate(request)
+          : generation.provider!.generate({ ...providerRequest, modelSelection })
+      ).pipe(Effect.flip);
+      assert.strictEqual(sent, 0);
+      assert.isTrue(refusal.notSent);
+      assert.isEmpty((yield* usageToday(sql)).plugins);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          sql,
+          account: Effect.sync(() =>
+            changed === "account" && done ? "new@example.invalid" : "old@example.invalid",
+          ),
+          native: ({ beforeDispatch }) =>
+            beforeDispatch.pipe(
+              Effect.andThen(Effect.sync(() => void sent++)),
+              Effect.as({ answer: "ok" }),
+            ),
+          http: Effect.sync(() => {
+            sent++;
+            return answers();
+          }),
+        }),
+      ),
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["the plugin's check", "the last checks"] as const)(
+  "a call held over midnight by %s cannot exceed the limit of the day it is sent",
+  (held) => {
+    let sent = 0;
+    return Effect.gen(function* () {
+      const now = DateTime.setZone(yield* DateTime.now, DateTime.zoneMakeLocal());
+      const midnight = DateTime.startOf(DateTime.add(now, { days: 1 }), "day");
+      yield* TestClock.setTime(DateTime.toEpochMillis(midnight) - 1_000);
+      const late = yield* taskFor("after-midnight");
+      const passMidnight = TestClock.adjust("2 seconds").pipe(
+        Effect.andThen(late.generate(request)),
+        Effect.orDie,
+        Effect.asVoid,
+      );
+      let admitted = false;
+      const early = yield* taskFor(
+        "before-midnight",
+        Effect.suspend(() => {
+          if (held !== "the last checks" || !admitted) return Effect.succeed(true);
+          admitted = false;
+          return Effect.as(passMidnight, true);
+        }),
+      );
+      const refusal = yield* early
+        .withDispatchAdmission(
+          Effect.suspend(() => {
+            admitted = true;
+            return held === "the plugin's check" ? passMidnight : Effect.void;
+          }),
+          early.generate(request),
+        )
+        .pipe(Effect.flip);
+      assert.strictEqual(refusal.code, "daily-limit");
+      assert.isTrue(refusal.notSent);
+      assert.strictEqual(sent, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          settings: limited(1),
+          http: Effect.sync(() => {
+            sent++;
+            return answers();
+          }),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect.each([
+  { selection: "[]", answered: true },
+  { selection: "[9]", answered: false },
+])(
+  "a file selection of $selection keeps its answer's call from other tasks until the task ends",
+  ({ selection, answered }) => {
+    let sent = 0;
+    let during: Effect.Effect<void> = Effect.void;
+    return Effect.gen(function* () {
+      const other = yield* taskFor("other");
+      let refused: string | undefined;
+      during = other.generate(request).pipe(
+        Effect.flip,
+        Effect.orDie,
+        Effect.map(({ code }) => {
+          refused = code;
+        }),
+      );
+      const twoStep = yield* taskFor("two-step");
+      const outcome = yield* Effect.result(
+        twoStep.generate({
+          ...request,
+          policy: { ...policy, workspace: "read-only", tools: "read-only" },
+          workspaceFiles: ["a.md"],
+        }),
+      );
+      assert.strictEqual(refused, "daily-limit");
+      assert.strictEqual(outcome._tag, answered ? "Success" : "Failure");
+      if (outcome._tag === "Failure") {
+        assert.isUndefined(outcome.failure.notSent);
+        yield* (yield* taskFor("next")).generate(request);
+      }
+      assert.strictEqual(sent, 2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          settings: limited(2),
+          http: Effect.suspend(() =>
+            ++sent === 1
+              ? during.pipe(
+                  Effect.as(
+                    Response.json({
+                      choices: [{ message: { content: `{"readWorkspaceFiles":${selection}}` } }],
+                    }),
+                  ),
+                )
+              : Effect.sync(answers),
+          ),
+        }),
+      ),
+    );
+  },
+);

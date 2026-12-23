@@ -481,16 +481,25 @@
     ["number"],
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
+  "87d318b2e20006b7": "Skickas till webbplatsen",
   "56bee13ecd65205d": "Lagras säkert, visas aldrig för agenten",
   "ae5217891f33d8de": "Agentåtkomst i 24 h",
   "e2e8254c030c566c": "Dolt för agenten",
+  "49b211568dc2cce6": "Fyller i fältet en gång och skickar inte formuläret. Därefter kan webbplatsen och agenten läsa värdet.",
   "8e204ff0a93b163a": "Hålls utanför chatten, i en privat fil som den här agentens kommandon kan läsa i 24 timmar",
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
+  "72c6b7436463f88a": "Webbplats",
+  "c5b4a12203e1c253": "Fält",
+  "22aa380db6f12f31": "Spara säkert",
+  "985c46316bd863b9": "Godkänn ifyllning",
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
+  "a731337cdb37db50": "Godkänt för en ifyllning i webbläsaren",
   "00a4005ffdca4a10": "Använt av agenten",
   "529c1788b5185f6f": "Utgått. Be om en ny",
+  "5481e7b1e73f1dc7": "Tiden för den här ifyllningen i webbläsaren gick ut. Agenten kan be igen",
   "a21e711d7c0fed69": "Återkallad. Be om en ny",
+  "d8b429358eefa095": "Sidan eller begäran har ändrats. Agenten kan be igen",
   "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
   "5fb4815acc6947ae": "Konto",
   "8da03f673567b074": [
@@ -2978,6 +2987,26 @@
   "a9406cb603a18154": "Bifogade bilder",
   "d18a37db2d462005": ["Fil: ", ["name"]],
   "27a6b1d0f7d6626c": "Ny tråd",
+  "7e964d0182e4a227": "Anslut en miljö för att se dess insticksprogram.",
+  "2c67898d16ecc40a": [
+    "De här inställningarna begränsar inte insticksprogram på ",
+    ["environments"],
+    ". Uppdatera T3 Code där för att använda dem."
+  ],
+  "b1ed4d4af0ef8fc9": "Inget insticksprogram i dina anslutna miljöer anropar en modell i bakgrunden.",
+  "178859c4efb64c1b": "Pausat med reglaget ovan.",
+  "fcf3cfbe481eecd2": ["Pausat på ", ["environments"], "."],
+  "ea2b33276d923e40": [["calls"], " av ", ["limit"], " anrop i dag. Stoppat till midnatt."],
+  "4f2e365adce4d421": [
+    ["calls"],
+    " av ",
+    ["limit"],
+    " anrop i dag, ",
+    ["tokens"],
+    " token. Stoppat till midnatt."
+  ],
+  "3df8676828a75095": [["calls"], " av ", ["limit"], " anrop i dag"],
+  "4e0ca1147e8feddc": [["calls"], " av ", ["limit"], " anrop i dag, ", ["tokens"], " token"],
   "65a50986c7272583": "Skrivskyddad",
   "9de35f14a75f98a8": "Du har kontrollen",
   "643c9b87c32198a6": "Agenten har kontrollen",
@@ -3408,9 +3437,19 @@
   "d4c2ae84e841347e": ["Det här tar bort ", ["count"], " grupperade projektposter."],
   "883dcb0264d65bf1": "De trådarna och eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
   "f8991a490732b907": "Eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
-  "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
+  "f0f93e6377406b2d": "Data som insticksprogram har sparat för det här projektet tas också bort. Filer på disken behålls.",
+  "4fa595c89e45eb46": "Data som insticksprogram har sparat för den här utcheckningen tas också bort. Filer på disken behålls.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
+  "59cc440ad0fe73ac": [
+    "Plugins kan inte läsa ",
+    ["path"],
+    ". Dess .git pekar på ett repository som inte anger den här mappen. Om du har flyttat ett worktree kör du ",
+    ["repair"],
+    " i mappen. Om Git-katalogen finns någon annanstans anger du mappen i ",
+    ["setting"],
+    "."
+  ],
   "fc2ffe5f298d89fa": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna T3 Code igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
@@ -3555,6 +3594,24 @@
   "35d467ce9a3ccdbe": "Sparar svar…",
   "5fa3e146fc9bf087": "Den här anslutningen kan inte godkänna eller avslå begäran.",
   "be748ff005091ead": "Svaret accepterades inte. Begäran kan ha ändrats.",
+  "0a4087a49999bc9d": "Inbyggd chatt",
+  "a7cf1b9a8ae7570b": "Startar nya trådar som vanliga chattar.",
+  "e924b08b4c9577cc": "Distributionens standard",
+  "245d86d821ce389b": [
+    "Distributionens standard kan inte köras på ",
+    ["environments"],
+    ". Nya trådar som använder den nekas där."
+  ],
+  "f4e0ab0625ab5237": [
+    "Ingen standard från distributionen är deklarerad på ",
+    ["environments"],
+    ". Nya trådar som använder den nekas där."
+  ],
+  "c16414475330f80b": [
+    "Det är inte känt om någon standard från distributionen är deklarerad på ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Startar",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " på ", ["elapsed"]],
@@ -6771,7 +6828,6 @@
   "f844c41fac2d339c": "Aktuellt",
   "69154433587763c0": "Inga matchande åtgärder.",
   "90c3a382ecefa0ce": "Inga matchande kommandon, projekt eller trådar.",
-  "7d5e182467672d61": "Tillägg",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Ljust",
   "cfa1cbe98de1978a": "Mörkt",
@@ -10359,7 +10415,6 @@
   "9d4dd7d1d3c2c1bf": "Ärenden är inte tillgängliga",
   "c9036646186708d6": "Uppdatera T3 Code-servern i den här miljön för att bläddra bland ärenden.",
   "d11234c744676a1e": ["Visa ", ["label"]],
-  "993dcd04611f9571": "Spara säkert",
   "c4e024a0269050de": ["Ta bort sidochatten ”", ["title"], "”?"],
   "a64b88f40d61fcbb": "Det här rensar dess konversationshistorik permanent.",
   "a35ead4a249eb413": "Kunde inte ta bort sidochatten",
@@ -10774,6 +10829,8 @@
   "70821a606b7a7b4f": "Stoppa hela arbetsflödet",
   "14172f88d51d8511": "Misslyckad",
   "2a61b633ec5035a5": "Inga agenter än",
+  "615f140af3e7e6c9": "Kvarhållet meddelande",
+  "7296cbbea2e7347a": "Meddelandet kunde inte läsas in.",
   "6000065dab7815ee": "Kontrollera status",
   "a223243989b0ce86": "Skicka svaret igen",
   "46a1f59b084a6fbe": "Startar",
@@ -11255,8 +11312,21 @@
   "0c2408352fbf45df": "Det gick inte att skicka meddelandet.",
   "bfc21e2e57c739c5": "Tillåt nytt försök",
   "63add4da61975ae9": "Den tidigare begäran kan redan köras. Kontrollera dess tråd först. Tillåta en ny sändning som kan skapa en dubblettråd?",
+  "792703989b50b892": ["Meddelandefältet kunde inte ta tillbaka: ", ["items"]],
+  "08f26367974ca76b": "Vänta tills bilagorna har förberetts och försök sedan igen.",
+  "c2f43c16c5902c3b": "Din text här är inte sparad än, så den blir kvar.",
+  "89405e0733d6dd00": "En annan version av utkastet",
+  "9241feec85274e44": "Från en annan flik eller från ett meddelande som inte skickades. Om du använder den behålls texten du har här.",
+  "3cb6de300c377dc3": "Använd den här versionen",
+  "a82ce36b9adb7af7": "Den finns inte sparad någon annanstans.",
+  "0998a6216ab962ca": "Inget skickades. Utkastet skickades eller ändrades i en annan flik.",
+  "72b63774901e30bf": "Utkastet är inte sparat, eftersom webbläsarens lagring är full eller blockerad. Håll sidan öppen.",
+  "b92250a512ed4ca2": "Gör plats för meddelandets bilagor i inmatningsfältet och försök sedan igen.",
+  "fae87e8256f924cf": "Meddelandet kunde inte läggas tillbaka.",
+  "c11035021012e4fb": "Inget spolades tillbaka: webbläsaren har inte plats för en kopia av meddelandet. Frigör diskutrymme och försök igen, eller kopiera meddelandets text och skicka den som ett nytt meddelande.",
+  "9e4eca81bc9e8a11": "Inget spolades tillbaka: webbläsaren låter inte T3 Code spara en kopia av meddelandet. Tillåt att webbplatsdata sparas eller lämna privat surfning och försök sedan igen.",
+  "17f4a4f5f196691a": "Inget spolades tillbaka: en kopia av meddelandet kunde inte sparas. Läs in sidan igen och försök på nytt.",
   "a715ce72da3d53da": "Vänta tills bilagorna är förberedda innan du spolar tillbaka.",
-  "980cff31e6185c9d": "Gör plats för meddelandets bilagor i inmatningsfältet innan du spolar tillbaka.",
   "102105bfd68eab6e": "Vissa repon spolades inte tillbaka",
   "e93f78005207c7b9": [
     [
@@ -11680,9 +11750,11 @@
   "cd11b36d7f1d24b5": "Återställ till chattpolicyn",
   "912dbcd44925f489": "Försök återställa policyn igen",
   "746f7a1706f8c734": "Det går inte att skicka meddelanden förrän tråden använder en policy som går att ladda. Återställ den inbyggda chattpolicyn för att fortsätta.",
+  "0feb30f00383c6ee": "Efter återställningen kan meddelanden som väntar på godkännande inte längre godkännas, men du kan lägga tillbaka dem i inmatningsfältet.",
   "cbf009f1ebed77fd": "Den här leverantören stöder inte att konversationshistoriken återställs. Starta en ny tråd i stället.",
   "9f12d507f01db6a8": ["Återanslut ", ["environment"], " innan du återställer kontrollpunkter."],
   "994ab7ae7bbd56f2": "Avbryt den aktuella omgången innan du återställer kontrollpunkter.",
+  "98b792ba4d99636d": "Redigera klart det köade meddelandet och försök sedan igen.",
   "6742616f8bdf1698": ["Fork av ", ["title"]],
   "fdf333d770d205eb": "Det gick inte att forka det här svaret.",
   "9c6f5ea8d239c0b5": "Forken skapades, men dess tråddata nådde inte den här klienten. Återanslut och försök öppna den från sidofältet.",
@@ -15759,6 +15831,21 @@
   "e62cedcbcdbafc75": "Hanteringsnyckel",
   "f1b3d0634ec035cb": "Etikett (valfritt)",
   "b35256ca61016104": "Lägg till källa",
+  "d1d8407452f518e1": "Klistra in adressen till en källa. Leverantörsplugins anges utanför T3 Code, så du kan inte installera ett via dess adress.",
+  "49ceb4a91258d657": [
+    "Klistra in adressen till en källa för att lista dess plugins på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", eller en ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    "-adress för att installera ett enda plugin."
+  ],
   "52814dd6f7d0a15c": "Lägg till hubb",
   "27b770d3402abfa2": "Avancerat",
   "2f0c483a5aea8b35": "Grafik",
@@ -15811,6 +15898,8 @@
   "ac6cda4a07280973": "Det gick inte att avarkivera tråden",
   "d63271c7d563fbea": "Ta bort",
   "a71dbfe78544267d": ["Ta bort ", ["title"]],
+  "2766cab8f796020b": "Meddelanden från tillbakaspolningar",
+  "15ecda4fe7103047": "Sparas i den här webbläsaren tills du lägger tillbaka dem i deras tråd eller kastar dem.",
   "e2bc2d1444889418": "Åtgärden för den arkiverade tråden misslyckades",
   "b248f0d328e78d43": "Läser in arkiverade trådar",
   "27c561953cf60eb0": "Kunde inte läsa in arkiverade trådar",
@@ -16838,6 +16927,30 @@
   "093313bf5d058a1a": ["Inloggad som ", ["account"], " med EXPO_TOKEN på servern."],
   "3c13e8661fe5ee4c": ["Inloggad som ", ["account"], " med serverns eas login."],
   "5f6aaaac8ca19fe2": "Ange en giltig hemlighetsreferens.",
+  "0bad5203c9c01952": [["machine"], " kunde inte läsa sina inställningar"],
+  "4b2d18a03a38f7fd": [["machine"], " använder standardinställningar"],
+  "6f0730c4161a1a4f": [
+    "T3 Code kunde inte läsa ",
+    ["file"],
+    ". Kontrollera på ",
+    ["machine"],
+    " att filen går att öppna. Tills dess kan du inte spara inställningar. T3 Code har inte ändrat filen."
+  ],
+  "a18348be4ab2c6de": [
+    ["file"],
+    " avvisades eftersom det inte är ett giltigt JSON-objekt. Rätta filen på ",
+    ["machine"],
+    ". Tills dess kan du inte spara inställningar. T3 Code har inte ändrat filen."
+  ],
+  "494a6e7240dd6602": [
+    ["file"],
+    " avvisades eftersom ",
+    ["setting"],
+    " inte är giltig. Rätta inställningen på ",
+    ["machine"],
+    ". Tills dess kan du inte spara inställningar. T3 Code har inte ändrat filen."
+  ],
+  "a8e62e8f4041ba11": "Sidan ändrades eller så gick tiden ut, så inget fylldes i. Agenten kan be igen.",
   "3b5d8e9f36218fc6": "Antalet inaktiva minuter måste vara mindre än sessionsminuterna.",
   "3ef6796d2484c64f": "Ge värden en etikett och gränser inom de visade intervallen.",
   "8b85290a208e569e": "Lägg till Expo-värd",
@@ -17175,34 +17288,16 @@
     ]
   ],
   "fef2638aa5e797f4": "Visa hela felet",
-  "81f4297940e2e3fa": "Det gick inte att läsa in funktionstilläggen.",
-  "ffc76c9049e315ab": "Det gick inte att ändra funktionstilläggen.",
+  "8d86bf7e3a5a6ff7": ["Läs in igen för att använda ", ["plugin"]],
+  "5a169f3764261c22": ["Försök igen: ", ["plugin"]],
+  "c69383bdc09b36ab": "Det gick inte att starta pluginet.",
   "73c2ae7a56f0cb77": "Funktionstillägg",
-  "f035cb826ddb9cae": "Versioner på värden",
-  "ea1f9aef834ede55": "Aktivera eller inaktivera verifierade tillägg i den här miljön eller återställ det föregående valet.",
-  "de0d06f057459f58": "Hantera tillägg",
-  "ea92a5fc43bd4333": "Funktionstillägg",
-  "701aa1b1d2d4a0d4": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " verifierar och installerar versionerna som operatören har godkänt."
-  ],
-  "77495bfe493865bf": "Inga godkända tilläggsversioner listas på den här värden.",
-  "df0b13d74a5eae90": "Aktivera",
-  "298ff7a5cf4e2568": "Inte tillgängligt",
-  "1c1ddbbd4567f2ab": "Inaktiverat",
-  "ee01c9f48207db74": "Värden åsidosätter det sparade funktionsvalet.",
-  "a4ada5b9652d6b6c": [
-    "Sparat. Starta om T3 Code på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " och läs in webbsidan på nytt för att tillämpa ändringarna."
-  ],
-  "c07c52ddef919371": "Återställ det föregående funktionsvalet",
+  "a4969565290fdef2": "Startar fortfarande. Det blir tillgängligt här när det är klart.",
+  "78945b092c503d2d": "Väntar på ett annat insticksprogram som det är beroende av.",
+  "8629b6a1f81cbaa5": "Startade inte. Starta om T3 Code för att försöka igen.",
+  "35f731166a75fa9f": "Ändrades under starten. Starta om T3 Code för att tillämpa ändringen.",
+  "02219ce936e20269": "Klart. Ladda om för att använda det här.",
+  "cc0e82d6578ff61e": "Avinstallera",
   "66900542779613c5": ["”", ["font"], "” är inte ett teckensnitt med fast bredd"],
   "dda62607690bac8e": "Kod och terminal kräver ett teckensnitt med fast bredd, så det aktuella teckensnittet behölls.",
   "6a328224de0502b9": "standard",
@@ -17819,6 +17914,14 @@
   "a6f0345697704afa": "Läser in meddelanden om öppen källkod…",
   "b52370a0dcac31a2": "Spela upp förhandsvisningen av panelanimeringen igen",
   "058d0992a755c7d4": "Det gick inte att uppdatera Peekaboo-åtkomsten.",
+  "9deae3f5c9da2159": "Insticksprogrammens modellanvändning",
+  "9c2d7fd66238aff3": "Insticksprogram anropar modeller på egen hand bara när du slår på dem här. Agentkörningar som de startar i trådar pausas, begränsas eller räknas inte.",
+  "be39c667fb67ae87": "Stoppar alla insticksprograms egna modellanrop. Trådtitlar, commitmeddelanden och T3 Codes övriga textgenerering fortsätter.",
+  "c1f16e44f347c24e": "Pausa insticksprogrammens modellanvändning",
+  "4411c67d2ffae499": "Låt det här insticksprogrammet anropa en modell, upp till ett dagligt antal anrop.",
+  "36ceb92404e279e4": ["Återställ den dagliga anropsgränsen för ", ["pluginId"], " till standard"],
+  "5f3a028a6315cbf3": ["Daglig anropsgräns för ", ["pluginId"]],
+  "7048f1a7783fc47f": ["Låt ", ["pluginId"], " anropa en modell"],
   "1ecf552066a9867c": ["Skicka ", ["signal"]],
   "7048eb1a797cac72": [
     "Skicka ",
@@ -17861,6 +17964,10 @@
   "7e8a1d4610743a59": "Återställ standardarbetsyta till standard",
   "8a0d63098b57730b": "Standardarbetsyta",
   "8c7ad7f810c97e18": "Inte tillgänglig",
+  "bd08a6cf3676f163": "Standardtrådtyp",
+  "a2c436fb863b9cf4": "Den typ av agenttråd som nya trådar i det här projektet startar som.",
+  "90648d1003b427dc": "Den typ av agenttråd som nya trådar startar som. Projekt kan åsidosätta den.",
+  "046e8433f80fe0e9": "Återställ standardtrådtyp",
   "8ee7d7ae0ae8d019": "Används för nya trådar när standardmodellens leverantör har slut på användning.",
   "63e5ae80405f2664": "Återställ reservmodell till standard",
   "c190142bc3ddfe92": "Reservmodell",
@@ -17971,8 +18078,8 @@
   "49acdb7e15af8e7b": "Fara",
   "a7e28cc09bb85621": "Ta bort utcheckning",
   "728196a992e71c49": "Ta bort projektet överallt",
-  "d58cd2a76b084587": "Tar bort den valda datorns utcheckningsposter och deras trådar. Andra datorer och filer på disken berörs inte.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Tar bort den valda datorns utcheckningsposter, deras trådar och data som insticksprogram har sparat. Andra datorer och filer på disken berörs inte.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
@@ -17980,17 +18087,17 @@
         "one": [
           "Tar bort ",
           ["count"],
-          " utcheckningspost och dess trådar på alla datorer. Filer på disken berörs inte."
+          " utcheckningspost, dess trådar och data som insticksprogram har sparat på alla datorer. Filer på disken berörs inte."
         ],
         "other": [
           "Tar bort alla ",
           ["count"],
-          " utcheckningsposter och deras trådar på alla datorer. Filer på disken berörs inte."
+          " utcheckningsposter, deras trådar och data som insticksprogram har sparat på alla datorer. Filer på disken berörs inte."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Tar bort projektposten och dess trådar. Filer på disken berörs inte.",
+  "e02c97ba72a92cc5": "Tar bort projektposten, dess trådar och data som insticksprogram har sparat. Filer på disken berörs inte.",
   "c10045b02d70533f": "Ta bort alla poster",
   "49336f518559291d": "Använd global standard",
   "fc1af5f5b59bca35": "Utcheckningen är inte längre tillgänglig i det valda projektet och den valda miljön.",
@@ -18036,10 +18143,11 @@
       "v": "v"
     }
   ],
-  "38a1e3c26121346b": "Aktivera Peekaboo-komponenten och starta om den här miljön för att använda den igen.",
-  "82dd58b0011a4f96": "Installera och aktivera Peekaboo under Funktionstillägg och starta sedan om miljön.",
-  "6de04c202611851f": "Det gick inte att läsa in Peekaboo-tillägget. Kontrollera installationen och starta om miljön.",
   "076351dc26d6c490": "macOS-behörigheter",
+  "08091c72a1347fbb": "Starta om T3 Code för att använda Peekaboo-pluginet.",
+  "f3b66568cfa10452": "Aktivera Peekaboo-pluginet och starta om T3 Code för att använda det igen.",
+  "8fbb874d4f87fe83": "Installera och aktivera Peekaboo-pluginet och starta sedan om T3 Code.",
+  "51e008de20e6f9d0": "Peekaboo-pluginet kunde inte läsas in. Kontrollera installationen och starta om T3 Code.",
   "4f0b69908bd4d2a5": "Kontrollera igen",
   "02241e8f7740186a": "Begränsningen gäller men kunde inte sparas. Försök igen innan du startar om T3 Code.",
   "17b0142941b6fd5d": "Försök spara igen",
@@ -18058,6 +18166,8 @@
   "f6a91589456cca50": "Godkänt",
   "c92657bb7f2293ff": "Behöver godkännande",
   "f1e5c1be1ac92361": "Godkänn",
+  "019204a2a1755b85": "Lägg tillbaka i inmatningsfältet",
+  "181ad850740b3516": "Vill du kasta meddelandet?",
   "fcb5f3c4d4753326": "Den här anslutningen kan inte godkänna kommandon. Använd en klient som får använda terminalen.",
   "8e312c92e9aaa529": "Välj ett projekt för att hantera dess namn, ikon, utcheckningar och åtgärder.",
   "1fc8349c3ff7e61a": "Dina projekt",
@@ -18162,8 +18272,6 @@
   "965f8441ae89f0ab": ["Uppdateringskommandot för ", ["provider"], " kopierades"],
   "f8629709823c09c4": "Kör det i en terminal när du är redo att uppdatera.",
   "1dab73615bc88ab3": ["Kunde inte kopiera uppdateringskommandot för ", ["provider"]],
-  "f6b7991d8ed034de": ["Slutpunkt ", ["number"], " · Katalog vid start (", ["count"], ")"],
-  "c9a9af377eff09bf": "Förberedelse av leverantör",
   "939fb3a63e144fe3": "Direkt",
   "d756b352c0ab8b98": "Inkompatibel",
   "cefb1c0307768675": "Stöds inte",
@@ -18182,7 +18290,6 @@
   "9cd256a649ccf009": "Användningsåtkomst",
   "8b47a54db7cec7b7": ["Användningsåtkomst för ", ["provider"]],
   "35ec87449559ba42": "Konfiguration",
-  "592a06e022fdeaaa": "Välj en tillgänglig förberedelse eller återgå till Direkt.",
   "7785b9c923092c58": "Körmiljö",
   "245c4473a9c5c88f": "Modeller",
   "e141c49816ed7a1f": "Åsidosatt för det här projektet",
@@ -18255,10 +18362,6 @@
   "f3208165e06efd92": "Flytta ned",
   "b6ad307ba765d6f4": "Redigera namn och alternativ",
   "082c6baa31baf1c7": "Ta bort anpassad modell",
-  "cc414146917ed7c7": "Det gick inte att hantera leverantörsinsticksprogram.",
-  "d5e1d01a22c1ab3e": "Lägg till insticksprogram",
-  "417b4e40bd246bae": "Inga insticksprogram installerade.",
-  "9d05421baf6e6d4b": "Lokalt",
   "6dd647ab5f06aad0": "Startargument",
   "1133859d617c8eea": "Sökväg för CLAUDE_CONFIG_DIR",
   "edc61db5a86061b3": "Komprimera automatiskt efter",
@@ -18511,25 +18614,6 @@
   "964dfac8128e3c84": "Strömsparläge",
   "d5042c871aa6729a": "Aktiverad",
   "e42fd25c651cf773": "Inaktiverad",
-  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS åsidosätter de sparade insticksprogrammen.",
-  "bd64e6f625c24880": [
-    "Sparat. Starta om T3 Code på ",
-    ["environment"],
-    " för att tillämpa ändringarna."
-  ],
-  "ebf33274ee2bbd52": "Insticksprogram",
-  "b445a8ca9bd88315": "Insticksprogram för leverantörer",
-  "16008e20062791f0": [
-    "Lägg bara till utgivare som du litar på. Deras kod körs på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " och i dess app och kan ändras när som helst."
-  ],
-  "882c47d65a295ee5": "URL till insticksprogram",
-  "2c1bb648943fa4fb": "Inaktivera alla",
-  "7193ce455921f6a8": "Återställ",
   "8d60a0a27c146cab": "Inaktiv",
   "2cca418a60f63106": "Aktiv",
   "e55b6868eba798d4": "Session",
@@ -19508,7 +19592,6 @@
   "9576ed9e37ba8a78": "Rensa sökningen i inställningar",
   "df39fd80b3b9e7e7": "Sökresultat i inställningar",
   "be82bbfef472ab44": "Inga inställningar hittades",
-  "3ee00b25e193ba8a": "Tillägg",
   "6dc60d2bf74253b3": "Visa alla navigeringsposter",
   "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
   "e164e8883d084536": "Välj länkarna i sidofältet. Inställningar visas alltid. Sparas på den här enheten.",
@@ -21265,6 +21348,7 @@
   "97159b8f9c3349a4": "användning kvot hastighetsbegränsning återställning återhämta fortsätt",
   "cac7d70a0cd22347": "dölj fäll ihop pågående bevakning trådar inkorg sidofält hylla",
   "743dda5e37bdd614": "beta mappar projektträd klassiskt sidofält",
+  "05b046fa117c8cdf": "insticksprogram plugins bakgrund generering modellanrop daglig gräns token användning kostnad stäng av",
   "43eeee8c6cc810b8": "beta enkelt sidofält mapprader flera rader gren pull request detaljer",
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
   "c5fe746ec731243f": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren tal meddela läs upp meddelanden aktivitet steg",
@@ -21355,15 +21439,13 @@
   "6cd876a197a18762": "Fångstblink",
   "5984818f07f6decd": "Fångstanimeringar",
   "7d8c4fc69eb08bd8": "agenter cli codex claude cursor grok fx kiro opencode antigravity google logga in logga ut installera prenumeration instanser autentisering api-nyckel modeller konfiguration binär sökväg konfigurationskatalog codex_home skugghem slutpunkt argument miljövariabler visningsnamn accentfärg anpassad favorit dold automatisk komprimering inbyggda sessioner importera återuppta",
-  "000e6726bcc5cd18": "Insticksprogram för leverantörer",
-  "063c0a75b33c3277": "leverantörskonto rutt profil slutpunkt modellkatalog",
+  "000e6726bcc5cd18": "Leverantörsplugins",
   "c7d523a8080278d1": "Användningsleverantörer",
   "5adabd515ad931c3": "användningskällor CLIProxyAPI CLI-proxy hubb kvot prenumeration gränser hanteringsnyckel lägg till ta bort",
   "9064800223f7e641": "Textgeneratorer",
   "4789486105d5b4aa": "modell api api-nyckel openai openrouter anthropic ollama lm studio anpassad slutpunkt bas-url trådtitlar commit-meddelanden",
   "ba742ef27be1950e": "Intervall för hälsokontroll",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
-  "89afc1f641c1d9c9": "insticksprogram installera aktivera inaktivera återställa värd versioner",
   "f66824287d59f629": "datoranvändning full åtkomst observera fönster klicka skärminspelning hjälpmedel",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",
   "152ac21fae301582": "importera mcp servrar claude codex grok cursor kiro antigravity konfiguration",
@@ -23264,6 +23346,11 @@
   "3156457de567e2e3": "Uppläsningshastighet",
   "88e63f144acff25e": "Sluta läsa upp",
   "912fdb97fe4427d7": "Avbryt talgenereringen",
+  "99b751d04ba8a7a8": "Meddelandet kunde inte kastas. Försök igen.",
+  "7a05b8a49d77be87": "Det här kan vara den enda kopian, och tillbakaspolningen kan fortfarande slutföras.",
+  "32aba0488bdea164": "Meddelande från en tillbakaspolning",
+  "50a885c8bf11a137": "Meddelandet kom inte tillbaka till inmatningsfältet. Tillbakaspolningen kan fortfarande slutföras, så kopian finns kvar tills du lägger tillbaka eller kastar den.",
+  "ae0e864ae660cfc2": "Lägg tillbaka i inmatningsfältet",
   "09b131a81b2a523b": "Det gick inte att börja logga in med OpenRouter. Försök igen.",
   "02157f2744ed96c4": "OpenRouter godtog inte den här inloggningen. Logga in igen.",
   "293d38ac52586556": "Det gick inte att nå OpenRouter. Försök igen.",
@@ -24058,6 +24145,37 @@
   "f1eddd198cc249a6": "A symbol path is outside this checkout.",
   "d2889ff87c60c046": "Kodanalysen för den här arbetsytan misslyckades.",
   "496fc9e4772e4714": "Kodsökning är inte tillgänglig på den här servern.",
+  "3e1749a1f67076a5": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " tog för lång tid. Prova en snävare sökning."
+  ],
+  "5b0c76b51989d46e": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " hittade för mycket för ett enda svar. Prova en snävare sökning."
+  ],
+  "52877b48fe2ae5ff": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte är installerat."
+  ],
+  "c07746aecd121e8b": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte körs. Det kan vara inaktiverat."
+  ],
+  "c1942b196a7371d2": [
+    "Den här servern är inställd på att söka i kod med ",
+    ["plugin"],
+    ", som inte stöder kodsökning."
+  ],
+  "394cfc05f613bb47": [
+    "Kodsökningen med ",
+    ["plugin"],
+    " kan inte läsa den här tråden. Den kan vara arkiverad."
+  ],
+  "6125e4b7ccabf199": ["Kodsökningen med ", ["plugin"], " misslyckades."],
   "73f1387f3b44fd6c": "Den här anslutningen kan inte läsa projektfiler.",
   "0d63e08e57084f71": "Kodindexet för det här projektet är inte klart än.",
   "05553073ce882da5": ["Explore ", ["name"]],
@@ -24951,5 +25069,442 @@
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "En inloggning, en kvot: de här instanserna delar på gränsen.",
   "a2c460d09df7da77": "Granskningslayout",
-  "558a5467eef0a94e": "Instruktioner för tillägg som begär dem (valfritt)"
+  "558a5467eef0a94e": "Instruktioner för tillägg som begär dem (valfritt)",
+  "00ea67059da272e6": "Skickat till webbplatsen, men det kanske inte togs emot",
+  "c5190c6aab78cb81": "Lägg till en pluginkälla",
+  "347b75e1c27de3c0": ["Lägg till ", ["source"], "?"],
+  "5e1c46705e90a3fb": "Installera det här pluginet?",
+  "025d5fcc1a524acf": "Lägg till källa",
+  "e31fe3b76c386aef": "Installera plugin",
+  "468548206ba16551": "T3 Code granskar inte plugins från den här källan. Inget installeras när du lägger till den.",
+  "379bf097bb0966f0": [
+    "T3 Code granskar inte det här pluginet. Det körs med full åtkomst till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", så installera det bara om du litar på utgivaren."
+  ],
+  "04c9b04e05ce666b": "Adress",
+  "a22b4e25f2822b35": "Den här källan listar inga plugins än.",
+  "e65fc53e9e371d24": "Installera det som ett enda plugin i stället",
+  "629e0684e3976090": "Pluginkällor",
+  "047f51103f063f76": "register url provider.json lägg till officiell källa",
+  "7fe384fd8f9668a1": "Källan erbjuder nu andra filer under den version du installerade. Din kopia har inte ändrats.",
+  "4b015f16e602ca4e": "Tillagt från en adress. Utgivaren kan ändra koden där när som helst.",
+  "9f02a4e5de8a6620": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " har tagits bort eller stängts av, så pluginet får inga uppdateringar."
+  ],
+  "1d38bde35353a290": "Pluginet installerades från lokala filer, så det får inga uppdateringar.",
+  "5ea1ad48d316305e": [
+    "T3 Code kör det inte och ger det inte dina befintliga konton förrän du tillåter det. Därefter körs koden i T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " med full åtkomst."
+  ],
+  "4dbeac3e33b8dfc8": "Tidigare kom det här tillägget från:",
+  "1cd34dbe9f6a26e3": "En lokal kopia med andra filer.",
+  "d85842dbbf668fa3": "Om pluginet har fler alternativ visas de här efter omstarten.",
+  "469c326076f5d2f8": "Aktivera pluginet för att ändra dess alternativ. Dina sparade alternativ finns kvar.",
+  "a53a20a9cef0b2a7": "Det här pluginet har inga alternativ.",
+  "4bf10b8a10601b52": "Anslut ett konto",
+  "f6ce0f90b214fab8": "Öppna Leverantörer",
+  "eb978404dcdd2e14": "Inga konton använder pluginet.",
+  "2df471e6150380a4": "Slutför alternativen ovan först och anslut sedan ett konto.",
+  "6e5e003ec06a5bdb": "Du kan ansluta konton efter omstarten.",
+  "92b833fd1d6c924e": "Inga konton använder pluginet än.",
+  "62fe78f40530ddd8": "Öppna Plugins",
+  "693ea2b78c273b2a": "Installerade",
+  "92ef720987bc2a06": "Sök plugins",
+  "723c67a0a8769dbd": "Fler pluginåtgärder",
+  "7478b0aa1e5152c0": "Får inga uppdateringar",
+  "a8a52e8692f662d1": "Tillgängliga",
+  "6bd702c37c508c45": "Läser in plugins",
+  "4d6cbd429ae088e7": ["Installera ", ["plugin"]],
+  "00046d6747744c6e": ["Ta bort ", ["source"], "?"],
+  "016da9b44d07dce0": ["Använd ", ["source"]],
+  "bd35feb8c5dd0c8a": [
+    "Uppdatera T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för att hantera dess plugins här."
+  ],
+  "cb7e37cc5c7f83de": "Sök efter uppdateringar",
+  "bd2be494b5da8bae": "Ångra ändring av leverantörsplugins",
+  "75e83ec1bf2d15a1": "Ångra ändring av app-plugins",
+  "547f8d12b12244c7": "Inga plugins än. Installera ett från listan nedan.",
+  "38323dafff7d21f9": "Inga plugins är installerade.",
+  "e770bcae40165ac9": [
+    "Vissa plugins kan saknas eftersom T3 Code inte kunde läsa allt i ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "a8af63c457eb90df": "Inga andra plugins matchar din sökning.",
+  "24cada65426a0921": "Inga plugins matchar din sökning.",
+  "f1a065bd59e1b9d1": "Det finns inget mer att installera från dina källor.",
+  "d1e66e25f20838ea": "Slå på en källa nedan för att se plugins du kan installera.",
+  "89c9631212713bdf": "Inga källor är påslagna.",
+  "d8ad38c1c8f74552": [
+    "Där ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hittar plugins och uppdateringar."
+  ],
+  "c411d2fa39641c38": "Plugins du installerat från den fortsätter att fungera men får inga fler uppdateringar.",
+  "d4e62c555651441d": "Dess plugins visas inte längre här. Du kan lägga till den igen senare.",
+  "93dd9519ec94137d": ["Av ", ["publisher"]],
+  "13ed190b65e4c339": "Installera",
+  "483a1a026a1b2a6f": "Det här pluginet kunde inte starta",
+  "5cb3013a87c6a4be": ["Det här pluginet kan inte köras på ", ["environment"]],
+  "cd72331942b134e1": "Filerna i den här versionen har ändrats",
+  "02e1dc929e434bfc": ["Version ", ["version"], " finns tillgänglig"],
+  "80eea8bf570080ab": "Granska",
+  "f73336636d3a20d8": ["Inställningar för pluginet ", ["plugin"]],
+  "aff3c973435ee0c8": "Plugins kan lägga till fler leverantörer och anslutningar.",
+  "0b03bc2c5d351a8e": "Filer ändrade",
+  "2536009bae96fdac": [
+    "Starta om T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " för att slutföra"
+  ],
+  "2d23211033f92df6": "Pluginändringar börjar gälla efter omstarten. En omstart stoppar agenter som körs.",
+  "2324ba2b5457fce4": "Leverantörsplugins anges utanför T3 Code",
+  "2517dab3e0e80993": "App-plugins anges utanför T3 Code",
+  "6bf133e5b806bd4f": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ersätter de plugins som sparats här. Ta bort variabeln på ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " för att ändra dem."
+  ],
+  "9cbd213977cb5ccc": [
+    "Du kan se plugins på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", men den här anslutningen kan inte ändra dem."
+  ],
+  "63f45b1f05b70822": "Läs in igen för att slutföra",
+  "c19006e08f9927e0": "Det här fönstret kör fortfarande kod från ett tillägg som har tagits bort eller inte är tillåtet.",
+  "b7b7d22c19959f82": "Officiell",
+  "b16a0fa60a1ce747": "Alternativet kunde inte sparas",
+  "2c21739e2683ac5c": "Ändringar gäller utan omstart. Pågående sessioner behåller inställningarna de startade med.",
+  "3d82e47755a19e14": ["Ta bort ", ["name"], "?"],
+  "ecea0195303bda42": "Testar…",
+  "b019f1079e9ff531": "Behåll det sparade värdet",
+  "5eaa72a3526a18c0": "Ta bort det sparade värdet",
+  "9f8b5fb5ba56ac5b": "Den här anslutningen kan inte hantera leverantörer och kan därför inte se pluginets alternativ.",
+  "18c7294fe037be38": "Pluginet körs inte. Den här anslutningen kan inte hantera leverantörer och kan därför inte se pluginets alternativ.",
+  "b25d6fd3d9160ea9": "Läser in alternativ…",
+  "8021e4b9e176560d": "Du kan ange de här alternativen efter omstarten.",
+  "31c3ba3d269bf243": "Ta bort det sparade värdet",
+  "6e42e145376d55d4": "Lägg till",
+  "e4fadfb523ff5708": "Inget här än. Lägg till något för att börja använda pluginet.",
+  "0863bd3e6f0a3123": [
+    "De här kontona slutar fungera: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d1313da978887c8e": "Inga konton använder den.",
+  "a1c7b2fa9750843d": [
+    "Används av ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c34332a1e7a3c9f6": "Testa",
+  "3a75efb959ba0044": "Använd det här pluginets redigerare",
+  "110d9fd444230a9b": [["editor"], " ersätter den inbyggda meddelanderedigeraren."],
+  "6bc328c8a4ced96e": "Ersätter den inbyggda meddelanderedigeraren.",
+  "99dc2bc33b72657d": "Konton",
+  "0b44371e5853ce19": "Du lägger till och ändrar de här kontona under Leverantörer.",
+  "1453b02a6b39e44e": "Varje konto väljer sin egen anslutning under Leverantörer.",
+  "9ae7dc472548fd0b": "Anslut en miljö för att se dess plugins.",
+  "2cde15126a347782": [
+    "Det här pluginet är inte installerat på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " och finns inte i någon av källorna."
+  ],
+  "d972f4d966a38f75": "Webbplats",
+  "068d8b5061f5fac5": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Plugins på"
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "170aa460e42f54f1": "Letar du efter funktionstillägg eller Peekaboo? De finns under Plugins.",
+  "60b330d6c0b5f65c": "Plugins",
+  "705245fa7ef8e6e2": "tillägg companions lägg till installera uppdatera aktivera inaktivera avinstallera ångra återställ",
+  "3ad82ee73b178040": "Plugins kunde inte ändras",
+  "011ec6561fdca1e6": ["Installera ", ["plugin"], "?"],
+  "463f6c6ab57bfbd2": ["Ersätt ", ["plugin"], "?"],
+  "e04e10736f2fda85": "Ersätt filer",
+  "4cc53425d8859700": ["Inaktivera ", ["plugin"], "?"],
+  "285dcdebf50c6b9c": ["Avinstallera ", ["plugin"], "?"],
+  "07b773573e17e28a": "Avinstallera",
+  "5a1324598e13a988": "Ångra ändring av leverantörsplugins?",
+  "1df64832e93084ca": "Ångra ändring av app-plugins?",
+  "6bb464666d35beac": "Ångra",
+  "f577c5888cf9e8aa": "De här kontona slutar fungera. Deras inställningar finns kvar.",
+  "afce69cc836f7912": [
+    "Utgivet av ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Källa: ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ". Pluginet körs med full åtkomst till ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "63828a98df249f92": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " har ändrat filerna i en version du redan har installerat. Utgivare släpper normalt en ny version i stället. Fortsätt bara om du vet varför de ändrades."
+  ],
+  "53b0e7ca997927a4": [
+    "Detta tar bort pluginet från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Det går inte att få tillbaka genom att ångra."
+  ],
+  "0152673b88ac0a7a": "T3 Code glömmer också vad du har tillåtit det att göra. Data som det har sparat finns kvar.",
+  "83dc4859006a554c": [
+    "Detta ångrar den senaste ändringen på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", till exempel en installation eller uppdatering. Ett avinstallerat plugin kan inte återställas."
+  ],
+  "40a88370dc955bd5": "Anslutningen bröts. Kontrollera pluginet när anslutningen har återupprättats innan du försöker igen.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " får inte det här pluginet från källan i länken, men en annan källa har det."
+  ],
+  "772b45760857f50f": "Visa den andra posten",
+  "d8798672f3fb2cf2": ["Använder adress ", ["number"], ". Modeller: ", ["count"]],
+  "68f1c6fce251985a": "Anslutning",
+  "1e0d054bedd42ec0": "Välj en tillgänglig anslutning eller återgå till Direkt.",
+  "78acdd2e648a1a3f": "Välj ett plugins anslutning, eller behåll Direkt för att använda kontots egen inloggning.",
+  "645a80bd3e6aefd6": "Läs in igen för att använda pluginet här",
+  "57cd4c3d3a5351c0": "Leverantörsanslutning",
+  "9366c706e6e4abde": "leverantörskonto rutt profil slutpunkt modellkatalog förberedelse proxy",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kör pluginet, men den här appen har inte läst in det. Om det inte hjälper att läsa in igen installerar du pluginet på datorn som tillhandahåller appen."
+  ],
+  "5ab0a44809aa35b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kör version ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " och den här appen har ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Kontona är otillgängliga tills båda använder samma version."
+  ],
+  "0eaff39ddd09585f": "Läser in plugin…",
+  "6aab57afadf6f153": "Innan du installerar",
+  "ecd547300ae54f58": "Omstart krävs",
+  "24217a4efe22ecb1": "Ny post",
+  "0cca44fa7b306a41": [
+    "Plugins kan läsa, ändra och köra allt som T3 Code kan på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Installera bara från utgivare du litar på."
+  ],
+  "2445c58bd3dfb945": [
+    "Pluginet startar när du har startat om T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Om det har alternativ ställer du in dem på den här sidan."
+  ],
+  "bc74a5a861b9f496": "När Peekaboo inaktiverades stängdes även dess åtkomst av. Slå på åtkomsten igen när du har aktiverat pluginet och startat om.",
+  "345dd7e8462fbf7a": "Startade inte. Om det behöver konfigureras i den här miljön gör du klart det och startar om T3 Code. Serverloggen visar vilket steg som misslyckades.",
+  "1b94344a40d3b431": "Den här miljön kan inte köra det. Serverloggen visar varför.",
+  "399045ffedf327fd": "Modellanvändning",
+  "abf0a37c0bdc49e3": "Agentkörningar som pluginet startar i trådar varken begränsas eller räknas här.",
+  "1cebc07daa63a1ba": "Modellanrop i bakgrunden",
+  "d8aa7e66e97ef5d5": "Pausat för alla plugins.",
+  "4470088f510e74ee": "Gränser för alla plugins",
+  "ee1f3ff02fb64ddf": "Alltid tillåtna verktyg",
+  "9dd7bb18a26da4c2": "Agenter använder de här verktygen utan att fråga dig.",
+  "394f80b18404035c": "Ändringar här börjar gälla efter en omstart.",
+  "ac1e976e69a027c2": "Var du hittar det",
+  "aece6dffdce6baf7": "En panel i trådar du har startat. Öppna den med + i högerpanelen eller sök efter den i kommandopaletten.",
+  "9da2aa370f25707f": "Meddelanderedigerare",
+  "1d004af8d64d4ef4": "Lägger till kontroller under texten du skriver i en tråd.",
+  "4984b069e93dc2f7": "Servern svarade inte, så den startades inte om.",
+  "c75197998c328a75": "Servern har inte kommit tillbaka. Kontrollera T3 Code på den datorn.",
+  "b631ed84236a4fa3": "Starta om",
+  "2c6667c682fec5da": [
+    "Starta om T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "Inga agenter körs där.",
+  "b2322a813dc971d9": "T3 Code fortsätter avbrutna trådar efter omstarten när det går.",
+  "e3a99102d006e274": "Kommandon i terminaler där stoppas också.",
+  "08e32852ba2b6dde": [
+    "Avsluta skrivbordsappen T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " och öppna den igen."
+  ],
+  "cc080536941a85b1": [
+    "Kör ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    " på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "Om den här appen startade T3 Code där via SSH, avsluta appen och öppna den igen. Annars stoppar du T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " och startar det med samma kommando som tidigare."
+  ],
+  "fe0e394a916ee70c": [
+    "Tryck på ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    " i terminalen som kör T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Kör sedan samma kommando som tidigare."
+  ],
+  "adcf49dcfadd13be": "Den här anslutningen kan inte hantera leverantörer, så du ser bara namn. T3 Code har inte testat dem.",
+  "04aca7cb400f1bbd": ["T3 Code startades om på ", ["environment"]],
+  "dc6df0a5478ff928": ["Det gick inte att starta om T3 Code på ", ["environment"]],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent som körs stoppas."],
+        "other": [["count"], " agenter som körs stoppas."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Startar om T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "Sidan ansluter igen av sig själv.",
+  "946697559511ef8b": "Sökningen efter uppdateringar är klar",
+  "50a7468b74bc5cd8": [["plugin"], " har uppdaterats"],
+  "6585083a0de948f7": [["plugin"], " har installerats"],
+  "d6c173b02ef74917": ["Uppdaterar ", ["plugin"], "…"],
+  "9a62e82de1c4bf6a": ["Uppdatera ", ["plugin"]],
+  "c309a300704f2923": ["Installerar ", ["plugin"], "…"],
+  "e1a37fa731a327ec": [["source"], " har tagits bort"],
+  "bcb5ac4b898ec2c4": "Anges utanför T3 Code",
+  "20c0c20893884858": ["Kontrollerar ", ["source"], "…"],
+  "86ba1d21ae6fd881": ["Försök igen: ", ["source"]],
+  "9b66d546e7aa8454": ["Testa ", ["name"]],
+  "4fea3739a53a651a": [["plugin"], " har aktiverats"],
+  "9e972c81849e5287": [["plugin"], " får använda dina konton efter en omstart"],
+  "34c56b92a49c5e80": [["plugin"], " har inaktiverats"],
+  "40a5e32cb34e21b2": [["plugin"], " har avinstallerats"],
+  "d33fa58188bac5cb": "Ändringen av plugins har ångrats",
+  "fb2acb50633df0cd": "Tillgänglig för konton",
+  "d9580f97c71efcea": "Det här tillägget kommer från en ny källa",
+  "3564f91d21208a6e": ["Utgivare: ", ["publisher"]],
+  "1b0f37254e278496": ["Registrets namn: ", ["registry"]],
+  "f71727054013b286": "Ett namn använder bokstäver från ett annat alfabet som liknar andra. Kontrollera adressen.",
+  "6b117b2b1036ec6b": "Installerat från en lokal kopia.",
+  "7c2f0511b1d21503": "T3 Code kan inte avgöra var den här kopian kommer ifrån.",
+  "8a453b75f11d5817": ["Konton: ", ["names"]],
+  "30e424362d6f310e": "Tillåt konton",
+  "7463f235e8461310": "Behöver bekräftas"
 }
