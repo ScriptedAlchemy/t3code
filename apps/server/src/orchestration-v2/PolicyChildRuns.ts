@@ -43,11 +43,34 @@ export function personalRunIds(child: Child): ReadonlySet<RunId> {
       continue;
     personal.add(run.id);
   }
-  // A continuation always has a later ordinal. Follow only restart links, never a wake's parent.
+  const wakes = new Map(
+    child.messages.flatMap(({ delegatedCompletion, runId }) =>
+      runId === null || delegatedCompletion === undefined ? [] : [[runId, delegatedCompletion]],
+    ),
+  );
+  // A restart does not link a wake it cut. It cancels that run and delivers the same results again.
+  const redelivers = (run: OrchestrationV2Run) => {
+    const wake = wakes.get(run.id);
+    return (
+      wake !== undefined &&
+      child.runs.some((cut) => {
+        const first = wakes.get(cut.id);
+        return (
+          cut.status === "cancelled" &&
+          cut.ordinal < run.ordinal &&
+          personal.has(cut.id) &&
+          first?.parentRunId === wake.parentRunId &&
+          first.taskIds.some((id) => wake.taskIds.includes(id))
+        );
+      })
+    );
+  };
+  // A continuation always has a later ordinal. Follow only restarts, never a wake's parent.
   for (const run of child.runs) {
     if (
-      run.restartContinuationOfRunId !== undefined &&
-      personal.has(run.restartContinuationOfRunId)
+      (run.restartContinuationOfRunId !== undefined &&
+        personal.has(run.restartContinuationOfRunId)) ||
+      redelivers(run)
     )
       personal.add(run.id);
   }

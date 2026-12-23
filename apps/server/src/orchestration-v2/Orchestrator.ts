@@ -1312,6 +1312,10 @@ function isLiveRun(run: OrchestrationV2Run): boolean {
   return run.status === "preparing" || run.status === "starting" || run.status === "running";
 }
 
+function runsOrWillRun(run: OrchestrationV2Run): boolean {
+  return isLiveRun(run) || (run.status === "queued" && run.queueHeld !== true);
+}
+
 function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): boolean {
   return projection.runs.some(isLiveRun);
 }
@@ -18918,7 +18922,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             } satisfies OrchestrationV2ContextHandoff)
           : undefined;
 
-      const leftByStop = hasLiveRun(childControls)
+      // A message still queued here runs next, so the child has not ended.
+      const leftByStop = childControls.runs.some(runsOrWillRun)
         ? []
         : yield* leftByStopNotice(childControls.thread, parentThreadId, "ended", now);
       const completionEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
@@ -22661,7 +22666,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const live = child.runs.find(
             (run) =>
               personal.has(run.id) &&
-              hasLiveRun({ runs: [run] }) &&
+              runsOrWillRun(run) &&
               captured.runs.some((entry) => entry.runId === run.id),
           );
           if (live !== undefined) {
@@ -22735,6 +22740,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               if (!committed) return yield* new ThreadPolicyRefusal({ threadId, reason: "busy" });
             }
           }
+          if (live !== undefined) return;
+          // A finished turn can leave a command or subagent running, which only its own Stop ends.
+          const idle = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["runs", "providerThreads", "turnItems"],
+            {
+              turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+              turnItemStatuses: ["pending", "running", "waiting"],
+            },
+          );
+          const latestRun = idle.runs.findLast((run) => run.status !== "queued");
+          if (
+            latestRun === undefined ||
+            isLiveRun(latestRun) ||
+            personal.has(latestRun.id) ||
+            !captured.runs.some((entry) => entry.runId === latestRun.id) ||
+            derivePendingBackgroundWork({
+              latestRun,
+              providerThreads: idle.providerThreads,
+              turnItems: idle.turnItems,
+              activeProviderThreadId: idle.thread.activeProviderThreadId,
+              runs: idle.runs,
+            }).length === 0
+          )
+            return;
+          yield* dispatchWithReceiptEffect({
+            type: "run.interrupt",
+            commandId: CommandId.make(`${input.commandId}${POLICY_STOP}background:${latestRun.id}`),
+            threadId,
+            runId: latestRun.id,
+            allowAlreadySettled: true,
+          });
         }),
         Effect.fail(new ThreadPolicyRefusal({ threadId, reason: "busy" })),
       );

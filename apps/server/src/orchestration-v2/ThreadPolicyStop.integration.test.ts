@@ -1414,3 +1414,132 @@ it.effect("a turn ending during the notice write leaves no stale running notice"
     }),
   ),
 );
+
+it.effect(
+  "Stop names a child that goes on with the user's queued messages until the last ends",
+  () =>
+    scenario(
+      Effect.gen(function* () {
+        const { beginRunning, launch, provider } = yield* setup({ supportsExact: false });
+        yield* launch(
+          Effect.gen(function* () {
+            const { child, childRun, parent, title } = yield* beginRunning;
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const messages = ["first", "second"].map((name) =>
+              send(child, `policy-stop:${name}`, `My ${name} question`),
+            );
+            for (const message of messages) yield* orchestrator.dispatch(message);
+            yield* stop(parent);
+            yield* settle;
+            assert.strictEqual((yield* runOf(child, childRun)).status, "interrupted");
+            for (const { messageId } of messages) {
+              const mine = (yield* read(child)).runs.find(
+                (run) => run.userMessageId === messageId,
+              )!;
+              assert.strictEqual(mine.status, "running");
+              assert.deepEqual((yield* reported(parent, child)).parent, [personal(title)]);
+              yield* complete(provider, child, mine.id);
+              yield* settle;
+            }
+            assert.deepEqual((yield* reported(parent, child)).parent, [ended(title)]);
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect.each(["child", "grandchild"] as const)(
+  "Stop ends a command that a finished %s left running",
+  (whose) =>
+    scenario(
+      Effect.gen(function* () {
+        const { beginRunning, launch, provider } = yield* setup({ supportsExact: false });
+        yield* launch(
+          Effect.gen(function* () {
+            const { child, childRun, parent } = yield* beginRunning;
+            const { thread, run } =
+              whose === "child"
+                ? { thread: child, run: childRun }
+                : yield* delegate(child, childRun);
+            yield* complete(provider, thread, run);
+            yield* settle;
+            const [providerThread] = (yield* read(thread)).providerThreads;
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("policy-stop:background"),
+                  type: "provider-thread.updated",
+                  threadId: thread,
+                  runId: run,
+                  occurredAt: yield* DateTime.now,
+                  payload: {
+                    ...providerThread!,
+                    pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command", runId: run }],
+                  },
+                },
+              ],
+            });
+            yield* stop(parent);
+            yield* settle;
+            const interrupted = (yield* Ref.get(provider.genericCalls)).filter(
+              (call) => call.providerThread.appThreadId === thread,
+            );
+            // The fixture has no turn left to end, so it fails each attempt of the one request.
+            assert.isNotEmpty(interrupted);
+            assert.strictEqual(new Set(interrupted.map((call) => call.providerTurnId)).size, 1);
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect("Stop spares a wake the user wrote in after a restart delivered it again", () =>
+  scenario(
+    Effect.gen(function* () {
+      const { beginRunning, launch, prepare, provider, recover } = yield* setup({
+        supportsExact: false,
+        onSteer: () => Effect.void,
+      });
+      const { child, parent, title } = yield* launch(
+        Effect.gen(function* () {
+          const work = yield* beginRunning;
+          const task = yield* delegate(work.child, work.childRun);
+          yield* complete(provider, work.child, work.childRun);
+          yield* complete(provider, task.thread, task.run);
+          yield* awaitWake(work.child);
+          yield* drain;
+          const wake = (yield* read(work.child)).runs.find((run) => run.id !== work.childRun)!;
+          yield* awaitProviderTurn(work.child, wake.id);
+          yield* (yield* Orchestrator.OrchestratorV2).dispatch(
+            steer(work.child, wake.id, "wake", "Also check this"),
+          );
+          yield* settle;
+          yield* prepare;
+          return work;
+        }),
+      );
+      // The second restart follows a Stop that already spared the turn.
+      for (const _restart of [1, 2]) {
+        yield* TestClock.adjust("1 minute");
+        yield* launch(
+          Effect.gen(function* () {
+            yield* recover;
+            yield* settle;
+            yield* stop(parent);
+            yield* settle;
+            assert.include(
+              (yield* read(child)).runs.map((run) => run.status),
+              "running",
+            );
+            const notices = (yield* reported(parent, child)).parent;
+            assert.lengthOf(
+              notices.filter((text) => text === personal(title)),
+              1,
+            );
+            yield* prepare;
+          }),
+        );
+      }
+    }),
+  ),
+);
