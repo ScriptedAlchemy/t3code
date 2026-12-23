@@ -12,6 +12,7 @@ export interface WorktreeRow {
   readonly threadId: ThreadId;
   readonly worktreePath: string | null;
   readonly branch: string | null;
+  readonly checkoutUnavailable?: true;
   readonly archived: boolean;
 }
 
@@ -68,21 +69,22 @@ export const readProjectWorktrees = Effect.fn("readProjectWorktrees")(function* 
       ),
       Effect.mapError(() => new FeatureProjectWorkerError({ reason: "storage" })),
     );
+  const batch = yield* read(query.afterThreadId ?? "");
   const rows: WorktreeRow[] = [];
-  let cursor = query.afterThreadId ?? "";
-  while (rows.length <= limit) {
-    const batch = yield* read(cursor);
-    for (const row of batch) {
-      if (!visible || (yield* visible(row.worktreePath)))
-        rows.push({ ...row, archived: row.archived !== 0 });
-      if (rows.length > limit) break;
-    }
-    if (batch.length <= limit) break;
-    cursor = batch.at(-1)!.threadId;
+  for (const row of batch.slice(0, limit)) {
+    const archived = row.archived !== 0;
+    if (visible && !(yield* visible(row.worktreePath))) {
+      rows.push({
+        threadId: row.threadId,
+        archived,
+        worktreePath: null,
+        branch: null,
+        checkoutUnavailable: true,
+      });
+    } else rows.push({ ...row, archived });
   }
-  const page = rows.slice(0, limit);
-  const nextThreadId = rows.length > limit ? page.at(-1)?.threadId : undefined;
+  const nextThreadId = batch.length > limit ? rows.at(-1)?.threadId : undefined;
   return nextThreadId === undefined
-    ? { rows: page, complete: true }
-    : { rows: page, complete: false, nextThreadId };
+    ? { rows, complete: true }
+    : { rows, complete: false, nextThreadId };
 });

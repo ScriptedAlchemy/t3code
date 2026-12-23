@@ -85,6 +85,9 @@ export interface FeatureProjectWorktreePage {
     readonly worktreePath: string | null;
     readonly branch: string | null;
     readonly archived: boolean;
+    /** The thread remains in the project, but its checkout is missing or withheld.
+     * Null paths on these rows never select the project root. */
+    readonly checkoutUnavailable?: true;
     readonly repositories: ReadonlyArray<FeatureProjectRepositoryCheckout>;
   }>;
   readonly complete: boolean;

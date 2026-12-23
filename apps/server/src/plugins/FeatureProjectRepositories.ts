@@ -697,7 +697,7 @@ const make = Effect.gen(function* () {
     );
     const signature = JSON.stringify(
       visible.map(({ entry, identity, source, enclosing, restricted, missed }) => [
-        entry,
+        entry.primary ? entry.original : entry,
         identity,
         source ? undefined : enclosing?.root,
         enclosing?.gitDirectory,
@@ -813,13 +813,14 @@ const make = Effect.gen(function* () {
     project: ProjectStore.ProjectRow,
     before: ProjectAccess,
     options?: Parameters<typeof projectAccess>[2],
+    includeArchived = false,
   ) {
     const latest = yield* projects.get(project.projectId).pipe(Effect.mapError(asUnavailable));
     if (
       Option.isNone(latest) ||
       latest.value.createdAt !== project.createdAt ||
       latest.value.workspaceRoot !== project.workspaceRoot ||
-      latest.value.archivedAt !== project.archivedAt
+      (!includeArchived && latest.value.archivedAt !== project.archivedAt)
     )
       return yield* unavailable();
     const now = yield* projectAccess(latest.value, true, options);
@@ -1403,7 +1404,14 @@ const make = Effect.gen(function* () {
   ) {
     const options = { enclosing: projectFolder };
     const access = yield* projectAccess(project, projectFolder, options);
-    if (projectFolder && access.visible.some(({ entry, missed }) => entry.primary && missed))
+    // A missing mount still has thread history. A present root with a failed Git proof
+    // must be retried before any worker receives it.
+    if (
+      projectFolder &&
+      access.visible.some(
+        ({ entry, missed, identity }) => entry.primary && missed && identity !== undefined,
+      )
+    )
       return yield* unavailable();
     const registered = access.repositories.map(({ entry, source }) => ({
       entry,
@@ -1415,7 +1423,7 @@ const make = Effect.gen(function* () {
       }),
     }));
     const verify = projectFolder
-      ? verifyAccess(project, access, options).pipe(Effect.asVoid)
+      ? verifyAccess(project, access, options, true).pipe(Effect.asVoid)
       : Effect.void;
     const checkouts = Effect.fn("FeatureProjectRepositories.projectInventory.checkouts")(function* (
       worktreePaths: ReadonlyArray<string | null>,
