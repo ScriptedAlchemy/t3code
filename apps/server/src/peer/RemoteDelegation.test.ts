@@ -788,6 +788,8 @@ const boxToolkitLayer = (thread: BoxThread) => {
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
   ).pipe(
+    // As the server does, so the box compares a repeated request with the one it recorded.
+    Layer.provide(AgentRequests.layer),
     Layer.provide(DocumentText.layer),
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),

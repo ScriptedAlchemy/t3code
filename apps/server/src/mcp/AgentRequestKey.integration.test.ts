@@ -502,6 +502,85 @@ describe("an agent's request key", () => {
     }),
   );
 
+  it.effect("the final request record marks the request as written", () =>
+    Effect.gen(function* () {
+      const requests = yield* AgentRequests.AgentRequests;
+      let wrote: { value: boolean } | undefined;
+      const result = yield* requests
+        .run(
+          "t3_thread_update",
+          { clientRequestId: "final-record" },
+          AgentRequest.Current.pipe(
+            Effect.map((current) => {
+              wrote = current?.wrote;
+              return {
+                threadId: callerId,
+                commandId: CommandId.make("command:final-record"),
+                sequence: 1,
+              };
+            }),
+          ),
+        )
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...scopeBase,
+            requestNamespace: "final-record",
+            thread: undefined,
+            client: {
+              sessionId: "link-session",
+              label: "Peer",
+              access: "full-access",
+              linked: true,
+            },
+          }),
+        );
+      assert.isDefined(wrote);
+      assert.isTrue(wrote!.value);
+      assert.equal(result.threadId, callerId);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a replay failure does not claim that nothing was written", () =>
+    Effect.gen(function* () {
+      const requests = yield* AgentRequests.AgentRequests;
+      const linkedScope: McpInvocationContext.McpInvocationScope = {
+        ...scopeBase,
+        requestNamespace: "replay-failure",
+        thread: undefined,
+        client: {
+          sessionId: "link-session",
+          label: "Peer",
+          access: "full-access",
+          linked: true,
+        },
+      };
+      const first = yield* requests
+        .run(
+          "t3_thread_launch",
+          { clientRequestId: "replay-failure" },
+          Effect.succeed({ threadId: callerId }),
+        )
+        .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, linkedScope));
+      assert.equal(first.threadId, callerId);
+      const failed = yield* requests
+        .run(
+          "t3_thread_launch",
+          { clientRequestId: "replay-failure" },
+          Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Replay failed.",
+            }),
+          ),
+        )
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, linkedScope),
+          Effect.flip,
+        );
+      assert.notProperty(failed as unknown as Record<string, unknown>, "nothingWritten");
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("a commit before a refusal keeps the request uncertain", () =>
     Effect.gen(function* () {
       const requests = yield* AgentRequests.AgentRequests;
@@ -1464,6 +1543,68 @@ describe("a request key for delegated work and links", () => {
       );
       assert.lengthOf(notices, 1);
     }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.live.each([
+    { name: "omitted", notify: undefined },
+    { name: "false", notify: false },
+  ] as const)(
+    "a launch replay sends no completion notice when notifyOnCompletion is $name",
+    ({ notify }) =>
+      Effect.gen(function* () {
+        const { call, orchestrator, textsOf } = yield* setup();
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const notices = yield* Queue.unbounded<string>();
+        const wrapped = ThreadManagement.ThreadManagementService.of({
+          ...threads,
+          dispatch: (command) =>
+            command.type === "message.dispatch" &&
+            command.commandId.startsWith("server:launch-notice:")
+              ? Queue.offer(notices, command.commandId).pipe(
+                  Effect.andThen(threads.dispatch(command)),
+                )
+              : threads.dispatch(command),
+        });
+        const launch = () =>
+          call(
+            "t3_thread_launch",
+            {
+              message: "Work",
+              clientRequestId: "quiet-notice",
+              ...(notify === undefined ? {} : { notifyOnCompletion: notify }),
+            },
+            threadAgent("session-1"),
+          ).pipe(Effect.provideService(ThreadManagement.ThreadManagementService, wrapped));
+        const first = yield* launch();
+        accepted(first);
+        const launchedId = ThreadId.make(first.value.threadId as string);
+        const runId = first.value.runId as RunId;
+        const sink = yield* EventSink.EventSinkV2;
+        const run = (yield* orchestrator.getThreadProjection(launchedId)).runs.find(
+          (candidate) => candidate.id === runId,
+        )!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              type: "run.updated",
+              id: EventId.make("quiet-notice-run-ended"),
+              threadId: launchedId,
+              runId,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        replayed(yield* launch());
+        assert.isTrue(
+          Option.isNone(yield* Queue.take(notices).pipe(Effect.timeoutOption("1 second"))),
+        );
+        const sent = (yield* textsOf(callerId)).filter((text) =>
+          text.startsWith("The thread you launched"),
+        );
+        assert.lengthOf(sent, 0);
+      }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect("an empty worktree launch retries setup on its existing thread", () => {

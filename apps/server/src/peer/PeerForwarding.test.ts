@@ -1198,6 +1198,49 @@ it.live("a linked launch retry arms its completion notice again and delivers one
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.live.each([
+  { name: "omitted", notify: undefined },
+  { name: "false", notify: false },
+] as const)(
+  "a linked launch replay sends no completion notice when notifyOnCompletion is $name",
+  ({ notify }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const notices = yield* Queue.unbounded<string>();
+        const { a } = yield* setupLinked("full-access", {
+          wrapThreads: (threads) => ({
+            dispatch: (command) =>
+              command.type === "message.dispatch" &&
+              command.commandId.startsWith("server:launch-notice:")
+                ? Queue.offer(notices, command.commandId).pipe(
+                    Effect.andThen(threads.dispatch(command)),
+                  )
+                : threads.dispatch(command),
+          }),
+        });
+        const launch = () =>
+          a.call("thread:laptop-full", "t3_thread_launch", {
+            environmentId: box.environmentId,
+            projectId: boxProject,
+            title: "Quiet",
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            message: "Work",
+            ...(notify === undefined ? {} : { notifyOnCompletion: notify }),
+            clientRequestId: "linked-quiet-notice",
+          });
+        const first = yield* launch();
+        expect(first.isError, JSON.stringify(first.content)).toBe(false);
+        const retry = yield* launch();
+        expect(retry.structuredContent).toMatchObject({
+          replay: expect.stringContaining("Nothing new"),
+        });
+        expect(
+          Option.isNone(yield* Queue.take(notices).pipe(Effect.timeoutOption("1 second"))),
+        ).toBe(true);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("a linked launch that wrote before an invalid_request keeps its key uncertain", () =>
   Effect.scoped(
     Effect.gen(function* () {
