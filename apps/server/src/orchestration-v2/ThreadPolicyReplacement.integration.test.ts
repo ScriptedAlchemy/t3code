@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { vi } from "vite-plus/test";
-import { assert, it } from "@effect/vitest";
+import { rs } from "@rstest/core";
+import { assert, it } from "effect-rstest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -1016,7 +1016,7 @@ it.effect.each(["child-first", "stop-first"] as const)(
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const commit = sink.commitCommand;
-        using _pauseStop = vi
+        using _pauseStop = rs
           .spyOn(sink, "commitCommand")
           .mockImplementation((input) =>
             input.commandId === stopId

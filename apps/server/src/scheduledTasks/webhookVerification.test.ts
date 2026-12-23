@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 
 import { verifyWebhookSignature } from "./webhookVerification.ts";

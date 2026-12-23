@@ -2,9 +2,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CommandId,
   ConversationSummaryId,
@@ -688,7 +688,7 @@ class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegi
 
 function failInlineDeliveryWrite(eventSink: EventSink.EventSinkV2Shape) {
   const write = eventSink.write;
-  return vi.spyOn(eventSink, "write").mockImplementation((input) =>
+  return rs.spyOn(eventSink, "write").mockImplementation((input) =>
     input.events.some(
       (event) =>
         event.type === "context-handoff.updated" && event.payload.delivery?.status === "inline",
@@ -802,7 +802,7 @@ describe("orchestration v2 provider switching", () => {
           // the handoff must use the next turn's conversation-only baseline.
           const sink = yield* EventSink.EventSinkV2;
           const write = sink.writeIfRunCurrent;
-          const legacy = vi.spyOn(sink, "writeIfRunCurrent").mockImplementation((input) =>
+          const legacy = rs.spyOn(sink, "writeIfRunCurrent").mockImplementation((input) =>
             write({
               ...input,
               effects: (input.effects ?? []).filter(
@@ -2878,7 +2878,7 @@ describe("orchestration v2 provider switching", () => {
       const heldRunId = (yield* read).runs.at(-1)!.id;
       const stopped = yield* Deferred.make<void>();
       const write = eventSink.writeIfRunCurrent;
-      using _intercept = vi.spyOn(eventSink, "writeIfRunCurrent").mockImplementation((input) => {
+      using _intercept = rs.spyOn(eventSink, "writeIfRunCurrent").mockImplementation((input) => {
         const halt = input.events.some((e) =>
           point === "stored" || point === "unstored"
             ? e.type === "context-handoff.updated"
@@ -3213,7 +3213,7 @@ describe("orchestration v2 provider switching", () => {
           Effect.gen(function* () {
             yield* complete("Request discard");
             const instant = DateTime.toEpochMillis(yield* DateTime.now);
-            using clock = vi.spyOn(Date, "now").mockReturnValue(instant);
+            using clock = rs.spyOn(Date, "now").mockReturnValue(instant);
             yield* interrupt(point);
             clock.mockReturnValue(instant + delta);
             yield* rollbackTo(1);
@@ -3235,7 +3235,7 @@ describe("orchestration v2 provider switching", () => {
   it.live("keeps owed history when the clock moved back before replacement", () =>
     withReplacement("replacement-clock", ({ interrupt, startWorker, send, turns }) =>
       Effect.gen(function* () {
-        using _clock = vi.spyOn(Date, "now").mockReturnValue(0);
+        using _clock = rs.spyOn(Date, "now").mockReturnValue(0);
         yield* interrupt("committed");
         yield* startWorker;
         yield* send("Request next");
@@ -3679,7 +3679,7 @@ describe("orchestration v2 provider switching", () => {
             const sink = yield* EventSink.EventSinkV2;
             const write = sink.writeIfRunCurrent;
             const old = legacy
-              ? vi
+              ? rs
                   .spyOn(sink, "writeIfRunCurrent")
                   .mockImplementation((input) =>
                     write({ ...input, events: legacyReplacementEvents(input.events) }),
@@ -8460,7 +8460,7 @@ describe("orchestration v2 context restart", () => {
 
   // The user restarts a turn that a queued message started, and the server stops before it sends
   // the new prompt. The run waits again, but its first message was delivered.
-  it.live.each([
+  it.for([
     ["kept", "another provider"],
     ["kept", "a replacement session"],
     ["kept", "the provider its replacement was moved to"],
@@ -8469,8 +8469,8 @@ describe("orchestration v2 context restart", () => {
     ["rolled back", "a replacement session"],
   ] as const)(
     "after an unsent replacement is deleted, tells a message that is %s to %s",
-    ([fate, destination]) =>
-      Effect.scoped(
+    ([fate, destination], ctx) => {
+      const test = Effect.scoped(
         Effect.gen(function* () {
           const switched = destination === "another provider";
           // The unsent message also moved the turn to another provider.
@@ -8706,6 +8706,16 @@ describe("orchestration v2 context restart", () => {
             ),
           );
         }),
-      ),
+      );
+      // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- effect-rstest gives finalizer waits no deadline.
+      const running = Effect.runPromise(test, { signal: ctx.signal });
+      ctx.onTestFinished(() =>
+        running.then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+      return running;
+    },
   );
 });

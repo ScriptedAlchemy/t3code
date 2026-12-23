@@ -22,7 +22,7 @@ import {
 } from "@t3tools/contracts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Quiescence from "@t3tools/shared/Quiescence";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

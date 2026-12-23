@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI startup must be exercised in a fresh Node process.
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";

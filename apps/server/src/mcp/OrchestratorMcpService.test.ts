@@ -3,7 +3,7 @@ import { BUNDLED_CLAUDE_MODEL_CATALOG } from "../provider/ClaudeModelCatalog.ts"
 import { parseModelsFile, resolveRoles } from "../pstack/pstackModels.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,

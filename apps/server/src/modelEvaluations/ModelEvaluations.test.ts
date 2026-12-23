@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -680,7 +680,7 @@ it.effect.each([
   [true, true],
 ] as const)(
   "includes cancelled context only when the run started (started: %s, linked request: %s)",
-  (started, linkedRequest) =>
+  ([started, linkedRequest]) =>
     Effect.gen(function* () {
       const seeded = yield* seed({ missingReply: true });
       yield* persist({

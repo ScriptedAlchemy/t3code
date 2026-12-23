@@ -7,7 +7,7 @@ import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 
 const next = <A extends ReadonlyArray<unknown>>(emitter: NodeEvents.EventEmitter, event: string) =>
   new Promise<A>((resolve) => {

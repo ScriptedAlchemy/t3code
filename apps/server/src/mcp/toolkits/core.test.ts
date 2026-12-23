@@ -5,7 +5,7 @@ import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as FileHistory from "../../project/knowledge/FileHistory.ts";
 import { EnvironmentToolkit } from "./environment/tools.ts";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   ChatImageAttachment,
   CommandId,

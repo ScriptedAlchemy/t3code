@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 
 import rootPackageJson from "../../../package.json" with { type: "json" };
 import { resolveCliExecutableTarget } from "./cliExecutableTarget.ts";

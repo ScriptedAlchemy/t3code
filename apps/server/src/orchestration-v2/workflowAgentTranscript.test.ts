@@ -2,10 +2,10 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { assert } from "vite-plus/test";
+import { assert } from "@rstest/core";
 
 import {
   initialWorkflowAgentTranscriptCursor,

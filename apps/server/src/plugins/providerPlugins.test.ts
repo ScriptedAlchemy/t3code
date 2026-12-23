@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import {
   BUILT_IN_PROVIDER_PLUGIN_ID,

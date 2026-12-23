@@ -15,7 +15,7 @@ import {
   type OrchestrationV2DomainEvent,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,

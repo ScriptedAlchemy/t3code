@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import { GROK_COST_USD_TICKS_PER_DOLLAR, parseGrokLine } from "./grokTranscriptUsage.ts";
 

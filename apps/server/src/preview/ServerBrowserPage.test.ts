@@ -5,16 +5,7 @@ import {
   type CDPSession,
   type Page,
 } from "playwright-core";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import * as NodeVM from "node:vm";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Read the model-facing examples without loading the server toolkit into a Playwright test.
@@ -42,7 +33,7 @@ describe("snapshot deadline diagnostics", () => {
     readonly page?: Partial<Record<keyof Page, unknown>>;
     readonly advanceMs: number;
   }) => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     try {
       const frame = {};
       const page = {
@@ -77,10 +68,10 @@ describe("snapshot deadline diagnostics", () => {
         networkEntries: [],
         actionTimeline: [],
       }).catch((error: unknown) => error);
-      await vi.advanceTimersByTimeAsync(options.advanceMs);
+      await rs.advanceTimersByTimeAsync(options.advanceMs);
       return await captured;
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   };
 
@@ -94,10 +85,10 @@ describe("snapshot deadline diagnostics", () => {
 
 describe("server browser capture deadlines", () => {
   it("releases control after an unanswered capture and ignores its late reply", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const captured = Promise.withResolvers<{ data: string }>();
-      const send = vi.fn(async (method: string) =>
+      const send = rs.fn(async (method: string) =>
         method === "Page.captureScreenshot"
           ? captured.promise
           : { result: { value: "still responsive" } },
@@ -114,14 +105,14 @@ describe("server browser capture deadlines", () => {
         ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 1_000),
       );
 
-      await vi.advanceTimersByTimeAsync(3_000);
+      await rs.advanceTimersByTimeAsync(3_000);
       expect(outcome).toMatchObject({
         tag: "PreviewAutomationExecutionError",
         message: expect.stringContaining("not producing screenshot frames"),
       });
       await capture;
       expect(await evaluation).toBe("still responsive");
-      expect(vi.getTimerCount()).toBe(0);
+      expect(rs.getTimerCount()).toBe(0);
 
       captured.resolve({ data: "late-frame" });
       await captured.promise;
@@ -131,7 +122,7 @@ describe("server browser capture deadlines", () => {
         "Runtime.evaluate",
       ]);
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 });

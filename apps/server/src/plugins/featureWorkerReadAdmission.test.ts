@@ -7,7 +7,7 @@ import {
   type AuthEnvironmentScope,
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as DateTime from "effect/DateTime";
 
 import type { ProjectRow } from "../orchestration-v2/ProjectStore.ts";

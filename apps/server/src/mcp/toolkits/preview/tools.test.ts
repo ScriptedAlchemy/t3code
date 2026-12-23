@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { Tool } from "effect/ai";
 
 import { PreviewToolkit } from "./tools.ts";

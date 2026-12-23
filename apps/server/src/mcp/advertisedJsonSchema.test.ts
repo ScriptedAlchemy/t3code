@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 

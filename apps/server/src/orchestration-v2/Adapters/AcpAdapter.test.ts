@@ -2,7 +2,7 @@
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CheckpointId,
   EnvironmentId,

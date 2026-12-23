@@ -1,6 +1,6 @@
 import * as NodeUtil from "node:util";
 
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   CommandId,
   EventId,

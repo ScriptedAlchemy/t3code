@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { CommandId, EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import {
   defineFeatureDomainCommand,

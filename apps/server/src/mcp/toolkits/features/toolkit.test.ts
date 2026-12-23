@@ -15,7 +15,7 @@ import {
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
 import type { FeatureInvocation } from "@t3tools/plugin-api/feature-server";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";

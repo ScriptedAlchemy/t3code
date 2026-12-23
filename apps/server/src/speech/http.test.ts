@@ -3,8 +3,8 @@ import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it as effectIt } from "@effect/vitest";
-import { expect, vi } from "vite-plus/test";
+import { it as effectIt } from "effect-rstest";
+import { expect, rs } from "@rstest/core";
 import {
   TextGenerationError,
   AuthSessionId,
@@ -53,6 +53,14 @@ import { speechHttpApiLayer } from "./http.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+
+// Compare the streamed PCM directly without enumerating its bytes as object properties.
+expect.addEqualityTesters([
+  (left, right) =>
+    left instanceof Uint8Array && right instanceof Uint8Array
+      ? Buffer.compare(left, right) === 0
+      : undefined,
+]);
 
 const decodeSessionId = Schema.decodeUnknownSync(AuthSessionId);
 
@@ -204,12 +212,12 @@ effectIt.effect.each([false, true])(
   "guards speech generation and model discovery with operate scope (%s)",
   (allowed) =>
     Effect.gen(function* () {
-      const start = vi.fn<SpeechSynthesisStreams.SpeechSynthesisStreams["Service"]["start"]>(() =>
+      const start = rs.fn<SpeechSynthesisStreams.SpeechSynthesisStreams["Service"]["start"]>(() =>
         Effect.succeed("stream-token"),
       );
-      const synthesisModels = vi.fn(() => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG));
+      const synthesisModels = rs.fn(() => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG));
       const local = {
-        download: vi.fn(() => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG)),
+        download: rs.fn(() => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG)),
         wordTiming: Effect.succeed({ state: "downloadable" as const, size: 205 }),
       };
       const { handler, dispose } = HttpRouter.toWebHandler(
@@ -300,7 +308,7 @@ effectIt.effect.each([false, true])(
 
 effectIt.live("transcribes chunked audio longer than five minutes", () =>
   Effect.gen(function* () {
-    const transcribe = vi.fn(() => Effect.succeed("transcript"));
+    const transcribe = rs.fn(() => Effect.succeed("transcript"));
     const routes = makeVoiceRoutes({
       auth: principal(AuthOrchestrationOperateScope),
       speech: {
@@ -366,9 +374,9 @@ effectIt.effect(
         AuthOrchestrationOperateScope,
         AuthSettingsWriteScope,
       ]);
-      const save = vi.fn();
-      const transcribe = vi.fn();
-      const linkSynthesis = vi.fn();
+      const save = rs.fn();
+      const transcribe = rs.fn();
+      const linkSynthesis = rs.fn();
       const linkedModel: EnvironmentSpeechModel = {
         id: "fixture/model",
         name: "Fixture",
@@ -565,7 +573,7 @@ effectIt.effect.each([
 ])("returns a typed client error for $reason instead of HTTP 500", ({ error, reason }) =>
   Effect.gen(function* () {
     // Only authentication and the native service are replaced; exercise the actual HTTP handlers and codecs.
-    const transcribe = vi.fn(() => Effect.fail(error));
+    const transcribe = rs.fn(() => Effect.fail(error));
     const { handler, dispose } = HttpRouter.toWebHandler(
       makeVoiceRoutes({
         auth: principal(AuthOrchestrationOperateScope),
