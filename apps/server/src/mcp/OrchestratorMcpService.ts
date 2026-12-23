@@ -84,6 +84,7 @@ import {
   type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { stableStringify } from "@t3tools/shared/relaySigning";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -3035,9 +3036,10 @@ const make = Effect.gen(function* () {
             value: input.value,
           })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
+        if (Option.isNone(file)) return yield* requestKeyReused();
         yield* Effect.annotateCurrentSpan({ "secret_request.status": "saved_pasted" });
         yield* Metrics.increment(Metrics.secretRequestsTotal, { status: "saved_pasted" });
-        return { status: "saved" as const, file };
+        return { status: "saved" as const, file: file.value };
       }
       const runId = run.id;
       const nodeId = run.rootNodeId;
@@ -3083,8 +3085,33 @@ const make = Effect.gen(function* () {
         ),
       );
 
+      // An earlier call may have opened this key's card. Its answer is for what that card asked,
+      // so another request must not wait on it, read it or close it.
+      const assertOwnCard = threadManagement
+        .getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["secret_request"],
+          messageRoles: [],
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            failure(
+              "orchestration_error",
+              `Unable to read the secret request: ${errorMessage(error)}`,
+            ),
+          ),
+          Effect.flatMap(({ turnItems }) => {
+            const card = turnItems.find((candidate) => candidate.id === turnItemId);
+            return card?.type !== "secret_request" ||
+              (card.label === input.label &&
+                card.url === input.url &&
+                (card.delivery === "file") === (delivery === "file") &&
+                stableStringify(card.fields ?? null) === stableStringify(input.fields ?? null))
+              ? Effect.void
+              : requestKeyReused();
+          }),
+        );
       const answered = yield* Effect.acquireUseRelease(
-        record("pending"),
+        record("pending").pipe(Effect.andThen(assertOwnCard)),
         () =>
           Effect.gen(function* () {
             while (true) {
