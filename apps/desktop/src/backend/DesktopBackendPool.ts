@@ -163,7 +163,8 @@ export const layer = Layer.effect(
     const electronApp = yield* ElectronApp.ElectronApp;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-    const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
+    const { primaryBackendStartup, databaseMigrationProgress, quitting } =
+      yield* DesktopState.DesktopState;
     const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
@@ -267,10 +268,11 @@ export const layer = Layer.effect(
 
     const attachedHomeOwner = yield* Ref.make(Option.none<DesktopHomeOwner.HomeOwnerSession>());
     const connectToHomeOwner = Effect.gen(function* () {
-      const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
+      const owner = yield* DesktopHomeOwner.awaitLiveHomeOwner();
       const session = Option.isSome(owner)
         ? yield* DesktopHomeOwner.authenticateHomeOwner(owner.value)
         : Option.none();
+      if (yield* Ref.get(quitting)) return false;
       if (Option.isNone(session)) {
         yield* electronDialog.showErrorBox(
           m(msg("This T3 home is unavailable")),
@@ -364,7 +366,8 @@ export const layer = Layer.effect(
       onStateDirOwned: (run) => {
         if (run.runningDistro === undefined) {
           reloadMainOnReady = true;
-          return connectToHomeOwner.pipe(Effect.asVoid);
+          // The backend's lock is held here, and quitting needs it before the owner is ready.
+          return connectToHomeOwner.pipe(Effect.forkIn(layerScope), Effect.asVoid);
         }
         return electronDialog
           .showErrorBox(

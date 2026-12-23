@@ -108,6 +108,23 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
   );
 });
 
+const HOME_OWNER_PUBLISH_GRACE = Duration.seconds(20);
+
+/**
+ * Like `readLiveHomeOwner`, for an owner that may still be starting: a server takes the lock first
+ * and records itself only once it is ready.
+ */
+export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(function* () {
+  return yield* readLiveHomeOwner().pipe(
+    Effect.repeat({
+      until: Option.isSome,
+      schedule: Schedule.spaced(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL),
+    }),
+    Effect.timeoutOption(HOME_OWNER_PUBLISH_GRACE),
+    Effect.map(Option.flatten),
+  );
+});
+
 const decodeSession = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ sessionId: AuthSessionId, token: Schema.String })),
 );

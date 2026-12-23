@@ -527,6 +527,73 @@ describe("DesktopBackendPool", () => {
     ).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect.each([
+    { name: "waits for the owner of its home to publish itself", publishes: true },
+    { name: "reports an owner that never does", publishes: false },
+  ])("a backend refused by a shared home $name", ({ publishes }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const errorBox = yield* Deferred.make<string>();
+        const looked = yield* Queue.unbounded<void>();
+        let looks = 0;
+        const exitCode = Effect.succeed(
+          ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+        );
+        const layer = layerPool(Ref.makeUnsafe("Local"), {
+          config: {
+            ...runningConfig,
+            bootstrap: { ...runningConfig.bootstrap, desktopTelemetryControlFd: 5 },
+          },
+          fileSystem: {
+            exists: () => Effect.succeed(true),
+            // The owner holds the lock for seconds before its server is ready and writes this.
+            readFileString: (path) =>
+              path !== runtimePath
+                ? Effect.succeed("")
+                : Queue.offer(looked, undefined).pipe(
+                    Effect.map(() =>
+                      publishes && ++looks > 2
+                        ? JSON.stringify({ pid: process.pid, port: 3773 })
+                        : "",
+                    ),
+                  ),
+          },
+          spawner: ChildProcessSpawner.make(() =>
+            Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(123),
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                exitCode,
+                exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+                unref: Effect.succeed(Effect.void),
+              }),
+            ),
+          ),
+          onErrorBox: (_title, content) => Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
+        });
+        yield* Effect.gen(function* () {
+          const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+          yield* primary.start;
+          yield* Queue.take(looked);
+          assert.isFalse(yield* Deferred.isDone(errorBox));
+          // Quitting must not wait for the owner.
+          yield* primary.stop();
+          yield* TestClock.adjust(Duration.seconds(30));
+          const message = yield* Deferred.await(errorBox);
+          // This owner cannot be connected to, but it was found.
+          assert.equal(message.includes(`PID ${process.pid}`), publishes);
+        }).pipe(Effect.provide(layer));
+      }),
+    ).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("names the WSL distro's T3 home when a WSL primary finds it owned", () =>
     Effect.gen(function* () {
       const errorBox = yield* Deferred.make<string>();
