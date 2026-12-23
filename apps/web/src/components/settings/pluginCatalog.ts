@@ -20,6 +20,7 @@ import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { pluginDisplayText } from "./pluginCatalog.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useSettingsScope } from "./SettingsScopeContext";
 
@@ -86,8 +87,15 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
   return {
     catalog: query.data && {
       ...query.data,
+      registries: query.data.registries.map((registry) => ({
+        ...registry,
+        name: pluginDisplayText(registry.name),
+      })),
       plugins: query.data.plugins.map((plugin) => ({
         ...plugin,
+        title: pluginDisplayText(plugin.title),
+        description: pluginDisplayText(plugin.description),
+        ...(plugin.publisher && { publisher: pluginDisplayText(plugin.publisher) }),
         usedBy: plugin.usedBy.map(({ instanceId, name }) => ({
           instanceId,
           name: nameOf(instanceId, name),
@@ -170,7 +178,7 @@ const pluginSearchEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
       return [
         {
           pluginId: plugin.pluginId,
-          title: plugin.title,
+          title: pluginDisplayText(plugin.title),
           terms: [plugin.description, plugin.pluginId, ...labels],
         },
       ];

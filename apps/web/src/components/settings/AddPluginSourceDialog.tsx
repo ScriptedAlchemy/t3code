@@ -16,7 +16,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import type { usePluginCatalog } from "./pluginCatalog";
-import { isProviderReleaseUrl } from "./pluginCatalog.logic";
+import { isProviderReleaseUrl, pluginDisplayText } from "./pluginCatalog.logic";
 
 type Step =
   | { readonly kind: "url" }
@@ -55,7 +55,7 @@ export function AddPluginSourceDialog({
       const result = await api.change({ action: "previewRegistry", url: address });
       if (!result.ok) setError(result.message);
       else if (result.value.preview)
-        setStep({ kind: "registry", url: address, preview: result.value.preview });
+        setStep({ kind: "registry", url: result.value.preview.url, preview: result.value.preview });
       return;
     }
     const result = await api.change(
@@ -97,7 +97,7 @@ export function AddPluginSourceDialog({
                 {step.kind === "url"
                   ? gt`Add a plugin source`
                   : step.kind === "registry"
-                    ? gt`Add ${{ source: step.preview.name }}?`
+                    ? gt`Add ${{ source: pluginDisplayText(step.preview.name) }}?`
                     : gt`Install this plugin?`}
               </DialogTitle>
               <DialogDescription>
@@ -141,7 +141,10 @@ export function AddPluginSourceDialog({
                       placeholder="https://example.com/registry.json"
                       value={url}
                       readOnly={busy}
-                      onChange={(event) => setUrl(event.target.value)}
+                      onChange={(event) => {
+                        setError(null);
+                        setUrl(event.target.value);
+                      }}
                     />
                   </div>
                 ) : (
@@ -156,7 +159,7 @@ export function AddPluginSourceDialog({
                     <ul className="max-h-60 divide-y overflow-y-auto rounded-lg border px-3">
                       {step.preview.plugins.map((plugin) => (
                         <li key={plugin.pluginId} className="py-2 font-medium">
-                          {plugin.title}
+                          {pluginDisplayText(plugin.title)}
                         </li>
                       ))}
                     </ul>
