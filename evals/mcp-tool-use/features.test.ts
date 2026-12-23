@@ -5,7 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 
-import { toolDeclaration } from "../../packages/plugin-tla-ts/src/operation.ts";
+import { tlaRelease } from "../../apps/server/testkit/FeatureTools.ts";
 import {
   answerToolCall,
   buildBase,
@@ -70,7 +70,7 @@ it.effect("discovers the selected feature and validates both MCP envelopes on bo
     const absent = fixtures.get("FEATURE-ABSENT")!;
     expect(base.t3.filter((item) => item.name !== name)).toEqual(baseFor(absent).t3);
     expect(base.deferred.find((item) => item.name === name)).toMatchObject({
-      description: toolDeclaration.description,
+      description: tlaRelease.tools[0].description,
       input_schema: {
         type: "object",
         required: ["input"],

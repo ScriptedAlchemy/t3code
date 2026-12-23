@@ -180,6 +180,11 @@ export class ThreadPolicyContinuationStore extends Context.Service<
       threadId: ThreadId,
       reason: "stopped" | "deleted",
     ) => Effect.Effect<void, ContinuationStoreError>;
+    /** Lifts an earlier Stop from a run the user retried, which keeps its ordinal. */
+    readonly reopenRun: (
+      threadId: ThreadId,
+      runOrdinal: number,
+    ) => Effect.Effect<void, ContinuationStoreError>;
     readonly reconcile: Effect.Effect<void, ContinuationStoreError>;
     readonly notifyAvailable: Effect.Effect<void>;
     readonly awaitAvailable: Effect.Effect<void>;
@@ -314,12 +319,18 @@ const make = Effect.gen(function* () {
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS item
           WHERE item.thread_id = thread.thread_id AND item.run_id = candidate.run_id
-            AND item.type = 'run_interrupt_request'
+            AND item.type = 'run_interrupt_request' AND item.status <> 'cancelled'
         )
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS item
           WHERE item.thread_id = thread.thread_id AND (
-            (item.type = 'user_message' AND item.status = 'pending')
+            (item.type = 'user_message' AND item.status = 'pending'
+              -- A message removed from the queue keeps its pending prompt, but nothing will send it.
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs AS removed
+                WHERE removed.run_id = item.run_id AND removed.status = 'cancelled'
+                  AND json_extract(removed.payload_json, '$.startedAt') IS NULL
+              ))
             OR (item.type = 'secret_request' AND json_extract(item.payload_json, '$.secretStatus') = 'pending')
           )
         )
@@ -835,6 +846,24 @@ const make = Effect.gen(function* () {
         yield* sql.afterCommit(notifyAvailable);
       },
       Effect.mapError(storageError("cancel-thread")),
+    ),
+    reopenRun: Effect.fn("ThreadPolicyContinuationStore.reopenRun")(
+      function* (threadId, runOrdinal) {
+        // The fence is one ordinal, so lowering it also reopens later runs. Keep it where Stop
+        // covered a later run that ran; queued ones only run once the user lets them.
+        yield* sql`
+          UPDATE plugin_thread_policy_stop_fences AS fence
+          SET stopped_run_ordinal = ${runOrdinal - 1}
+          WHERE fence.thread_id = ${threadId} AND fence.stopped_run_ordinal >= ${runOrdinal}
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS later
+              WHERE later.thread_id = fence.thread_id AND later.ordinal > ${runOrdinal}
+                AND later.ordinal <= fence.stopped_run_ordinal
+                AND json_extract(later.payload_json, '$.startedAt') IS NOT NULL
+            )
+        `;
+      },
+      Effect.mapError(storageError("reopen-run")),
     ),
     notifyAvailable,
     awaitAvailable: Queue.take(available),

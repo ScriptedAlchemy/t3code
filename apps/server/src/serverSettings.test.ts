@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import * as Fiber from "effect/Fiber";
 import {
   BUILT_IN_PROVIDER_PLUGIN_ID,
@@ -27,6 +28,7 @@ import {
   ServerSettingsError,
   ServerSettings,
   ServerSettingsPatch,
+  type SettingsFileFault,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
   makeProviderSettingsSchema,
@@ -35,11 +37,12 @@ import {
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -60,6 +63,7 @@ import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
+const encodeSettingsErrorJson = Schema.encodeSync(Schema.toCodecJson(ServerSettingsError));
 // Clients from before HTTP sources decode only "cliproxy" and reject the whole settings payload.
 const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
   Schema.Record(
@@ -673,9 +677,204 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           kept.projectSettingsOverrides[project]?.defaultThreadPolicySelection,
           "distribution",
         );
+        // An entry built before the policy changed is judged only by the keys it names.
+        const stale = { [project]: { defaultThreadPolicySelection: null, defaultAutoPull: true } };
+        const saved = yield* service.updateSettings(
+          {
+            projectSettingsOverrides: stale,
+            projectSettingsOverrideKeys: { [project]: ["defaultAutoPull"] },
+          },
+          settingsOnly,
+        );
+        assert.deepEqual(saved.projectSettingsOverrides[project], {
+          defaultThreadPolicySelection: "distribution",
+          defaultAutoPull: true,
+        });
+        for (const entry of [stale[project]!, null]) {
+          const refused = yield* service
+            .updateSettings(
+              {
+                projectSettingsOverrides: { [project]: entry },
+                projectSettingsOverrideKeys: { [project]: ["defaultThreadPolicySelection"] },
+              },
+              settingsOnly,
+            )
+            .pipe(Effect.flip);
+          assert.strictEqual(refused.operation, "write-thread-policy-default");
+        }
+        assert.deepEqual(
+          (yield* service.getSettings).projectSettingsOverrides,
+          saved.projectSettingsOverrides,
+        );
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("judges a policy change against a policy saved while the write waited", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const project = ProjectId.make("project");
+      const save = (
+        policy: "distribution" | null,
+        options?: { readonly allowThreadPolicyDefaultChanges: boolean },
+      ) =>
+        service.updateSettings(
+          {
+            projectSettingsOverrides: { [project]: { defaultThreadPolicySelection: policy } },
+            projectSettingsOverrideKeys: { [project]: ["defaultThreadPolicySelection"] },
+          },
+          options,
+        );
+      yield* save(null);
+      // The second write starts while the policy is still null, then waits for the first.
+      const [, refused] = yield* Effect.all(
+        [
+          save("distribution"),
+          save(null, { allowThreadPolicyDefaultChanges: false }).pipe(Effect.flip),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.strictEqual(refused.operation, "write-thread-policy-default");
+      assert.strictEqual(
+        (yield* service.getSettings).projectSettingsOverrides[project]
+          ?.defaultThreadPolicySelection,
+        "distribution",
+      );
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+  describe("thread policy default", () => {
+    const project = ProjectId.make("policy-project");
+    const policy = (label: string) => ({
+      kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label },
+    });
+    const managedDefault = (locked: boolean) => ({
+      schemaVersion: 1 as const,
+      organization: "Example",
+      settings: { defaultThreadPolicySelection: { value: policy("Managed"), locked } },
+    });
+    const key = "defaultThreadPolicySelection";
+    const inProject = (entry: unknown, id: string = project) => ({
+      projectSettingsOverrides: { [id]: entry },
+    });
+    const unrelated = { enableProviderUpdateChecks: "yes" };
+    const truncated = '{ "pstackEnabled": true';
+    /** `fault` names what the refusal blames; otherwise `policy` applies. */
+    const rows: ReadonlyArray<{
+      readonly name: string;
+      readonly file: unknown;
+      readonly managed?: ManagedPolicyDocument;
+      readonly policy?: unknown;
+      readonly fault?: string;
+    }> = [
+      // An accepted file with this retired key is rewritten without it.
+      { name: "no policy chosen", file: { ...unrelated, providerPools: {} }, policy: null },
+      { name: "legacy section", file: { github: 5, [key]: policy("A") }, policy: policy("A") },
+      {
+        name: "another project's bad policy",
+        file: { [key]: policy("A"), ...inProject({ [key]: { kind: 1 } }, "other") },
+        policy: policy("A"),
+      },
+      { name: "another project's bad entry", file: inProject(5, "other"), policy: null },
+      {
+        name: "project policy over a bad environment policy",
+        file: { [key]: 5, ...inProject({ [key]: policy("B") }) },
+        policy: policy("B"),
+      },
+      {
+        name: "project chat over an environment policy",
+        file: { ...unrelated, [key]: policy("A"), ...inProject({ [key]: null }) },
+        policy: null,
+      },
+      {
+        name: "project without a choice",
+        file: { [key]: policy("A"), ...inProject({ defaultRuntimeMode: "yolo" }) },
+        policy: policy("A"),
+      },
+      {
+        name: "padded project id",
+        file: { ...unrelated, ...inProject({ [key]: policy("B") }, ` ${project} `) },
+        policy: policy("B"),
+      },
+      { name: "truncated", file: truncated, fault: "it is not a valid JSON object" },
+      { name: "empty", file: "", fault: "it is not a valid JSON object" },
+      { name: "list", file: "[]", fault: "it is not a valid JSON object" },
+      { name: "bad environment policy", file: { [key]: { kind: 1 } }, fault: `${key} is` },
+      {
+        name: "projects is a list",
+        file: { projectSettingsOverrides: [] },
+        fault: "projectSettingsOverrides is",
+      },
+      {
+        name: "project is a list",
+        file: inProject([]),
+        fault: `projectSettingsOverrides.${project} is`,
+      },
+      {
+        name: "bad project policy",
+        file: { [key]: policy("A"), ...inProject({ [key]: "future" }) },
+        fault: `projectSettingsOverrides.${project}.${key} is`,
+      },
+      {
+        name: "managed default",
+        file: unrelated,
+        managed: managedDefault(false),
+        policy: policy("Managed"),
+      },
+      {
+        name: "chat over a managed default",
+        file: { ...unrelated, [key]: null },
+        managed: managedDefault(false),
+        policy: null,
+      },
+      {
+        name: "managed default, truncated",
+        file: truncated,
+        managed: managedDefault(false),
+        fault: "it is not a valid JSON object",
+      },
+      {
+        name: "administrator lock",
+        file: { ...unrelated, ...inProject({ [key]: null }) },
+        managed: managedDefault(true),
+        policy: policy("Managed"),
+      },
+      {
+        name: "administrator lock, truncated",
+        file: truncated,
+        managed: managedDefault(true),
+        policy: policy("Managed"),
+      },
+    ];
+    it.effect.each(rows)("rejected file: $name", ({ file, managed, policy: expected, fault }) =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const contents = typeof file === "string" ? file : JSON.stringify(file);
+        yield* fs.writeFileString(settingsPath, contents);
+        const rejected = yield* service.updateSettings({ pstackEnabled: true }).pipe(Effect.flip);
+        assert.equal(rejected.operation, "read-file");
+        const read = service.getThreadPolicyDefault(project);
+        if (fault === undefined) assert.deepEqual(yield* read, expected);
+        else
+          assert.include(
+            (yield* Effect.flip(read)).message,
+            `settings.json was rejected because ${fault}`,
+          );
+        assert.equal(yield* fs.readFileString(settingsPath), contents);
+      }).pipe(Effect.provide(layerServerSettings(managed))),
+    );
+    it.effect("an accepted file still yields to an administrator lock", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(settingsPath, JSON.stringify({ [key]: null }));
+        assert.deepEqual(yield* service.getThreadPolicyDefault(null), policy("Managed"));
+      }).pipe(Effect.provide(layerServerSettings(managedDefault(true)))),
+    );
+  });
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -1101,7 +1300,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       assert.equal(error.operation, "read-file");
       assert.equal(error.settingsPath, config.settingsPath);
-      assert.instanceOf(error.cause, Error);
+      assert.deepEqual(error.fault, { reason: "not-an-object" });
       assert.equal(yield* fs.readFileString(config.settingsPath), raw);
     }).pipe(Effect.provide(layerServerSettings())),
   );
@@ -2771,41 +2970,141 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect.each([
-    { label: "malformed JSON", broken: '{"defaultAutoPull": tru' },
-    { label: "invalid retention", broken: '{"usageHistoryRetentionDays": 0}' },
-  ])("leaves settings.json with $label untouched and disables destructive defaults", ({ broken }) =>
-    Effect.gen(function* () {
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const fileSystem = yield* FileSystem.FileSystem;
-      const sql = yield* SqlClient.SqlClient;
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      yield* sql`
-        INSERT INTO projection_projects (
-          project_id, title, workspace_root, auto_pull, scripts_json, created_at, updated_at
-        )
-        VALUES (
-          ${"project-broken"}, ${"Project"}, ${"/tmp/project-broken"}, ${1}, ${"[]"},
-          ${"2026-08-25T00:00:00.000Z"}, ${"2026-08-25T00:00:00.000Z"}
-        )
-      `;
-      yield* fileSystem.writeFileString(serverConfig.settingsPath, broken);
+  it.effect.each<{
+    readonly label: string;
+    /** Null puts a folder at the path, which no user can read as a file. */
+    readonly broken: string | null;
+    readonly fault: SettingsFileFault;
+  }>([
+    {
+      label: "malformed JSON",
+      broken: '{"defaultAutoPull": sk-live-fixture',
+      fault: { reason: "not-an-object" },
+    },
+    {
+      label: "invalid retention",
+      broken: '{"defaultAutoPull": true, "usageHistoryRetentionDays": 0}',
+      fault: { reason: "invalid-setting", setting: "usageHistoryRetentionDays" },
+    },
+    {
+      label: "a secret as a value",
+      broken: '{"responseStreamingMode": "sk-live-fixture"}',
+      fault: { reason: "invalid-setting", setting: "responseStreamingMode" },
+    },
+    {
+      label: "a secret as a key",
+      broken: '{"providerInstances": {"sk-live-fixture": {"driver": "codex", "environment": 1}}}',
+      fault: { reason: "invalid-setting", setting: "providerInstances.*.environment" },
+    },
+    { label: "unreadable contents", broken: null, fault: { reason: "unreadable" } },
+  ])(
+    "leaves settings.json with $label untouched, says why and disables destructive defaults",
+    ({ broken, fault }) => {
+      const logs: Array<string> = [];
+      const logger = Logger.make(({ message, cause }) => {
+        logs.push(NodeUtil.inspect([message, cause], { depth: null }));
+      });
+      return Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const sql = yield* SqlClient.SqlClient;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        yield* sql`
+          INSERT INTO projection_projects (
+            project_id, title, workspace_root, auto_pull, scripts_json, created_at, updated_at
+          )
+          VALUES (
+            ${"project-broken"}, ${"Project"}, ${"/tmp/project-broken"}, ${1}, ${"[]"},
+            ${"2026-08-25T00:00:00.000Z"}, ${"2026-08-25T00:00:00.000Z"}
+          )
+        `;
+        yield* broken === null
+          ? fileSystem.makeDirectory(settingsPath)
+          : fileSystem.writeFileString(settingsPath, broken);
 
-      const settings = yield* serverSettings.getSettings;
-      assert.isFalse(settings.projectSettingsFolded);
-      assert.isFalse(settings.continueThreadsAfterServerUpdate);
-      assert.equal(settings.usageHistoryRetentionDays, "unlimited");
-      assert.isTrue(settings.requireConnectDeviceApproval);
-      assert.isFalse(settings.enablePreviewTunnel);
-      assert.isFalse(settings.enableAgentBrowserAccess);
-      assert.isFalse(settings.promptSuggestionsEnabled);
-      assert.equal(settings.defaultRuntimeMode, "approval-required");
-      assert.deepEqual(settings.projectSettingsOverrides, {});
+        const settings = yield* serverSettings.getSettings;
+        assert.isFalse(settings.defaultAutoPull);
+        assert.isFalse(settings.projectSettingsFolded);
+        assert.isFalse(settings.continueThreadsAfterServerUpdate);
+        assert.equal(settings.usageHistoryRetentionDays, "unlimited");
+        assert.isTrue(settings.requireConnectDeviceApproval);
+        assert.isFalse(settings.enablePreviewTunnel);
+        assert.isFalse(settings.enableAgentBrowserAccess);
+        assert.isFalse(settings.promptSuggestionsEnabled);
+        assert.equal(settings.defaultRuntimeMode, "approval-required");
+        assert.deepEqual(settings.projectSettingsOverrides, {});
 
-      assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
-    }).pipe(Effect.provide(layerServerSettings())),
+        const issue = yield* serverSettings.getFileIssue;
+        assert.deepEqual(issue, {
+          kind: "settings.rejected",
+          ...fault,
+          since: issue?.since ?? Number.NaN,
+          path: settingsPath,
+        });
+
+        yield* TestClock.adjust("1 minute");
+        const refused = yield* Effect.flip(
+          serverSettings.updateSettings({ defaultAutoPull: true }),
+        );
+        assert.deepEqual(refused.fault, fault);
+        // The refused save read the file again: the same fault is still the same episode.
+        assert.equal((yield* serverSettings.getFileIssue)?.since, issue?.since);
+        const told = [encodeSettingsErrorJson(refused), refused.message, issue, logs];
+        assert.notInclude(NodeUtil.inspect(told, { depth: null }), "sk-live-fixture");
+
+        if (broken === null) yield* fileSystem.remove(settingsPath, { recursive: true });
+        else assert.equal(yield* fileSystem.readFileString(settingsPath), broken);
+
+        yield* fileSystem.writeFileString(settingsPath, "{}");
+        yield* serverSettings.updateSettings({ defaultAutoPull: true });
+        assert.isUndefined(yield* serverSettings.getFileIssue);
+      }).pipe(Effect.provide(Layer.merge(layerServerSettings(), Logger.layer([logger]))));
+    },
   );
 });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "server settings after a failed read",
+  (it) => {
+    it.effect("keeps the last good settings and announces the file once it reads again", () =>
+      Effect.gen(function* () {
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const aside = `${settingsPath}.aside`;
+        // A folder at the path fails every read and leaves the real file as it was.
+        const block = fs
+          .rename(settingsPath, aside)
+          .pipe(Effect.andThen(fs.makeDirectory(settingsPath)));
+        const recovered = Effect.gen(function* () {
+          const changes = yield* service.subscribeChanges;
+          yield* fs.remove(settingsPath, { recursive: true });
+          yield* fs.rename(aside, settingsPath);
+          yield* TestClock.adjust("1 second");
+          const change = Option.getOrThrow(yield* Stream.runHead(changes));
+          assert.isUndefined(yield* service.getFileIssue);
+          return change;
+        }).pipe(Effect.scoped);
+
+        // Nothing read yet: conservative defaults until the file reads.
+        yield* fs.writeFileString(settingsPath, '{"defaultAutoPull": true}');
+        yield* block;
+        assert.isFalse((yield* service.getSettings).defaultAutoPull);
+        assert.isTrue((yield* recovered).defaultAutoPull);
+
+        // Once saved, those settings stay in use when a refused save rereads the file.
+        yield* service.updateSettings({ addProjectBaseDirectory: "~/saved" });
+        yield* block;
+        yield* Effect.flip(service.updateSettings({ defaultAutoPull: false }));
+        assert.equal((yield* service.getFileIssue)?.reason, "unreadable");
+        const kept = yield* service.getSettings;
+        assert.isTrue(kept.defaultAutoPull);
+        assert.equal(kept.addProjectBaseDirectory, "~/saved");
+        assert.deepEqual(yield* recovered, kept);
+      }).pipe(Effect.provide(layerServerSettings())),
+    );
+  },
+);
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
   "server settings under a managed policy",

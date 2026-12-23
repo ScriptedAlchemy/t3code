@@ -63,7 +63,6 @@ __pycache__/
 /apps/web/public/federation/grok/
 /apps/web/public/federation/.grok-stage-*/
 /apps/web/public/federation/installed/
-/apps/web/public/federation/pr-lens/
 /apps/web/public/federation/fixture/
 /apps/web/public/federation/.fixture-stage-*/
 
@@ -76,5 +75,4 @@ __pycache__/
 /apps/web/public/federation/transaction-fixture/
 /apps/web/public/federation/index-progress/
 /apps/web/public/federation/result-scoring-fixture/
-/apps/web/public/federation/tracedecay-search/
 /apps/web/public/federation/.feature-stage-*/

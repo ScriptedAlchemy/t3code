@@ -61,6 +61,7 @@ import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
 import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
+import * as ServerSettings from "../src/serverSettings.ts";
 import * as FeatureProviders from "../src/textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
@@ -157,9 +158,10 @@ function runtimeLayer(filename: string, selection: FeaturePluginSelection) {
         FeatureHostLayers.layerTasks.pipe(
           Layer.provideMerge(RuntimeLayer.layerEventSink),
           Layer.provide(
-            Layer.merge(
+            Layer.mergeAll(
               Layer.mock(FeatureProviders.FeatureProviders)({}),
               Layer.mock(TextGenerators.TextGenerators)({}),
+              ServerSettings.layerTest(),
             ),
           ),
         ),

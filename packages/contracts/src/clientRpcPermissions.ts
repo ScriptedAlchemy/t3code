@@ -47,6 +47,13 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   [WS_METHODS.serverManageProviderPlugins]: AuthTerminalOperateScope,
   [WS_METHODS.serverManageFeatureCompanions]: AuthSettingsWriteScope,
+  [WS_METHODS.serverListPlugins]: AuthOrchestrationReadScope,
+  // A plugin runs its publisher's code on the server, and adding a registry offers one.
+  [WS_METHODS.serverChangePlugins]: AuthTerminalOperateScope,
+  // Restarting loads the plugins a change selected, so it takes the same grant.
+  [WS_METHODS.serverRestart]: AuthTerminalOperateScope,
+  [WS_METHODS.serverReadPluginSettings]: AuthProvidersManageScope,
+  [WS_METHODS.serverChangePluginSettings]: AuthProvidersManageScope,
   [WS_METHODS.serverManagePeekabooAccess]: AuthSettingsWriteScope,
   // Refreshing moves skill folders in the host's harness homes, as the switch does.
   [WS_METHODS.serverRefreshSkillsLibrary]: AuthSettingsWriteScope,
@@ -111,6 +118,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: AuthOrchestrationReadScope,
+  [ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
@@ -190,7 +198,11 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
-  if (method === WS_METHODS.serverManageProviderPlugins) {
+  if (
+    method === WS_METHODS.serverManageProviderPlugins ||
+    method === WS_METHODS.serverChangePlugins ||
+    method === WS_METHODS.serverRestart
+  ) {
     return [AuthTerminalOperateScope, AuthProvidersManageScope, AuthEnvironmentMaintainScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)

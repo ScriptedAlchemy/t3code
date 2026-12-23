@@ -41,10 +41,12 @@ import {
   ServerSettingsWirePatch,
   SparseServerSettings,
   decodeSparseServerSettings,
+  SettingsFileFault,
 } from "./settings.ts";
 import { SecretProviderDescriptor } from "./secretProvider.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 import { PluginOperationInput, ServerFeaturePlugin } from "./plugins.ts";
+import { ThreadKindIdentity } from "./threadPolicy.ts";
 import { LocalProviderInstallPointer } from "./desktopBootstrap.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
@@ -58,11 +60,38 @@ const KeybindingsInvalidEntryIssue = Schema.Struct({
   index: Schema.Number,
 });
 
-export const ServerConfigIssue = Schema.Union([
+/** The server runs on default settings because it cannot accept settings.json. */
+export const SettingsRejectedIssue = Schema.Struct({
+  kind: Schema.Literal("settings.rejected"),
+  ...SettingsFileFault.fields,
+  /** When the server first saw this fault, in epoch ms, so a client can hide one episode. */
+  since: Schema.Number,
+  /** Sent only to sessions that may change settings. */
+  path: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type SettingsRejectedIssue = typeof SettingsRejectedIssue.Type;
+
+export const KeybindingsConfigIssue = Schema.Union([
   KeybindingsMalformedConfigIssue,
   KeybindingsInvalidEntryIssue,
 ]);
+export type KeybindingsConfigIssue = typeof KeybindingsConfigIssue.Type;
+
+export const ServerConfigIssue = Schema.Union([
+  ...KeybindingsConfigIssue.members,
+  SettingsRejectedIssue,
+]);
 export type ServerConfigIssue = typeof ServerConfigIssue.Type;
+
+/** Replaces one file's issues; an update about one file says nothing about the other. */
+export const replaceServerConfigIssues = (
+  issues: ReadonlyArray<ServerConfigIssue>,
+  file: "keybindings" | "settings",
+  next: ReadonlyArray<ServerConfigIssue>,
+): ReadonlyArray<ServerConfigIssue> => [
+  ...issues.filter((issue) => !issue.kind.startsWith(`${file}.`)),
+  ...next,
+];
 
 const ServerConfigIssues = ForwardCompatibleArray(ServerConfigIssue);
 
@@ -1183,6 +1212,8 @@ export const ServerConfig = Schema.Struct({
   providers: ServerProviders,
   providerPlugins: Schema.optionalKey(Schema.Array(ServerProviderPlugin)),
   featurePlugins: Schema.optionalKey(ForwardCompatibleArray(ServerFeaturePlugin)),
+  /** The kind a default of `"distribution"` selects; absent when the distribution declares none. */
+  distributionThreadPolicyDefault: Schema.optionalKey(ThreadKindIdentity),
   /** Present when this server hosts scoped plugin preview sessions the caller may read. */
   pluginPreviews: Schema.optionalKey(Schema.Boolean),
   availableEditors: ForwardCompatibleArray(EditorId),
@@ -1393,6 +1424,8 @@ export type ServerConfigProviderStatusDeltasPayload =
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettingsFullWire,
+  /** Every settings file issue, sent only when they changed. Older servers never send it. */
+  issues: Schema.optionalKey(ServerConfigIssues),
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 
@@ -1651,7 +1684,11 @@ export const FeatureCompanionManagementInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("status") }),
   Schema.Struct({ action: Schema.Literal("enable"), manifestSha256: FeatureCompanionPin }),
   Schema.Struct({ action: Schema.Literal("disable"), pluginId: FeaturePluginId }),
+  /** Send only to hosts whose status says canUninstall. */
+  Schema.Struct({ action: Schema.Literal("uninstall"), pluginId: FeaturePluginId }),
   Schema.Struct({ action: Schema.Literal("rollback") }),
+  /** Starts a plugin again. Only for one whose catalog entry says `startup.canRetry`. */
+  Schema.Struct({ action: Schema.Literal("retry"), pluginId: FeaturePluginId }),
 ]);
 export type FeatureCompanionManagementInput = typeof FeatureCompanionManagementInput.Type;
 
@@ -1669,6 +1706,8 @@ export const FeatureCompanionManagementResult = Schema.Struct({
     }),
   ),
   canRollback: Schema.Boolean,
+  /** Absent from hosts that can only disable a companion. */
+  canUninstall: Schema.optionalKey(Schema.Literal(true)),
   overridden: Schema.Boolean,
 });
 export type FeatureCompanionManagementResult = typeof FeatureCompanionManagementResult.Type;
@@ -1765,6 +1804,15 @@ export const ServerSelfUpdateProgressEvent = Schema.Union([
   }),
 ]);
 export type ServerSelfUpdateProgressEvent = typeof ServerSelfUpdateProgressEvent.Type;
+
+export class ServerRestartError extends Schema.TaggedError<ServerRestartError>()(
+  "ServerRestartError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
 
 export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateError>()(
   "ServerSelfUpdateError",

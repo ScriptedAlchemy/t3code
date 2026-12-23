@@ -259,9 +259,12 @@ export class ThreadPolicyRefusal extends Schema.TaggedError<ThreadPolicyRefusal>
     ]),
     expectedRevision: Schema.optional(PositiveInt),
     actualRevision: Schema.optional(PositiveInt),
+    /** Replaces the general advice for `reason` when the host knows the actual fault. */
+    detail: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
+    if (this.detail !== undefined) return this.detail;
     switch (this.reason) {
       case "unavailable":
         return "The selected thread policy is unavailable. Restore its plugin before sending another message. Thread history and Stop remain available.";
@@ -320,6 +323,12 @@ export const ThreadPolicyApprovalListInput = Schema.Struct({
   limit: Schema.optionalKey(PositiveInt.check(Schema.isLessThanOrEqualTo(100))),
 });
 export type ThreadPolicyApprovalListInput = typeof ThreadPolicyApprovalListInput.Type;
+
+export const ThreadPolicyApprovalMessageInput = Schema.Struct({
+  scope: ThreadPolicyScope,
+  proposalId: Identifier,
+});
+export type ThreadPolicyApprovalMessageInput = typeof ThreadPolicyApprovalMessageInput.Type;
 
 export const ThreadPolicyApprovalRespondRequest = Schema.Struct({
   scope: ThreadPolicyScope,

@@ -12,6 +12,7 @@ import {
   FeatureServiceInvocation,
   FeatureServiceError,
 } from "@t3tools/plugin-api/feature-services";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -106,16 +107,18 @@ function matchesTaskInputs(
     current.snapshot.stateVersion !== original.snapshot.stateVersion
   )
     return false;
-  if (!allowThreadRefresh || original.snapshot.relations.length > 0) {
+  if (!allowThreadRefresh) {
     return (
       Equal.equals(current.commandScopeFence, original.commandScopeFence) &&
       Equal.equals(current.coreRevisions, original.coreRevisions)
     );
   }
+  // Only the task's own thread may move on; a related thread is evidence the task cannot reread.
+  const related = ({ coreRevisions, snapshot }: DomainCommit.TaskPreparation) =>
+    coreRevisions.filter(({ threadId }) => threadId !== snapshot.scope.threadId);
   const { threadRevision } = current.commandScopeFence;
   return (
-    current.coreRevisions.length === 1 &&
-    current.coreRevisions[0]?.revision === threadRevision &&
+    Equal.equals(related(current), related(original)) &&
     Equal.equals(current.commandScopeFence, { ...original.commandScopeFence, threadRevision })
   );
 }
@@ -181,6 +184,13 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                   (status === "current" && registered.domain.releaseId === request.releaseId),
               ),
             );
+            let generationRefused = false;
+            const endRefused = Effect.gen(function* () {
+              yield* Effect.logWarning("Plugin task ended: its model call was refused", {
+                effectId: effect.id,
+              });
+              yield* outbox.fail({ ...fence, error: "Plugin model use was refused." });
+            });
             const execution = Effect.gen(function* () {
               let closed = false;
               const active = Effect.suspend(() =>
@@ -266,17 +276,14 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                           ),
                           Effect.orElseSucceed(() => false),
                         ),
+                      onRefused: () => {
+                        generationRefused = true;
+                      },
                     });
               let settlement = original;
               let used = false;
               const beginThreadRevalidation = Effect.gen(function* () {
-                if (
-                  used ||
-                  closed ||
-                  !registered.isCurrent() ||
-                  original.snapshot.relations.length > 0
-                )
-                  return false;
+                if (used || closed || !registered.isCurrent()) return false;
                 used = true;
                 const current = yield* commits.prepareTask(claim);
                 if (
@@ -293,7 +300,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 return true;
               }).pipe(Effect.orElseSucceed(() => false));
               // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
-              const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
+              const outcome = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
                 Effect.provideService(
                   FeatureServices,
                   registered.services ?? {
@@ -393,7 +400,15 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     closed = true;
                   }),
                 ),
+                Effect.asSome,
+                // Plugins map the refusal to their own errors, so the failure itself cannot show it.
+                Effect.catchCauseIf(
+                  (cause) => generationRefused && !Cause.hasInterrupts(cause),
+                  () => Effect.as(endRefused, Option.none()),
+                ),
               );
+              if (Option.isNone(outcome)) return "settled" as const;
+              const plan = outcome.value;
               if (settlement !== original && (plan.intents.length > 0 || plan.jobs.length > 0)) {
                 return yield* new OrchestrationEffectExecutionError({
                   effectId: effect.id,
@@ -416,7 +431,16 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 });
               }
               return "settled" as const;
-            }).pipe(Effect.scoped, Effect.timeout(request.policy.timeoutMs));
+            }).pipe(
+              Effect.scoped,
+              Effect.timeout(request.policy.timeoutMs),
+              Effect.catchTags({
+                TimeoutError: (error) =>
+                  generationRefused
+                    ? Effect.as(endRefused, "settled" as const)
+                    : Effect.fail(error),
+              }),
+            );
             return yield* Effect.acquireUseRelease(
               Effect.forkIn(execution, registered.domain.scope),
               Fiber.join,

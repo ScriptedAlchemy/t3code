@@ -46,8 +46,7 @@ import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { describeFeatureTools } from "../../apps/server/src/mcp/toolkits/features/toolkit.ts";
 import { compileFeatureTools } from "../../apps/server/src/plugins/FeatureToolDispatch.ts";
-import { featureHostCompatibility } from "../../packages/plugin-api/src/featureSharing.ts";
-import * as Peekaboo from "../../packages/plugin-peekaboo/src/release.ts";
+import { peekabooRelease, peekabooOperations } from "../../apps/server/testkit/FeatureTools.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import * as Contracts from "@t3tools/contracts";
 import {
@@ -621,14 +620,9 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   MessageToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 const peekabooBindings = compileFeatureTools(
-  { ...featureHostCompatibility, ...Peekaboo.release },
+  peekabooRelease,
   "eval",
-  new Map(
-    [Peekaboo.apps, Peekaboo.windows, Peekaboo.observe, Peekaboo.stop].map((op) => [
-      op.localId,
-      op,
-    ]),
-  ),
+  new Map(peekabooOperations.map((op) => [op.localId, op])),
   undefined,
   () => true,
 );

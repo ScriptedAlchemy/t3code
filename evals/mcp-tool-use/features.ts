@@ -14,8 +14,7 @@ import {
 } from "../../examples/plugin-thread-context/src/transactionMetadata.ts";
 import { implementFeatureDomainCommand } from "../../packages/plugin-api/src/featureDomain.ts";
 import { implementFeatureOperation } from "../../packages/plugin-api/src/featureServer.ts";
-import { resultsOperation, WORKER_ID } from "../../packages/plugin-tla-ts/src/operation.ts";
-import { tlaRelease } from "../../packages/plugin-tla-ts/src/release.ts";
+import { resultsOperation, tlaRelease } from "../../apps/server/testkit/FeatureTools.ts";
 import type { SampleRun } from "./run.ts";
 
 const entry = "file:///fixture/mf-manifest.json";
@@ -30,16 +29,15 @@ const advertise = (bindings: ReturnType<typeof compileFeatureTools>): ReadonlyAr
       undefined,
     ).toolkit.tools,
   );
-const tla = tlaRelease({ localId: WORKER_ID, version: 1 }, entry);
 const transaction = transactionRelease(entry);
 
 /** The tools each `setup.features` entry installs, built by the host's own MCP adapter. */
 export const featureTools = {
   "tla-ts": advertise(
     compileFeatureTools(
-      tla,
+      tlaRelease,
       "eval",
-      compileFeatureOperations([implementFeatureOperation(resultsOperation, offline)], tla),
+      compileFeatureOperations([implementFeatureOperation(resultsOperation, offline)], tlaRelease),
       undefined,
       () => true,
     ),

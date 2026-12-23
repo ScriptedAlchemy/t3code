@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
   threadPolicySummaryOf,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -226,6 +227,94 @@ const claimFirst = Effect.fn("ContinuationStore.test.claimFirst")(function* (
   return claim!;
 });
 
+it.effect("a Stop marker blocks its run's continuation until Retry cancels it", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const store = yield* Store.ThreadPolicyContinuationStore;
+    const marker = (status: "completed" | "cancelled"): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`event:continuation-store:stop:${status}`),
+      type: "turn-item.updated",
+      threadId,
+      runId: run().id,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("turn-item:continuation-store:stop"),
+        threadId,
+        runId: run().id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status,
+        title: "Interrupt requested",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "run_interrupt_request",
+        message: "Stopped",
+      },
+    });
+    yield* commitEvents([marker("completed"), runEvent()]);
+    expect(yield* store.listReady()).toEqual([]);
+    yield* commitEvents([marker("cancelled")]);
+    const claim = yield* claimFirst();
+    expect(yield* store.isClaimCurrent(claim)).toBe(true);
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect.each([true, false])(
+  "a thread Stop blocks a run's continuation unless the user retries that run (retried %s)",
+  (retried) =>
+    Effect.gen(function* () {
+      yield* seed;
+      const store = yield* Store.ThreadPolicyContinuationStore;
+      const sink = yield* EventSink.EventSinkV2;
+      const commit = (
+        commandType: "thread.stop" | "prepared-run.retry",
+        events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      ) =>
+        sink.commitCommand({
+          commandId: CommandId.make(`command:continuation-store:${commandType}`),
+          threadId,
+          commandType,
+          acceptedAt: now,
+          events,
+          effects: [],
+        });
+      yield* commitEvents([runEvent(), runEvent(2, "running")]);
+      yield* commit("thread.stop", [runEvent(2, "interrupted")]);
+      if (retried) yield* commit("prepared-run.retry", [runEvent(2, "preparing")]);
+      yield* commitEvents([runEvent(2, "completed")]);
+      const ready = yield* store.listReady();
+      expect(ready.map(({ observation }) => observation.runId)).toEqual(retried ? [run(2).id] : []);
+    }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("retrying an older run leaves a later run that Stop reached stopped", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const store = yield* Store.ThreadPolicyContinuationStore;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* commitEvents([runEvent(1, "interrupted"), runEvent(2, "running")]);
+    for (const [commandType, event] of [
+      ["thread.stop", runEvent(2, "interrupted")],
+      ["prepared-run.retry", runEvent(1, "preparing")],
+    ] as const)
+      yield* sink.commitCommand({
+        commandId: CommandId.make(`command:continuation-store:older:${commandType}`),
+        threadId,
+        commandType,
+        acceptedAt: now,
+        events: [event],
+        effects: [],
+      });
+    yield* commitEvents([runEvent(2, "completed")]);
+    expect(yield* store.listReady()).toEqual([]);
+  }).pipe(Effect.provide(testLayer())),
+);
+
 it.effect("fences expired claims and refunds an attempt when activation disappears", () =>
   Effect.gen(function* () {
     yield* seed;
@@ -258,8 +347,11 @@ it.effect("fences expired claims and refunds an attempt when activation disappea
     });
     expect(yield* store.listReady()).toEqual([]);
     yield* store.install({ ...release, releaseId: "restored-release" });
-    const restored = yield* claimFirst("worker:restored");
+    // Parking refunded the attempt, so only the token tells this claim from the parked one.
+    const restored = yield* claimFirst(recovered.workerId);
     expect(restored.attempt).toBe(2);
+    expect(yield* store.isClaimCurrent(recovered)).toBe(false);
+    expect(yield* store.isClaimCurrent(restored)).toBe(true);
     const receipt = {
       outcome: "refused" as const,
       commandId: restored.commandId,
@@ -272,6 +364,27 @@ it.effect("fences expired claims and refunds an attempt when activation disappea
       receipt,
     });
     expect(yield* store.listReady()).toEqual([]);
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("fails an observation for good after its third lease is lost", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    yield* commitEvents([runEvent()]);
+    const store = yield* Store.ThreadPolicyContinuationStore;
+    const { observationId } = (yield* store.findByRun(threadId, run().id))!.observation;
+    for (const attempt of [1, 2, 3]) {
+      expect((yield* claimFirst()).attempt).toBe(attempt);
+      yield* TestClock.adjust(Store.LEASE_MS);
+    }
+    // A worker holding an earlier listing can claim before the next listing retires the row.
+    expect(yield* store.claim({ observationId, workerId: "worker:late" })).toBeNull();
+    expect(yield* store.listReady()).toEqual([]);
+    const failed = { status: "failed", attemptCount: 3, lastReason: "attempts-exhausted" };
+    expect(yield* store.get(observationId)).toMatchObject(failed);
+    yield* commitEvents([runEvent(1, "completed", ":after-exhaustion")]);
+    expect(yield* store.listReady()).toEqual([]);
+    expect(yield* store.get(observationId)).toMatchObject(failed);
   }).pipe(Effect.provide(testLayer())),
 );
 
@@ -369,6 +482,54 @@ it.effect.each(["changed terminal", "newer run", "retracted queue"] as const)(
         change === "retracted queue" ? "running" : "cancelled",
       );
     }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("a pending prompt blocks a continuation until its message leaves the queue", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const store = yield* Store.ThreadPolicyContinuationStore;
+    const prompt = (runId: RunId, status: "pending" | "completed"): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`event:continuation-store:prompt:${runId}:${status}`),
+      type: "turn-item.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`turn-item:continuation-store:prompt:${runId}`),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status,
+        title: null,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: now,
+        type: "user_message",
+        messageId: MessageId.make(`message:continuation-store:prompt:${runId}`),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "queued_turn",
+        text: "Keep going",
+        attachments: [],
+      },
+    });
+    // A restart puts an unsent message back in the queue with a pending prompt.
+    const removed = { ...run(2, "cancelled"), startedAt: null };
+    yield* commitEvents([
+      runEvent(),
+      { ...runEvent(2), type: "run.created", payload: removed },
+      prompt(removed.id, "pending"),
+      prompt(run().id, "pending"),
+    ]);
+    expect(yield* store.listReady()).toEqual([]);
+    yield* commitEvents([prompt(run().id, "completed")]);
+    yield* claimFirst();
+  }).pipe(Effect.provide(testLayer())),
 );
 
 it.effect("resumes a pre-limit receipt without raising the chain ceiling", () =>

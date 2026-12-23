@@ -1275,7 +1275,7 @@ it("shows automatic facts as saved, with citations and the project switch", asyn
     .not.toBeInTheDocument();
 
   await toggle.click();
-  // Other overrides for the project survive the write, which replaces the whole entry.
+  // Other overrides stay in the entry for servers that replace it whole.
   expect(state.updateSettings).toHaveBeenCalledWith({
     environmentId: scope.environmentId,
     input: {
@@ -1283,6 +1283,7 @@ it("shows automatic facts as saved, with citations and the project switch", asyn
         projectSettingsOverrides: {
           [scope.projectId]: { defaultAutoPull: true, enableAssistedLearning: false },
         },
+        projectSettingsOverrideKeys: { [scope.projectId]: ["enableAssistedLearning"] },
       },
     },
   });

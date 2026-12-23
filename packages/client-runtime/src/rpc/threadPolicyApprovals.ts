@@ -13,8 +13,12 @@ import * as Schema from "effect/Schema";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createAtomCommandScheduler, createEnvironmentRpcCommand } from "../state/runtime.ts";
-import { requestInSession } from "./client.ts";
+import {
+  createAtomCommandScheduler,
+  createEnvironmentGuardedRpcQueryAtomFamily,
+  createEnvironmentRpcCommand,
+} from "../state/runtime.ts";
+import { requestGuarded, requestInSession } from "./client.ts";
 import { executePolicyRequest, type ThreadPolicyRequestOptions } from "./threadPolicies.ts";
 
 const sameScope = Schema.toEquivalence(ThreadPolicyScope);
@@ -180,5 +184,13 @@ export function createThreadPolicyApprovalCommands<R, E>(
       return result.ok ? result.value : yield* operationFailure(result);
     }),
   });
-  return { respond, recover, stateAtom };
+  // A saved approval never changes its message, so one read serves every remount of its card.
+  const messageAtom = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:thread-policy-approval:message",
+    tag: ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage,
+    execute: (input) =>
+      requestGuarded(ORCHESTRATION_V2_WS_METHODS.getThreadPolicyApprovalMessage, input),
+    staleTimeMs: Number.POSITIVE_INFINITY,
+  });
+  return { respond, recover, stateAtom, messageAtom };
 }

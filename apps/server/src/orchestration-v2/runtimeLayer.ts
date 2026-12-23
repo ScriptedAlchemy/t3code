@@ -3,6 +3,7 @@ import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
+import * as ThreadPolicyApprovalWorker from "./ThreadPolicyApprovalWorker.ts";
 import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
@@ -330,7 +331,13 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
-  Layer.provide(ApprovedSecretUse.layer.pipe(Layer.provide(layerThreadManagementProvided))),
+  Layer.provide(
+    ApprovedSecretUse.layer.pipe(
+      Layer.provide(
+        Layer.merge(layerThreadManagementProvided, layerProviderSessionManagerProvided),
+      ),
+    ),
+  ),
   Layer.provide(layerThreadManagementProvided),
   Layer.provide(ThreadCommandExecutor.layer),
 );
@@ -364,6 +371,9 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
 );
 const layerThreadPolicyContinuationWorkerProvided = ThreadPolicyContinuationWorker.layer.pipe(
   Layer.provide(layerOrchestratorProvided),
+);
+const layerThreadPolicyApprovalWorkerProvided = ThreadPolicyApprovalWorker.layer.pipe(
+  Layer.provide(Layer.merge(layerEventSink, ThreadCommandExecutor.layer)),
 );
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
@@ -483,6 +493,7 @@ export const layerProduction = Layer.mergeAll(
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),
+  layerThreadPolicyApprovalWorkerProvided,
   layerThreadPolicyContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { hasPendingPolicyApproval } from "@t3tools/client-runtime/thread-policy-approval";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   isBuiltinChatPolicy,
@@ -30,6 +31,10 @@ export function ThreadPolicyRecoveryNotice({
   const policy = useAtomValue(
     environmentThreadDetails.quietThreadAtom(threadRef),
     (thread) => thread?.projection.thread.policy,
+  );
+  const approvalsWaiting = useAtomValue(
+    environmentThreadDetails.quietThreadAtom(threadRef),
+    (thread) => hasPendingPolicyApproval(thread?.projection.turnItems),
   );
   const summary = threadPolicyOf({ policy });
   const result = useAtomValue(
@@ -78,6 +83,15 @@ export function ThreadPolicyRecoveryNotice({
             )
           : m(msg("Policy reset awaiting confirmation"))}
       </Text>
+      {unavailable && approvalsWaiting ? (
+        <Text fontSize={14} color={theme.warningForeground}>
+          {m(
+            msg(
+              "After the reset, messages waiting for approval can no longer be approved, but you can put them back in the composer.",
+            ),
+          )}
+        </Text>
+      ) : null}
       {error === null ? null : (
         <Text fontSize={13} color={theme.warningForeground}>
           {error}

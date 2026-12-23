@@ -1,8 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createThreadPolicyApprovalCommands } from "@t3tools/client-runtime/rpc/thread-policy-approvals";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { threadPolicyApprovalDisplay } from "@t3tools/client-runtime/thread-policy-approval";
+import {
+  heldApprovalMessageDisplay,
+  threadPolicyApprovalDisplay,
+} from "@t3tools/client-runtime/thread-policy-approval";
 import { CommandId, type ScopedThreadRef, type ThreadPolicyApproval } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -13,8 +17,10 @@ import { randomUUID } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { restoreHeldMessage } from "./restoreHeldMessage.ts";
 
 const commands = createThreadPolicyApprovalCommands(connectionAtomRuntime);
+const noHeldMessageAtom = Atom.make(AsyncResult.initial<null, never>());
 
 export function ThreadPolicyApprovalCard({
   threadRef,
@@ -35,6 +41,33 @@ export function ThreadPolicyApprovalCard({
   const local =
     environmentId === approval.scope.environmentId && threadId === approval.scope.threadId;
   const display = threadPolicyApprovalDisplay({ approval, state, local, permitted, failed }, m);
+  const heldResult = useAtomValue(
+    display.showsHeldMessage && environmentId === approval.scope.environmentId
+      ? commands.messageAtom({
+          environmentId,
+          input: { scope: approval.scope, proposalId: approval.id },
+        })
+      : noHeldMessageAtom,
+  );
+  const heldMessage = AsyncResult.getOrElse(heldResult, () => null);
+  const held = heldMessage === null ? null : heldApprovalMessageDisplay(heldMessage);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreNote, setRestoreNote] = useState<string | null>(null);
+  const restore = async () => {
+    if (heldMessage === null) return;
+    setRestoring(true);
+    setRestoreNote(null);
+    const note = await restoreHeldMessage(threadRef, {
+      ...heldMessage,
+      approvalId: approval.id,
+    }).then(
+      () => m(msg("The message is back in the composer.")),
+      (error: unknown) =>
+        error instanceof Error ? error.message : m(msg("Could not put the message back.")),
+    );
+    setRestoring(false);
+    setRestoreNote(note);
+  };
   const answer = async (decision: "approve" | "decline") => {
     if (!display.canRespond) return;
     const result = await runAtomCommand(appAtomRegistry, commands.respond, {
@@ -94,6 +127,29 @@ export function ThreadPolicyApprovalCard({
       <Text fontSize={14} color={theme.foreground}>
         {approval.summary}
       </Text>
+      {held === null ? (
+        heldResult._tag === "Failure" ? (
+          <Text fontSize={13} color={theme.muted}>
+            {m(msg("The message could not be loaded."))}
+          </Text>
+        ) : null
+      ) : (
+        <View
+          layout={{ gap: 4, padding: 12 }}
+          style={{ background: theme.subtle, cornerRadius: 12 }}
+        >
+          {held.text === "" ? null : (
+            <Text fontSize={14} color={theme.foreground}>
+              {held.text}
+            </Text>
+          )}
+          {held.attachmentNames.length === 0 ? null : (
+            <Text fontSize={13} color={theme.muted}>
+              {held.attachmentNames.join("\n")}
+            </Text>
+          )}
+        </View>
+      )}
       {display.message === null ? null : (
         <Text fontSize={13} color={theme.muted}>
           {display.message}
@@ -109,6 +165,22 @@ export function ThreadPolicyApprovalCard({
             </Pressable>
           ))}
         </View>
+      ) : null}
+      {restoreNote === null ? null : (
+        <Text fontSize={13} color={theme.muted}>
+          {restoreNote}
+        </Text>
+      )}
+      {display.endedUnsent && held?.restorable ? (
+        <Pressable
+          disabled={restoring}
+          onPress={() => void restore()}
+          layout={{ minHeight: 44, justifyContent: "center" }}
+        >
+          <Text fontSize={14} color={theme.foreground}>
+            {m(msg("Put back in composer"))}
+          </Text>
+        </Pressable>
       ) : null}
     </View>
   );
