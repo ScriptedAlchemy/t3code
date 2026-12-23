@@ -68,6 +68,7 @@ const makeClaude = Effect.gen(function* () {
   return {
     adapter,
     selection,
+    noEcho: fake.controller.emitAndWait(F.result({ result: "Built." })),
     prompts: () => fake.controller.offers().map((offer) => JSON.stringify(offer.message)),
     /** The result names no prompt, so nothing shows that Claude will still read a waiting steer. */
     endWithoutEcho: Effect.suspend(() =>
@@ -295,6 +296,32 @@ it.live.each(["claude", "codex"] as const)(
         }),
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live("reports an accepted steer once when Claude ends without an echo", () =>
+  Effect.gen(function* () {
+    const name = "claude-no-echo";
+    const cwd = yield* checkpointWorkspace(name);
+    const provider = yield* makeClaude;
+    yield* withHost(
+      name,
+      provider.adapter,
+      Effect.gen(function* () {
+        const host = yield* startRun(name, cwd, provider.selection);
+        yield* host.steer();
+        yield* host.worker.drain();
+        const ended = yield* host.runEnded("completed");
+        yield* provider.noEcho;
+        yield* Fiber.join(ended);
+        yield* host.settleQueue;
+        assert.deepEqual(yield* host.outcome, { runs: ["completed"], notices: 1 });
+        assert.lengthOf(
+          provider.prompts().filter((prompt) => prompt.includes(STEER)),
+          1,
+        );
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
 // regression: #560 a failed run cancelled the steer it was preparing and still showed it as sent.

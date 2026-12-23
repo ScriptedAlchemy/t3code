@@ -71,19 +71,25 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
-  it.effect.each(["is refused", "is unread", "loses its reply"] as const)(
+  it.effect.each(["is refused", "is unread", "is unconfirmed", "loses its reply"] as const)(
     "accounts once for a steer that %s when the user switches provider",
     (outcome) => {
       const t = Thread.ref(`switch-with-steer-${outcome.replaceAll(" ", "-")}`);
       const steered = /redirect the work/;
+      const uncertain = outcome === "loses its reply" || outcome === "is unconfirmed";
       return story(
         Story.runningTurn(t, "first"),
         Story.when(Thread.steer(t, "redirect the work")),
         Story.call(codex.steerTurn, { threadId: t }),
-        ...(outcome === "is unread"
+        ...(outcome === "is unread" || outcome === "is unconfirmed"
           ? [
               Story.succeed(codex.steerTurn),
-              Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+              Story.emit(
+                Provider.steerUpdated(t, {
+                  status: "pending",
+                  ...(outcome === "is unread" ? { declined: true } : {}),
+                }),
+              ),
             ]
           : []),
         Story.when(Thread.restart(t, "start over", { modelSelection: claudeModel })),
@@ -96,7 +102,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         Story.succeed(codex.unloadThread),
         Story.turnStarts(t, /start over/, { provider: claude }),
         Story.emit(Provider.turnCompleted(t)),
-        ...(outcome === "loses its reply"
+        ...(uncertain
           ? []
           : [
               // It runs on the provider it was sent to.
@@ -106,13 +112,13 @@ describe("Spec: Provider Switch & Context Handoff", () => {
               Story.emit(Provider.turnCompleted(t)),
             ]),
         Story.projection(t, ({ runs, turnItems }) => {
-          assert.lengthOf(runs, outcome === "loses its reply" ? 1 : 2);
+          assert.lengthOf(runs, uncertain ? 1 : 2);
           assert.lengthOf(
             turnItems.filter(
               (item) =>
                 item.type === "system_notice" && item.title === "Steer delivery not confirmed",
             ),
-            outcome === "loses its reply" ? 1 : 0,
+            uncertain ? 1 : 0,
           );
         }),
       );

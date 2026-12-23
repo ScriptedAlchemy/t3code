@@ -43,14 +43,18 @@ describe("Spec: Steering & Completion Races", () => {
       Story.call(Provider.steerTurn, { threadId: t1 }),
       Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
       Story.emit(Provider.turnFailed(t1, { message: "provider disconnected" })),
-      Story.runs(t1, ["failed", "queued:held"]),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.lengthOf(
+          p.turnItems.filter((item) => item.title === "Steer delivery not confirmed"),
+          1,
+        );
+      }),
 
       Story.when(Thread.send(t1, "retry")),
       Story.turnStarts(t1, "retry"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "follow-up"),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["failed", "completed", "completed"]),
+      Story.runs(t1, ["failed", "completed"]),
     );
   });
 
@@ -613,7 +617,7 @@ describe("Regressions: Steering & Stop Safety", () => {
   const story = Story.make({ name: "steering-stop-regressions" });
 
   it.effect(
-    "a restart delivers pending agent steers once and leaves the sender free to continue",
+    "a restart delivers explicitly declined agent steers once and leaves the sender free to continue",
     () => {
       const t = Thread.ref("restart-steers");
       const sender = {
@@ -626,7 +630,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.when(Thread.send(t, text, sender)),
         Story.call(Provider.steerTurn, { threadId: t }),
         Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+        Story.emit(Provider.steerUpdated(t, { status: "pending", declined: true })),
       ];
       return story(
         Story.runningTurn(t, "first"),
@@ -648,20 +652,25 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
-  it.effect("requeues an unread steer when the replacement drops its prompt", () => {
+  it.effect("reports a missing receipt when a replacement drops its prompt", () => {
     const t = Thread.ref("dropped-restart");
     return story(
       Story.runningTurn(t, "first"),
       Story.when(Thread.steer(t, "update")),
       Story.call(Provider.steerTurn, { threadId: t }),
       Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(t, { status: "pending" })),
+      Story.emit(Provider.steerUpdated(t, { status: "pending", declined: true })),
       Story.when(Thread.restart(t, "replacement")),
       Story.turnInterrupts(t),
       Story.turnStarts(t, "update\n\nreplacement"),
       Story.emit(Provider.turnInterrupted(t, { promptDropped: true })),
-      Story.turnStarts(t, /update$/),
-      Story.runs(t, ["interrupted", "running"]),
+      Story.runs(t, ["interrupted"]),
+      Story.projection(t, (p) => {
+        assert.lengthOf(
+          p.turnItems.filter((item) => item.title === "Steer delivery not confirmed"),
+          1,
+        );
+      }),
     );
   });
 
@@ -820,7 +829,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.when(Thread.steer(t1, "steer")),
         Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
         Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending", declined: true })),
         Story.when(Thread.queue(t1, "after", { modelSelection: altModel })),
 
         // Turn 1 ends without consuming the steer: "before" runs first, "steer" waits behind it on its own model.
@@ -845,7 +854,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.when(Thread.promoteQueued(t1, 0)),
         Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
         Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending", declined: true })),
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "steer"),
         Story.emit(Provider.turnCompleted(t1)),
@@ -867,7 +876,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.when(Thread.steer(t1, "steer")),
         Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
         Story.succeed(Provider.steerTurn),
-        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending", declined: true })),
         Story.when(Thread.queue(t1, "after", { modelSelection: altModel })),
 
         Story.emit(Provider.streamEnded(t1)),
