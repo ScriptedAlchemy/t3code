@@ -126,7 +126,7 @@ export function AddPluginSourceDialog({
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <div className="grid gap-3 text-sm">
+              <div className="grid gap-3 text-sm wrap-anywhere">
                 {step.kind === "url" ? (
                   <div className="grid gap-1.5">
                     <Label htmlFor={urlId}>

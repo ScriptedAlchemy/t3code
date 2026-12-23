@@ -286,7 +286,10 @@ function PluginSummary({
     ...pluginOrigin(catalog, plugin),
   ].filter((fact) => fact !== null);
   return (
-    <SettingsSearchTarget id="plugin-summary" className="space-y-4 rounded-xl outline-none">
+    <SettingsSearchTarget
+      id="plugin-summary"
+      className="space-y-4 rounded-xl wrap-anywhere outline-none"
+    >
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-3 sm:px-4">
         <div className="min-w-0 flex-1 basis-64 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -296,7 +299,7 @@ function PluginSummary({
             <PluginStateBadge plugin={plugin} />
           </div>
           <p className="text-pretty text-sm">{plugin.description}</p>
-          <p className="flex flex-wrap items-center gap-x-2 break-all text-xs text-muted-foreground">
+          <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
             {facts.join(" · ")}
             {homepage ? (
               <Button
@@ -777,7 +780,7 @@ function ProviderPluginOptions({
           plugin.usedBy.map(({ instanceId, name }) => (
             <SettingsRow
               key={instanceId}
-              className="relative pe-9 hover:bg-accent/30 sm:pe-10"
+              className="relative pe-9 wrap-anywhere hover:bg-accent/30 sm:pe-10"
               title={
                 <Link
                   to="/settings/providers"

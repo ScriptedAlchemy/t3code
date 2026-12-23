@@ -101,7 +101,7 @@ function PluginRow({
 }) {
   return (
     <SettingsRow
-      className="relative pe-9 hover:bg-accent/30 sm:pe-10"
+      className="relative pe-9 wrap-anywhere hover:bg-accent/30 sm:pe-10"
       title={
         <span className="flex flex-wrap items-center gap-2">
           <PluginIcon kind={kind} />
@@ -464,6 +464,7 @@ function SourceRow({
     });
   return (
     <SettingsRow
+      className="wrap-anywhere"
       title={
         <span className="flex flex-wrap items-center gap-1.5">
           {name}

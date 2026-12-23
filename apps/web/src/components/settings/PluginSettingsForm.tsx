@@ -450,6 +450,7 @@ function ListRow({
   const detail = canEdit && summary ? row.values[summary.key] : undefined;
   return (
     <SettingsRow
+      className="wrap-anywhere"
       title={name}
       description={
         typeof detail === "string" ? (
@@ -598,7 +599,7 @@ function RowForm({
         {field.description ? <DialogDescription>{field.description}</DialogDescription> : null}
       </DialogHeader>
       <DialogPanel>
-        <div className="grid gap-4">
+        <div className="grid gap-4 wrap-anywhere">
           {field.fields.map((entry, index) => {
             const id = `${formId}-${entry.key}`;
             const descriptionId = entry.description ? `${id}-description` : undefined;
