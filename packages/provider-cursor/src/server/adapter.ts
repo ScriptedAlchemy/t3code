@@ -3566,6 +3566,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         driver: CursorAgentSdk.CURSOR_PROVIDER,
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
+                        deliveryUnknown: false,
                         cause,
                       }),
                 ),

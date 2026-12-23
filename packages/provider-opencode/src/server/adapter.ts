@@ -2989,20 +2989,28 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           if (message.role === "assistant") {
             const usage = state.activeTurn?.usage;
             if (usage === undefined) return;
-            // Admission alone can precede a dropped prompt. An assistant step names the input it used.
+            // A step uses the observed user history through its parent. Never credit a
+            // later input or an unobserved admission merely because it was submitted first.
             const turn = state.activeTurn;
-            const steer = turn?.steerIds?.get(message.parentID);
-            if (turn !== null && turn.runId !== null && steer !== undefined) {
-              turn.steerIds?.delete(message.parentID);
-              yield* emitProviderEvent({
-                type: "steer.updated",
-                driver: OPENCODE_PROVIDER,
-                threadId: turn.threadId,
-                runId: turn.runId,
-                messageId: steer,
-                status: "completed",
-                atPromptStart: true,
-              });
+            if (turn?.runId != null && turn.steerIds?.size) {
+              const parent = state.userMessageIds.lastIndexOf(message.parentID);
+              for (const [id, steer] of turn.steerIds) {
+                if (
+                  id !== message.parentID &&
+                  (parent < 0 || state.userMessageIds.lastIndexOf(id, parent) < 0)
+                )
+                  continue;
+                turn.steerIds.delete(id);
+                yield* emitProviderEvent({
+                  type: "steer.updated",
+                  driver: OPENCODE_PROVIDER,
+                  threadId: turn.threadId,
+                  runId: turn.runId,
+                  messageId: steer,
+                  status: "completed",
+                  atPromptStart: true,
+                });
+              }
             }
             const prior = usage.assistantOwnershipByMessageId.get(message.id);
             const ownership =
@@ -5132,6 +5140,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 Effect.tapError((error) => {
                   if (!promptAdmissionIsCurrent(state, turn, generation)) return Effect.void;
                   if (isOpenCodePromptRejected(error) && !turn.admissionUncertain) {
+                    turn.steerIds?.delete(admissionMessageId);
                     return reconcilePromptAdmission(state, turn);
                   }
                   // OpenCode may have taken this or an earlier attempt: wait for its output or Stop.

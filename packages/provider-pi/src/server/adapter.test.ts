@@ -2562,6 +2562,93 @@ describe("PiAdapter", () => {
       }),
   );
 
+  piEach(
+    ["queued", "started", "handled", "consumed", "legacy", "early"] as const,
+    "confirms an ordinary Pi steer once before clean settlement (%s)",
+    (disposition) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const turn = yield* beginTurn(thread, fake);
+        fake.deferNextLifecycle("prompt");
+        const messageId = yield* turn.steer("Change course");
+        const prompt = yield* fake.takeRequest("prompt");
+        const read = {
+          type: "message_start",
+          message: { role: "user", content: [{ type: "text", text: "Change course" }] },
+        };
+        if (disposition === "early") yield* fake.emit(read);
+        yield* fake.emit(
+          pi.promptAck({
+            id: prompt["id"],
+            ...(disposition === "legacy" || disposition === "early"
+              ? {}
+              : { data: { disposition } }),
+          }),
+        );
+        if (disposition === "queued" || disposition === "legacy" || disposition === "started")
+          yield* fake.emit(read);
+        yield* fake.emitTurnEnd();
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(
+          harness
+            .eventsOf("steer.updated")
+            .filter((e) => e.status !== "pending")
+            .map((e) => [e.messageId, e.status, e.deliveryUnknown]),
+          [[messageId, "completed", undefined]],
+        );
+        assert.lengthOf(fake.requestsOf("prompt"), 2);
+      }),
+  );
+
+  piEach(
+    ["started", "queued", "legacy"] as const,
+    "does not credit an unrelated Pi user message (%s)",
+    (disposition) =>
+      Effect.gen(function* () {
+        const { fake, thread, harness } = yield* openPi();
+        const turn = yield* beginTurn(thread, fake);
+        fake.deferNextLifecycle("prompt");
+        yield* turn.steer("Change course");
+        const prompt = yield* fake.takeRequest("prompt");
+        yield* fake.emit(
+          pi.promptAck({
+            id: prompt["id"],
+            ...(disposition === "legacy" ? {} : { data: { disposition } }),
+          }),
+        );
+        yield* fake.emit({
+          type: "message_start",
+          message: { role: "user", content: "Other prompt" },
+        });
+        yield* fake.emitTurnEnd();
+        yield* turn.awaitTerminal();
+        assert.isFalse(harness.eventsOf("steer.updated").some((e) => e.status === "completed"));
+      }),
+  );
+
+  piTest(
+    "reports a missing steer attachment as unsent before writing Pi stdin",
+    Effect.gen(function* () {
+      const { fake, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      const error = yield* turn
+        .steer("see this", {
+          attachments: [
+            {
+              type: "image",
+              id: ChatAttachmentId.make("missing"),
+              name: "missing.png",
+              mimeType: "image/png",
+              sizeBytes: 10,
+            },
+          ],
+        })
+        .pipe(Effect.flip);
+      assert.lengthOf(fake.requestsOf("prompt"), 1);
+      assert.deepInclude(error, { _tag: "ProviderAdapterSteerRunError", deliveryUnknown: false });
+    }),
+  );
+
   piTest(
     "reports a failed Pi stdin write without claiming a refusal",
     Effect.gen(function* () {

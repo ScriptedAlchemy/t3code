@@ -815,6 +815,41 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("confirms only the injected Muse command once before a clean turn end", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      const messageId = yield* turn.steer("Focus on the parser");
+      const { commandId } = yield* fake.takeCall("turn/steer");
+      const item = {
+        kind: "userMessage",
+        turnId: nativeId,
+        text: "Focus on the parser",
+        status: "completed",
+        revision: 1,
+        steered: true,
+        commandId,
+        itemId: "user-1",
+      };
+      yield* fake.emit("item/completed", {
+        item: { ...item, commandId: "other", itemId: "other" },
+      });
+      yield* fake.emit("item/completed", { item });
+      yield* fake.emit("item/updated", { item: { ...item, revision: 2 } });
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+        [[messageId, "completed"]],
+      );
+      assert.lengthOf(
+        fake.calls.filter((c) => c.method === "turn/steer"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("steers only the active native turn and waits for confirmed interruption", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();

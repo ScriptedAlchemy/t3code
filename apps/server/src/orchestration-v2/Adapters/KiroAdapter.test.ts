@@ -474,46 +474,72 @@ const runningProviderTurnId = (event: ProviderAdapterEvent) =>
     : undefined;
 
 describe("KiroAdapter", () => {
-  it.effect("does not resend a steer after an undecodable Kiro acknowledgement", () =>
-    runKiroScript({
-      scenario: "steer-reply",
-      frames: [
-        ...openSessionFrames({
-          initialize: KIRO_V3_INITIALIZE,
-          configOptions: [modeOption, autopilotOption("on")],
-        }),
-        turnPrompt,
-        update({
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: "working" },
-        }),
-        outbound("_session/steer", { sessionId: SESSION_ID, message: "also test" }),
-        answer("_session/steer", { queued: true }),
-        answer("session/prompt", { stopReason: "end_turn" }),
-        ...closeSession,
-      ],
-      drive: ({ events, startTurn, steer }) =>
-        Effect.gen(function* () {
-          const running = yield* Deferred.make<ProviderTurnId>();
-          const done = yield* collectTurn(
-            events.pipe(
-              Stream.tap((event) => {
-                const id = runningProviderTurnId(event);
-                return id === undefined ? Effect.void : Deferred.succeed(running, id);
-              }),
-            ),
-          ).pipe(Effect.forkChild);
-          yield* startTurn;
-          const error = yield* Effect.flip(steer(yield* Deferred.await(running))).pipe(
-            Effect.orDie,
-          );
-          yield* Fiber.join(done);
-          assert.deepInclude(error, {
-            _tag: "ProviderAdapterSteerRunError",
-            deliveryUnknown: true,
-          });
-        }),
-    }).pipe(Effect.provide(testLayer)),
+  it.effect.each(["injected", "undecodable"] as const)(
+    "settles the Kiro steer once after an %s response",
+    (outcome) =>
+      runKiroScript({
+        scenario: "steer-reply",
+        frames: [
+          ...openSessionFrames({
+            initialize: KIRO_V3_INITIALIZE,
+            configOptions: [modeOption, autopilotOption("on")],
+          }),
+          turnPrompt,
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "working" },
+          }),
+          outbound("_session/steer", { sessionId: SESSION_ID, message: "also test" }),
+          answer(
+            "_session/steer",
+            outcome === "injected" ? { queued: true, messageId: "steer-1" } : { queued: true },
+          ),
+          ...(outcome === "injected"
+            ? [
+                update({
+                  sessionUpdate: "session_info_update",
+                  _meta: { kiro: { kind: "steering_injected", messageId: "steer-1" } },
+                }),
+                update({
+                  sessionUpdate: "session_info_update",
+                  _meta: { kiro: { kind: "steering_cleared" } },
+                }),
+              ]
+            : []),
+          answer("session/prompt", { stopReason: "end_turn" }),
+          ...closeSession,
+        ],
+        drive: ({ events, startTurn, steer }) =>
+          Effect.gen(function* () {
+            const running = yield* Deferred.make<ProviderTurnId>();
+            const done = yield* collectTurn(
+              events.pipe(
+                Stream.tap((event) => {
+                  const id = runningProviderTurnId(event);
+                  return id === undefined ? Effect.void : Deferred.succeed(running, id);
+                }),
+              ),
+            ).pipe(Effect.forkChild);
+            yield* startTurn;
+            const send = steer(yield* Deferred.await(running));
+            if (outcome === "injected") yield* send;
+            else
+              assert.deepInclude(yield* Effect.flip(send).pipe(Effect.orDie), {
+                _tag: "ProviderAdapterSteerRunError",
+                deliveryUnknown: true,
+              });
+            const result = yield* Fiber.join(done);
+            assert.equal(terminalStatus(result), "completed");
+            assert.deepEqual(
+              result.flatMap((e) =>
+                e.type === "steer.updated" && e.status !== "pending"
+                  ? [[e.status, e.deliveryUnknown]]
+                  : [],
+              ),
+              outcome === "injected" ? [["completed", undefined]] : [],
+            );
+          }),
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.effect("opens a session and refuses compaction on a deployment with no Kiro extensions", () =>

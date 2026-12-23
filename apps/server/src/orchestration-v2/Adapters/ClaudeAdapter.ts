@@ -16716,6 +16716,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       driver: CLAUDE_PROVIDER,
                       providerThreadId: turnInput.providerThread.id,
                       providerTurnId: turnInput.providerTurnId,
+                      deliveryUnknown: false,
                       cause,
                     }),
               ),

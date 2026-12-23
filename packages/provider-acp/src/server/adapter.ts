@@ -13854,14 +13854,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const steerId = yield* steering
                 .send(runtime, context.nativeThreadId, steerText, images)
                 .pipe(
-                  // Only the agent's own error reply proves that it did not take the steer.
+                  // Invalid request, unknown method and invalid params reject the call
+                  // before dispatch. ACP also wraps failed extension replies as -32603.
                   Effect.mapError((cause) => {
                     const target = {
                       driver,
                       providerThreadId: turnInput.providerThread.id,
                       providerTurnId: turnInput.providerTurnId,
                     };
-                    return cause._tag === "AcpRequestError"
+                    return cause._tag === "AcpRequestError" &&
+                      (cause.code === -32600 || cause.code === -32601 || cause.code === -32602)
                       ? new ProviderAdapter.ProviderAdapterSteerDeclinedError(target)
                       : new ProviderAdapter.ProviderAdapterSteerRunError({
                           ...target,

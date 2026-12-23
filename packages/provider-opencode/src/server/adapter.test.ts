@@ -2681,6 +2681,46 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  it.effect(
+    "confirms both observed OpenCode steers through one assistant parent before clean end",
+    () =>
+      Effect.gen(function* () {
+        const ids: string[] = [];
+        const { harness, thread, push } = yield* openHarness({
+          suffix: "steer-batch",
+          session: {
+            status: async () => ok({ root: { type: "busy" } }),
+            promptAsync: async (i: { messageID: string }) => {
+              ids.push(i.messageID);
+              return ok(true);
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("hello");
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* push(ev.user(ids[0]!, "root", now));
+        yield* turn.awaitStarted();
+        const first = yield* turn.steer("one");
+        yield* push(ev.user(ids[1]!, "root", now + 1));
+        const second = yield* turn.steer("two");
+        yield* push(
+          ev.user(ids[2]!, "root", now + 2),
+          ev.asst("step", "root", ids[2]),
+          ev.asst("step", "root", ids[2], now + 3),
+          ev.status("idle"),
+        );
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(
+          harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]),
+          [
+            [first, "completed"],
+            [second, "completed"],
+          ],
+        );
+        assert.lengthOf(ids, 3);
+      }),
+  );
+
   it.effect.each(["refuses", "accepts, then its reply is lost", 502, 503, 504] as const)(
     "says whether a steer can be sent again when OpenCode %s it",
     (outcome) =>

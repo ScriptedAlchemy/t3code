@@ -1783,7 +1783,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           Prompt: "Paint the scooter",
         }),
       );
-      yield* turn.steer("Use opus subagents from now on");
+      const steerId = yield* turn.steer("Use opus subagents from now on");
       assert.equal(agy.controller().cancels(), 0);
       assert.lengthOf(agy.prompts, 2);
       assert.deepEqual(agy.prompts[1]!.prompt, [
@@ -1797,6 +1797,14 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       yield* agy.send(AGY_USAGE);
       yield* agy.releaseSteer;
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        agy.harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.status !== "pending")
+          .map((e) => [e.messageId, e.status, e.deliveryUnknown]),
+        [[steerId, "completed", undefined]],
+      );
+      assert.lengthOf(agy.prompts, 2);
       assert.include(agy.harness.assistantText(turn), "Switching to opus subagents.");
       assert.equal(
         agy.harness

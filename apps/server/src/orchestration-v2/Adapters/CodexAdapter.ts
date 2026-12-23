@@ -10416,6 +10416,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         driver: CODEX_PROVIDER,
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
+                        deliveryUnknown: false,
                         cause,
                       }),
                 ),

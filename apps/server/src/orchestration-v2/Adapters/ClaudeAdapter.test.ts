@@ -4061,6 +4061,30 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("confirms one echoed Claude steer before a clean turn end", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const turn = yield* h.startTurn("Run the build.");
+      const id = MessageId.make("message-steer-echo");
+      yield* h.steerTurn(turn, "Check tests too.", { messageId: id });
+      yield* h.claude.emitAndWait(
+        F.assistantText("Tests passed.", { userMessageUuids: [h.claude.promptUuid(1)] }),
+      );
+      yield* h.claude.emitAndWait(
+        F.result({ result: "Done.", userMessageUuid: h.claude.promptUuid(1) }),
+      );
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      assert.lengthOf(h.claude.offers(), 2);
+      assert.deepEqual(
+        h.harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.status !== "pending")
+          .map((e) => [e.messageId, e.status, e.deliveryUnknown]),
+        [[id, "completed", undefined]],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps a failed offer uncertain once Claude has committed it", () =>
     Effect.gen(function* () {
       let committed = false;

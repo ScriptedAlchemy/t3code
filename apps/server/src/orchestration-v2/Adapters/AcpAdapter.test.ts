@@ -5045,44 +5045,59 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["refuses it", "never answers"] as const)(
-    "says whether a native steer can be sent again when the agent %s",
-    (outcome) =>
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<void>();
-        const acp = yield* openAcpHarness({
-          flavor: {
-            capabilities: {
-              ...AcpProviderCapabilities,
-              turns: { ...AcpProviderCapabilities.turns, supportsActiveSteering: true },
-            },
-            steering: {
-              send: () =>
-                Effect.fail(
-                  outcome === "refuses it"
-                    ? acpRequestError({
-                        code: -32603,
-                        message: "Steering rejected",
-                        method: "_test/steer",
-                      })
-                    : new EffectAcpErrors.AcpInputStreamEndedError({}),
-                ),
-            },
+  it.effect.each([
+    "refuses it",
+    "never answers",
+    "fails the extension",
+    "returns an internal error",
+  ] as const)("says whether a native steer can be sent again when the agent %s", (outcome) =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const acp = yield* openAcpHarness({
+        flavor: {
+          capabilities: {
+            ...AcpProviderCapabilities,
+            turns: { ...AcpProviderCapabilities.turns, supportsActiveSteering: true },
           },
-          runtime: {
-            onPrompt: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+          steering: {
+            send: () =>
+              Effect.fail(
+                outcome === "refuses it"
+                  ? acpRequestError({
+                      code: -32602,
+                      message: "Steering rejected",
+                      method: "_test/steer",
+                    })
+                  : outcome === "fails the extension"
+                    ? EffectAcpErrors.AcpRequestError.fromExtensionResponseFailure(
+                        "_test/steer",
+                        1,
+                        "lost reply",
+                      )
+                    : outcome === "returns an internal error"
+                      ? acpRequestError({
+                          code: -32603,
+                          message: "Internal error",
+                          method: "_test/steer",
+                        })
+                      : new EffectAcpErrors.AcpInputStreamEndedError({}),
+              ),
           },
+        },
+        runtime: {
+          onPrompt: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+        },
+      });
+      const turn = yield* acp.thread.startTurn("Work");
+      yield* Deferred.await(started);
+      const error = yield* turn.steer("Change course").pipe(Effect.flip);
+      if (outcome === "refuses it") assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+      else
+        assert.deepInclude(error, {
+          _tag: "ProviderAdapterSteerRunError",
+          deliveryUnknown: true,
         });
-        const turn = yield* acp.thread.startTurn("Work");
-        yield* Deferred.await(started);
-        const error = yield* turn.steer("Change course").pipe(Effect.flip);
-        if (outcome === "refuses it") assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
-        else
-          assert.deepInclude(error, {
-            _tag: "ProviderAdapterSteerRunError",
-            deliveryUnknown: true,
-          });
-      }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect(

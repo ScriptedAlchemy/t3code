@@ -1435,6 +1435,32 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("reports a missing attachment before Codex turn/steer as unsent", () =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "steer-missing-image",
+        client: { onTurnStart: () => Effect.never },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      const error = yield* turn
+        .steer("see this", {
+          attachments: [
+            {
+              type: "image",
+              id: "missing",
+              name: "missing.png",
+              mimeType: "image/png",
+              sizeBytes: 10,
+            },
+          ],
+        })
+        .pipe(Effect.flip);
+      assert.isFalse(controller.requests().some((r) => r.method === "turn/steer"));
+      assert.deepInclude(error, { _tag: "ProviderAdapterSteerRunError", deliveryUnknown: false });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "a steer changing the service tier still steers when Codex rejects settings update",
     () =>
@@ -1612,6 +1638,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         );
       }
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
+      if (scenario.recorded)
+        assert.isTrue(
+          harness.eventsOf("steer.updated").every((e) => !e.deliveryUnknown && !e.declined),
+        );
       const late = yield* turn.steer("Too late.").pipe(Effect.flip);
       assert.equal(late._tag, "ProviderAdapterSteerDeclinedError");
       assert.deepEqual(

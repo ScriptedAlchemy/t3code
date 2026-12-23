@@ -2697,6 +2697,33 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("confirms one delivered OpenCode 2 steer before a clean turn end", () =>
+    Effect.gen(function* () {
+      const prompts: unknown[] = [];
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...steerSeq(STEER_ID, "follow up"),
+          delivered(STEER_ID),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const turn = yield* thread.startTurn("hi");
+      const id = yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(prompts, 2);
+      assert.deepEqual(
+        harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.status !== "pending")
+          .map((e) => [e.messageId, e.status, e.deliveryUnknown]),
+        [[id, "completed", undefined]],
+      );
+    }),
+  );
+
   it.effect("keeps a lost reply uncertain after turn end without sending again", () =>
     Effect.gen(function* () {
       const prompts: unknown[] = [];

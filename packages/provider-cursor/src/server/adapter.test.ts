@@ -1813,6 +1813,40 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("confirms one Cursor delivery before a clean turn end", () =>
+    Effect.gen(function* () {
+      const finished = yield* Deferred.make<ReturnType<typeof cursorRunResult>>();
+      const sent: string[] = [];
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-steer",
+        onSend: ({ agentId }) =>
+          Effect.succeed({
+            agentId,
+            runId: "native-cursor-steer-run",
+            wait: Deferred.await(finished),
+            cancel: Effect.void,
+            steer: (text) =>
+              Effect.sync(() => {
+                sent.push(text);
+                return "complete_delivered" as const;
+              }),
+          }),
+      });
+      const turn = yield* thread.startTurn("Review the code.");
+      const id = yield* turn.steer("Check tests too.");
+      yield* Deferred.succeed(
+        finished,
+        cursorRunResult("finished", { id: "native-cursor-steer-run" }),
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(sent, ["Check tests too."]);
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status, e.deliveryUnknown]),
+        [[id, "completed", undefined]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect(
     "rewrites skills on live steers and returns a decline without waiting for completion",
     () =>
