@@ -254,9 +254,6 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
   return {
     layer: ProviderAdapterRegistry.layerSingle(adapter),
     finish,
-    /** Reports that a steer is no longer waiting: the agent read it, or never took it. */
-    settleSteer: (input: ProviderAdapter.ProviderAdapterSteerInput) =>
-      reportSteer(input, "completed"),
     exactCalls,
     genericCalls,
   };

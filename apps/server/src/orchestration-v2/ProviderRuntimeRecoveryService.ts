@@ -205,8 +205,8 @@ export const make = Effect.gen(function* () {
   };
 
   /**
-   * A run is marked running before its provider accepts the prompt, so only a provider turn of
-   * one of its attempts proves the prompt arrived. Recovery treats the others as never started.
+   * No recorded provider turn means no acknowledgement. Keep the original stored status for
+   * delivery decisions: running already crossed the point where the prompt could be sent.
    */
   const rewindUnacceptedRuns = Effect.fn("ProviderRuntimeRecoveryService.rewindUnacceptedRuns")(
     function* (stored: ProjectionStore.ProjectionRuntimeRecoveryState) {
@@ -490,9 +490,15 @@ export const make = Effect.gen(function* () {
           )
           .map((message) => message.id),
       );
-      // A saved user message the provider never accepted stays available through the held queue.
-      const retryableRuns = unstartedRuns.filter((run) =>
-        retryableMessageIds.has(run.userMessageId),
+      // Only the persisted pre-handover state proves a typed message was never sent.
+      // A lost acknowledgement must not put a second copy in the held queue.
+      const unconfirmed = new Set(
+        stored.runs.flatMap((run) =>
+          run.status === "running" && retryableMessageIds.has(run.userMessageId) ? [run.id] : [],
+        ),
+      );
+      const retryableRuns = unstartedRuns.filter(
+        (run) => retryableMessageIds.has(run.userMessageId) && !unconfirmed.has(run.id),
       );
       // Nobody reviews a delegated, agent-sent or scheduled prompt, or a restart continuation, so
       // it is sent again instead. The same run keeps its pending context handoff.
@@ -606,12 +612,12 @@ export const make = Effect.gen(function* () {
         }
       }
       const retryableItems =
-        retryableRuns.length === 0
+        retryableRuns.length === 0 && unconfirmed.size === 0
           ? []
           : (yield* projections
               .getThreadRecords(projection.thread.id, ["turnItems"], {
                 turnItemTypes: ["user_message"],
-                turnItemRunIds: retryableRuns.map((run) => run.id),
+                turnItemRunIds: [...retryableRuns.map((run) => run.id), ...unconfirmed],
               })
               .pipe(
                 Effect.mapError(
@@ -631,14 +637,17 @@ export const make = Effect.gen(function* () {
           threadId: projection.thread.id,
           ...(item.runId === null ? {} : { runId: item.runId }),
           occurredAt: now,
-          payload: {
-            ...item,
-            inputIntent: "queued_turn",
-            status: "pending",
-            startedAt: null,
-            completedAt: null,
-            updatedAt: now,
-          },
+          payload:
+            item.runId !== null && unconfirmed.has(item.runId)
+              ? cancelledItem(item, now)
+              : {
+                  ...item,
+                  inputIntent: "queued_turn",
+                  status: "pending",
+                  startedAt: null,
+                  completedAt: null,
+                  updatedAt: now,
+                },
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
@@ -871,6 +880,9 @@ export const make = Effect.gen(function* () {
         }
         // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain.
         if (run.status === "queued" || unsentResumeRunIds.includes(run.id)) continue;
+        const uncertainPrompt = unconfirmed.has(run.id)
+          ? queuedMessages.find((message) => message.id === run.userMessageId)
+          : undefined;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -891,12 +903,18 @@ export const make = Effect.gen(function* () {
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
             status: "completed",
-            title: trigger === "startup" ? "Server restarted" : "Server shut down",
+            title: uncertainPrompt
+              ? "Message delivery not confirmed"
+              : trigger === "startup"
+                ? "Server restarted"
+                : "Server shut down",
             startedAt: now,
             completedAt: now,
             updatedAt: now,
             type: "system_notice",
-            message: detail,
+            message: uncertainPrompt
+              ? `Resend your message if the agent does not act on it. The connection failed before the agent confirmed it, so it was not sent again: "${uncertainPrompt.text}"`
+              : detail,
           },
         });
       }

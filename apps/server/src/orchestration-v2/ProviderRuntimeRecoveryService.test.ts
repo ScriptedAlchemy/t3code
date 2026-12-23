@@ -557,6 +557,7 @@ it.effect.each([
     scenario === "running-delegated" ||
     scenario === "running-delegated-shut-down";
   const terminalized =
+    scenario === "running" ||
     status === "preparing" ||
     scenario === "starting-own-request" ||
     scenario === "starting-steered" ||
