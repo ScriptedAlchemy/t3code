@@ -41,6 +41,12 @@ export const threadCodePluginId = Effect.map(
   (environment) => environment.T3CODE_THREAD_CODE_PLUGIN?.trim() || undefined,
 );
 
+/** An installed feature that supplies the pstack pack instead of the bundled one. */
+export const pstackPluginId = Effect.map(
+  HostProcess.Environment,
+  (environment) => environment.T3CODE_PSTACK_PLUGIN?.trim() || undefined,
+);
+
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 export type RuntimeMode = typeof RuntimeMode.Type;
 
