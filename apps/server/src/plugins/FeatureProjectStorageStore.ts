@@ -20,6 +20,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -63,8 +64,8 @@ export class ProjectStorageWorker extends Context.Service<
   }
 >()("t3/plugins/FeatureProjectStorageStore/ProjectStorageWorker") {}
 
-const COMMIT_WAIT_MS = 5_000;
-const commitWaits = new WeakMap<Scope.Scope, { readonly since: number; waiting: number }>();
+const COMMIT_WAIT_NANOS = 5_000_000_000n;
+const commitWaits = new WeakMap<Scope.Scope, { readonly since: bigint; waiting: number }>();
 
 /**
  * Lets ending work wait for its COMMIT, but not on a stuck database. A plugin's scope ends its work
@@ -76,12 +77,13 @@ export const waitForCommit = (
   onStuck: Effect.Effect<void>,
 ) =>
   Effect.acquireUseRelease(
-    Effect.map(Clock.currentTimeMillis, (now) => {
+    // Monotonic, so changing the computer's clock neither restarts nor cuts short the wait.
+    Effect.map(Clock.monotonicTimeNanos, (now) => {
       const wait = commitWaits.get(plugin) ?? { since: now, waiting: 0 };
       wait.waiting += 1;
       commitWaits.set(plugin, wait);
-      const left = wait.since + COMMIT_WAIT_MS - now;
-      return { wait, left: Math.min(COMMIT_WAIT_MS, Math.max(0, left)) };
+      const left = wait.since + COMMIT_WAIT_NANOS - now;
+      return { wait, left: Duration.nanos(left > 0n ? left : 0n) };
     }),
     ({ left }) => Effect.timeoutOrElse(settled, { duration: left, orElse: () => onStuck }),
     ({ wait }) =>
@@ -133,7 +135,7 @@ export const trackCommitsByOwner = () => {
           pending.set(owner, tracked);
           return () => {
             settle();
-            if (!commits.pending()) pending.delete(owner);
+            if (!commits.pending() && pending.get(owner) === tracked) pending.delete(owner);
           };
         },
       };

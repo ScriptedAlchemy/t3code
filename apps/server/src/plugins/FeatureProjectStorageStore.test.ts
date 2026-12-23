@@ -7,7 +7,9 @@ import {
   type FeatureProjectStorageCommit,
 } from "@t3tools/plugin-api/feature-project-storage";
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
@@ -680,14 +682,22 @@ describe("FeatureProjectStorageStore", () => {
       ),
   );
 
+  /** Never settles while a test runs, and never keeps a failed one from ending. */
+  const releasedAtEnd = Effect.gen(function* () {
+    const release = yield* Deferred.make<void>();
+    yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
+    return release;
+  });
+
   it.effect("everything a closing plugin waits for shares one five-second limit", () =>
     Effect.gen(function* () {
       const plugin = yield* Scope.make("sequential");
       const stuck: Array<string> = [];
+      const release = yield* releasedAtEnd;
       const wait = (name: string) =>
         ProjectStorage.waitForCommit(
           plugin,
-          Effect.never,
+          Deferred.await(release),
           Effect.sync(() => stuck.push(name)),
         );
       // A wait that has ended does not shorten a later one while the plugin stays on.
@@ -711,4 +721,54 @@ describe("FeatureProjectStorageStore", () => {
       expect(stuck.toSorted()).toEqual(["command", "earlier", "late command", "task", "worker"]);
     }),
   );
+
+  it.effect.each(["back", "forward"] as const)(
+    "a wall clock that steps %s does not change how long a closing plugin waits",
+    (direction) =>
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        const plugin = yield* Scope.make("sequential");
+        const release = yield* releasedAtEnd;
+        const step = (direction === "back" ? -1 : 1) * 3_600_000;
+        let offset = 0;
+        const stepped: Clock.Clock = Object.assign(Object.create(clock), {
+          currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + offset,
+          currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now + offset),
+        });
+        let left = 0;
+        const wait = ProjectStorage.waitForCommit(
+          plugin,
+          Deferred.await(release),
+          Effect.sync(() => {
+            left += 1;
+            offset = step;
+          }),
+        );
+        for (let index = 0; index < 4; index++) yield* Scope.addFinalizer(plugin, wait);
+        const closing = yield* Scope.close(plugin, Exit.void).pipe(
+          Effect.provideService(Clock.Clock, stepped),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 second");
+        offset = step;
+        yield* TestClock.adjust("3 seconds");
+        expect(left).toBe(0);
+        yield* TestClock.adjust("1 second");
+        expect(left).toBe(4);
+        expect(closing.pollUnsafe()).toBeDefined();
+      }),
+  );
+
+  it("a tracker that settles late leaves another tracker of the same owner alone", () => {
+    const commits = ProjectStorage.trackCommitsByOwner();
+    const earlier = commits.forOwner("worker");
+    const later = commits.forOwner("worker");
+    expect(later).not.toBe(earlier);
+    const settleEarlier = earlier.claim();
+    const settleLater = later.claim();
+    settleEarlier();
+    expect(commits.forOwner("worker")).toBe(later);
+    settleLater();
+    expect(commits.pendingOwners()).toEqual([]);
+  });
 });

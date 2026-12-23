@@ -46,16 +46,18 @@ const orchestrationRequired = new OrchestratorMcpFailure({
   message: "Feature tools require orchestration access.",
 });
 
+const callerRequired = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message: "Feature tools require an authenticated MCP caller.",
+});
+
 const requireFeatureCaller = Effect.fn("FeatureMcpTool.requireCaller")(function* () {
   const invocation = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
     Effect.mapError(() => orchestrationRequired),
   );
   const sessionId = invocation.client?.sessionId ?? invocation.thread?.providerSessionId;
   if (!sessionId || (invocation.isSessionCurrent && !(yield* invocation.isSessionCurrent)))
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: "Feature tools require an authenticated MCP caller.",
-    });
+    return yield* callerRequired;
   return { invocation, sessionId };
 });
 
@@ -452,7 +454,7 @@ export const make = (
               code: "unavailable",
               retryable: false,
             });
-          return yield* dispatch
+          const answer = yield* dispatch
             .invokeCommandTool(
               {
                 name: tool.name,
@@ -472,7 +474,12 @@ export const make = (
                 scopes: [AuthOrchestrationOperateScope],
               },
             )
-            .pipe(Effect.provideService(DomainCommit.DomainCommit, commits));
+            .pipe(Effect.provideService(DomainCommit.DomainCommit, commits), Effect.result);
+          // Revoking a session is how its permission ends. The command may be saved, and the same
+          // command ID returns its answer to a caller who is signed in.
+          if (invocation.isSessionCurrent && !(yield* invocation.isSessionCurrent))
+            return yield* callerRequired;
+          return yield* Effect.fromResult(answer);
         }
         const bound = linked ? undefined : yield* bindPeerReads(binding, threadId, peerTargets);
         const peer = linked ? ({ mode: "incoming" } as const) : bound?.peer;
