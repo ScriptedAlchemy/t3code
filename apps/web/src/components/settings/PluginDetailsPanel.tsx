@@ -777,7 +777,7 @@ function ProviderPluginOptions({
           plugin.usedBy.map(({ instanceId, name }) => (
             <SettingsRow
               key={instanceId}
-              className="relative hover:bg-accent/30"
+              className="relative pe-9 hover:bg-accent/30 sm:pe-10"
               title={
                 <Link
                   to="/settings/providers"
@@ -787,10 +787,11 @@ function ProviderPluginOptions({
                   className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
                 >
                   {name}
+                  <ChevronRightIcon
+                    aria-hidden
+                    className="absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:end-4"
+                  />
                 </Link>
-              }
-              control={
-                <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
               }
             />
           ))

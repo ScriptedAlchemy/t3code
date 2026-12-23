@@ -101,7 +101,7 @@ function PluginRow({
 }) {
   return (
     <SettingsRow
-      className="relative hover:bg-accent/30"
+      className="relative pe-9 hover:bg-accent/30 sm:pe-10"
       title={
         <span className="flex flex-wrap items-center gap-2">
           <PluginIcon kind={kind} />
@@ -112,6 +112,10 @@ function PluginRow({
             className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
           >
             {title}
+            <ChevronRightIcon
+              aria-hidden
+              className="absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:end-4"
+            />
           </Link>
           {badge}
         </span>
@@ -119,10 +123,7 @@ function PluginRow({
       description={description}
       status={status}
       control={
-        <>
-          <div className="relative flex items-center gap-2 empty:hidden">{children}</div>
-          <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        </>
+        children ? <div className="relative flex items-center gap-2">{children}</div> : undefined
       }
     />
   );
