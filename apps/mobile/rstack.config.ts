@@ -4,7 +4,7 @@ import type { RstestConfig } from "@rstest/core";
 import { define } from "rstack";
 import { defineInlineProject } from "rstack/test";
 
-import { sharedConfig } from "../../rstack.shared.ts";
+import { sharedConfig, sharedTest } from "../../rstack.shared.ts";
 
 const reactTests = [
   "src/features/connection/LinkedEnvironmentsSection.test.tsx",
@@ -77,12 +77,11 @@ const reactTests = [
 
 const fromMobile = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url));
 const require = NodeModule.createRequire(import.meta.url);
-const sharedTest = sharedConfig.test as RstestConfig;
 const expoLinkingPackage = require.resolve("expo-linking/package.json");
 const resolve = {
   ...sharedTest.resolve,
   alias: {
-    ...sharedTest.resolve?.alias,
+    ...sharedTest.resolve.alias,
     // The testing entry renders English without loading React Native.
     "gt-react-native$": require.resolve("gt-react-native/testing"),
     // Workspace selection mocks the same peer that Expo Linking resolves for createURL.

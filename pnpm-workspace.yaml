@@ -367,6 +367,8 @@ peerDependencyRules:
     "ws@7>utf-8-validate": "6"
     # blume 2.2.7 pins oxc-transform-react 0.145 beside a plugin-react that asks for 0.152+.
     "@vitejs/plugin-react>oxc-transform-react": "0.145"
+    # rstack pins the Rstest 1.0 release candidate; effect-rstest 1.0.0 still asks for <0.13.
+    "effect-rstest>@rstest/core": "1.0.0-rc.1"
 
 # pnpm 12 links agent skills that dependencies ship into .claude/skills once
 # approved. We curate our own skills, so deny these to keep installs quiet.
@@ -378,6 +380,8 @@ permissions:
   expo-sqlite:
     skills: false
   nitro-ui-cli:
+    skills: false
+  rstack:
     skills: false
 
 # @cursor/sdk finds its platform package (sandbox helper, rg, tree-sitter) by

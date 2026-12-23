@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Rstack loads test configuration before the test runtime.
 import * as NodePath from "node:path";
 import { define } from "rstack";
-import { sharedConfig, TEST_EXCLUDE } from "./rstack.shared.ts";
+import { sharedConfig, sharedTest, TEST_EXCLUDE } from "./rstack.shared.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 
 const packageProjects = [
@@ -33,6 +33,7 @@ if (NodePath.relative(import.meta.dirname, process.cwd()) === "") {
       ...(!owners || owners.has("root")
         ? [
             {
+              ...sharedTest,
               name: "root",
               exclude: [
                 ...TEST_EXCLUDE,

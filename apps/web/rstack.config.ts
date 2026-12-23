@@ -3,7 +3,7 @@ import * as NodeURL from "node:url";
 import { pluginReact } from "@rsbuild/plugin-react";
 import { define } from "rstack";
 import { defineInlineProject } from "rstack/test";
-import { sharedConfig, TEST_EXCLUDE } from "../../rstack.shared.ts";
+import { sharedTest, TEST_EXCLUDE } from "../../rstack.shared.ts";
 import { pluginQueryImports } from "./rsbuild/assets.ts";
 import { publicEnvDefine } from "./rsbuild/publicEnv.ts";
 // Vite's `?raw` and `?inline` work on any file; Rsbuild's cover only its known asset types.
@@ -34,10 +34,6 @@ function pluginViteQueryImports(): RsbuildPlugin {
   };
 }
 
-// Inline projects do not inherit root test settings, so the project takes the shared ones itself.
-const shared = sharedConfig.test;
-const { env, retry } = typeof shared === "object" && !("then" in shared) ? shared : {};
-
 // Vitest's `define` of `import.meta.env.*` stayed overridable by `stubEnv`; Rstest reads them from
 // the environment, so a build-time define would pin each value.
 const publicEnv = Object.fromEntries(
@@ -51,8 +47,8 @@ const unitProject = defineInlineProject({
   name: "unit",
   extends: {},
   testEnvironment: "node",
-  env: { ...env, ...publicEnv },
-  retry,
+  env: { ...sharedTest.env, ...publicEnv },
+  retry: sharedTest.retry,
   include: ["src/**/*.test.{ts,tsx}"],
   exclude: [...TEST_EXCLUDE, "src/**/*.browser.test.{ts,tsx}"],
   hookTimeout: 15_000,

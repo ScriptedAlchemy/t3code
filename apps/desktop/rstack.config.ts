@@ -7,9 +7,6 @@ const shared = {
   // The Windows lane runs workspace suites concurrently; filesystem-heavy
   // desktop integration tests can exceed the default timeout there.
   testTimeout: 15_000,
-  // `require("electron")` downloads a missing binary, so concurrent workers race to
-  // extract it into the same dist/. Install it once before any worker starts.
-  globalSetup: ["./scripts/ensure-electron-runtime.mjs"],
 };
 
 define.extends([sharedConfig]);
@@ -19,6 +16,9 @@ define.test({
     defineInlineProject({
       ...shared,
       name: "unit",
+      // `require("electron")` downloads a missing binary, so concurrent workers race to extract it
+      // into the same dist/. Only this project installs it: Rstest runs each project's globalSetup.
+      globalSetup: ["./scripts/ensure-electron-runtime.mjs"],
       output: {
         // @clerk/electron imports electron by name and electron-updater requires it natively;
         // bundle them so rs.mock("electron") and the hoisted require.cache stub reach them.
