@@ -118,6 +118,8 @@ export const scheduledTaskIdForCommand = (commandId: CommandId) =>
   ScheduledTaskId.make(`scheduled-task:${commandId}`);
 const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime, trigger: string) =>
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
+/** Marks which task a run key was used for. The key's own receipt says when that run started. */
+const runKeyFor = (key: CommandId, taskId: ScheduledTaskId) => CommandId.make(`${key}:${taskId}`);
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
@@ -402,6 +404,21 @@ export class ScheduledTaskService extends Context.Service<
       input: ScheduledTaskRunNowInput,
     ) => Effect.Effect<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
+      ScheduledTaskError
+    >;
+    /**
+     * `runNow` for an agent's request key: a retry returns the first firing and starts nothing.
+     * `threadId` is null when that firing did not start.
+     */
+    readonly runNowOnce: (
+      input: ScheduledTaskRunNowInput & { readonly commandId: CommandId },
+    ) => Effect.Effect<
+      | {
+          readonly outcome: "ran";
+          readonly task: ScheduledTask;
+          readonly threadId: ThreadId | null;
+        }
+      | { readonly outcome: "different" | "unknown" },
       ScheduledTaskError
     >;
     readonly rotateWebhookToken: (
@@ -968,19 +985,22 @@ export const layer = Layer.effect(
       projectId: ProjectId,
       taskId: ScheduledTaskId,
       now: DateTime.DateTime,
+      commandType: "scheduled-task.create" | "scheduled-task.run" = "scheduled-task.create",
     ) =>
       sql`
         INSERT INTO orchestration_command_receipts
           (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
         VALUES
-          (${commandId}, 'project', ${projectId}, 'scheduled-task.create', ${iso(now)}, 0, 'accepted', NULL)
+          (${commandId}, 'project', ${projectId}, ${commandType}, ${iso(now)}, 0, 'accepted', NULL)
       `.pipe(
         Effect.mapError((cause) => taskError("Could not save schedule task.", { taskId, cause })),
       );
-    const keyUsed = (commandId: CommandId, taskId: ScheduledTaskId) =>
-      sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id = ${commandId}`.pipe(
+    const keyUsedAt = (commandId: CommandId, taskId: ScheduledTaskId) =>
+      sql<{ readonly accepted_at: string }>`
+        SELECT accepted_at FROM orchestration_command_receipts WHERE command_id = ${commandId}
+      `.pipe(
         NodeSqliteClient.readOnly,
-        Effect.map((rows) => rows.length > 0),
+        Effect.map((rows) => rows[0]?.accepted_at),
         Effect.mapError((cause) => taskError("Could not load schedule task.", { taskId, cause })),
       );
 
@@ -1495,6 +1515,8 @@ export const layer = Layer.effect(
         readonly accepted: AcceptedTaskCommand | undefined;
       },
       slot?: DateTime.DateTime,
+      /** Recorded with the start of a manual run, in one transaction, as used for it. */
+      onceKey?: CommandId,
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1647,7 +1669,29 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
+        if (onceKey !== undefined)
+          yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* markRunning(active.id, startedAtIso);
+                for (const key of [onceKey, runKeyFor(onceKey, active.id)])
+                  yield* recordKey(
+                    key,
+                    active.projectId,
+                    active.id,
+                    startedAt,
+                    "scheduled-task.run",
+                  );
+              }),
+            )
+            .pipe(
+              Effect.mapError((cause) =>
+                isScheduledTaskError(cause)
+                  ? cause
+                  : taskError("Could not start the run.", { taskId: task.id, cause }),
+              ),
+            );
+        else if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
             .withTransaction(
@@ -2409,18 +2453,19 @@ export const layer = Layer.effect(
 
     const upsert: ScheduledTaskService["Service"]["upsert"] = (input) => saveUpsertInput(input);
 
-    const createLocks = yield* KeyedLock.make<CommandId>();
+    const keyLocks = yield* KeyedLock.make<CommandId>();
     const createOnce: ScheduledTaskService["Service"]["createOnce"] = Effect.fn(
       "ScheduledTaskService.createOnce",
     )(function* (input) {
       const id = scheduledTaskIdForCommand(input.commandId);
-      return yield* createLocks.withLock(
+      return yield* keyLocks.withLock(
         input.commandId,
         Effect.gen(function* () {
           const existing = yield* findTask(id);
           if (existing === null) {
             // The user deleted it, or it ran once and removed itself.
-            if (yield* keyUsed(input.commandId, id)) return { outcome: "unknown" as const };
+            if ((yield* keyUsedAt(input.commandId, id)) !== undefined)
+              return { outcome: "unknown" as const };
             const { task } = yield* saveUpsertInput(input, input.commandId);
             return { outcome: "created" as const, task };
           }
@@ -2576,16 +2621,17 @@ export const layer = Layer.effect(
       if (moved.length > 0) yield* notifyChanged;
     });
 
-    const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(
-      "ScheduledTaskService.runNow",
-    )(function* (input: ScheduledTaskRunNowInput) {
+    const startNow = Effect.fn("ScheduledTaskService.runNow")(function* (
+      input: ScheduledTaskRunNowInput,
+      onceKey?: CommandId,
+    ) {
       const task = yield* loadTask(input.id);
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,
         });
       }
-      return yield* runTask(task, "manual").pipe(
+      return yield* runTask(task, "manual", undefined, undefined, onceKey).pipe(
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause
@@ -2593,6 +2639,42 @@ export const layer = Layer.effect(
         ),
       );
     });
+
+    const runNow: ScheduledTaskService["Service"]["runNow"] = (input) => startNow(input);
+
+    const runNowOnce: ScheduledTaskService["Service"]["runNowOnce"] = Effect.fn(
+      "ScheduledTaskService.runNowOnce",
+    )(
+      function* (input) {
+        const { id, commandId } = input;
+        const usedAt = yield* keyUsedAt(commandId, id);
+        if (usedAt === undefined) {
+          const { task, threadId } = yield* startNow({ id }, commandId);
+          return { outcome: "ran" as const, task, threadId };
+        }
+        if ((yield* keyUsedAt(runKeyFor(commandId, id), id)) === undefined)
+          return { outcome: "different" as const };
+        const task = yield* findTask(id);
+        // A one-time schedule is removed once it has run.
+        if (task === null) return { outcome: "unknown" as const };
+        const fired = yield* readAcceptedTaskCommand(
+          CommandId.make(
+            `scheduled-task:${directRunFireKey(id, DateTime.makeUnsafe(usedAt), "manual")}`,
+          ),
+        ).pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not load the first run.", { taskId: id, cause }),
+          ),
+        );
+        if (fired !== undefined)
+          return { outcome: "ran" as const, task, threadId: fired.thread_id };
+        // Only the task's last run still shows how it ended.
+        return task.lastRunAt === usedAt
+          ? { outcome: "ran" as const, task, threadId: null }
+          : { outcome: "unknown" as const };
+      },
+      (effect, input) => keyLocks.withLock(input.commandId, effect),
+    );
 
     const rotateWebhookToken: ScheduledTaskService["Service"]["rotateWebhookToken"] = Effect.fn(
       "ScheduledTaskService.rotateWebhookToken",
@@ -3543,6 +3625,7 @@ export const layer = Layer.effect(
       deleteForThread,
       moveThreadTasks,
       runNow,
+      runNowOnce,
       rotateWebhookToken,
       listWebhookDeliveries,
       getWebhookDelivery,

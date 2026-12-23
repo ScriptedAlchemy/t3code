@@ -847,9 +847,12 @@ const make = Effect.gen(function* () {
   const answeredInEarlierSession: ThreadManagementServiceShape["answeredInEarlierSession"] =
     Effect.fn("ThreadManagementService.answeredInEarlierSession")(
       function* (input) {
-        const receipt = yield* receipts.getByCommandId(input.commandId);
-        if (Option.isNone(receipt)) return false;
-        const acceptedAt = DateTime.toEpochMillis(receipt.value.acceptedAt);
+        // A schedule run by hand is recorded under its project.
+        const receipt =
+          Option.getOrUndefined(yield* receipts.getByCommandId(input.commandId)) ??
+          Option.getOrUndefined(yield* receipts.getProjectByCommandId(input.commandId));
+        if (receipt === undefined) return false;
+        const acceptedAt = DateTime.toEpochMillis(receipt.acceptedAt);
         if (acceptedAt >= input.sessionStartedAt) return false;
         const { runs } = yield* orchestrator.getThreadRecords(input.callerThreadId, ["runs"], {
           messageRoles: [],

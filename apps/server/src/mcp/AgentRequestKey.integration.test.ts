@@ -9,6 +9,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -97,6 +98,8 @@ const makeLayer = (provider = adapter) => {
   );
 };
 
+const withoutUndefined = (args: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
 const mcpClient = McpSchema.McpServerClient.of({
   clientId: 1,
   protocolVersion: "2025-06-18",
@@ -208,7 +211,7 @@ const setup = Effect.fn("setup")(function* () {
     server
       .callTool({
         name: tool,
-        arguments: {
+        arguments: withoutUndefined({
           ...(tool === "t3_thread_launch"
             ? { projectId, title: "Launched", modelSelection }
             : tool.startsWith("t3_thread_")
@@ -216,7 +219,7 @@ const setup = Effect.fn("setup")(function* () {
               : {}),
           clientRequestId: "key",
           ...args,
-        },
+        }),
       })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
@@ -811,9 +814,25 @@ describe("a request key for delegated work and links", () => {
             const sent = yield* call("t3_thread_send", { message: "Continue" }, scope);
             const task = yield* call("delegate_task", { task: "Run the tests" }, scope);
             const created = yield* call("create_threads", { threads: [{ prompt: "Go" }] }, scope);
-            for (const result of [sent, task, created]) accepted(result);
-            return [sent.value.messageId, task.value.taskId, created.value.threads];
+            const ran = yield* call("run_scheduled_task_now", { taskId: scheduled }, scope);
+            for (const result of [sent, task, created, ran]) accepted(result);
+            return [
+              sent.value.messageId,
+              task.value.taskId,
+              created.value.threads,
+              ran.value.threadId,
+            ];
           });
+        const { scheduledTaskId: scheduled } = (yield* call(
+          "schedule_task",
+          {
+            prompt: "Nightly",
+            schedule: { type: "interval", everyMs: 86_400_000 },
+            bindToCurrentThread: false,
+            clientRequestId: "nightly",
+          },
+          threadAgent("a"),
+        )).value;
         const earlier = yield* session("a");
         const first = yield* work(earlier);
         yield* TestClock.adjust("1 minute");
@@ -1109,6 +1128,104 @@ describe("a request key for delegated work and links", () => {
       assert.isEmpty(yield* stored);
       accepted(yield* schedule({ clientRequestId: "new" }));
       assert.lengthOf(yield* stored, 1);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect.each([true, false])(
+    "run_scheduled_task_now runs a schedule once per key (its own thread: %s)",
+    (bindToCurrentThread) =>
+      Effect.gen(function* () {
+        const { call } = yield* setup();
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const create = Effect.fnUntraced(function* (prompt: string) {
+          const made = yield* call(
+            "schedule_task",
+            {
+              prompt,
+              schedule: { type: "interval", everyMs: 3_600_000 },
+              bindToCurrentThread,
+              clientRequestId: prompt,
+            },
+            session1,
+          );
+          accepted(made);
+          return ScheduledTaskId.make(made.value.scheduledTaskId as string);
+        });
+        const one = yield* create("One");
+        const two = yield* create("Two");
+        const run = (taskId: string, clientRequestId?: string) =>
+          call("run_scheduled_task_now", { taskId, clientRequestId }, session1);
+        const counts = service
+          .list()
+          .pipe(
+            Effect.map(({ tasks }) =>
+              [one, two].map((id) => tasks.find((task) => task.id === id)?.runCount),
+            ),
+          );
+        const [first, atOnce] = yield* Effect.all([run(one, "run"), run(one, "run")], {
+          concurrency: 2,
+        });
+        accepted(first);
+        assert.isString(first.value.threadId, first.text);
+        assert.equal(atOnce.value.threadId, first.value.threadId, atOnce.text);
+        assert.equal((yield* run(one, "run")).value.threadId, first.value.threadId);
+        refused(yield* run(two, "run"), different);
+        assert.deepEqual(yield* counts, [1, 0]);
+
+        // Without a key, every call runs it, and the first key still answers for its own run.
+        yield* TestClock.adjust("1 minute");
+        accepted(yield* run(one));
+        yield* TestClock.adjust("1 minute");
+        accepted(yield* run(one));
+        assert.equal((yield* run(one, "run")).value.threadId, first.value.threadId);
+        assert.deepEqual(yield* counts, [3, 0]);
+
+        // A run that never started says so while it is the last one, and then cannot be told.
+        const cannotTell = /invalid_request.*cannot confirm.*Nothing was run now/;
+        yield* TestClock.adjust("1 minute");
+        accepted(yield* run(two, "lost"));
+        yield* sql`DELETE FROM orchestration_command_receipts
+          WHERE command_id LIKE ${`scheduled-task:${two}:%:manual`}`;
+        const lost = yield* run(two, "lost");
+        accepted(lost);
+        assert.isNull(lost.value.threadId);
+        yield* TestClock.adjust("1 minute");
+        accepted(yield* run(two));
+        refused(yield* run(two, "lost"), cannotTell);
+        yield* service.delete({ id: one });
+        refused(yield* run(one, "run"), cannotTell);
+        refused(yield* run(one, "unused"), /not found/);
+        assert.deepEqual(yield* counts, [undefined, 2]);
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("run_scheduled_task_now marks the start and its key together or not at all", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const made = yield* call(
+        "schedule_task",
+        { prompt: "One", schedule: { type: "interval", everyMs: 3_600_000 } },
+        session1,
+      );
+      const run = call(
+        "run_scheduled_task_now",
+        { taskId: made.value.scheduledTaskId, clientRequestId: "run" },
+        session1,
+      );
+      yield* sql`CREATE TRIGGER refuse_key BEFORE INSERT ON orchestration_command_receipts
+        WHEN NEW.command_type = 'scheduled-task.run' BEGIN SELECT RAISE(ABORT, 'refused'); END`;
+      assert.isTrue((yield* run).failed);
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id LIKE 'scheduled-task:%:manual'`,
+        0,
+      );
+      yield* sql`DROP TRIGGER refuse_key`;
+      accepted(yield* run);
+      accepted(yield* run);
+      assert.equal((yield* service.list()).tasks[0]!.runCount, 1);
     }).pipe(Effect.provide(makeLayer())),
   );
 
