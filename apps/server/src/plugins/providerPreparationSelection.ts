@@ -14,7 +14,7 @@ export const preparationEnvironmentName = (name: string, platform: NodeJS.Platfo
 const unavailable = "The selected provider preparation is unavailable or incompatible.";
 const invalid = {
   kind: "blocked",
-  reason: "Choose a valid provider preparation or return to Direct.",
+  reason: "Choose an available connection or return to Direct.",
 } as const;
 const selectionPattern =
   /^([a-zA-Z][a-zA-Z0-9._-]*(?:\/[a-zA-Z][a-zA-Z0-9._-]*)+)(?:#([a-zA-Z0-9][a-zA-Z0-9._-]{0,127}))?$/;

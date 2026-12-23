@@ -75,20 +75,21 @@ export function PeekabooAccessSettings({
       <SettingsRow
         title={gt`Computer Use access`}
         description={gt`Let agents observe and click Mac app windows on this environment.`}
-      >
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy}
-          onClick={() => {
-            setOpen(true);
-            setStatus(undefined);
-            void run({ action: "status" });
-          }}
-        >
-          <T>Manage access</T>
-        </Button>
-      </SettingsRow>
+        control={
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              setOpen(true);
+              setStatus(undefined);
+              void run({ action: "status" });
+            }}
+          >
+            <T>Manage access</T>
+          </Button>
+        }
+      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup className="max-w-lg">
           <DialogHeader>
@@ -356,21 +357,18 @@ export function PeekabooAccessDetails({
             </div>
             {status.companion === "disabled" ? (
               <p className="text-muted-foreground">
-                <T>Enable the Peekaboo companion and restart this environment to use it again.</T>
+                <T>Enable the Peekaboo plugin and restart this environment to use it again.</T>
               </p>
             ) : status.companion === "absent" ? (
               <p className="text-muted-foreground">
-                <T>
-                  Install and enable Peekaboo under Feature companions, then restart this
-                  environment.
-                </T>
+                <T>Install and enable the Peekaboo plugin, then restart this environment.</T>
               </p>
             ) : status.companion === "unavailable" ||
               (status.os.state === "unknown" &&
                 status.os.reason === "peekaboo-companion-unavailable") ? (
               <p className="text-muted-foreground">
                 <T>
-                  The Peekaboo companion could not load. Check its installation and restart this
+                  The Peekaboo plugin could not load. Check its installation and restart this
                   environment.
                 </T>
               </p>

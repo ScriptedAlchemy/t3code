@@ -5,6 +5,7 @@ import {
   type ResolvedSettingsScope,
   type SettingsScopeSearch,
 } from "./settingsScope";
+import { PEEKABOO_PLUGIN_ID } from "./pluginCatalog.logic";
 import { movedSettingsPath } from "./settingsSearch";
 
 export function validateSettingsRouteSearch(raw: Record<string, unknown>) {
@@ -49,6 +50,20 @@ export function redirectSettingsEntry({ location }: { location: ParsedLocation }
   const pathname = location.pathname.replace(/\/+$/, "");
   if (pathname === "/settings") {
     throw redirect({ to: "/settings/general", replace: true });
+  }
+  // Plugin controls that used to be on other pages.
+  switch (`${pathname}#${location.hash}`) {
+    case "/settings/providers#provider-plugins":
+    case "/settings/tools#feature-companions":
+      throw redirect({ to: "/settings/plugins", search: true, hash: "plugins", replace: true });
+    case "/settings/tools#peekaboo-access":
+      throw redirect({
+        to: "/settings/plugins/$",
+        params: { _splat: PEEKABOO_PLUGIN_ID },
+        search: true,
+        hash: true,
+        replace: true,
+      });
   }
   const moved = movedSettingsPath(pathname, location.hash);
   if (moved) throw redirect({ to: moved, search: true, hash: true, replace: true });

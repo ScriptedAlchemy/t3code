@@ -194,7 +194,9 @@ export class FeaturePluginInstaller extends Context.Service<
     readonly enableInstalled: (
       pluginId: string,
     ) => Effect.Effect<Status, ProviderInstallationError>;
-    readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
+    readonly status: (
+      selection?: "active" | "previous",
+    ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
     /** `revokePeekaboo` replaces deleting the saved access when a rollback drops Peekaboo. */
     readonly manageCompanions: (
       input: FeatureSelectionInput,
@@ -581,7 +583,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           expected,
         });
         const current = before ?? (activation && (yield* inspect(activation.active)));
-        const entry = { format: 2 as const, lockSha256: pin, enabled: true };
+        const entry = {
+          format: 2 as const,
+          lockSha256: pin,
+          enabled: expected?.keepDisabled !== true,
+        };
         const { pluginId } = variant.release;
         const pointer = current ? withFeature(current, pluginId, entry) : entry;
         return yield* installSelection(pointer, activation, current, {
@@ -636,9 +642,18 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             verifyFeatureArtifact,
           );
           const current = before ?? (activation && (yield* inspect(activation.active)));
-          const pointer = current
-            ? withFeature(current, pluginId, distribution.pointer)
+          const added = expected?.keepDisabled
+            ? {
+                ...distribution.pointer,
+                environment: {
+                  T3CODE_FEATURE_PLUGINS: yield* encodeSelection({
+                    format: 1,
+                    plugins: [{ enabled: false, release }],
+                  }),
+                },
+              }
             : distribution.pointer;
+          const pointer = current ? withFeature(current, pluginId, added) : added;
           return yield* installSelection(pointer, activation, current, {
             changed: pluginId,
             changesSource: expected?.changesSource,
@@ -650,11 +665,12 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     Effect.provide(context),
   );
 
-  const status = Effect.fn("FeaturePluginInstaller.status")(function* () {
+  const status = Effect.fn("FeaturePluginInstaller.status")(function* (
+    selection: "active" | "previous" = "active",
+  ) {
     const activation = yield* readFeatureActivation(root);
-    return (
-      activation && describe(yield* inspect(activation.active), activation.previous !== undefined)
-    );
+    if (activation?.[selection] === undefined) return undefined;
+    return describe(yield* inspect(activation[selection]), activation.previous !== undefined);
   }, Effect.provide(context));
 
   const setEnabled = Effect.fn("FeaturePluginInstaller.setEnabled")(function* (

@@ -248,10 +248,10 @@ export function describeUnavailableModelSelection(
     !isDisabledForProject(config, provider, selection.instanceId, projectId)
   ) {
     return {
-      title: m(msg("Provider preparation")),
+      title: m(msg("Provider connection")),
       detail:
         provider?.unavailableReason ??
-        m(msg("Choose an available preparation or return to Direct.")),
+        m(msg("Choose an available connection or return to Direct.")),
     };
   }
   return isDisabledForProject(config, provider, selection.instanceId, projectId)
