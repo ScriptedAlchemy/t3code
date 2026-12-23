@@ -17996,6 +17996,9 @@
   "2caf7660d5f07f77": "Screen Recording (Screen & System Audio Recording on macOS 15 or later)",
   "7a3c102c0ec3286e": "Accessibility (Device Control and Data Access on macOS 27 or later)",
   "b69e7e4c5f38394b": "T3 Code never changes these settings. Recheck after you allow them.",
+  "0eaff39ddd09585f": "Loading plugin…",
+  "6aab57afadf6f153": "Before you install",
+  "ecd547300ae54f58": "Restart needed",
   "f6a91589456cca50": "Approved",
   "c92657bb7f2293ff": "Needs approval",
   "f1e5c1be1ac92361": "Approve",
@@ -25048,7 +25051,7 @@
   "2c21739e2683ac5c": "Changes apply without a restart. Running sessions keep the settings they started with.",
   "3d82e47755a19e14": ["Remove ", ["name"], "?"],
   "ecea0195303bda42": "Testing…",
-  "5fca58d0700744a3": ["Add to ", ["list"]],
+  "24217a4efe22ecb1": "New entry",
   "b019f1079e9ff531": "Keep the saved value",
   "5eaa72a3526a18c0": "Remove the saved value",
   "9f8b5fb5ba56ac5b": "This connection can't manage providers, so it can't see this plugin's options.",
@@ -25082,7 +25085,6 @@
   "0b44371e5853ce19": "You add and change these accounts in Providers.",
   "1453b02a6b39e44e": "Each account chooses its own connection in Providers.",
   "9ae7dc472548fd0b": "Connect an environment to see its plugins.",
-  "8c56199a15cd9899": "Loading plugin…",
   "2cde15126a347782": [
     "This plugin isn't installed on ",
     {
@@ -25090,6 +25092,22 @@
       "v": "v"
     },
     ", and none of its sources list it."
+  ],
+  "0cca44fa7b306a41": [
+    "Plugins can read, change and run anything T3 Code can on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Install only from publishers you trust."
+  ],
+  "2445c58bd3dfb945": [
+    "The plugin starts after you restart T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". If it has options, you set them on this page."
   ],
   "d972f4d966a38f75": "Website",
   "068d8b5061f5fac5": [

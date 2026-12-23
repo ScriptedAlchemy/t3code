@@ -19675,6 +19675,9 @@
   "2caf7660d5f07f77": "Nagrywanie ekranu (od macOS 15 „Nagrywanie ekranu i dźwięku systemowego”)",
   "7a3c102c0ec3286e": "Dostępność (od macOS 27 „Sterowanie urządzeniem i dostęp do danych”)",
   "b69e7e4c5f38394b": "T3 Code nigdy nie zmienia tych ustawień. Sprawdź ponownie po ich zezwoleniu.",
+  "0eaff39ddd09585f": "Wczytywanie wtyczki…",
+  "6aab57afadf6f153": "Przed instalacją",
+  "ecd547300ae54f58": "Wymagane ponowne uruchomienie",
   "f6a91589456cca50": "Zatwierdzone",
   "c92657bb7f2293ff": "Wymaga zatwierdzenia",
   "f1e5c1be1ac92361": "Zatwierdź",
@@ -27064,7 +27067,7 @@
   "2c21739e2683ac5c": "Zmiany działają bez ponownego uruchamiania. Trwające sesje zachowują ustawienia, z którymi się zaczęły.",
   "3d82e47755a19e14": ["Usunąć ", ["name"], "?"],
   "ecea0195303bda42": "Testowanie…",
-  "5fca58d0700744a3": ["Dodaj do: ", ["list"]],
+  "24217a4efe22ecb1": "Nowy wpis",
   "b019f1079e9ff531": "Zachowaj zapisaną wartość",
   "5eaa72a3526a18c0": "Usuń zapisaną wartość",
   "9f8b5fb5ba56ac5b": "To połączenie nie może zarządzać dostawcami, więc nie widzi opcji tej wtyczki.",
@@ -27098,7 +27101,6 @@
   "0b44371e5853ce19": "Te konta dodajesz i zmieniasz w sekcji Dostawcy.",
   "1453b02a6b39e44e": "Każde konto wybiera własne połączenie w sekcji Dostawcy.",
   "9ae7dc472548fd0b": "Połącz środowisko, aby zobaczyć jego wtyczki.",
-  "8c56199a15cd9899": "Wczytywanie wtyczki…",
   "2cde15126a347782": [
     "Ta wtyczka nie jest zainstalowana na ",
     {
@@ -27106,6 +27108,22 @@
       "v": "v"
     },
     " i nie ma jej w żadnym źródle."
+  ],
+  "0cca44fa7b306a41": [
+    "Wtyczki mogą odczytywać, zmieniać i uruchamiać wszystko to, co T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Instaluj tylko wtyczki zaufanych wydawców."
+  ],
+  "2445c58bd3dfb945": [
+    "Wtyczka zacznie działać po ponownym uruchomieniu T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Jeśli ma opcje, ustawisz je na tej stronie."
   ],
   "d972f4d966a38f75": "Strona internetowa",
   "068d8b5061f5fac5": [

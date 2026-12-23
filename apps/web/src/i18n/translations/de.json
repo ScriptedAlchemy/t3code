@@ -18294,6 +18294,9 @@
   "2caf7660d5f07f77": "Bildschirmaufnahme (ab macOS 15 „Aufnahme von Bildschirm und Systemaudio“)",
   "7a3c102c0ec3286e": "Bedienungshilfen (ab macOS 27 „Gerätesteuerung und Datenzugriff“)",
   "b69e7e4c5f38394b": "T3 Code ändert diese Einstellungen nie. Prüfen Sie erneut, nachdem Sie sie erlaubt haben.",
+  "0eaff39ddd09585f": "Plugin wird geladen…",
+  "6aab57afadf6f153": "Vor der Installation",
+  "ecd547300ae54f58": "Neustart erforderlich",
   "f6a91589456cca50": "Genehmigt",
   "c92657bb7f2293ff": "Genehmigung nötig",
   "f1e5c1be1ac92361": "Genehmigen",
@@ -25419,7 +25422,7 @@
   "2c21739e2683ac5c": "Änderungen gelten ohne Neustart. Laufende Sitzungen behalten ihre ursprünglichen Einstellungen.",
   "3d82e47755a19e14": [["name"], " entfernen?"],
   "ecea0195303bda42": "Wird getestet…",
-  "5fca58d0700744a3": ["Zu ", ["list"], " hinzufügen"],
+  "24217a4efe22ecb1": "Neuer Eintrag",
   "b019f1079e9ff531": "Gespeicherten Wert behalten",
   "5eaa72a3526a18c0": "Gespeicherten Wert entfernen",
   "9f8b5fb5ba56ac5b": "Diese Verbindung darf keine Anbieter verwalten und kann die Optionen dieses Plugins daher nicht sehen.",
@@ -25453,7 +25456,6 @@
   "0b44371e5853ce19": "Du fügst diese Konten unter „Anbieter“ hinzu und änderst sie dort.",
   "1453b02a6b39e44e": "Jedes Konto wählt seine Verbindung unter „Anbieter“.",
   "9ae7dc472548fd0b": "Verbinde eine Umgebung, um ihre Plugins zu sehen.",
-  "8c56199a15cd9899": "Plugin wird geladen…",
   "2cde15126a347782": [
     "Dieses Plugin ist auf ",
     {
@@ -25461,6 +25463,22 @@
       "v": "v"
     },
     " nicht installiert und in keiner Quelle aufgeführt."
+  ],
+  "0cca44fa7b306a41": [
+    "Plugins können alles lesen, ändern und ausführen, was T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kann. Installiere nur Plugins von Herausgebern, denen du vertraust."
+  ],
+  "2445c58bd3dfb945": [
+    "Das Plugin startet, nachdem du T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " neu gestartet hast. Falls es Optionen hat, legst du sie auf dieser Seite fest."
   ],
   "d972f4d966a38f75": "Website",
   "068d8b5061f5fac5": [

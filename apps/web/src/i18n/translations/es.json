@@ -18206,6 +18206,9 @@
   "2caf7660d5f07f77": "Grabación de pantalla (Grabación de pantalla y audio del sistema en macOS 15 o posterior)",
   "7a3c102c0ec3286e": "Accesibilidad (Control del dispositivo y acceso a los datos en macOS 27 o posterior)",
   "b69e7e4c5f38394b": "T3 Code nunca cambia estos ajustes. Vuelve a comprobar después de permitirlos.",
+  "0eaff39ddd09585f": "Cargando plugin…",
+  "6aab57afadf6f153": "Antes de instalar",
+  "ecd547300ae54f58": "Reinicio necesario",
   "f6a91589456cca50": "Aprobado",
   "c92657bb7f2293ff": "Necesita aprobación",
   "f1e5c1be1ac92361": "Aprobar",
@@ -25362,7 +25365,7 @@
   "2c21739e2683ac5c": "Los cambios se aplican sin reiniciar. Las sesiones en curso conservan los ajustes con los que empezaron.",
   "3d82e47755a19e14": ["¿Quitar ", ["name"], "?"],
   "ecea0195303bda42": "Probando…",
-  "5fca58d0700744a3": ["Añadir a ", ["list"]],
+  "24217a4efe22ecb1": "Nueva entrada",
   "b019f1079e9ff531": "Conservar el valor guardado",
   "5eaa72a3526a18c0": "Quitar el valor guardado",
   "9f8b5fb5ba56ac5b": "Esta conexión no puede gestionar proveedores, así que no puede ver las opciones de este plugin.",
@@ -25396,7 +25399,6 @@
   "0b44371e5853ce19": "Estas cuentas se añaden y se cambian en Proveedores.",
   "1453b02a6b39e44e": "Cada cuenta elige su propia conexión en Proveedores.",
   "9ae7dc472548fd0b": "Conecta un entorno para ver sus plugins.",
-  "8c56199a15cd9899": "Cargando plugin…",
   "2cde15126a347782": [
     "Este plugin no está instalado en ",
     {
@@ -25404,6 +25406,22 @@
       "v": "v"
     },
     " y ninguna de sus fuentes lo ofrece."
+  ],
+  "0cca44fa7b306a41": [
+    "Los plugins pueden leer, cambiar y ejecutar todo lo que T3 Code puede en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Instala solo los de quienes confíes."
+  ],
+  "2445c58bd3dfb945": [
+    "El plugin se inicia después de reiniciar T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Si tiene opciones, se configuran en esta página."
   ],
   "d972f4d966a38f75": "Sitio web",
   "068d8b5061f5fac5": [

@@ -32,6 +32,7 @@ import { useSettingsPages } from "../plugins/pluginPageSettings";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
@@ -112,9 +113,7 @@ function PluginDetails(props: ScopedProps) {
     return api.error ? (
       <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
     ) : (
-      <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
-        <T>Loading plugin…</T>
-      </p>
+      <LoadingPlugin />
     );
   }
   const plugin = findCatalogPlugin(catalog, pluginId, props.source);
@@ -159,8 +158,48 @@ function PluginDetails(props: ScopedProps) {
         // Access outlives the plugin, so it can still be turned off here.
         <PluginOptions {...props} />
       ) : null}
+      {!plugin.installed && !plugin.available?.problem && api.canChange ? (
+        <BeforeInstalling environmentLabel={label} />
+      ) : null}
       {actions.dialog}
     </>
+  );
+}
+
+function LoadingPlugin() {
+  const gt = useGT();
+  return (
+    <div role="status" aria-label={gt`Loading plugin…`} className="space-y-2.5 px-3 sm:px-4">
+      <Skeleton className="h-6 w-40" />
+      <Skeleton className="h-4 w-96 max-w-full" />
+      <Skeleton className="h-3 w-56 max-w-full" />
+    </div>
+  );
+}
+
+function BeforeInstalling({ environmentLabel }: { readonly environmentLabel: string }) {
+  const gt = useGT();
+  return (
+    <SettingsSection title={gt`Before you install`}>
+      <SettingsRow
+        title={gt`Full access`}
+        description={
+          <T>
+            Plugins can read, change and run anything T3 Code can on <Var>{environmentLabel}</Var>.
+            Install only from publishers you trust.
+          </T>
+        }
+      />
+      <SettingsRow
+        title={gt`Restart needed`}
+        description={
+          <T>
+            The plugin starts after you restart T3 Code on <Var>{environmentLabel}</Var>. If it has
+            options, you set them on this page.
+          </T>
+        }
+      />
+    </SettingsSection>
   );
 }
 

@@ -18307,6 +18307,9 @@
   "2caf7660d5f07f77": "Enregistrement de l’écran (Enregistrement de l’écran et de l’audio du système à partir de macOS 15)",
   "7a3c102c0ec3286e": "Accessibilité (Contrôle de l’appareil et accès aux données à partir de macOS 27)",
   "b69e7e4c5f38394b": "T3 Code ne modifie jamais ces réglages. Revérifiez après les avoir autorisés.",
+  "0eaff39ddd09585f": "Chargement du plugin…",
+  "6aab57afadf6f153": "Avant l’installation",
+  "ecd547300ae54f58": "Redémarrage nécessaire",
   "f6a91589456cca50": "Approuvée",
   "c92657bb7f2293ff": "Approbation requise",
   "f1e5c1be1ac92361": "Approuver",
@@ -25480,7 +25483,7 @@
   "2c21739e2683ac5c": "Les changements s’appliquent sans redémarrage. Les sessions en cours gardent leurs réglages de départ.",
   "3d82e47755a19e14": ["Retirer ", ["name"], " ?"],
   "ecea0195303bda42": "Test en cours…",
-  "5fca58d0700744a3": ["Ajouter à ", ["list"]],
+  "24217a4efe22ecb1": "Nouvelle entrée",
   "b019f1079e9ff531": "Conserver la valeur enregistrée",
   "5eaa72a3526a18c0": "Supprimer la valeur enregistrée",
   "9f8b5fb5ba56ac5b": "Cette connexion ne peut pas gérer les fournisseurs et ne voit donc pas les options de ce plugin.",
@@ -25514,7 +25517,6 @@
   "0b44371e5853ce19": "Vous ajoutez et modifiez ces comptes dans Fournisseurs.",
   "1453b02a6b39e44e": "Chaque compte choisit sa propre connexion dans Fournisseurs.",
   "9ae7dc472548fd0b": "Connectez un environnement pour voir ses plugins.",
-  "8c56199a15cd9899": "Chargement du plugin…",
   "2cde15126a347782": [
     "Ce plugin n’est pas installé sur ",
     {
@@ -25522,6 +25524,22 @@
       "v": "v"
     },
     " et aucune de ses sources ne le propose."
+  ],
+  "0cca44fa7b306a41": [
+    "Les plugins peuvent lire, modifier et exécuter tout ce que T3 Code peut sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". N’installez que ceux d’éditeurs en qui vous avez confiance."
+  ],
+  "2445c58bd3dfb945": [
+    "Le plugin démarre après le redémarrage de T3 Code sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". S’il a des options, vous les réglez sur cette page."
   ],
   "d972f4d966a38f75": "Site web",
   "068d8b5061f5fac5": [

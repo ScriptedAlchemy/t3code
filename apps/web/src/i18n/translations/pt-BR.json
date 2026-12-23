@@ -18243,6 +18243,9 @@
   "2caf7660d5f07f77": "Gravação de Tela (Gravação de Tela e Áudio do Sistema no macOS 15 ou posterior)",
   "7a3c102c0ec3286e": "Acessibilidade (Controle do Dispositivo e Acesso a Dados no macOS 27 ou posterior)",
   "b69e7e4c5f38394b": "O T3 Code nunca altera esses ajustes. Verifique novamente depois de permiti-los.",
+  "0eaff39ddd09585f": "Carregando plugin…",
+  "6aab57afadf6f153": "Antes de instalar",
+  "ecd547300ae54f58": "Reinicialização necessária",
   "f6a91589456cca50": "Aprovado",
   "c92657bb7f2293ff": "Precisa de aprovação",
   "f1e5c1be1ac92361": "Aprovar",
@@ -25359,7 +25362,7 @@
   "2c21739e2683ac5c": "As mudanças valem sem reiniciar. As sessões em execução mantêm as configurações com que começaram.",
   "3d82e47755a19e14": ["Remover ", ["name"], "?"],
   "ecea0195303bda42": "Testando…",
-  "5fca58d0700744a3": ["Adicionar a ", ["list"]],
+  "24217a4efe22ecb1": "Nova entrada",
   "b019f1079e9ff531": "Manter o valor salvo",
   "5eaa72a3526a18c0": "Remover o valor salvo",
   "9f8b5fb5ba56ac5b": "Esta conexão não pode gerenciar provedores, então não pode ver as opções deste plugin.",
@@ -25393,7 +25396,6 @@
   "0b44371e5853ce19": "Você adiciona e altera essas contas em Provedores.",
   "1453b02a6b39e44e": "Cada conta escolhe a própria conexão em Provedores.",
   "9ae7dc472548fd0b": "Conecte um ambiente para ver os plugins dele.",
-  "8c56199a15cd9899": "Carregando plugin…",
   "2cde15126a347782": [
     "Este plugin não está instalado em ",
     {
@@ -25401,6 +25403,22 @@
       "v": "v"
     },
     " e nenhuma das fontes o lista."
+  ],
+  "0cca44fa7b306a41": [
+    "Plugins podem ler, alterar e executar tudo o que o T3 Code pode em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Instale apenas os de quem você confia."
+  ],
+  "2445c58bd3dfb945": [
+    "O plugin inicia depois que você reiniciar o T3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Se ele tiver opções, você as define nesta página."
   ],
   "d972f4d966a38f75": "Site",
   "068d8b5061f5fac5": [
