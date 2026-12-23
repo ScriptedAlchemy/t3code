@@ -76,6 +76,10 @@ export class PeekabooAccess extends Context.Service<
       retire: Effect.Effect<void>,
     ) => Effect.Effect<PeekabooGrant, PeekabooAccessError>;
     readonly revoke: (retire: Effect.Effect<void>) => Effect.Effect<void, PeekabooAccessError>;
+    /** Follows an uninstall from the command line, which only reaches the saved grant. */
+    readonly revokeIfForgotten: (
+      retire: Effect.Effect<void>,
+    ) => Effect.Effect<void, PeekabooAccessError>;
   }
 >()("t3/plugins/PeekabooAccess") {}
 
@@ -321,6 +325,10 @@ const make = Effect.gen(function* () {
     enable,
     setLevel,
     revoke,
+    revokeIfForgotten: Effect.fn("PeekabooAccess.revokeIfForgotten")(function* (retire) {
+      if (grant && !(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))))
+        yield* revoke(retire);
+    }),
   });
 });
 
@@ -367,6 +375,7 @@ export const layerTest = (level: PeekabooAccessLevel | undefined) =>
       ) {
         return yield* set(input.level, retire);
       }),
+      revokeIfForgotten: Effect.fn("PeekabooAccess.revokeIfForgotten")(() => Effect.void),
       revoke: Effect.fn("PeekabooAccess.revoke")(function* (retire) {
         if (!grant) return;
         grant = undefined;

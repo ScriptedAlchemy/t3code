@@ -51,6 +51,7 @@ import * as Schema from "effect/Schema";
 
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import { forgetPluginPermissions, PluginSettingsLock } from "./pluginPermissions.ts";
+import { findInstallRecord, readInstallRecords, releaseSource } from "./PluginRegistries.ts";
 import { readCompanionCatalog } from "./companionCatalog.ts";
 import {
   type ExpectedRelease,
@@ -309,6 +310,41 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         }),
     ),
   );
+  /**
+   * Plugins whose new files come from someone else. The permission was for the old code's source,
+   * so these arrive like any other plugin. The same source publishing new files is an update.
+   */
+  const replacedBySource = Effect.fn("FeaturePluginInstaller.replacedBySource")(function* (
+    current: Verified | undefined,
+    next: Verified | undefined,
+    changesSource: boolean | undefined,
+  ) {
+    const releases = (selection: Verified | undefined) =>
+      (selection?.requestedSelection.plugins ?? []).map(({ release }, index) => ({
+        kind: "feature" as const,
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        artifact: selection!.entries[index]!.lockSha256,
+      }));
+    const before = new Map(releases(current).map((release) => [release.pluginId, release]));
+    const updated = releases(next).flatMap((release) => {
+      const old = before.get(release.pluginId);
+      return old && old.artifact !== release.artifact ? [{ old, release }] : [];
+    });
+    if (updated.length === 0 || changesSource === false) return new Set<string>();
+    if (changesSource) return new Set(updated.map(({ release }) => release.pluginId));
+    // Unreadable records cannot vouch for an update.
+    const records = yield* readInstallRecords(stateDir).pipe(Effect.orElseSucceed(() => undefined));
+    return new Set(
+      updated.flatMap(({ old, release }) =>
+        records &&
+        releaseSource(findInstallRecord(records, old)) ===
+          releaseSource(records.find(({ artifact }) => artifact === release.artifact))
+          ? []
+          : [release.pluginId],
+      ),
+    );
+  });
   // Permissions go first. A crash or failed write may leave a plugin without them, never the
   // reverse. An arriving plugin loses them too: after an uninstall it runs until the restart, and
   // what the user allows it then must not reach a reinstall.
@@ -317,12 +353,20 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     pointer: FeatureInstallPointer | undefined,
     previous: unknown,
     current: Verified | undefined,
-    revokePeekaboo: Effect.Effect<void, ProviderInstallationError> = forgetPeekabooAccess,
+    {
+      revokePeekaboo = forgetPeekabooAccess,
+      changesSource,
+    }: {
+      readonly revokePeekaboo?: Effect.Effect<void, ProviderInstallationError> | undefined;
+      readonly changesSource?: boolean | undefined;
+    } = {},
   ) {
     // Others keep theirs, also outside this selection, such as a packaged default. When the old
     // selection cannot be read, all of the new one counts as arriving, and what left unseen keeps
     // its permissions until it arrives again.
-    const changed = pluginIds(current).symmetricDifference(pluginIds(next));
+    const changed = pluginIds(current)
+      .symmetricDifference(pluginIds(next))
+      .union(yield* replacedBySource(current, next, changesSource));
     if (changed.size > 0) {
       yield* (yield* PluginSettingsLock)(
         forgetPluginPermissions(path.join(stateDir, "settings.json"), changed),
@@ -498,9 +542,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     pointer: FeatureInstallPointer,
     activation: Activation,
     current?: Verified,
-    changed?: string,
-    before = current,
+    options: {
+      readonly changed?: string;
+      readonly before?: Verified | undefined;
+      readonly changesSource?: boolean | undefined;
+    } = {},
   ) {
+    const { changed, before = current, changesSource } = options;
     const unchanged =
       activation !== undefined && canonicalizeJson(activation.active) === canonicalizeJson(pointer);
     const previous = unchanged ? activation.previous : activation?.active;
@@ -514,7 +562,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         installed.entries,
         installed.installation.selection.selectedEditor,
       );
-      yield* select(installed, selected, previous, before);
+      yield* select(installed, selected, previous, before, { changesSource });
     }
     return describe(installed, previous !== undefined);
   });
@@ -536,7 +584,10 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         const entry = { format: 2 as const, lockSha256: pin, enabled: true };
         const { pluginId } = variant.release;
         const pointer = current ? withFeature(current, pluginId, entry) : entry;
-        return yield* installSelection(pointer, activation, current, pluginId);
+        return yield* installSelection(pointer, activation, current, {
+          changed: pluginId,
+          changesSource: expected?.changesSource,
+        });
       }),
     );
   }, Effect.provide(context));
@@ -557,13 +608,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             distribution,
             verifyFeatureArtifact,
           );
-          return yield* installSelection(
-            distribution.pointer,
-            activation,
-            undefined,
-            undefined,
-            before,
-          );
+          return yield* installSelection(distribution.pointer, activation, undefined, { before });
         }),
       );
     },
@@ -594,7 +639,10 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           const pointer = current
             ? withFeature(current, pluginId, distribution.pointer)
             : distribution.pointer;
-          return yield* installSelection(pointer, activation, current, pluginId);
+          return yield* installSelection(pointer, activation, current, {
+            changed: pluginId,
+            changesSource: expected?.changesSource,
+          });
         }),
       );
     },
@@ -789,7 +837,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           previous.pointer,
           activation.active,
           Result.getOrUndefined(active),
-          revokePeekaboo,
+          { revokePeekaboo },
         );
         return describe(previous, true);
       }),

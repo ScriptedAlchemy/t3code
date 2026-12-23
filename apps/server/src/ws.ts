@@ -269,6 +269,7 @@ import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./plugins/PluginCatalog.ts";
 import { PluginSettingsLock } from "./plugins/pluginPermissions.ts";
+import { PEEKABOO_PLUGIN_ID } from "./plugins/Peekaboo.ts";
 import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -4854,6 +4855,15 @@ const layerWsRpc = (
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
           [WS_METHODS.serverManageFeatureCompanions]: Effect.fnUntraced(function* (input) {
             if (input.action === "retry") {
+              // A plugin started again must not find access the command line took away.
+              if (input.pluginId === PEEKABOO_PLUGIN_ID)
+                yield* peekabooAccess
+                  .revokeIfForgotten(featurePreviews.endPlugin(PEEKABOO_PLUGIN_ID))
+                  .pipe(
+                    Effect.mapError(
+                      ({ message }) => new FeatureCompanionManagementError({ message }),
+                    ),
+                  );
               const outcome = yield* featureRuntime.retry(input.pluginId);
               if (outcome !== "started")
                 return yield* new FeatureCompanionManagementError({

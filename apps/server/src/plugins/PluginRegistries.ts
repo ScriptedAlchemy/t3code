@@ -1,4 +1,5 @@
 import {
+  canonicalizeJson,
   PluginKind,
   type PluginRegistryPreview,
   type PluginRegistryStatus,
@@ -80,6 +81,57 @@ type Saved = typeof Saved.Type;
 const decodeSaved = Schema.decodeEffect(Schema.fromJsonString(Saved));
 const encodeSaved = Schema.encodeEffect(Schema.fromJsonString(Saved));
 
+const registriesFile = (path: Path.Path, stateDir: string) =>
+  path.join(stateDir, "plugin-registries.json");
+const loadSaved = Effect.fn("PluginRegistries.loadSaved")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readFileString(file).pipe(
+    Effect.flatMap(decodeSaved),
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.succeed<Saved>({
+              format: 1,
+              officialEnabled: true,
+              registries: [],
+              installs: [],
+            })
+          : Effect.fail(error),
+    }),
+    Effect.mapError((cause) => fail(`Cannot read the saved plugin registries in ${file}.`, cause)),
+  );
+});
+
+export const readInstallRecords = Effect.fn("PluginRegistries.readInstallRecords")(function* (
+  stateDir: string,
+) {
+  return (yield* loadSaved(registriesFile(yield* Path.Path, stateDir))).installs;
+});
+
+export const findInstallRecord = (
+  records: ReadonlyArray<InstallRecord>,
+  plugin: Pick<InstallRecord, "kind" | "pluginId" | "releaseId"> & { readonly artifact: string },
+) => {
+  const own = records.filter(
+    (record) => record.kind === plugin.kind && record.pluginId === plugin.pluginId,
+  );
+  return (
+    own.find((record) => record.artifact === plugin.artifact) ??
+    own.find((record) => record.artifact === undefined && record.releaseId === plugin.releaseId)
+  );
+};
+
+/**
+ * Who chose a release: a registry and the publisher it names, or else this server's operator, by
+ * local copy or host catalog. A plugin id alone does not say who wrote the code.
+ */
+export const releaseSource = (
+  record: Pick<InstallRecord, "registryUrl" | "publisher"> | undefined,
+) =>
+  record && record.registryUrl !== ""
+    ? canonicalizeJson([record.registryUrl, record.publisher ?? null])
+    : undefined;
+
 export type ListedPlugin = Omit<PluginRegistryEntry, "publisher"> & {
   readonly publisher?: string;
   readonly problem?: string;
@@ -132,27 +184,13 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   const environment = yield* HostProcess.Environment;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | Digest.Digest>();
   const linuxLibc = yield* HostProcess.LinuxLibc;
-  const file = path.join(stateDir, "plugin-registries.json");
+  const file = registriesFile(path, stateDir);
   const officialUrl = yield* normalizeUrl(
     environment.T3CODE_PLUGIN_REGISTRY_URL?.trim() || buildRegistryUrl,
   ).pipe(Effect.orDie);
   const companionCatalog = environment.T3CODE_FEATURE_COMPANION_CATALOG;
 
-  const load = fs.readFileString(file).pipe(
-    Effect.flatMap(decodeSaved),
-    Effect.catchTags({
-      PlatformError: (error) =>
-        error.reason._tag === "NotFound"
-          ? Effect.succeed<Saved>({
-              format: 1,
-              officialEnabled: true,
-              registries: [],
-              installs: [],
-            })
-          : Effect.fail(error),
-    }),
-    Effect.mapError((cause) => fail(`Cannot read the saved plugin registries in ${file}.`, cause)),
-  );
+  const load = loadSaved(file).pipe(Effect.provideService(FileSystem.FileSystem, fs));
 
   const update = Effect.fn("PluginRegistries.update")(
     function* <E>(change: (saved: Saved) => Effect.Effect<Saved, E>) {
