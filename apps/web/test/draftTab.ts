@@ -2,8 +2,11 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { commands } from "vite-plus/test/browser";
 
+import { randomUUID } from "../src/lib/utils";
+
 const modules = ["/src/composerDraftStore.ts", "/src/composerDraftSync.ts"];
-let count = 0;
+// Test files that run at once share the list of tabs, so a counter would name them alike.
+const newName = () => `tab-${randomUUID()}`;
 const opened = new Set<string>();
 
 /** Closes the tabs of earlier tests, which would go on answering to changes. */
@@ -49,14 +52,14 @@ function draftTab(name: string, ref: ScopedThreadRef) {
 export type DraftTab = ReturnType<typeof draftTab>;
 
 export async function openDraftTab(ref: ScopedThreadRef): Promise<DraftTab> {
-  const name = `tab-${(count += 1)}`;
+  const name = newName();
   await commands.realTab(name, { type: "open", modules });
   return draftTab(name, ref);
 }
 
 /** What the browser's "Duplicate tab" does. */
 export async function duplicateDraftTab(from: DraftTab): Promise<DraftTab> {
-  const name = `tab-${(count += 1)}`;
+  const name = newName();
   await commands.realTab(name, { type: "duplicate", from: from.name });
   return draftTab(name, from.ref);
 }

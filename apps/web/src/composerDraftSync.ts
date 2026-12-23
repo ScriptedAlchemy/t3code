@@ -41,7 +41,7 @@ export const useDraftVersionStore = create<{
 }>(() => ({ offered: {}, unsaved: new Set(), refreshed: null }));
 
 /** What the user wrote or attached. An image that was encoded or a file that was uploaded is not. */
-export function writtenDraftText(content: Content | undefined): string {
+function writtenDraftText(content: Content | undefined): string {
   if (!content) return "";
   const { restoredMessages: _restoredMessages, attachments, files, ...written } = content;
   return JSON.stringify([written, [...attachments, ...(files ?? [])].map(({ id }) => id)]);
