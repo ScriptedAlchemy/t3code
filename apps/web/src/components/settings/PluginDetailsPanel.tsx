@@ -87,8 +87,14 @@ export function PluginDetailsPanel(props: PluginDetailsProps) {
       {environment.serverConfig?.environment.capabilities.pluginCatalog === true ? (
         <PluginDetails {...props} environment={environment} />
       ) : (
-        // An older server can't describe the plugin, but its options still belong here.
-        <PluginOptions {...props} environment={environment} />
+        <>
+          <p className="px-3 text-sm text-muted-foreground sm:px-4">
+            <T>
+              Update T3 Code on <Var>{environment.label}</Var> to manage its plugins here.
+            </T>
+          </p>
+          <PluginOptions {...props} environment={environment} />
+        </>
       )}
     </SettingsPageContainer>
   );
