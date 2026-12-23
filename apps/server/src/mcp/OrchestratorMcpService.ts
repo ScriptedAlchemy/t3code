@@ -69,6 +69,7 @@ import {
   type ProviderOptionSelection,
   ProviderRequestKind,
   type RuntimeMode,
+  type ScheduledTaskError,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
   scheduledTaskEffectiveSendMode,
@@ -2812,13 +2813,12 @@ const make = Effect.gen(function* () {
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
-      // Scope the idempotency key by provider session so two callers
-      // reusing the same clientRequestId cannot collide on one task row.
+      // Scoped to the caller, so two callers using the same key never share a task.
       const commandId =
         input.clientRequestId === undefined
           ? undefined
           : stableCommandId({
-              scope,
+              scope: retryOwner(scope),
               requestKey: input.clientRequestId,
               operation: "schedule-task",
             });
@@ -2841,29 +2841,24 @@ const make = Effect.gen(function* () {
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
         createdBy: "agent",
         creationSource: "mcp",
-        ...(commandId === undefined ? {} : { commandId }),
       };
-      // A replayed key rewrites the task it created, which its user may since have raised or
-      // rebound: that is an edit of the task as it now stands.
+      const couldNotSchedule = (error: ScheduledTaskError) =>
+        failure("orchestration_error", `Could not schedule task: ${error.message}`);
       if (commandId !== undefined) {
-        const replayedId = ScheduledTaskService.scheduledTaskIdForCommand(commandId);
-        const { tasks } = yield* scheduledTasks
-          .list()
-          .pipe(
-            Effect.mapError((error) =>
-              failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
-            ),
-          );
-        const replayed = tasks.find((candidate) => candidate.id === replayedId);
-        if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
+        const created = yield* scheduledTasks
+          .createOnce({ ...upsertInput, commandId })
+          .pipe(Effect.mapError(couldNotSchedule));
+        if (created.outcome === "created")
+          return yield* summarizeScheduledTask(scope, { parent, limits }, created.task);
+        if (created.outcome === "different") return yield* requestKeyReused(commandId);
+        return yield* failure(
+          "invalid_request",
+          "This clientRequestId was already used, and T3 cannot confirm that it created this schedule as it is now. It may have been changed, run or deleted since. Nothing was changed. Check with list_scheduled_tasks, then use a new key if you still need this.",
+        );
       }
       const { task } = yield* scheduledTasks
         .upsert(upsertInput)
-        .pipe(
-          Effect.mapError((error) =>
-            failure("orchestration_error", `Could not schedule task: ${error.message}`),
-          ),
-        );
+        .pipe(Effect.mapError(couldNotSchedule));
       return yield* summarizeScheduledTask(scope, { parent, limits }, task);
     }),
     listScheduledTasks: Effect.fn("OrchestratorMcpService.listScheduledTasks")(

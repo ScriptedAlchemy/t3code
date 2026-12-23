@@ -492,7 +492,9 @@ returned unchanged, and a thread with no active provider turn returns
 
 `schedule_task`, `list_scheduled_tasks`, and `delete_scheduled_task` manage
 recurring work in the app scheduler; `schedule_task` with a `scheduledTaskId`
-updates an existing task. A schedule
+updates an existing task. A `clientRequestId` creates one task for good: retrying
+it returns that task unchanged, and is refused for a different request or once
+the task has been edited or deleted. A schedule
 runs its prompt on an interval, at a fixed time in the server's local time
 zone, or on each qualifying webhook request, even when no turn is active.
 Without a signature, anyone with the webhook URL can trigger a run.

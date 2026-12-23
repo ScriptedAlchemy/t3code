@@ -15,6 +15,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -29,6 +31,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -692,6 +695,130 @@ describe("a request key for delegated work, secrets and links", () => {
         turnItems.filter((item) => item.type === "link_request"),
         1,
       );
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("schedule_task creates one schedule per key and never changes or revives it", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const hourly = { type: "interval", everyMs: 3_600_000 };
+      const schedule = (args: Record<string, unknown>, scope = session1) =>
+        call("schedule_task", { prompt: "First", schedule: hourly, ...args }, scope);
+      const stored = service.list().pipe(Effect.map(({ tasks }) => tasks));
+      const first = yield* schedule({});
+      accepted(first);
+      const before = yield* stored;
+      for (const other of [
+        { prompt: "Second" },
+        { title: "Another title" },
+        { schedule: { type: "interval", everyMs: 7_200_000 } },
+        { schedule: { type: "webhook" } },
+        { enabled: false },
+        { freshSession: true },
+        { sendMode: "auto" },
+        { bindToCurrentThread: false },
+      ])
+        refused(yield* schedule(other), different);
+      assert.deepEqual((yield* schedule({})).value, first.value);
+      assert.deepEqual((yield* schedule({}, session2)).value, first.value);
+      assert.deepEqual(yield* stored, before);
+
+      // The user's edit stays, whether or not the retry matches what was first asked.
+      yield* TestClock.adjust("1 minute");
+      const task = before[0]!;
+      yield* service.upsert({ ...task, prompt: "Edited by the user" });
+      const cannotTell =
+        /invalid_request.*cannot confirm.*Nothing was changed.*list_scheduled_tasks/;
+      refused(yield* schedule({}), cannotTell);
+      refused(yield* schedule({ prompt: "Second" }), cannotTell);
+      assert.deepEqual(
+        (yield* stored).map(({ prompt }) => prompt),
+        ["Edited by the user"],
+      );
+
+      yield* service.delete({ id: task.id });
+      refused(yield* schedule({}), cannotTell);
+      refused(yield* schedule({}, session2), cannotTell);
+      assert.isEmpty(yield* stored);
+      accepted(yield* schedule({ clientRequestId: "new" }));
+      assert.lengthOf(yield* stored, 1);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("schedule_task saves the schedule and its key together or not at all", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const schedule = call(
+        "schedule_task",
+        { prompt: "First", schedule: { type: "interval", everyMs: 3_600_000 } },
+        session1,
+      );
+      yield* sql`CREATE TRIGGER refuse_key BEFORE INSERT ON orchestration_command_receipts
+        WHEN NEW.command_type = 'scheduled-task.create' BEGIN SELECT RAISE(ABORT, 'refused'); END`;
+      assert.isTrue((yield* schedule).failed);
+      assert.isEmpty((yield* service.list()).tasks);
+      yield* sql`DROP TRIGGER refuse_key`;
+      accepted(yield* schedule);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("schedule_task compares a webhook's checks, and never assumes a one-use secret", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const webhook = (args: Record<string, unknown>) =>
+        call("schedule_task", { prompt: "Hook", schedule: { type: "webhook", ...args } }, session1);
+      const signature = { header: "X-Signature", encoding: "hex", prefix: "", secret: "one" };
+      const first = yield* webhook({ signature });
+      accepted(first);
+      accepted(yield* webhook({ signature }));
+      for (const other of [
+        {},
+        { signature: { ...signature, secret: "two" } },
+        { signature: { ...signature, header: "X-Other" } },
+        { signature, maxDeliveryAgeMinutes: 5 },
+      ])
+        refused(yield* webhook(other), different);
+
+      const secrets = yield* SecretRequests.SecretRequests;
+      const sink = yield* EventSink.EventSinkV2;
+      const asking = yield* call(
+        "request_secret",
+        { label: "Signing secret", reason: "Needed", clientRequestId: "ask" },
+        session1,
+      ).pipe(Effect.forkChild);
+      const card = yield* sink
+        .stream({ threadId: callerId, afterSequence: 0, eventType: "turn-item.updated" })
+        .pipe(
+          Stream.filterMap(({ event }) =>
+            event.type === "turn-item.updated" && event.payload.type === "secret_request"
+              ? Result.succeed(event.payload.id)
+              : Result.fail(undefined),
+          ),
+          Stream.runHead,
+        );
+      yield* secrets.answer({
+        threadId: callerId,
+        turnItemId: Option.getOrThrow(card),
+        answer: { type: "save", secret: "three" },
+      });
+      yield* TestClock.adjust("2 seconds");
+      const { secretRef } = (yield* Fiber.join(asking)).value;
+      const { secret: _secret, ...unsigned } = signature;
+      const byRef = () =>
+        call(
+          "schedule_task",
+          {
+            prompt: "Hook",
+            schedule: { type: "webhook", signature: { ...unsigned, secretRef } },
+            clientRequestId: "by-ref",
+          },
+          session1,
+        );
+      accepted(yield* byRef());
+      refused(yield* byRef(), /cannot confirm/);
     }).pipe(Effect.provide(makeLayer())),
   );
 });
