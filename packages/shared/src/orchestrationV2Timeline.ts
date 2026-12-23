@@ -7,6 +7,12 @@ import type {
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts";
 
+// Persisted titles also identify delivery warnings from older servers in the timeline.
+export const UNCONFIRMED_DELIVERY_TITLES = {
+  steer: "Steer delivery not confirmed",
+  message: "Message delivery not confirmed",
+} as const;
+
 // Local ordinals do not order inherited rows. Insert retained cards without reordering
 // the selected window or changing the cursors that describe its history and prompt gap.
 export function includeRetainedHistoryRows(

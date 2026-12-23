@@ -27,6 +27,62 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
+it.effect("isolates a failed steer settlement and retries that thread on the next recovery", () => {
+  const bad = ThreadId.make("damaged");
+  const good = ThreadId.make("healthy");
+  const attempted: ThreadId[] = [];
+  const reconciled: ThreadId[] = [];
+  let fail = true;
+  const layer = ProviderRuntimeRecovery.layer.pipe(
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getRecoveryThreadIds: () => Effect.succeed([bad, good]),
+          getRuntimeRecoveryProjection: (id) => {
+            reconciled.push(id);
+            return Effect.succeed({
+              thread: { id },
+              runtimeRequests: [],
+              providerSessions: [],
+              providerThreads: [],
+              runs: [],
+              nodes: [],
+              turnItems: [],
+            } as unknown as OrchestrationV2ThreadProjection);
+          },
+        }),
+        Layer.mock(EventSink.EventSinkV2)({
+          settleSteersAfterProcessLoss: ({ threadId }) => {
+            attempted.push(threadId);
+            return threadId === bad && fail
+              ? Effect.fail(new EventSink.EventSinkWriteError({ eventCount: 1 }))
+              : Effect.succeed(0);
+          },
+        }),
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
+        Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
+          runRecoveryOnce: Effect.succeed(false),
+        }),
+        Layer.mock(EffectOutbox.EffectOutboxV2)({
+          listUnsettledSteerThreadIds: () => Effect.succeed([]),
+          cancelUnsettled: () => Effect.succeed([]),
+          reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+        }),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    yield* recovery.recover;
+    assert.deepEqual(attempted, [bad, good]);
+    assert.deepEqual(reconciled, [good]);
+    fail = false;
+    yield* recovery.recover;
+    assert.deepEqual(reconciled, [good, bad, good]);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("expires orphaned runtime requests before command readiness", () => {
   const threadId = ThreadId.make("thread_recovery_requests");
   let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
@@ -68,12 +124,16 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
-        Layer.mock(EventSink.EventSinkV2)({ commitCommand: committed }),
+        Layer.mock(EventSink.EventSinkV2)({
+          settleSteersAfterProcessLoss: () => Effect.succeed(0),
+          commitCommand: committed,
+        }),
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
           runRecoveryOnce: Effect.succeed(false),
         }),
         Layer.mock(EffectOutbox.EffectOutboxV2)({
+          listUnsettledSteerThreadIds: () => Effect.succeed([]),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
         }),
       ),
@@ -128,12 +188,16 @@ it.effect("preserves async questions across startup and shutdown", () => {
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
-        Layer.mock(EventSink.EventSinkV2)({ commitCommand }),
+        Layer.mock(EventSink.EventSinkV2)({
+          settleSteersAfterProcessLoss: () => Effect.succeed(0),
+          commitCommand,
+        }),
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
           runRecoveryOnce: Effect.succeed(false),
         }),
         Layer.mock(EffectOutbox.EffectOutboxV2)({
+          listUnsettledSteerThreadIds: () => Effect.succeed([]),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
           cancelUnsettled: () => Effect.succeed([]),
           signalCancellations: () => Effect.void,
@@ -199,6 +263,7 @@ it.effect(
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            settleSteersAfterProcessLoss: () => Effect.succeed(0),
             commitCommand: (input) => {
               committedInput = input;
               return Effect.succeed({
@@ -219,6 +284,7 @@ it.effect(
                   status: "running",
                 },
               ] as never),
+            listUnsettledSteerThreadIds: () => Effect.succeed([]),
             reconcileAfterProcessLoss: Effect.succeed({ requeued: 1, cancelled: 0 }),
           }),
         ),
@@ -300,6 +366,7 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
         Layer.mock(EventSink.EventSinkV2)({
+          settleSteersAfterProcessLoss: () => Effect.succeed(0),
           commitCommand: (input) => {
             committedInput = input;
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -311,6 +378,7 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
         }),
         Layer.mock(EffectOutbox.EffectOutboxV2)({
           listByCommandId: () => Effect.succeed([]),
+          listUnsettledSteerThreadIds: () => Effect.succeed([]),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
         }),
       ),
@@ -363,6 +431,7 @@ it.effect("schedules assisted learning for a run the restart interrupted", () =>
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
         Layer.mock(EventSink.EventSinkV2)({
+          settleSteersAfterProcessLoss: () => Effect.succeed(0),
           commitCommand: (input) => {
             committedInput = input;
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -374,6 +443,7 @@ it.effect("schedules assisted learning for a run the restart interrupted", () =>
         }),
         Layer.mock(EffectOutbox.EffectOutboxV2)({
           listByCommandId: () => Effect.succeed([]),
+          listUnsettledSteerThreadIds: () => Effect.succeed([]),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
         }),
       ),
@@ -475,6 +545,7 @@ it.effect(
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            settleSteersAfterProcessLoss: () => Effect.succeed(0),
             commitCommand: (input) => {
               committedInput = input;
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -486,6 +557,7 @@ it.effect(
           }),
           Layer.mock(EffectOutbox.EffectOutboxV2)({
             listByCommandId: () => Effect.succeed([]),
+            listUnsettledSteerThreadIds: () => Effect.succeed([]),
             reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
           }),
         ),
@@ -541,9 +613,9 @@ it.effect.each([
     scenario === "running-delegated" ||
     scenario === "running-delegated-shut-down";
   const terminalized =
+    scenario === "running" ||
     status === "preparing" ||
     scenario === "starting-own-request" ||
-    scenario === "starting-steered" ||
     scenario === "running-delegated-capped" ||
     scenario === "running-delegated-snoozed" ||
     scenario === "running-delegated-stopped" ||
@@ -725,6 +797,7 @@ it.effect.each([
           getThreadRecords: () => Effect.succeed(projection),
         }),
         Layer.mock(EventSink.EventSinkV2)({
+          settleSteersAfterProcessLoss: () => Effect.succeed(0),
           commitCommand: (input) => {
             committedInput = input;
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -749,6 +822,7 @@ it.effect.each([
                   })) as never)
                 : [],
             ),
+          listUnsettledSteerThreadIds: () => Effect.succeed([]),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
         }),
       ),
@@ -767,7 +841,8 @@ it.effect.each([
     const nodeEvent = command.events.find((event) => event.type === "node.updated");
     assert.deepInclude(runEvent?.type === "run.updated" ? runEvent.payload : null, {
       status: terminalized ? "cancelled" : resent ? "starting" : "queued",
-      startedAt: scenario === "starting-steered" ? startedAt : null,
+      // The interrupted attempt had started, but the typed replacement is still unsent.
+      startedAt: null,
     });
     assert.isEmpty(command.effects);
     assert.deepEqual(
@@ -901,6 +976,7 @@ it.effect(
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            settleSteersAfterProcessLoss: () => Effect.succeed(0),
             commitCommand: (input) => {
               committedInput = input;
               return Effect.succeed({ committed: true, cancelledEffectCount: 2 } as never);
@@ -911,6 +987,7 @@ it.effect(
             runRecoveryOnce: Effect.succeed(false),
           }),
           Layer.mock(EffectOutbox.EffectOutboxV2)({
+            listUnsettledSteerThreadIds: () => Effect.succeed([]),
             reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
           }),
         ),
@@ -1036,6 +1113,7 @@ it.effect("cancels workflow members and child roots without run ids after restar
             Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
         }),
         Layer.mock(EventSink.EventSinkV2)({
+          settleSteersAfterProcessLoss: () => Effect.succeed(0),
           commitCommand: (input) => {
             committed.push(input);
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -1046,6 +1124,7 @@ it.effect("cancels workflow members and child roots without run ids after restar
           runRecoveryOnce: Effect.succeed(false),
         }),
         Layer.mock(EffectOutbox.EffectOutboxV2)({
+          listUnsettledSteerThreadIds: () => Effect.succeed([]),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
         }),
       ),
@@ -1201,6 +1280,7 @@ it.effect(
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            settleSteersAfterProcessLoss: () => Effect.succeed(0),
             commitCommand: (input) => {
               committedInput = input;
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -1212,6 +1292,7 @@ it.effect(
           }),
           Layer.mock(EffectOutbox.EffectOutboxV2)({
             listByCommandId: () => Effect.succeed([]),
+            listUnsettledSteerThreadIds: () => Effect.succeed([]),
             reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
           }),
         ),
@@ -1364,6 +1445,7 @@ it.effect(
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
           Layer.mock(EventSink.EventSinkV2)({
+            settleSteersAfterProcessLoss: () => Effect.succeed(0),
             commitCommand: (input) => {
               committedInput = input;
               return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -1375,6 +1457,7 @@ it.effect(
           }),
           Layer.mock(EffectOutbox.EffectOutboxV2)({
             listByCommandId: () => Effect.succeed([]),
+            listUnsettledSteerThreadIds: () => Effect.succeed([]),
             reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
           }),
         ),
@@ -1524,6 +1607,7 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
         Layer.mock(EventSink.EventSinkV2)({
+          settleSteersAfterProcessLoss: () => Effect.succeed(0),
           commitCommand: (input) => {
             committedInput = input;
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
@@ -1535,6 +1619,7 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
         }),
         Layer.mock(EffectOutbox.EffectOutboxV2)({
           listByCommandId: () => Effect.succeed([]),
+          listUnsettledSteerThreadIds: () => Effect.succeed([]),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
         }),
       ),

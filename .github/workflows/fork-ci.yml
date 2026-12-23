@@ -41,8 +41,6 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
           git checkout --detach FETCH_HEAD
 
-      # Mirrors ci.yml: the repository has no self-hosted runners, so a workflow
-      # that selects one fails here, before any other job starts.
       - name: Check workflow runner labels
         run: |
           python3 -B .github/scripts/check-runner-labels.test.py
@@ -278,7 +276,7 @@ jobs:
     name: Mobile native checks
     needs: changes
     if: needs.changes.outputs.mobile_native != 'false'
-    runs-on: macos-latest
+    runs-on: ${{ github.repository == 'ScriptedAlchemy/t3code' && github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -298,7 +296,14 @@ jobs:
             args:
               - --filter=@t3tools/scripts...
       - name: Install native analysis tools
-        run: brew bundle install --file apps/mobile/Brewfile
+        run: |
+          if [[ "${{ runner.environment }}" == "github-hosted" ]]; then
+            brew bundle install --file apps/mobile/Brewfile
+          else
+            brew bundle check --no-upgrade --file apps/mobile/Brewfile
+            # SourceKitten needs the path to the standalone Swift toolchain.
+            echo "XCODE_DEFAULT_TOOLCHAIN_OVERRIDE=/Library/Developer/CommandLineTools" >> "$GITHUB_ENV"
+          fi
       # vp run loads every package config, and the server config needs packages this job skips.
       - name: Lint mobile native sources
         run: node scripts/mobile-native-static-check.ts

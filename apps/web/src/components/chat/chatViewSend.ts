@@ -25,6 +25,14 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { readLocalApi } from "../../localApi";
+import {
+  hasRewindCopy,
+  holdRewindCopy,
+  removeRewindCopy,
+  type RewindCopy,
+  rewindCopyErasures,
+  saveRewindCopy,
+} from "../../rewindCopies";
 import { removeInlineContextReference } from "../../lib/composerContextReferences";
 import {
   getUploadedAttachments,
@@ -41,6 +49,9 @@ import {
   composerFileNeedsReattach,
   type ComposerThreadDraftState,
   type ComposerThreadTarget,
+  changeComposerDraftUnlessNewer,
+  onComposerDraftsSaved,
+  restoredMessageSaved,
   terminalContextDedupKey,
   useComposerDraftStore,
   DraftId,
@@ -57,6 +68,8 @@ import {
   type ComposerSendSnapshot,
   readFileAsDataUrl,
   prepareRevertedMessageAttachments,
+  isRunRolledBack,
+  isRewindFailedError,
   waitForRevertedMessage,
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
@@ -414,7 +427,7 @@ function addSentMessageToDraft(input: {
 }
 
 /** A message as the draft remembers putting it back. */
-type RestorableMessage = Omit<RestorableHeldMessage, "createdBy">;
+type RestorableMessage = RewindCopy["message"];
 
 const heldMessageMissing = (message: RestorableMessage, draftTarget: ScopedThreadRef | DraftId) => {
   const draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
@@ -586,9 +599,98 @@ export async function restoreHeldMessage(input: {
   }
 }
 
+/** Why no copy could be saved, so nothing was rewound, and what helps. */
+function unsavedCopyMessage(error: unknown) {
+  const name = error instanceof DOMException ? error.name : "";
+  if (name === "QuotaExceededError") {
+    return msg(
+      "Nothing was rewound: this browser has no room to keep a copy of the message. Free up disk space and try again, or copy the message's text and send it as a new message.",
+    );
+  }
+  if (
+    typeof indexedDB === "undefined" ||
+    name === "SecurityError" ||
+    name === "InvalidStateError"
+  ) {
+    return msg(
+      "Nothing was rewound: this browser does not let T3 Code keep a copy of the message. Allow it to save site data or leave private browsing, then try again.",
+    );
+  }
+  return msg(
+    "Nothing was rewound: a copy of the message could not be saved. Reload this page and try again.",
+  );
+}
+
+const NEWER_DRAFT_MESSAGE = msg(
+  "Another tab has newer unsent text for this thread. Reload this page to pick it up, then put the message back.",
+);
+
 /**
- * Reverts the thread to before `message` and puts back in the draft what it can hold and still
- * lacks. An error with a prompt means the rewind may still go through, so the message was kept.
+ * Puts the message of `copy` in a draft, and removes the copy once that draft is saved with it.
+ * Writes nothing when the copy is "gone", because the user put it back or discarded it elsewhere, or
+ * when another tab saved a "newer" draft.
+ */
+async function putBackCopy(
+  copy: RewindCopy,
+  draftTarget: ScopedThreadRef | DraftId,
+): Promise<{ readonly prompt: string } | "gone" | "newer"> {
+  const { commandId, message, files, threadId } = copy;
+  if (!(await hasRewindCopy(commandId))) return "gone";
+  const changed = changeComposerDraftUnlessNewer(draftTarget, () =>
+    putBackMissing({ message, files, draftTarget, threadId }),
+  );
+  if (changed === null) return "newer";
+  holdRewindCopy(commandId, true);
+  let wordsSaved = false;
+  const settle = () => {
+    const saved = restoredMessageSaved(draftTarget, message.approvalId);
+    wordsSaved ||= saved === "words" || saved === "all";
+    // Attachments are saved a little later. Once the words were, a user who sends or clears the
+    // draft before that has the message in hand.
+    if (saved === "no" || saved === "words") return;
+    stop();
+    const done = wordsSaved ? removeRewindCopy(commandId) : Promise.resolve();
+    void done.catch(() => undefined).finally(() => holdRewindCopy(commandId, false));
+  };
+  const stop = onComposerDraftsSaved(settle);
+  settle();
+  return { prompt: changed.value };
+}
+
+/**
+ * Puts a message left over from a rewind back in the thread's draft, for the user who asked for it.
+ * Returns the draft's prompt, with a notice when it could not take everything, or the error to show.
+ */
+export async function putBackRewindCopy(input: {
+  readonly copy: RewindCopy;
+  readonly draftTarget: ScopedThreadRef;
+  readonly composerHasPendingAttachments: boolean;
+}): Promise<
+  | { readonly error: string; readonly prompt?: never }
+  | { readonly error: null; readonly prompt: string | null; readonly notice: string | null }
+> {
+  const m = await getMessages();
+  const { copy, draftTarget } = input;
+  if (input.composerHasPendingAttachments) {
+    return { error: m(msg("Wait for attachments to finish preparing, then try again.")) };
+  }
+  if (!hasRoomFor(copy.message, draftTarget)) {
+    return {
+      error: m(msg("Make room for this message's attachments in the composer, then try again.")),
+    };
+  }
+  const placed = await putBackCopy(copy, draftTarget);
+  if (placed === "newer") return { error: m(NEWER_DRAFT_MESSAGE) };
+  // Its card goes with the next read.
+  if (placed === "gone") return { error: null, prompt: null, notice: null };
+  return { error: null, ...placed, notice: leftOutNotice(m, copy.message, draftTarget) };
+}
+
+/**
+ * Reverts the thread to before `message`, and puts back in the draft what it can hold and lacks.
+ * A copy is saved before the server is asked, because the page can close at any moment after that.
+ * The copy is the token: the draft gets the message only while it exists. An error with a prompt
+ * means the rewind may still go through. Without a prompt, the draft was left alone.
  */
 export async function rewindToMessage(input: {
   readonly message: ChatMessage;
@@ -614,12 +716,13 @@ export async function rewindToMessage(input: {
       scopeId?: string;
     };
   }) => Promise<AtomCommandResult<unknown, unknown>>;
-}): Promise<
-  | { readonly error: string; readonly prompt?: string }
-  | { readonly error: null; readonly prompt: string }
-> {
+}): Promise<{ readonly error: string | null; readonly prompt?: string }> {
   const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
+  const erasures = rewindCopyErasures();
+  let copy: RewindCopy | null = null;
+  // Until the server is asked, nothing can have been rewound.
+  let wasRefused = true;
   try {
     if (input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
@@ -644,12 +747,20 @@ export async function rewindToMessage(input: {
       );
     }
     const commandId = CommandId.make(randomUUID());
+    const saving = { commandId, ...input.routeThreadRef, message: restorable, files };
+    holdRewindCopy(commandId, true);
+    await saveRewindCopy(saving, erasures).catch((error: unknown) => {
+      holdRewindCopy(commandId, false);
+      throw new Error(m(unsavedCopyMessage(error)));
+    });
+    copy = saving;
     let lostReply: string | null = null;
     const unrestored = await waitForRevertedMessage(
       input.routeThreadRef,
       input.turnCount,
       commandId,
       async () => {
+        wasRefused = false;
         const result = await input.revertThreadCheckpoint({
           environmentId,
           input: {
@@ -662,6 +773,11 @@ export async function rewindToMessage(input: {
               : { checkpointId: input.checkpoint.id, scopeId: input.checkpoint.scopeId }),
           },
         });
+        // Only an error the server or this app returned says that nothing was rewound. A lost reply
+        // is one too, but does not end the wait.
+        wasRefused =
+          result._tag === "Failure" &&
+          result.cause.reasons.every((reason) => reason._tag === "Fail");
         if (result._tag === "Success") return;
         const failure = squashAtomCommandFailure(result);
         if (isAtomCommandOutcomeUnknown(result)) {
@@ -671,9 +787,14 @@ export async function rewindToMessage(input: {
         throw failure;
       },
     ).catch((error: unknown) => {
-      if (lostReply === null) throw error;
-      return null;
+      if (lostReply !== null) return null;
+      // The server accepted the request and then reported that it failed for good.
+      if (isRewindFailedError(error)) {
+        wasRefused = !isRunRolledBack(input.routeThreadRef, message.runId);
+      }
+      throw error;
     });
+    wasRefused = false;
     if (unrestored !== null && unrestored.length > 0) {
       toastManager.add({
         type: "warning",
@@ -689,22 +810,27 @@ export async function rewindToMessage(input: {
         ),
       });
     }
-    const prompt = putBackMissing({
-      message: restorable,
-      files,
-      draftTarget,
-      threadId: input.threadId,
-    });
+    const error =
+      unrestored === null
+        ? (lostReply ?? m(msg("Timed out waiting for the thread to rewind.")))
+        : null;
+    const placed = await putBackCopy(copy, draftTarget);
+    if (placed === "gone" || placed === "newer") {
+      if (placed === "newer") {
+        toastManager.add({ type: "warning", title: m(NEWER_DRAFT_MESSAGE) });
+      }
+      holdRewindCopy(commandId, false);
+      return { error };
+    }
     const notice = leftOutNotice(m, message, draftTarget);
     if (notice !== null) toastManager.add({ type: "warning", title: notice });
-    return {
-      error:
-        unrestored === null
-          ? (lostReply ?? m(msg("Timed out waiting for the thread to rewind.")))
-          : null,
-      prompt,
-    };
+    return { error, prompt: placed.prompt };
   } catch (error) {
+    if (copy) {
+      const { commandId } = copy;
+      if (wasRefused) await removeRewindCopy(commandId).catch(() => undefined);
+      holdRewindCopy(commandId, false);
+    }
     return {
       error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
     };
