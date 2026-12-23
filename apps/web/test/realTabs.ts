@@ -33,11 +33,8 @@ export async function realTab(
 ): Promise<unknown> {
   if (action.type === "open") {
     const page = await context.newPage();
-    // An empty document on the test server's origin, which also serves the app's modules.
-    await page.route("**/real-tab.html", (route) =>
-      route.fulfill({ contentType: "text/html", body: "<!doctype html><p>Tab</p>" }),
-    );
-    await page.goto(new URL("/real-tab.html", testPage.url()).href);
+    // Playwright routing disables the HTTP cache for every module the tab imports.
+    await page.goto(new URL("/test/real-tab.html", testPage.url()).href);
     tabs.set(name, { page, modules: action.modules });
     await load(page, action.modules);
     return undefined;

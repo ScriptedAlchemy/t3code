@@ -52,11 +52,9 @@ describe("two real tabs", () => {
     expect(saved()).toEqual(["From A", "From B"]);
     await soon(async () => expect(await a.offered()).toBe("From B"));
     await soon(async () => expect(await b.offered()).toBe("From A"));
-    await a.act("reload");
-    await b.act("reload");
+    await Promise.all([a.act("reload"), b.act("reload")]);
     expect([await a.text(), await b.text()]).toEqual(["From A", "From B"]);
-    await a.act("close");
-    await b.act("close");
+    await Promise.all([a.act("close"), b.act("close")]);
     const later = await open();
     expect([await later.text(), await later.offered()].toSorted()).toEqual(["From A", "From B"]);
   });
@@ -89,11 +87,11 @@ describe("a message sent in one real tab", () => {
     await a.send();
     await soon(async () => expect(await b.text()).toBe(""));
     await b.save();
-    await b.act("reload");
-    expect([await b.text(), await (await open()).text(), saved()]).toEqual(["", "", []]);
+    const [, later] = await Promise.all([b.act("reload"), open()]);
+    expect([await b.text(), await later.text(), saved()]).toEqual(["", "", []]);
   });
 
-  it("cannot be sent again by a tab that was asleep", async () => {
+  it("cannot be sent again by a tab with a menu open", async () => {
     const { a, b } = await openTwo("Fix the build");
     await b.openMenu();
     await a.send();
@@ -103,13 +101,15 @@ describe("a message sent in one real tab", () => {
     expect(await b.text()).toBe("");
     expect(await b.maySend()).toBe(true);
     expect(saved()).toEqual([]);
+  });
 
-    const later = await openTwo("Run the tests");
-    await later.b.act("freeze");
-    await later.a.send();
-    await later.b.act("wake");
-    await later.b.maySend();
-    expect(await later.b.text()).toBe("");
+  it("cannot be sent again by a tab that was asleep", async () => {
+    const { a, b } = await openTwo("Run the tests");
+    await b.act("freeze");
+    await a.send();
+    await b.act("wake");
+    await b.maySend();
+    expect(await b.text()).toBe("");
   });
 
   it("leaves what a sleeping tab typed itself, which that tab may send", async () => {
