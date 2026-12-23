@@ -1345,6 +1345,33 @@ describe("a request key for delegated work and links", () => {
       }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect(
+    "a running task's cancel records cancel_requested before a late failure and replays it",
+    () =>
+      Effect.gen(function* () {
+        const { call } = yield* setup();
+        const sql = yield* SqlClient.SqlClient;
+        const started = yield* call("delegate_task", { task: "Running" }, session1);
+        accepted(started);
+        const cancel = () =>
+          call(
+            "task_cancel",
+            { taskId: started.value.taskId, clientRequestId: "running-cancel" },
+            session1,
+          );
+        yield* sql`CREATE TEMP TRIGGER fail_final_cancel BEFORE INSERT ON mcp_agent_requests
+        WHEN json_extract(NEW.outcome,'$.taskId') IS NOT NULL
+          AND json_extract(NEW.outcome,'$.commandId') IS NULL
+        BEGIN SELECT RAISE(ABORT,'final record failed'); END`;
+        const first = yield* cancel();
+        assert.isTrue(first.failed, first.text);
+        const retry = yield* cancel();
+        replayed(retry);
+        assert.equal(retry.value.status, "cancel_requested");
+        yield* sql`DROP TRIGGER fail_final_cancel`;
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.live("a launch retry arms its completion notice again and delivers one", () =>
     Effect.gen(function* () {
       const { call, orchestrator, textsOf } = yield* setup();

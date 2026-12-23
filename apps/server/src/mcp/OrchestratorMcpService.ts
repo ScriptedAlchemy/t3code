@@ -3807,8 +3807,9 @@ const make = Effect.gen(function* () {
       const parentTask = (yield* loadTasks(scope.thread.threadId, [input.taskId])).find(
         (task) => task.id === input.taskId && task.origin === "app_owned",
       );
-      // Worked out once before stopping: if the parent still runs this task, only the
-      // orphan's own stop may record its cancellation.
+      // Worked out once before stopping: if the parent still runs this task, its cancellation
+      // may need the orphan stop below. Only a terminal task takes that path instead of stopChild's
+      // own record.
       const orphanStop =
         parentTask?.runId != null && isOrchestrationV2WorkActive(parentTask.status);
       const disposeCompletionDelivery =
@@ -3863,7 +3864,7 @@ const make = Effect.gen(function* () {
             }),
         });
         yield* (
-          orphanStop
+          orphanStop && isTerminalTaskStatus(current.status)
             ? stopped
             : stopped.pipe(
                 Effect.provideService(AgentRequest.CancelTarget, {
