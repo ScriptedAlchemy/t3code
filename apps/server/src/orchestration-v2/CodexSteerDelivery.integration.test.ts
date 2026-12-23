@@ -175,21 +175,37 @@ const cases = [
     name: "ends the turn, then exits later",
     ends: "handled",
     fails: "exit",
-    sent: true,
-    notices: 0,
+    sent: false,
+    notices: 1,
   },
   {
     name: "ends the turn and exits at once",
     ends: "reported",
     fails: "exit",
-    sent: true,
-    notices: 0,
+    sent: false,
+    notices: 1,
   },
   { name: "is stopped, then exits", ends: "stopped", fails: "exit", sent: false, notices: 1 },
   {
     name: "sends an undecodable success",
     ends: null,
     fails: "undecodable",
+    sent: false,
+    notices: 1,
+  },
+  {
+    name: "accepts it without recording it before a clean end",
+    ends: null,
+    fails: "unrecorded",
+    version: "0.155.0",
+    sent: true,
+    notices: 0,
+  },
+  {
+    name: "accepts it without recording it on an unknown major version",
+    ends: null,
+    fails: "unrecorded",
+    version: "1.0.0",
     sent: false,
     notices: 1,
   },
@@ -210,6 +226,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
     ).pipe(Effect.orDie);
     const open: CodexAppServerClientFactory["Service"]["open"] = () =>
       makeFakeCodexClient({
+        ...(scenario.fails === "unrecorded" ? { userAgent: `T3 Code/${scenario.version}` } : {}),
         onTurnStart: ({ controller, threadId, turnId, prompt }) =>
           Effect.suspend(() => {
             starts.push(prompt);
@@ -225,6 +242,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
             if (scenario.ends === "reported") yield* completeTurn;
             yield* Deferred.succeed(steered, undefined);
             if (scenario.ends !== "reported") yield* Deferred.await(fail);
+            if (scenario.fails === "unrecorded") return yield* fallback();
             if (scenario.fails === "undecodable") return yield* undecodable;
             if (scenario.fails === "refusal")
               return yield* codexRpcError(method, -32600, "no active turn to steer");
@@ -278,7 +296,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
         yield* outbox.listUnsettledSteerEffectIds(threadId, steer.messageId),
         outbox.awaitSettled,
       );
-      if (scenario.fails === "undecodable") yield* completeTurn;
+      if (scenario.fails === "undecodable" || scenario.fails === "unrecorded") yield* completeTurn;
       if (scenario.fails === "request-then-exit") yield* live.controller.crash(exited);
 
       // The next message queues behind anything the host sends again, so its start ends the wait.

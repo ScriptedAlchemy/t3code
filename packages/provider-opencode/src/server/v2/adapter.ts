@@ -323,6 +323,8 @@ interface ThreadState {
   >;
   readonly stoppedChildren: Set<string>;
   readonly strandedSteers: Set<string>;
+  /** Lost replies outlive a turn, including after a late delivery clears the cleanup list. */
+  readonly lostReplies: Map<string, "unknown" | "delivered">;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
   mcp:
@@ -1067,12 +1069,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
       Queue.offer(events, event).pipe(Effect.asVoid);
-    const settleSteer = (state: ThreadState, turn: ActiveTurn, id: string) => {
+    const settleSteer = (state: ThreadState, turn: ActiveTurn, id: string, delivered: boolean) => {
       const steer = turn.steers.get(id);
       if (steer === undefined) return;
       turn.steers.delete(id);
       state.strandedSteers.delete(id);
-      turn.settledInbox.add(id);
+      if (delivered) {
+        turn.settledInbox.add(id);
+        if (state.lostReplies.has(id)) state.lostReplies.set(id, "delivered");
+      }
       return steer;
     };
     const ownerOf = (sessionId: string) => childOwners.get(sessionId) ?? threads.get(sessionId);
@@ -1111,6 +1116,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       reports: new Map(),
       stoppedChildren: new Set(),
       strandedSteers: new Set(),
+      lostReplies: new Map(),
       externalPrompts: new Map(),
       mcp: undefined,
       userMcp: [],
@@ -3951,13 +3957,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const external = state.externalPrompts.get(event.data.inboxID);
         state.externalPrompts.delete(event.data.inboxID);
         const turn = state.active;
-        const steer = turn && settleSteer(state, turn, event.data.inboxID);
+        const steer =
+          turn &&
+          settleSteer(state, turn, event.data.inboxID, event.type === "session.inbox.delivered");
         if (turn !== undefined && steer !== undefined) {
           if (event.type === "session.inbox.delivered") {
             yield* emit({ ...steer, status: "completed", atPromptStart: true });
           } else {
             // Stop settles pending steers with the orchestrator's unconfirmed-delivery notice.
-            if (!turn.interrupted) yield* emit({ ...steer, status: "cancelled" });
+            if (!turn.interrupted) yield* emit({ ...steer, declined: true });
             yield* endIfSettled(state, turn);
           }
         } else if (
@@ -4084,7 +4092,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           for (const message of recent.toReversed()) {
             if (state.active !== turn) break;
             if (message.type === "user") {
-              const steer = settleSteer(state, turn, message.id);
+              const steer = settleSteer(state, turn, message.id, true);
               if (steer !== undefined)
                 yield* emit({ ...steer, status: "completed", atPromptStart: true });
               continue;
@@ -5898,18 +5906,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const sessionId = yield* sessionIdOf(steerInput.providerThread);
           const state = threads.get(sessionId);
           const turn = state?.active;
+          const target = {
+            driver,
+            providerThreadId: steerInput.providerThread.id,
+            providerTurnId: steerInput.providerTurnId,
+          };
+          const inboxID = steerPromptId(sessionId, steerInput.message.messageId);
+          const previous = state?.lostReplies.get(inboxID);
+          if (previous === "delivered") return;
+          const previouslyUnconfirmed = previous === "unknown";
+          const refused = previouslyUnconfirmed
+            ? new ProviderAdapter.ProviderAdapterSteerRunError({ ...target, deliveryUnknown: true })
+            : new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
           if (
             state === undefined ||
             turn === undefined ||
             turn.providerTurn.id !== steerInput.providerTurnId ||
             turn.interrupted
           ) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: OPENCODE_PROVIDER,
-              detail: `OpenCode turn ${steerInput.providerTurnId} is not active`,
-            });
+            return yield* refused;
           }
-          const inboxID = steerPromptId(sessionId, steerInput.message.messageId);
           if (turn.settledInbox.has(inboxID)) return;
           const steer = {
             type: "steer.updated",
@@ -5920,8 +5936,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             status: "pending",
           } as const;
           turn.steers.set(inboxID, steer);
-          const previouslyUnconfirmed = state.strandedSteers.delete(inboxID);
+          state.strandedSteers.delete(inboxID);
           const releaseSubmission = (uncertain: boolean) => {
+            if (uncertain)
+              state.lostReplies.set(
+                inboxID,
+                turn.settledInbox.has(inboxID) ? "delivered" : "unknown",
+              );
             if (!turn.steers.has(inboxID)) return;
             if (previouslyUnconfirmed || uncertain) state.strandedSteers.add(inboxID);
             else {
@@ -5966,13 +5987,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }
                   yield* endIfSettled(state, turn);
                 }
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: OPENCODE_PROVIDER,
-                  detail: `OpenCode turn ${steerInput.providerTurnId} is not active`,
-                });
+                return yield* refused;
+              }
+              if (previouslyUnconfirmed) {
+                releaseSubmission(true);
+                return yield* refused;
               }
               // OpenCode can deliver before session.prompt returns.
-              if (!previouslyUnconfirmed) yield* emit(steer);
+              yield* emit(steer);
               return false;
             }),
           );
@@ -5992,11 +6014,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.tapError((cause) =>
                 lock.withPermit(
                   Effect.gen(function* () {
-                    // Leave delivery pending for the worker's retry or Stop's unread-steer sweep.
+                    // Keep a possible admission for late receipts and cleanup, never for retry.
                     releaseSubmission(!CLEAR_PROMPT_REJECTIONS.has(cause._tag));
                     if (state.active === turn) yield* endIfSettled(state, turn);
                   }),
                 ),
+              ),
+              Effect.mapError((cause) =>
+                CLEAR_PROMPT_REJECTIONS.has(cause._tag)
+                  ? new ProviderAdapter.ProviderAdapterSteerDeclinedError(target)
+                  : new ProviderAdapter.ProviderAdapterSteerRunError({
+                      ...target,
+                      deliveryUnknown: true,
+                      cause,
+                    }),
               ),
             );
           // Admit the steer first so the step released by backgrounding can read it.

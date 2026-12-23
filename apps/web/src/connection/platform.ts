@@ -55,6 +55,7 @@ import {
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
 import { clearComposerDraftsEnvironment } from "../composerDraftStore";
+import { eraseRewindCopies } from "../rewindCopies";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
@@ -897,7 +898,7 @@ const layerPlatformConnectionSource = Layer.effect(
   }),
 );
 
-const layerEnvironmentOwnedDataCleanup = Layer.succeed(
+export const layerEnvironmentOwnedDataCleanup = Layer.succeed(
   Persistence.EnvironmentOwnedDataCleanup,
   Persistence.EnvironmentOwnedDataCleanup.of({
     clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
@@ -905,6 +906,13 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
         clearComposerDraftsEnvironment(environmentId);
         clearIssueCommentDraftsEnvironment(appAtomRegistry, environmentId);
       }).pipe(
+        Effect.andThen(
+          Effect.promise(() =>
+            eraseRewindCopies((copy) => copy.environmentId === environmentId).catch(
+              () => undefined,
+            ),
+          ),
+        ),
         Effect.andThen(
           Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
         ),

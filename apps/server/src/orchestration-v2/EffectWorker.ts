@@ -460,17 +460,25 @@ export const layerExecutor: Layer.Layer<
                 Effect.gen(function* () {
                   if (
                     !isProviderTurnControlError(error) ||
-                    (!error.turnCompleted && !error.steerDeclined) ||
                     effect.request.type !== "provider-turn.steer"
                   ) {
                     return yield* error;
                   }
+                  // The command rechecks the durable item. Only a proven unsent steer runs next.
+                  // A steer held back by its thread's policy keeps waiting whatever its attempt count.
+                  if (
+                    !error.turnCompleted &&
+                    !error.steerDeclined &&
+                    (options?.willRetry !== false || hasThreadPolicyFailure(Cause.fail(error)))
+                  ) {
+                    return yield* error;
+                  }
+                  const messageId = effect.request.messageId;
                   const projection = yield* threads.getThreadRecords(
                     effect.threadId,
                     ["messages", "runs"],
-                    { messageIds: [effect.request.messageId] },
+                    { messageIds: [messageId] },
                   );
-                  const messageId = effect.request.messageId;
                   const message = projection.messages.find((item) => item.id === messageId);
                   const run = projection.runs.find((item) => item.id === message?.runId);
                   if (message === undefined || run === undefined) return yield* error;

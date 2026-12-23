@@ -4,6 +4,7 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
+import * as rewindCopies from "../rewindCopies";
 import {
   environmentContextRecord,
   environmentContextReference,
@@ -494,6 +495,8 @@ describe("waitForRevertedMessage", () => {
 
   it("restores the rewound message's mentions, terminal excerpts and review comments beside the existing draft", async () => {
     const { state, projection } = projectionAtom();
+    // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
+    vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
     vi.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
     } as never);
@@ -642,6 +645,8 @@ describe("waitForRevertedMessage", () => {
 
     function setup() {
       const { state, projection } = projectionAtom();
+      // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
+      vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
       vi.spyOn(session, "readPreparedConnection").mockReturnValue({
         httpBaseUrl: "http://localhost",
       } as never);

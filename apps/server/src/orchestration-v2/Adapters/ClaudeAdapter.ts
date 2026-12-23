@@ -5951,8 +5951,6 @@ interface ActiveClaudeTurnContext {
     string,
     {
       readonly messageId: MessageId;
-      readonly text: string;
-      readonly liveQuery: ClaudeLiveQueryContext;
       readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
       readonly appContextOffered: ReadonlyMap<string, string> | undefined;
       readonly appContextBefore: ReadonlyMap<string, string> | undefined;
@@ -10971,7 +10969,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           context: ActiveClaudeTurnContext,
           messageId: MessageId,
           status: "pending" | "completed" | "cancelled",
-          atPromptStart = false,
+          detail: Pick<
+            Extract<ProviderAdapter.ProviderAdapterEvent, { type: "steer.updated" }>,
+            "atPromptStart" | "declined" | "deliveryUnknown"
+          > = {},
         ) =>
           emitProviderEvent({
             type: "steer.updated",
@@ -10980,7 +10981,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             runId: context.input.runId,
             messageId,
             status,
-            ...(atPromptStart ? { atPromptStart: true } : {}),
+            ...detail,
           });
 
         // A held result's usage joins the steered segments once another result settles the turn.
@@ -11129,7 +11130,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               context,
               steer.messageId,
               "completed",
-              message.type !== "result",
+              message.type === "result" ? {} : { atPromptStart: true },
             );
           }
           // Claude removed the steer before reading it. Its item stays pending, so the orchestrator
@@ -11143,6 +11144,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : undefined;
           if (dropped === undefined || lifecycle === null) return;
           context.pendingSteers.delete(lifecycle.uuid);
+          yield* emitSteerStatus(context, dropped.messageId, "pending", { declined: true });
           // The follow-up turn sends the same files and notes again.
           if (
             dropped.appContextOffered !== undefined &&
@@ -11200,20 +11202,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (input.status === "completed" && input.context.appContextOffered !== undefined) {
             deliveredAppContext.set(input.context.nativeThreadId, input.context.appContextOffered);
           }
-          // A live Claude still runs a steer queued at a completed result, and Stop drops them unread
-          // with a notice below. A steer whose process exited stays pending: nothing can read it now,
-          // so the orchestrator sends it as the next turn.
-          const droppedSteers = [...input.context.pendingSteers];
-          input.context.pendingSteers.clear();
-          const currentQuery = yield* Ref.get(queryContext);
-          for (const [, { messageId, liveQuery }] of droppedSteers) {
-            if (input.status !== "interrupted" && liveQuery !== currentQuery) continue;
-            yield* emitSteerStatus(
-              input.context,
-              messageId,
-              input.status === "completed" ? "completed" : "cancelled",
-            );
+          // A live CLI can still read its queue after a result. Only a lifecycle refusal
+          // proves a held prompt is safe to send again.
+          for (const { messageId } of input.context.pendingSteers.values()) {
+            if (input.status === "interrupted")
+              yield* emitSteerStatus(input.context, messageId, "cancelled");
+            else
+              yield* emitSteerStatus(input.context, messageId, "completed", {
+                deliveryUnknown: true,
+              });
           }
+          input.context.pendingSteers.clear();
           if (input.context.compaction?.status === "running") {
             const reason = input.result?.subtype === "success" ? input.result.result.trim() : "";
             yield* emitProviderEvent({
@@ -11351,49 +11350,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 updatedAt: input.completedAt,
               }),
             });
-          }
-
-          if (input.status === "interrupted") {
-            for (const [uuid, { text, liveQuery }] of droppedSteers) {
-              // Only a CLI proven to echo prompt uuids can leave a steer unconfirmed.
-              if (
-                liveQuery.promptEchoMode !== "early" &&
-                liveQuery.promptEchoMode !== "result_only"
-              ) {
-                continue;
-              }
-              const nativeItemId = `unread-steer:${uuid}`;
-              const notice = `Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${text}"`;
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CLAUDE_PROVIDER,
-                turnItem: {
-                  id: idAllocator.derive.turnItemFromProviderItem({
-                    driver: CLAUDE_PROVIDER,
-                    nativeItemId,
-                  }),
-                  threadId: input.context.input.threadId,
-                  runId: input.context.input.runId,
-                  nodeId: input.context.input.rootNodeId,
-                  providerThreadId: input.context.input.providerThread.id,
-                  providerTurnId: input.context.providerTurnId,
-                  nativeItemRef: {
-                    driver: CLAUDE_PROVIDER,
-                    nativeId: nativeItemId,
-                    strength: "weak",
-                  },
-                  parentItemId: null,
-                  ordinal: yield* resolveItemOrdinal(input.context, nativeItemId),
-                  type: "system_notice",
-                  status: "completed",
-                  title: "Steer delivery not confirmed",
-                  message: notice,
-                  startedAt: input.completedAt,
-                  completedAt: input.completedAt,
-                  updatedAt: input.completedAt,
-                },
-              });
-            }
           }
 
           const threadDisposition = input.threadDisposition ?? "reusable";
@@ -16594,31 +16550,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const steerTurn = Effect.fn("ClaudeAdapter.steerTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterSteerInput) {
+            const declined = new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+              driver: CLAUDE_PROVIDER,
+              providerThreadId: turnInput.providerThread.id,
+              providerTurnId: turnInput.providerTurnId,
+            });
             modelCatalog = yield* loadModelCatalog;
             const existing = yield* Ref.get(queryContext);
-            if (existing === null) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CLAUDE_PROVIDER,
-                detail: `Claude provider thread ${turnInput.providerThread.id} has no live query.`,
-              });
-            }
+            if (existing === null) return yield* declined;
             const currentTurn = yield* Ref.get(activeTurn);
-            if (currentTurn?.providerTurnId !== turnInput.providerTurnId) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CLAUDE_PROVIDER,
-                detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
-              });
-            }
+            // The host can show a turn as running long after Claude ended it, so a retry may never succeed.
+            if (currentTurn?.providerTurnId !== turnInput.providerTurnId) return yield* declined;
             // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
             // so a steer naming one would sit unread until this turn ends. Declining runs it next.
             if (hasClaudeSkillMention(turnInput.message.text)) {
               const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
               if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
-                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                  driver: CLAUDE_PROVIDER,
-                  providerThreadId: turnInput.providerThread.id,
-                  providerTurnId: turnInput.providerTurnId,
-                });
+                return yield* declined;
               }
             }
             // Claude echoes this uuid once it accepts the steer.
@@ -16704,25 +16652,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             // The turn can end while the message is prepared or the selection changes.
             // A steer offered then would start a new turn the orchestrator never
-            // asked for, so the steer fails and the orchestrator starts the follow-up turn.
+            // asked for, so the steer is declined and the orchestrator starts the follow-up turn.
             if (
               (yield* Ref.get(activeTurn))?.providerTurnId !== turnInput.providerTurnId ||
               (yield* Ref.get(queryContext)) !== existing ||
               // No yield between this check and the set below.
               currentTurn.steersClosed
             ) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CLAUDE_PROVIDER,
-                detail: `Claude provider turn ${turnInput.providerTurnId} ended before the steer was sent.`,
-              });
+              return yield* declined;
             }
             // Register before offering: Claude can start the steer and end the turn before offer returns.
             const messageId = turnInput.message.messageId;
             currentTurn.steerUuids.add(steerUuid);
             currentTurn.pendingSteers.set(steerUuid, {
               messageId,
-              text: turnInput.message.text,
-              liveQuery: existing,
               pdfReservation,
               appContextOffered,
               appContextBefore,
@@ -16740,8 +16683,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ).pipe(
               Effect.onError(() =>
                 currentTurn.pendingSteers.delete(steerUuid)
-                  ? emitSteerStatus(currentTurn, messageId, "completed")
+                  ? emitSteerStatus(
+                      currentTurn,
+                      messageId,
+                      offerCommitted ? "completed" : "pending",
+                      offerCommitted ? { deliveryUnknown: true } : { declined: true },
+                    )
                   : Effect.void,
+              ),
+              Effect.mapError((cause) =>
+                offerCommitted
+                  ? new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver: CLAUDE_PROVIDER,
+                      providerThreadId: turnInput.providerThread.id,
+                      providerTurnId: turnInput.providerTurnId,
+                      deliveryUnknown: true,
+                      cause,
+                    })
+                  : declined,
               ),
             );
             yield* scheduleSteerBackgroundMoves(currentTurn, existing);
@@ -16750,12 +16709,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             effect.pipe(
               Effect.scoped,
               Effect.mapError((cause) =>
-                cause._tag === "ProviderAdapterSteerDeclinedError"
+                cause._tag === "ProviderAdapterSteerDeclinedError" ||
+                cause._tag === "ProviderAdapterSteerRunError"
                   ? cause
                   : new ProviderAdapter.ProviderAdapterSteerRunError({
                       driver: CLAUDE_PROVIDER,
                       providerThreadId: turnInput.providerThread.id,
                       providerTurnId: turnInput.providerTurnId,
+                      deliveryUnknown: false,
                       cause,
                     }),
               ),

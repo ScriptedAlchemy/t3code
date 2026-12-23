@@ -2419,12 +2419,12 @@ export interface CodexAdapterOptions {
   readonly watchCommandStops?: PortScanner.PortDiscovery["Service"]["watchAgentCommandStops"];
 }
 
-/**
- * Only an error reply proves Codex did not take a request. A success reply that does not decode
- * fails with the same tag.
- */
+// Invalid request, method or parameters fail before dispatch. An internal error or an
+// undecodable success reply can follow a committed send.
 const isCodexRefusal = (cause: CodexErrors.CodexAppServerError) =>
-  cause._tag === "CodexAppServerRequestError" && cause.operation !== "decode-payload";
+  cause._tag === "CodexAppServerRequestError" &&
+  cause.operation !== "decode-payload" &&
+  (cause.code === -32600 || cause.code === -32601 || cause.code === -32602);
 
 export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   adapterOptions: CodexAdapterOptions,
@@ -2521,6 +2521,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
         let supportsRestartSteerReceipts = false;
+        let recordsSteersBeforeCompletion = false;
         let supportsCompactionThreshold = false;
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
@@ -2614,6 +2615,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
+              // A custom binary's unrelated major version does not establish this guarantee.
+              recordsSteersBeforeCompletion =
+                parsedVersion.major === 0 &&
+                (parsedVersion.minor > 155 ||
+                  (parsedVersion.minor === 155 && parsedVersion.prerelease.length === 0));
               supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
               // The first 0.163 prereleases still take only a boolean.
               supportsCompactionThreshold =
@@ -2657,17 +2663,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
         let retired = false;
-        /** Steers Codex has not answered, while the turn that could take them is still open. */
-        const unansweredSteers = new Map<string, CodexSteerUpdate>();
         const retireAppServer = Effect.fn("CodexAdapter.retireAppServer")(function* (
           cause: unknown,
         ) {
           retired = true;
-          // Codex may have these. Nothing can follow the failure below, and the host sends a
-          // steer still pending when the run ends again.
-          for (const steer of unansweredSteers.values()) {
-            yield* Queue.offer(events, { ...steer, status: "completed", deliveryUnknown: true });
-          }
           return yield* Queue.fail(
             events,
             new ProviderAdapter.ProviderAdapterEventStreamError({
@@ -8242,9 +8241,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 input.context.latestProviderFailure ??= input.stalledRetry.failure;
               }
               input.context.steersClosed = true;
-              for (const id of input.context.pendingSteers?.keys() ?? []) {
-                unansweredSteers.delete(id);
-              }
               input.context.fileChangeKindsByItem.clear();
               const providerRetry = yield* Ref.modify(providerRetries, (current) => {
                 const retry = current.get(input.context.providerTurnId);
@@ -8841,6 +8837,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (yield* Ref.get(interruptingNativeTurns)).has(payload.turn.id)
                 ? "interrupted"
                 : nativeStatus;
+            // Only this client's own turn/completed closes the receipt stream. Since 0.155
+            // Codex records even leftover steers before a non-interrupted turn ends.
+            if (
+              context.pendingSteers?.size &&
+              context.providerThread.nativeThreadRef?.nativeId === payload.threadId
+            ) {
+              for (const item of payload.turn.items) {
+                if (item.type === "userMessage") yield* markSteerRecorded(context, item.clientId);
+              }
+              if (
+                recordsSteersBeforeCompletion &&
+                (status === "completed" || status === "failed")
+              ) {
+                for (const { event, accepted } of context.pendingSteers.values()) {
+                  if (accepted) yield* emitProviderEvent({ ...event, declined: true });
+                }
+              }
+            }
             // Codex can acknowledge turn/start before recording the user message.
             const promptDropped =
               nativeStatus === "interrupted" &&
@@ -10335,11 +10349,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               while (activeTurn?.turnRetryPending !== undefined) {
                 activeTurn = yield* Deferred.await(activeTurn.turnRetryPending);
               }
-              if (activeTurn === undefined) {
-                return yield* toProtocolError(
-                  `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
-                );
-              }
+              const declined = new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: CODEX_PROVIDER,
+                providerThreadId: turnInput.providerThread.id,
+                providerTurnId: turnInput.providerTurnId,
+              });
+              if (activeTurn === undefined) return yield* declined;
 
               yield* applyServiceTier(threadId, turnInput.modelSelection);
               const codexInput = yield* toCodexInput(
@@ -10353,6 +10368,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const unsentNotes = (turnInput.appContext ?? []).filter(
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
+              if (activeTurn.steersClosed) return yield* declined;
               // Register before sending: Codex can record the steer before it answers the request.
               const clientUserMessageId = turnInput.message.messageId;
               const pendingSteers = (activeTurn.pendingSteers ??= new Map());
@@ -10364,14 +10380,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 messageId: turnInput.message.messageId,
                 status: "pending",
               } satisfies CodexSteerUpdate;
-              pendingSteers.set(clientUserMessageId, pendingSteer);
-              // The turn can end while the steer is prepared.
-              if (!activeTurn.steersClosed) {
-                unansweredSteers.set(clientUserMessageId, pendingSteer);
-              }
-              let endedUnread = false;
+              const offer = { event: pendingSteer, accepted: false };
+              pendingSteers.set(clientUserMessageId, offer);
               yield* emitProviderEvent(pendingSteer);
-              yield* client
+              const reply = yield* client
                 .request("turn/steer", {
                   clientUserMessageId,
                   expectedTurnId: activeTurn.nativeTurnId,
@@ -10385,35 +10397,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
-                  // A steer Codex did not take is not waiting to be read; the caller handles the
-                  // failure. One its turn ended without reading stays pending, so the host sends it.
-                  Effect.onError((cause) => {
-                    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-                    endedUnread =
-                      pendingSteers.has(clientUserMessageId) &&
-                      !unansweredSteers.has(clientUserMessageId);
-                    return !endedUnread && pendingSteers.delete(clientUserMessageId)
-                      ? emitProviderEvent({
-                          ...pendingSteer,
-                          status: "completed",
-                          // The caller reports this too, unless the failed run cancels it first.
-                          ...(failure !== undefined && !isCodexRefusal(failure)
-                            ? { deliveryUnknown: true }
-                            : {}),
-                        })
-                      : Effect.void;
-                  }),
-                  Effect.ensuring(Effect.sync(() => unansweredSteers.delete(clientUserMessageId))),
+                  Effect.onError(() =>
+                    Effect.sync(() => pendingSteers.delete(clientUserMessageId)),
+                  ),
                   Effect.mapError((cause) => {
                     const target = {
                       driver: CODEX_PROVIDER,
                       providerThreadId: turnInput.providerThread.id,
                       providerTurnId: turnInput.providerTurnId,
                     };
-                    if (endedUnread)
-                      return new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
                     return isCodexRefusal(cause)
-                      ? cause
+                      ? declined
                       : new ProviderAdapter.ProviderAdapterSteerRunError({
                           ...target,
                           deliveryUnknown: true,
@@ -10421,6 +10415,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         });
                   }),
                 );
+              offer.accepted = reply.turnId === activeTurn.nativeTurnId;
               if (unsentNotes.length > 0) {
                 yield* Ref.update(additionalContextByThread, (current) => {
                   const next = new Map(current);
@@ -10447,6 +10442,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         driver: CODEX_PROVIDER,
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
+                        deliveryUnknown: false,
                         cause,
                       }),
                 ),
