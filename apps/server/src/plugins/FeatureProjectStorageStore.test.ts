@@ -458,6 +458,7 @@ describe("FeatureProjectStorageStore", () => {
       });
       const scope = yield* Scope.make();
       const claim: ProjectStorage.ProjectStorageWorker["Service"] = {
+        claimCommit: () => () => {},
         workerId: "worker-1",
         generation: "generation-1",
         projectId,
