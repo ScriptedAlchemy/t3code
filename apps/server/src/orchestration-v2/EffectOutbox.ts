@@ -242,6 +242,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     scopeId: CheckpointScopeId,
   }),
   Schema.Struct({
+    type: Schema.Literal("unattended-prompt.report"),
+    runId: RunId,
+  }),
+  Schema.Struct({
     type: Schema.Literal("scheduled-tasks.cleanup"),
   }),
   Schema.Struct({
@@ -304,6 +308,7 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-session.detach",
   "provider-thread.rollback",
   "checkpoint.capture",
+  "unattended-prompt.report",
   "scheduled-tasks.cleanup",
   "terminal.cleanup",
   "preview.cleanup",
@@ -322,6 +327,8 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
  * slow generation never holds back the thread's next turn.
  */
 const SIDE_LANE_EFFECT_TYPES = [
+  // Not a model call, but it can wait for the sender's own restart.
+  "unattended-prompt.report",
   "thread-title.generate",
   "project-knowledge.extract",
   "project-knowledge.scrub-deliveries",
@@ -356,6 +363,7 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
+  "unattended-prompt.report": "maintenance",
   "thread-title.generate": "titles",
   "project-knowledge.extract": "maintenance",
   "project-knowledge.scrub-deliveries": "maintenance",

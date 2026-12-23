@@ -41,6 +41,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
+import { reportUnattendedPrompt } from "./UnattendedPrompt.ts";
 
 const environmentId = EnvironmentId.make("context-delivery-environment");
 const projectId = ProjectId.make("context-delivery-project");
@@ -50,7 +51,9 @@ const modelSelection = {
   model: "context-delivery-model",
 };
 const targetId = ThreadId.make("unattended-target-thread");
-const PROMPT = "Do this exactly once.";
+const LAST_LINE = "Do this exactly once.";
+const PROMPT = `Update the changelog, ${"and check every entry, ".repeat(20)}\n${LAST_LINE}`;
+const WAKE = "was cut when T3 Code restarted";
 const NOTE = "Project note: keep changes small.";
 const declaration: FeatureContextDeclaration = {
   localId: "note",
@@ -232,24 +235,50 @@ const crashes = [
   // The first recovery ended the run, and stopped before it told the parent.
   { at: "before the answer, then before the wake", plugin: false },
 ] as const;
-const cases = kinds.flatMap((kind) => crashes.map((crash) => ({ kind, ...crash })));
+/** What the sending thread is doing when the wake is due, and whether it may be woken. */
+const senders = [
+  { sender: "busy", woken: true },
+  { sender: "cut by the same restart", woken: true },
+  { sender: "archived", woken: false },
+  { sender: "deleted", woken: false },
+  { sender: "settled", woken: false },
+  { sender: "stopped", woken: false },
+  { sender: "the same thread", woken: false },
+] as const;
+const cases = [
+  ...kinds.flatMap((kind) =>
+    crashes.map((crash) => ({ kind, ...crash, sender: "idle" as const, woken: true })),
+  ),
+  ...senders.map((sender) => ({
+    kind: "agent-sent" as const,
+    at: "before the answer" as const,
+    plugin: false,
+    ...sender,
+  })),
+];
 
 it.live.each(cases)(
-  "runs an unattended prompt once or tells someone: $kind, crash $at, plugin context $plugin",
-  ({ kind, at, plugin }) =>
+  "runs an unattended prompt once or tells someone: $kind, crash $at, plugin context $plugin, sender $sender",
+  ({ kind, at, plugin, sender, woken }) =>
     Effect.gen(function* () {
       const filename = yield* temporaryDatabase;
       const copies: Array<string> = [];
       const wakes: Array<string> = [];
+      const toSender: Array<string> = [];
       let started: Array<{ readonly runId: RunId; readonly to: ThreadId }> = [];
       let hold = at.startsWith("before the answer");
       let entered = yield* Deferred.make<void>();
       const provider = yield* makeControlledProvider(modelSelection.instanceId, {
         beforeStart: ({ runId, threadId: to, message }) =>
           Effect.suspend(() => {
-            const isPrompt = message.text.endsWith(PROMPT);
+            const isPrompt = message.text.endsWith(LAST_LINE);
             if (isPrompt) copies.push(runId);
-            else if (to === threadId && message.messageId !== "parent:message")
+            if (to === threadId) toSender.push(message.text);
+            if (
+              kind === "delegated"
+                ? to === threadId && message.text.includes("Delegated task ")
+                : message.text.includes(WAKE)
+            )
               wakes.push(message.text);
             if (isPrompt && hold)
               return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
@@ -288,11 +317,31 @@ it.live.each(cases)(
           yield* provider.finish(parent.id, "completed").pipe(Effect.orDie);
           yield* awaitRunStatus(threadId, parent.id, "completed", 0);
         } else {
+          if (sender === "stopped" || sender === "cut by the same restart") {
+            yield* api.dispatch(send("parent", "Ask another thread."));
+            yield* drain;
+            const working = (yield* api.getThreadProjection(threadId)).runs[0]!;
+            yield* awaitProviderTurn(threadId, working.id);
+            if (sender === "stopped") {
+              yield* api.dispatch({
+                type: "run.interrupt",
+                commandId: CommandId.make("unattended:stop"),
+                threadId,
+                runId: working.id,
+              });
+              yield* drain;
+              yield* awaitRunStatus(threadId, working.id, "interrupted", 0);
+            }
+          }
           yield* api.dispatch({
             ...send("unattended", PROMPT),
             threadId: targetId,
             ...(kind === "agent-sent"
-              ? { createdBy: "agent", creationSource: "mcp", senderThreadId: threadId }
+              ? {
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  senderThreadId: sender === "the same thread" ? targetId : threadId,
+                }
               : { scheduledTaskId: ScheduledTaskId.make("unattended-schedule") }),
           });
         }
@@ -303,12 +352,28 @@ it.live.each(cases)(
             const run = (yield* api.getThreadProjection(target)).runs[0]!;
             yield* awaitProviderTurn(target, run.id);
           }
+          const left = { archived: "archive", deleted: "delete", settled: "settle" } as const;
+          if (sender === "archived" || sender === "deleted" || sender === "settled")
+            yield* api.dispatch({
+              type: `thread.${left[sender]}`,
+              commandId: CommandId.make("unattended:leave"),
+              threadId,
+            });
           yield* crash(`${filename}.1`);
           yield* Fiber.interrupt(working);
         } else yield* crash(`${filename}.1`);
         return target;
       }).pipe(Effect.provide(host(filename)), Effect.scoped);
 
+      // The wake waits for the parent's checkpoint before it starts.
+      const awaitParentWake = Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        yield* (yield* EventSink.EventSinkV2).stream({ threadId, afterSequence: 0 }).pipe(
+          Stream.mapEffect(() => api.getThreadProjection(threadId)),
+          Stream.filter(({ runs }) => runs.length > 1 && runs.at(-1)?.status !== "queued"),
+          Stream.runHead,
+        );
+      });
       const recover = Effect.gen(function* () {
         const api = yield* Orchestrator.OrchestratorV2;
         // The order in serverRuntimeStartup.ts runOrderedV2StartupPhases.
@@ -329,7 +394,12 @@ it.live.each(cases)(
         yield* Effect.gen(function* () {
           yield* recover;
           const working = yield* drain.pipe(Effect.forkChild);
-          yield* Deferred.await(entered).pipe(Effect.timeoutOption("3 seconds"));
+          // Without the fix the prompt is sent again and held here.
+          yield* Effect.raceFirst(Deferred.await(entered), Fiber.join(working));
+          if (kind === "delegated" && copies.length === 1) {
+            yield* awaitParentWake;
+            yield* drain;
+          }
           yield* crash(last);
           yield* Fiber.interrupt(working);
         }).pipe(Effect.provide(host(`${filename}.1`)), Effect.scoped);
@@ -340,6 +410,16 @@ it.live.each(cases)(
       const seen = yield* Effect.gen(function* () {
         const api = yield* Orchestrator.OrchestratorV2;
         yield* recover;
+        if (sender === "busy") yield* api.dispatch(send("busy", "Another question."));
+        if (sender === "cut by the same restart") {
+          // The report comes first, and only its wait lets the sender's own restart run.
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* reportUnattendedPrompt({
+            threadId: child,
+            runId: (yield* api.getThreadProjection(child)).runs[0]!.id,
+            awaitSettled: () => worker.runOnce({ lane: "turns" }).pipe(Effect.orDie, Effect.asVoid),
+          });
+        }
         // Starts what is due, and lets each run that starts finish.
         const finishAll = Effect.gen(function* () {
           yield* drain;
@@ -350,23 +430,29 @@ it.live.each(cases)(
           }
         });
         yield* finishAll;
-        if (kind === "delegated") {
-          // The child's end wakes the parent in a second run.
-          yield* (yield* EventSink.EventSinkV2)
-            .stream({ threadId, afterSequence: 0, eventType: "run.created" })
-            .pipe(Stream.drop(1), Stream.runHead);
+        if (kind === "delegated" || sender === "busy") {
+          // The child's end wakes the parent in a second run. A busy sender finishes its turn first.
+          yield* awaitParentWake;
           yield* finishAll;
         }
         const view = yield* api.getThreadProjection(child);
         const before = copies.length;
+        const reports = yield* SqlClient.SqlClient.use(
+          (sql) => sql`SELECT status, attempt_count FROM orchestration_v2_effect_outbox
+            WHERE effect_type = 'unattended-prompt.report'`,
+        );
         const told = {
           runs: view.runs.map((run) => run.status),
           notices: view.visibleTurnItems.flatMap(({ item }) =>
             item.type === "system_notice" ? [item.title] : [],
           ),
-          errors: view.visibleTurnItems.filter(({ item }) => item.type === "error").length,
+          errors: view.visibleTurnItems.flatMap(({ item }) =>
+            item.type === "error" ? [item.failure.message] : [],
+          ),
+          keepsPrompt: view.messages.some((message) => message.text === PROMPT),
           wakes: wakes.length,
           copies: before,
+          reports,
         };
         const cut = view.runs[0]!;
         if (cut.status === "completed" || at === "after the answer")
@@ -399,11 +485,31 @@ it.live.each(cases)(
       }).pipe(Effect.provide(host(last)), Effect.scoped);
 
       assert.equal(seen.copies, 1, "copies of the prompt the provider got");
-      if (kind === "delegated") assert.equal(seen.wakes, 1, "times the parent was woken");
+      // A restart that cuts the wake's own turn offers it again, as for every child result.
+      if (kind === "delegated")
+        assert.equal(seen.wakes, at.endsWith("twice") ? 2 : 1, "times the parent was woken");
       if (seen.runs[0] === "completed" || at === "after the answer") return;
       // The thread says why the run ended. A schedule's watch records the ended run itself.
-      assert.equal(seen.notices.length + seen.errors, 1, "reasons shown in the thread");
-      if (kind === "agent-sent") assert.equal(seen.wakes, 1, "times the sender was woken");
+      assert.isEmpty(seen.notices);
+      assert.lengthOf(seen.errors, 1, "reasons shown in the thread");
+      assert.include(seen.errors[0], "It was not sent again.");
+      assert.include(seen.errors[0], "press Resume, or copy the prompt from this thread");
+      assert.include(seen.errors[0], 'Prompt: "Update the changelog, and check every entry');
+      assert.isTrue(seen.keepsPrompt, "the whole prompt is still in the thread");
+      if (kind === "delegated") assert.include(wakes[0], "It was not sent again.");
+      if (kind === "agent-sent")
+        assert.equal(seen.wakes, woken ? 1 : 0, "times the sender was woken");
+      // A closed sender is a decision, not a failure to try again.
+      if (!woken) assert.deepEqual(seen.reports, [{ status: "succeeded", attempt_count: 1 }]);
+      if (sender === "busy")
+        assert.deepEqual(
+          toSender.map((text) => text.includes(WAKE)),
+          [false, true],
+        );
+      if (sender === "cut by the same restart") {
+        assert.include(toSender[1], "Continue where you left off.");
+        assert.include(toSender[2], WAKE);
+      }
       if (kind === "scheduled") assert.equal(seen.nextPlanned, "completed");
       else {
         assert.deepEqual(seen.resumed, ["Success", "Failure"]);

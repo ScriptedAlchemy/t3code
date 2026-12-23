@@ -336,7 +336,7 @@ it.effect("schedules assisted learning for a run the restart interrupted", () =>
     runtimeRequests: [],
     providerSessions: [],
     providerThreads: [],
-    // An accepted provider turn; without one, recovery resends the prompt instead of interrupting.
+    // An accepted provider turn; without one, recovery treats the prompt as unanswered.
     providerTurns: [
       { runAttemptId: RunAttemptId.make("attempt_restart_learning"), status: "running" },
     ],
@@ -525,9 +525,9 @@ it.effect.each([
   "starting-steered",
   "running",
   "running-delegated",
-  "running-delegated-capped",
-  "running-delegated-shut-down",
-  "running-delegated-snoozed",
+  "starting-delegated-capped",
+  "starting-delegated-shut-down",
+  "starting-delegated-snoozed",
   "running-delegated-stopped",
   "running-resume",
 ] as const)("recovers $0 work after restart", (scenario) => {
@@ -536,16 +536,16 @@ it.effect.each([
     : scenario.startsWith("running")
       ? "running"
       : scenario;
-  const resent =
-    scenario === "starting-scheduled" ||
-    scenario === "running-delegated" ||
-    scenario === "running-delegated-shut-down";
+  const resent = scenario === "starting-scheduled" || scenario === "starting-delegated-shut-down";
+  // Its agent may already have the prompt, so it is not sent again.
+  const uncertain = scenario === "running-delegated";
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
     scenario === "starting-steered" ||
-    scenario === "running-delegated-capped" ||
-    scenario === "running-delegated-snoozed" ||
+    uncertain ||
+    scenario === "starting-delegated-capped" ||
+    scenario === "starting-delegated-snoozed" ||
     scenario === "running-delegated-stopped" ||
     scenario === "running-resume";
   const startedAt =
@@ -570,7 +570,7 @@ it.effect.each([
       deletedAt: null,
       settledOverride: null,
       snoozedUntil:
-        scenario === "running-delegated-snoozed"
+        scenario === "starting-delegated-snoozed"
           ? DateTime.makeUnsafe("2099-07-25T09:00:00.000Z")
           : null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
@@ -667,7 +667,7 @@ it.effect.each([
         ? [
             {
               id: MessageId.make("message_queued_restart"),
-              ...(scenario.startsWith("running-delegated")
+              ...(scenario.includes("-delegated")
                 ? { createdBy: "agent", creationSource: "mcp" }
                 : scenario === "running-resume"
                   ? { createdBy: "agent", creationSource: "server" }
@@ -742,10 +742,11 @@ it.effect.each([
           // Three earlier restarts each cut a resend the worker had claimed. Only crashes count.
           listByCommandId: () =>
             Effect.succeed(
-              scenario === "running-delegated-capped" || scenario === "running-delegated-shut-down"
+              scenario === "starting-delegated-capped" ||
+                scenario === "starting-delegated-shut-down"
                 ? ([1, 1, 1].map((attemptCount) => ({
                     attemptCount,
-                    lastError: `Cancelled because the server ${scenario === "running-delegated-capped" ? "restarted" : "shut down"} before the provider work completed.`,
+                    lastError: `Cancelled because the server ${scenario === "starting-delegated-capped" ? "restarted" : "shut down"} before the provider work completed.`,
                   })) as never)
                 : [],
             ),
@@ -766,8 +767,14 @@ it.effect.each([
     const attemptEvent = command.events.find((event) => event.type === "run-attempt.updated");
     const nodeEvent = command.events.find((event) => event.type === "node.updated");
     assert.deepInclude(runEvent?.type === "run.updated" ? runEvent.payload : null, {
-      status: terminalized ? "cancelled" : resent ? "starting" : "queued",
-      startedAt: scenario === "starting-steered" ? startedAt : null,
+      status: uncertain
+        ? "interrupted"
+        : terminalized
+          ? "cancelled"
+          : resent
+            ? "starting"
+            : "queued",
+      startedAt: uncertain || scenario === "starting-steered" ? startedAt : null,
     });
     assert.isEmpty(command.effects);
     assert.deepEqual(
@@ -777,11 +784,11 @@ it.effect.each([
     if (terminalized) {
       assert.equal(
         attemptEvent?.type === "run-attempt.updated" ? attemptEvent.payload.status : null,
-        "cancelled",
+        uncertain ? "interrupted" : "cancelled",
       );
       assert.equal(
         nodeEvent?.type === "node.updated" ? nodeEvent.payload.status : null,
-        scenario === "starting-own-request" ? null : "cancelled",
+        scenario === "starting-own-request" ? null : uncertain ? "interrupted" : "cancelled",
       );
     } else {
       if (!resent) {
