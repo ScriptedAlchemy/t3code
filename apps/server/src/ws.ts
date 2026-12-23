@@ -4913,9 +4913,9 @@ const layerWsRpc = (
                 ({ problem }) => new ProviderPluginManagementError({ message: problem }),
               ),
             ),
-          [WS_METHODS.serverListPlugins]: ({ refresh }) =>
+          [WS_METHODS.serverListPlugins]: (input) =>
             serverSettings.getSettings.pipe(
-              Effect.flatMap((settings) => pluginCatalog.list({ refresh, settings })),
+              Effect.flatMap((settings) => pluginCatalog.list({ ...input, settings })),
               Effect.mapError(({ message }) => new PluginCatalogError({ message })),
             ),
           [WS_METHODS.serverChangePlugins]: (input) =>
