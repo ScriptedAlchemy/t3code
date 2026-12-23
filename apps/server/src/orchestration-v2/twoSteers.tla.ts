@@ -1,7 +1,7 @@
-// Two messages sent into one run, and every way each can end. This checks the protocol, not the
-// server; steerDelivery.tla.ts covers one message in more detail. Each switch is one rule, and false
-// breaks it. With every part on, tla 0.0.22 stops making progress, so check the parts in pairs, with
-// KIND_LOST_REPLY on and off.
+// Exceeds the 100,000 stored values allowed by scripts/tla.test.ts. Run from the repository root:
+// scripts/node_modules/.bin/tla apps/server/src/orchestration-v2/twoSteers.tla.ts
+// Independent model of two messages in one run. With every part on, tla 0.0.22
+// stops making progress. Check parts in pairs with KIND_LOST_REPLY on and off.
 
 // Rules the server follows.
 const ATTEMPTED_IS_REPORTED: boolean = true;
@@ -15,7 +15,7 @@ const RETRY_NEEDS_UNSTARTED_RUN: boolean = true;
 const ONE_NOTICE_PER_MESSAGE: boolean = true;
 const STOP_REPORTS_UNASKED: boolean = true;
 const ARCHIVE_REPORTS_UNASKED: boolean = true;
-// Rules the server does not follow yet: false is its code.
+// Turning either switch off reproduces the original delivery bug.
 // An attempt whose reply was lost is final for its message: it is never declined or resent.
 const UNCERTAIN_IS_NOT_RESENT: boolean = true;
 // A steer the agent kept past its turn, unconfirmed, is reported.

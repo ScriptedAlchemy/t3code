@@ -1,7 +1,7 @@
-// Run with tla@0.0.22. Two independent messages share a turn. The server sees "item", never
-// "copy". A read, its receipt and the RPC reply can each happen separately. Two attempts stand
-// for the first and last retry. A crash can occur between any two actions, including during Stop.
-// Turn one switch off at a time to check that its counterexample is reachable.
+// Exceeds the 100,000 stored values allowed by scripts/tla.test.ts. Run from the repository root:
+// scripts/node_modules/.bin/tla apps/server/src/orchestration-v2/steerDelivery.tla.ts
+// Two steers share a turn. Reads, receipts and RPC replies can race. The server sees only item.
+// Two attempts cover first and last retry. Disable one guard at a time to get its counterexample.
 const CLAIM_BEFORE_SEND: boolean = true;
 const RECHECK_ACTIVE_ATTEMPT: boolean = true;
 const REQUIRE_UNSENT_PROOF: boolean = true;
@@ -24,6 +24,8 @@ const MIGRATE_LEGACY: boolean = true;
 const KEEP_REPLACEMENT: boolean = true;
 const REQUEUE_DROPPED: boolean = true;
 const CURRENT_ATTEMPT_ACK: boolean = true;
+const REQUIRE_CODEX_GUARANTEE: boolean = true;
+const REQUEUE_UNRECORDED_CODEX: boolean = true;
 // A typed prompt that started a run on an older server. That server's orderly quit
 // stored an unacknowledged handover as a held queue entry, so only the run's event
 // history still shows that it was running. Off mirrors 1d0d816543.
@@ -226,6 +228,24 @@ export function archiveOrDelete() {
   run = "archived";
   archive(0);
   archive(1);
+}
+
+// A compatible Codex connection records every read before its own completed or
+// failed turn ends. A lost receipt is possible only outside that guarantee.
+function finishCodex(i: 0 | 1, guaranteed: boolean) {
+  if (item[i] === "accepted" && (guaranteed || !REQUIRE_CODEX_GUARANTEE)) {
+    if (guaranteed) copy[i] = "dropped";
+    if (REQUEUE_UNRECORDED_CODEX) item[i] = "next";
+  }
+  finish(i);
+}
+
+export function codexTurnCompleted(guaranteed: boolean) {
+  if (run !== "running") return;
+  if (guaranteed && (copy[0] === "read" || copy[1] === "read")) return;
+  run = "ended";
+  finishCodex(0, guaranteed);
+  finishCodex(1, guaranteed);
 }
 
 // Normal end, provider switch, exit and failed run all retire the old attempt.
