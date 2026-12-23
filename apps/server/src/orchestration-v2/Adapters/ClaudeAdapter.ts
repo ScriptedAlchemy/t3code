@@ -11374,7 +11374,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 continue;
               }
               const nativeItemId = `unread-steer:${uuid}`;
-              const notice = `Claude did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${text}"`;
+              const notice = `Resend your steer if you still need it. Claude did not confirm reading it before Stop, so it may not have been delivered: "${text}"`;
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,

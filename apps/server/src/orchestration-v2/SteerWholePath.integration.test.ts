@@ -32,7 +32,7 @@ import * as ClaudeAdapter from "./Adapters/ClaudeAdapter.ts";
 import { ClaudeSdkFrames as F, makeFakeClaudeQueryRunner } from "./Adapters/ClaudeQueryFake.ts";
 import * as CodexAdapter from "./Adapters/CodexAdapter.ts";
 import { CODEX_DEFAULT_INSTANCE_ID } from "./Adapters/CodexAdapterSupport.ts";
-import { makeFakeCodexClient } from "./Adapters/CodexFakeClient.ts";
+import { codexRpcError, makeFakeCodexClient } from "./Adapters/CodexFakeClient.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -113,7 +113,7 @@ const makeCodex = (
       watchCommandStops: () => Effect.void,
     });
     const selection: ModelSelection = { instanceId: CODEX_DEFAULT_INSTANCE_ID, model: "gpt-5.4" };
-    const complete = (status: "completed" | "failed") =>
+    const complete = (status: "completed" | "failed" | "interrupted") =>
       Effect.suspend(() => fake.controller.completeTurn({ ...current!, status }));
     return {
       adapter,
@@ -123,8 +123,14 @@ const makeCodex = (
           .requests()
           .filter(({ method }) => method === "turn/start" || method === "turn/steer")
           .map(({ params }) => JSON.stringify(params)),
+      starts: () =>
+        fake.controller
+          .requests()
+          .filter(({ method }) => method === "turn/start")
+          .map(({ params }) => JSON.stringify(params)),
       end: complete("completed"),
       fail: complete("failed"),
+      interrupt: complete("interrupted"),
       exit: fake.controller.crash(new CodexError.CodexAppServerInputStreamEndedError()),
     };
   });
@@ -186,7 +192,7 @@ const startRun = Effect.fn("startRun")(function* (
   yield* worker.drain();
   yield* Fiber.join(running);
   const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
-  const runEnded = (status: "completed" | "failed") =>
+  const runEnded = (status: "completed" | "failed" | "interrupted") =>
     orchestrator.streamDomainEvents.pipe(
       Stream.filter(
         (event) =>
@@ -325,6 +331,85 @@ it.live.each([
         assert.lengthOf(
           provider.prompts().filter((prompt) => prompt.includes(STEER)),
           scenario.at === "turn/steer" ? 1 : 0,
+        );
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live("tells the user once about a steer when Stop is pressed before Codex is asked", () =>
+  Effect.gen(function* () {
+    const name = "stopped-steer-codex";
+    const cwd = yield* checkpointWorkspace(name);
+    const reached = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let steering = false;
+    const provider = yield* makeCodex(name, (method) =>
+      steering && method === "thread/settings/update"
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        : // Codex refuses a steer once Stop has ended its turn.
+          steering && method === "turn/steer"
+          ? codexRpcError(method, -32600, "no active turn to steer")
+          : Effect.void,
+    );
+    yield* withHost(
+      name,
+      provider.adapter,
+      Effect.gen(function* () {
+        const host = yield* startRun(name, cwd, provider.selection);
+        steering = true;
+        yield* host.steer({
+          ...provider.selection,
+          options: [{ id: "serviceTier", value: "fast" }],
+        });
+        const delivery = yield* host.worker.drain().pipe(Effect.forkScoped);
+        yield* Deferred.await(reached);
+        const stopped = yield* host.runEnded("interrupted");
+        yield* host.orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("stop"),
+          threadId: host.threadId,
+          runId: (yield* host.orchestrator.getThreadProjection(host.threadId)).runs[0]!.id,
+        });
+        yield* provider.interrupt;
+        yield* Fiber.join(stopped);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(delivery);
+        yield* host.settleQueue;
+        assert.deepEqual(yield* host.outcome, { runs: ["interrupted"], notices: 1 });
+        assert.lengthOf(
+          provider.starts().filter((prompt) => prompt.includes(STEER)),
+          0,
+        );
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live("sends a steer that Codex keeps refusing once, after the turn completes", () =>
+  Effect.gen(function* () {
+    const name = "refused-steer-codex";
+    const cwd = yield* checkpointWorkspace(name);
+    const provider = yield* makeCodex(name, (method) =>
+      method === "turn/steer" ? codexRpcError(method, -32600, "busy") : Effect.void,
+    );
+    yield* withHost(
+      name,
+      provider.adapter,
+      Effect.gen(function* () {
+        const host = yield* startRun(name, cwd, provider.selection);
+        yield* host.steer();
+        yield* host.worker.drain();
+        const done = yield* host.runEnded("completed");
+        yield* provider.end;
+        yield* Fiber.join(done);
+        yield* host.settleQueue;
+        const { runs, notices } = yield* host.outcome;
+        assert.lengthOf(runs, 2);
+        assert.equal(notices, 0);
+        assert.lengthOf(
+          provider.starts().filter((prompt) => prompt.includes(STEER)),
+          1,
         );
       }),
     );

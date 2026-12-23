@@ -30,9 +30,10 @@ export const unconfirmedSteerNotice = (
   type: "system_notice",
   status: "completed",
   title: "Steer delivery not confirmed",
+  // The action comes first, because a collapsed notice shows only its first line.
   message: input.stopped
-    ? `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${input.text}"`
-    : `The connection to the agent failed before it confirmed your steer, so it was not sent again. Resend it if the agent does not act on it: "${input.text}"`,
+    ? `Resend your steer if you still need it. The agent did not confirm reading it before Stop, so it may not have been delivered: "${input.text}"`
+    : `Resend your steer if the agent does not act on it. The connection failed before the agent confirmed it, so it was not sent again: "${input.text}"`,
   startedAt: input.now,
   completedAt: input.now,
   updatedAt: input.now,

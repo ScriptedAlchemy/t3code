@@ -189,6 +189,7 @@ function layerSessions(
       otherWorkingThreads: () => Effect.succeed([]),
       releaseUnlessBusy: () => Effect.succeed(true),
       forgetLoadedProviderThread: () => Effect.void,
+      mcpCredentialFor: () => Effect.void.pipe(Effect.as(undefined)),
       subscribePromptSuggestion: () => Stream.empty,
     }),
   );

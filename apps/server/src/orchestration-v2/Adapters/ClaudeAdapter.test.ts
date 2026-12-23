@@ -4075,48 +4075,61 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["ended turn", "failed offer", "result without an echo"] as const)(
-    "never reports an unread steer as read: %s",
-    (scenario) =>
-      Effect.gen(function* () {
-        let failOffer = false;
-        const h = yield* makeClaudeHarness({
-          query: {
-            onOffer: () =>
-              failOffer ? Effect.fail(claudeRunnerError("offer", "rejected offer")) : Effect.void,
-          },
-        });
-        const turn = yield* h.startTurn("Run the slow build.");
-        if (scenario === "ended turn") {
-          yield* h.claude.emitAndWait(
-            F.result({ result: "Built.", userMessageUuid: h.claude.promptUuid(0) }),
-          );
-          yield* h.awaitTerminal(1);
-        }
-        failOffer = scenario === "failed offer";
-        const steered = h.steerTurn(turn, "Stop the queue.");
-        if (scenario === "result without an echo") {
-          yield* steered;
-          yield* h.claude.emitAndWait(F.result({ result: "Built." }));
-          yield* h.awaitTerminal(1);
-        } else {
-          assert.equal((yield* Effect.flip(steered))._tag, "ProviderAdapterSteerDeclinedError");
-          // The fake also records the attempt it rejects.
-          assert.lengthOf(h.claude.offers(), scenario === "failed offer" ? 2 : 1);
-        }
-        if (scenario !== "ended turn") {
-          yield* h.harness.awaitEventOf("steer.updated", (e) => e.status === "completed");
-        }
-        assert.deepEqual(
-          h.harness.eventsOf("steer.updated").map((e) => [e.status, e.unconfirmed === true]),
-          scenario === "ended turn"
-            ? []
-            : [
-                ["pending", false],
-                ["completed", true],
-              ],
+  it.effect.each([
+    "ended turn",
+    "failed offer",
+    "result without an echo",
+    "failed turn without an echo",
+  ] as const)("never reports an unread steer as read: %s", (scenario) =>
+    Effect.gen(function* () {
+      let failOffer = false;
+      const h = yield* makeClaudeHarness({
+        query: {
+          onOffer: () =>
+            failOffer ? Effect.fail(claudeRunnerError("offer", "rejected offer")) : Effect.void,
+        },
+      });
+      const turn = yield* h.startTurn("Run the slow build.");
+      if (scenario === "ended turn") {
+        yield* h.claude.emitAndWait(
+          F.result({ result: "Built.", userMessageUuid: h.claude.promptUuid(0) }),
         );
-      }).pipe(Effect.provide(layerAdapterTest)),
+        yield* h.awaitTerminal(1);
+      }
+      failOffer = scenario === "failed offer";
+      const steered = h.steerTurn(turn, "Stop the queue.");
+      const failedTurn = scenario === "failed turn without an echo";
+      if (failedTurn || scenario === "result without an echo") {
+        yield* steered;
+        yield* h.claude.emitAndWait(
+          F.result(
+            failedTurn
+              ? { subtype: "error_during_execution", isError: true, errors: ["Build failed"] }
+              : { result: "Built." },
+          ),
+        );
+        yield* h.awaitTerminal(1);
+      } else {
+        assert.equal((yield* Effect.flip(steered))._tag, "ProviderAdapterSteerDeclinedError");
+        // The fake also records the attempt it rejects.
+        assert.lengthOf(h.claude.offers(), scenario === "failed offer" ? 2 : 1);
+      }
+      if (scenario !== "ended turn") {
+        yield* h.harness.awaitEventOf("steer.updated", (e) => e.status === "completed");
+      }
+      assert.deepEqual(
+        h.harness
+          .eventsOf("steer.updated")
+          // A live Claude may still run it after a failed turn, so the user is told.
+          .map((e) => [e.status, (failedTurn ? e.deliveryUnknown : e.unconfirmed) === true]),
+        scenario === "ended turn"
+          ? []
+          : [
+              ["pending", false],
+              ["completed", true],
+            ],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(

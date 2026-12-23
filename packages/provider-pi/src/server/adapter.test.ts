@@ -2722,6 +2722,44 @@ describe("PiAdapter", () => {
     }),
   );
 
+  piTest(
+    "reports a steered /compact that Pi rejects",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      const messageId = yield* turn.steer("/compact keep the tests");
+      yield* fake.takeRequest("compact");
+      yield* fake.emit({
+        type: "response",
+        command: "compact",
+        success: false,
+        error: "Nothing to compact",
+      });
+      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
+        messageId,
+        status: "completed",
+        deliveryUnknown: true,
+      });
+    }),
+  );
+
+  piTest(
+    "leaves a steer held during compaction pending when the turn ends",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emit(pi.compactStart());
+      yield* awaitItem(harness, "compaction");
+      const messageId = yield* turn.steer("Steer during compaction");
+      yield* fake.closeStdout;
+      yield* turn.awaitTerminal();
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((event) => [event.messageId, event.status]),
+        [[messageId, "pending"]],
+      );
+    }),
+  );
+
   piEach(
     [
       { toolName: "bash", exitCode: 0, legacy: false },
