@@ -18,6 +18,7 @@ function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
 vi.mock("./useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => settingsSearch.items,
   useHasSecretProvidersEnvironment: () => false,
+  useToolsSettingsEnvironments: () => new Map([["peekaboo-access", ["mac"]]]),
 }));
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
@@ -207,5 +208,7 @@ it("finds plugins under their old names and opens Peekaboo on its own page", asy
     await search.fill(query);
     await page.getByRole("option", { name }).click();
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(pathname));
+    if (query === "computer use")
+      expect(screen.router?.state.location.search).toMatchObject({ machine: mac });
   }
 });

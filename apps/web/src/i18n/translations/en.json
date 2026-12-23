@@ -42191,5 +42191,13 @@
     },
     ", such as an install or an update. It can't restore an uninstalled plugin."
   ],
-  "40a88370dc955bd5": "The connection was interrupted. After reconnecting, check the plugin before trying again."
+  "40a88370dc955bd5": "The connection was interrupted. After reconnecting, check the plugin before trying again.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " doesn't get this plugin from the source in this link, but another source lists it."
+  ],
+  "772b45760857f50f": "Show the other listing"
 }

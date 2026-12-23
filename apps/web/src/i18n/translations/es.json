@@ -42182,5 +42182,13 @@
     },
     ", como una instalación o una actualización. No puede restaurar un plugin desinstalado."
   ],
-  "40a88370dc955bd5": "Se interrumpió la conexión. Cuando vuelvas a conectarte, comprueba el plugin antes de intentarlo de nuevo."
+  "40a88370dc955bd5": "Se interrumpió la conexión. Cuando vuelvas a conectarte, comprueba el plugin antes de intentarlo de nuevo.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no obtiene este plugin de la fuente de este enlace, pero otra fuente lo ofrece."
+  ],
+  "772b45760857f50f": "Mostrar la otra entrada"
 }

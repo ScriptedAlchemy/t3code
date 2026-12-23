@@ -41961,5 +41961,13 @@
     },
     ", comme une installation ou une mise à jour. Elle ne peut pas rétablir un plugin désinstallé."
   ],
-  "40a88370dc955bd5": "La connexion a été interrompue. Après la reconnexion, vérifiez le plugin avant de réessayer."
+  "40a88370dc955bd5": "La connexion a été interrompue. Après la reconnexion, vérifiez le plugin avant de réessayer.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’obtient pas ce plugin de la source indiquée dans ce lien, mais une autre source le propose."
+  ],
+  "772b45760857f50f": "Afficher l’autre entrée"
 }

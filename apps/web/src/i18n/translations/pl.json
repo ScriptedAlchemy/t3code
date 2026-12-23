@@ -49645,5 +49645,14 @@
     },
     ", na przykład instalacji lub aktualizacji. Nie przywróci odinstalowanej wtyczki."
   ],
-  "40a88370dc955bd5": "Połączenie zostało przerwane. Po ponownym połączeniu sprawdź stan wtyczki przed kolejną próbą."
+  "40a88370dc955bd5": "Połączenie zostało przerwane. Po ponownym połączeniu sprawdź stan wtyczki przed kolejną próbą.",
+  "324994b59ffaf94f": [
+    "Na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ta wtyczka nie jest dostępna ze źródła podanego w tym linku, ale jest w innym źródle."
+  ],
+  "772b45760857f50f": "Pokaż drugi wpis"
 }

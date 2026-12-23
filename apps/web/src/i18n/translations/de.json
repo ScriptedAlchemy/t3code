@@ -42145,5 +42145,13 @@
     },
     " rückgängig gemacht, etwa eine Installation oder Aktualisierung. Ein deinstalliertes Plugin lässt sich so nicht wiederherstellen."
   ],
-  "40a88370dc955bd5": "Die Verbindung wurde unterbrochen. Prüfe nach dem Wiederverbinden das Plugin, bevor du es erneut versuchst."
+  "40a88370dc955bd5": "Die Verbindung wurde unterbrochen. Prüfe nach dem Wiederverbinden das Plugin, bevor du es erneut versuchst.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " bezieht dieses Plugin nicht aus der Quelle in diesem Link, aber eine andere Quelle führt es auf."
+  ],
+  "772b45760857f50f": "Anderen Eintrag anzeigen"
 }

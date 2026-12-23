@@ -42088,5 +42088,13 @@
     },
     ", till exempel en installation eller uppdatering. Ett avinstallerat plugin kan inte återställas."
   ],
-  "40a88370dc955bd5": "Anslutningen bröts. Kontrollera tillägget när anslutningen har återupprättats innan du försöker igen."
+  "40a88370dc955bd5": "Anslutningen bröts. Kontrollera tillägget när anslutningen har återupprättats innan du försöker igen.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " får inte det här pluginet från källan i länken, men en annan källa har det."
+  ],
+  "772b45760857f50f": "Visa den andra posten"
 }

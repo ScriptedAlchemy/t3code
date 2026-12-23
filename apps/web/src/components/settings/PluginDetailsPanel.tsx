@@ -123,11 +123,35 @@ function PluginDetails(props: ScopedProps) {
     return (
       <>
         <PluginNotices catalog={catalog} canChange={api.canChange} environmentLabel={label} />
-        <p className="px-3 text-sm text-muted-foreground sm:px-4">
-          <T>
-            This plugin isn't installed on <Var>{label}</Var>, and none of its sources list it.
-          </T>
-        </p>
+        {findCatalogPlugin(catalog, pluginId) ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
+            <p>
+              <T>
+                <Var>{label}</Var> doesn't get this plugin from the source in this link, but another
+                source lists it.
+              </T>
+            </p>
+            <Button
+              size="xs"
+              variant="outline"
+              render={
+                <Link
+                  to="/settings/plugins/$"
+                  params={{ _splat: pluginId }}
+                  search={{ source: undefined }}
+                />
+              }
+            >
+              <T>Show the other listing</T>
+            </Button>
+          </div>
+        ) : (
+          <p className="px-3 text-sm text-muted-foreground sm:px-4">
+            <T>
+              This plugin isn't installed on <Var>{label}</Var>, and none of its sources list it.
+            </T>
+          </p>
+        )}
         <PluginOptions {...props} />
       </>
     );
