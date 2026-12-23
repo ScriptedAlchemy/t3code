@@ -205,7 +205,7 @@ import { defineFeatureOperation } from "t3_api/feature";
 import { read } from "tools/read";
 ```
 
-T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
+T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL, but a running T3 Code [serves the types](./feature-types.md).
 
 Build `example_tools` with an expose named `./read`. Put its manifest, entry and chunks in `tools/` beside the importing manifest and include them in the same target's inventory. Each `./` path resolves from the manifest that declares it. Give every container a unique name. Local installs reject cycles, external child URLs, missing exports and files outside the verified tree.
 
@@ -616,6 +616,19 @@ node apps/server/scripts/check-policy-composition.ts
 It covers approvals, a missing plugin and its return, in both plugin orders. It also kills four hosts with `SIGKILL` and reopens their database. Three kills follow a SQLite commit and come before the worker or caller gets a result. The fourth lands while a worker holds leases on decisions it has not committed. The next host must wait for those leases to expire, reclaim each once and refuse the dead worker's claims.
 
 A killed process is not a power loss. Provider workers stay off and the check ends runs itself, so it proves nothing about live delivery. The check sets the host clock to reach a lease's expiry, so it does not measure real waiting.
+
+### Wait for every project's worker
+
+A worker sees only its own project. When one has to hear from the others first, for example before it takes something they share, wait for `projectsStarted` in its `run`:
+
+```ts
+const { projectsStarted } = yield * FeatureProjectWorker;
+if (projectsStarted) yield * projectsStarted;
+```
+
+It succeeds once this plugin's workers have begun for every project T3 had at start-up. Archived projects count for a worker that declares `includeArchived`. Projects T3 will not start are not waited for, and projects added later do not reopen the wait. "Begun" means the worker's `run` is under way, not that it has finished reading its data. A worker that began and then failed counts as begun. Let each worker report its own readiness after that.
+
+It fails with `unavailable` when a worker could not begin after all its attempts, or when start-up failed or ended. Then not everyone is there, and T3 does not say who is missing. An older host has no such member, so keep a fallback.
 
 ### Project worker evidence
 

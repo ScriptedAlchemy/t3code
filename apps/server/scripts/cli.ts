@@ -108,6 +108,15 @@ const buildCmd = Command.make(
         yield* fs.copy(webDist, clientTarget);
         yield* applyDevelopmentIconOverrides(repoRoot, serverDir);
         yield* Effect.log("[cli] Bundled web app into dist/client");
+        yield* runCommand(
+          ChildProcess.make(process.execPath, [path.join(repoRoot, "scripts/t3-api/build.ts")], {
+            cwd: repoRoot,
+            stdout: config.verbose ? "inherit" : "ignore",
+            stderr: "inherit",
+            shell: false,
+          }),
+        );
+        yield* Effect.log("[cli] Built the plugin API remote into dist/client/federation/t3_api");
       } else {
         yield* Effect.logWarning("[cli] Web dist not found. Skipping client bundle.");
       }

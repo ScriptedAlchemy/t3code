@@ -49,6 +49,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -4888,6 +4889,9 @@ const layerWsRpc = (
               },
             ).pipe(
               Effect.provideService(PluginSettingsLock, settingsLock),
+              input.action === "status" || input.action === "retry"
+                ? identity
+                : pluginCatalog.exclusive,
               Effect.mapError(
                 (error) =>
                   new FeatureCompanionManagementError({
@@ -4903,13 +4907,12 @@ const layerWsRpc = (
               installed: installedFeatures,
             }),
           [WS_METHODS.serverManageProviderPlugins]: (input) =>
-            providerPlugins
-              .manage(input)
-              .pipe(
-                Effect.mapError(
-                  ({ problem }) => new ProviderPluginManagementError({ message: problem }),
-                ),
+            providerPlugins.manage(input).pipe(
+              input.action === "status" ? identity : pluginCatalog.exclusive,
+              Effect.mapError(
+                ({ problem }) => new ProviderPluginManagementError({ message: problem }),
               ),
+            ),
           [WS_METHODS.serverListPlugins]: ({ refresh }) =>
             serverSettings.getSettings.pipe(
               Effect.flatMap((settings) => pluginCatalog.list({ refresh, settings })),
