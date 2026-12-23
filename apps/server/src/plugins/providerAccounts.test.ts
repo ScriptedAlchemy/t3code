@@ -1,14 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import {
   PROVIDER_PREPARATION_ENV,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfigMap,
 } from "@t3tools/contracts";
-import { readProviderPin } from "@t3tools/plugin-api/installation";
-import { heldProviderPlugins } from "@t3tools/plugin-api/provider-sources";
+import { readProviderInstallation, readProviderPin } from "@t3tools/plugin-api/installation";
+import { heldProviderPlugins, readAllowedSources } from "@t3tools/plugin-api/provider-sources";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { ProviderPluginRelease } from "@t3tools/plugin-api/release";
 import type {
@@ -18,10 +18,12 @@ import type {
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 
@@ -32,7 +34,9 @@ import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import { packProviderPlugin } from "./packPlugin.ts";
 import * as PluginCatalog from "./PluginCatalog.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
-import { ProviderAccountMode } from "./providerAccounts.ts";
+import { PolicyAccounts, policyAccounts } from "./machineAccounts.ts";
+import { holdPluginChangeLock } from "./pluginChangeLock.ts";
+import { holdUnapprovedProviders, ProviderAccountMode } from "./providerAccounts.ts";
 import { ProviderCodeLoader } from "./providerPlugins.ts";
 import * as ProviderPluginSource from "./ProviderPluginSource.ts";
 
@@ -111,6 +115,10 @@ const setup = Effect.gen(function* () {
   const faulty = Layer.succeed(FileSystem.FileSystem, {
     ...fs,
     rename: (from, to) => fs.rename(from, fault && to.endsWith(fault) ? "/missing/x" : to),
+    remove: (file, options) =>
+      Effect.suspend(() =>
+        fault && file.endsWith(fault) ? fs.remove("/missing/x") : fs.remove(file, options),
+      ),
   });
   const installers = Layer.merge(
     ProviderPluginInstaller.layer(stateDir),
@@ -130,6 +138,7 @@ const setup = Effect.gen(function* () {
     releaseId: string,
     owner = { pluginId, localId: "fixture", driverKind: driverKind as string },
     folder = releaseId,
+    extraKinds: ReadonlyArray<string> = [],
   ) {
     const build = path.join(site, "build-" + folder);
     for (const target of ["node", "web"]) {
@@ -153,7 +162,11 @@ const setup = Effect.gen(function* () {
         releaseId,
         title: "Fixture provider",
         ...providerHostCompatibility,
-        providers: [{ localId: owner.localId, driverKind: owner.driverKind, driverOrder: 50 }],
+        providers: [owner.driverKind, ...extraKinds].map((driverKind, index) => ({
+          localId: index === 0 ? owner.localId : `extra${index}`,
+          driverKind,
+          driverOrder: 50 + index,
+        })),
         artifacts: {
           node: { entry: "node/mf-manifest.json", expose: "./provider" },
           web: { entry: "web/mf-manifest.json", expose: "./provider" },
@@ -214,14 +227,14 @@ const setup = Effect.gen(function* () {
   /** Starts T3's provider side on what is saved, and answers with what the plugin was handed. */
   const start = Effect.gen(function* () {
     const { loaded: loadedReleases, keys, load } = recorder();
-    const { reason, page } = yield* Effect.gen(function* () {
+    const { reason, page, held } = yield* Effect.gen(function* () {
       const loaded = yield* ProviderDriverCatalog.ProviderDriverCatalog;
       const { registry } = yield* makeProviderInstanceRegistry({
         drivers: loaded.drivers.filter(
           (driver): driver is AnyProviderDriver => driver.driverKind === driverKind,
         ),
         configMap: accounts,
-        blockedReason: (driver) => loaded.heldAccounts?.get(driver),
+        blockedReason: (driver) => loaded.held?.reason(driver),
       });
       const { installation } = yield* ProviderPluginSource.current;
       const { selection } = yield* ProviderPluginSource.current;
@@ -237,6 +250,7 @@ const setup = Effect.gen(function* () {
       );
       return {
         reason: (yield* registry.listUnavailable)[0]?.unavailableReason,
+        held: loaded.held,
         // What the page is offered. Its plugins run with the user's session.
         page: {
           plugins: installation?.selection.plugins.map(({ release }) => release.releaseId) ?? [],
@@ -255,7 +269,7 @@ const setup = Effect.gen(function* () {
       Effect.provideService(HostProcess.Environment, {}),
       Effect.provideService(ProviderCodeLoader, load),
     );
-    return { loaded: loadedReleases, keys, reason, page };
+    return { loaded: loadedReleases, keys, reason, page, held };
   });
   /** What the installed row of the Plugins page asks. */
   const waiting = online(catalog.list()).pipe(
@@ -269,17 +283,56 @@ const setup = Effect.gen(function* () {
     return request!;
   });
   const state = (name: string) => path.join(stateDir, name);
+  const ownKeys = state("secrets") + `/provider-plugin-${encodeURIComponent(pluginId)}.bin`;
+  /** What a desktop window leaves out when it loads before the server has started. */
+  const windowFirst = Effect.gen(function* () {
+    const pointer = yield* readProviderPin(stateDir);
+    if (pointer === "none") return [];
+    const installed = yield* readProviderInstallation(stateDir, pointer);
+    return [
+      ...(yield* heldProviderPlugins(stateDir, {
+        pointer,
+        plugins: installed!.selection.plugins,
+      })),
+    ];
+  });
+  const approvals = Effect.map(readAllowedSources(stateDir), (saved) =>
+    saved === "absent" ? saved : saved.map(({ source, driverKinds }) => [source, driverKinds]),
+  );
   return {
     fs,
     state,
-    /** A server that starts now, and whether its page asks for a restart. */
+    stateDir,
+    runningServer: Effect.map(Layer.build(services), Context.get(PluginCatalog.PluginCatalog)),
+    ownKeys,
+    saveOwnKeys: Effect.andThen(
+      fs.makeDirectory(state("secrets"), { recursive: true }),
+      fs.writeFileString(ownKeys, "fake"),
+    ),
+    waiting,
+    /** The files as a version of T3 Code that never asked leaves them. */
+    beforeUpgrade: Effect.andThen(
+      fs.remove(state("provider-account-sources.json")),
+      fs.remove(state("plugin-artifacts/account-approvals-started")),
+    ),
+    release: (pointer: Effect.Success<ReturnType<typeof readProviderPin>>) =>
+      Effect.map(
+        readProviderInstallation(stateDir, pointer),
+        (installed) => installed!.selection.plugins[0]!.release,
+      ),
+    /** A server that starts now, and what its page says about a restart. */
     needsRestart: Effect.map(open, (server) =>
-      Effect.map(online(server.catalog.list()), ({ restartRequired }) => restartRequired),
+      Effect.map(online(server.catalog.list()), ({ restartRequired, plugins }) => ({
+        restartRequired,
+        startsAfterRestart: plugins.find(({ installed }) => installed)?.startsAfterRestart,
+      })),
     ),
     providers,
     pack,
     publish,
     install,
+    windowFirst,
+    approvals,
     start,
     answer,
     uses: (releaseId: string) =>
@@ -323,22 +376,29 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
         yield* t.install(communityId);
         yield* t.held;
         expect((yield* t.start).reason).toContain(
-          "Fixture provider now comes from Somebody else in community.example.test",
+          `Fixture provider now comes from ${community}, publisher "Somebody else"`,
         );
         yield* t
           .change({ action: "allowAccounts", pluginId, source: "something else" })
           .pipe(Effect.flip);
         yield* t.held;
         const needsRestart = yield* t.needsRestart;
-        expect(yield* needsRestart).toBe(false);
+        expect(yield* needsRestart).toEqual({ restartRequired: false });
+        const { held } = yield* t.start;
         expect(yield* t.answer).toMatchObject({
           publisher: "Somebody else",
           registry: "community.example.test",
           url: community,
           accounts: ["Work"],
+          previous: { origin: "registry", publisher: "Fixture", url: official },
         });
         // That server still runs without the plugin.
-        expect(yield* needsRestart).toBe(true);
+        expect(yield* needsRestart).toEqual({ restartRequired: true, startsAfterRestart: true });
+        const changed = vi.fn();
+        held!.onChange.add(changed);
+        held!.allow(pluginId);
+        expect(changed).toHaveBeenCalledOnce();
+        expect(held!.reason(driverKind)).toMatch(/^Restart T3 Code to use this account/);
         yield* t.uses("other");
       }).pipe(Effect.scoped),
   );
@@ -370,8 +430,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       yield* t.answer;
       yield* t.uses("v3");
 
+      // The same files again, so nothing but the permission says that this server must restart.
+      const needsRestart = yield* t.needsRestart;
       yield* t.change({ action: "uninstall", pluginId });
       yield* t.install("official");
+      expect(yield* needsRestart).toEqual({ restartRequired: true });
       yield* t.held;
       yield* t.answer;
       yield* t.uses("v3");
@@ -436,13 +499,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
 
       // Keys a plugin keeps in its own settings are saved under its id as well.
       yield* t.change({ action: "uninstall", pluginId });
-      yield* t.fs.makeDirectory(t.state("secrets"), { recursive: true });
-      const own = t.state("secrets") + `/provider-plugin-${encodeURIComponent(pluginId)}.bin`;
-      yield* t.fs.writeFileString(own, "fake");
+      yield* t.saveOwnKeys;
       yield* t.install("official");
       expect((yield* t.start).loaded).toEqual([]);
       yield* t.change({ action: "uninstall", pluginId });
-      yield* t.fs.remove(own);
+      yield* t.fs.remove(t.ownKeys);
       yield* t.install("official");
       expect((yield* t.start).loaded).toEqual(["other"]);
 
@@ -453,6 +514,210 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       });
       yield* t.providers.install(takeover.store, takeover.lockSha256);
       expect((yield* t.start).loaded).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds in a window that opens first what the server's first start holds", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      t.publish(official, yield* t.pack("v1"));
+      yield* t.install("official");
+      yield* t.start;
+      yield* t.saveAccount;
+      yield* t.beforeUpgrade;
+      expect(yield* t.windowFirst).toEqual([]);
+      yield* t.uses("v1");
+      // The last version crashed in the middle of an install.
+      yield* t.beforeUpgrade;
+      const records = yield* t.fs.readFileString(t.state("plugin-registries.json"));
+      yield* t.fs.writeFileString(
+        t.state("plugin-registries.json"),
+        records.replace(/"artifact":"[a-f0-9]{64}",?/, ""),
+      );
+      expect(yield* t.windowFirst).toEqual([pluginId]);
+      yield* t.held;
+      expect(yield* t.windowFirst).toEqual([pluginId]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks about files it cannot trace, even when no account is saved", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      t.publish(official, yield* t.pack("v1"));
+      yield* t.install("official");
+      expect((yield* t.start).loaded).toEqual(["v1"]);
+      yield* t.fs.writeFileString(t.state("plugin-registries.json"), "{");
+      expect((yield* t.start).loaded).toEqual([]);
+      // Nor does it approve them when it knows no earlier source to compare with.
+      yield* t.beforeUpgrade;
+      expect((yield* t.start).loaded).toEqual([]);
+      expect(yield* t.windowFirst).toEqual([pluginId]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes missing approvals for lost ones, not for an upgrade", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      t.publish(official, yield* t.pack("v1"));
+      yield* t.install("official");
+      yield* t.start;
+      yield* t.saveAccount;
+      yield* t.uses("v1");
+      yield* t.fs.remove(t.state("provider-account-sources.json"));
+      expect(yield* t.windowFirst).toEqual([pluginId]);
+      yield* t.held;
+      // A change that finds none does not trust what is installed either.
+      yield* t.fs.remove(t.state("provider-account-sources.json"), { force: true });
+      yield* t.change({ action: "disable", pluginId });
+      yield* t.change({ action: "enable", pluginId });
+      yield* t.held;
+      yield* t.answer;
+      yield* t.uses("v1");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks about an added provider type only when it already has an account", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      t.publish(official, yield* t.pack("v1"));
+      yield* t.install("official");
+      yield* t.start;
+      yield* t.saveAccount;
+      yield* t.uses("v1");
+      const allowed = yield* t.approvals;
+      // Keys the plugin saves itself belong to the source that is allowed already.
+      yield* t.saveOwnKeys;
+      t.publish(official, yield* t.pack("v2", undefined, "v2", ["unusedKind"]));
+      yield* t.install("official");
+      // An install grants nothing by itself, and takes nothing from the user's own answer.
+      expect(yield* t.approvals).toEqual(allowed);
+      expect(yield* t.waiting).toBeUndefined();
+      yield* t.uses("v2");
+
+      yield* t.saveSettings({
+        work: { driver: driverKind, displayName: "Work" },
+        other: { driver: "leftoverKind", displayName: "Leftover" },
+      });
+      t.publish(official, yield* t.pack("v3", undefined, "v3", ["unusedKind", "leftoverKind"]));
+      const refused = yield* t
+        .install("official")
+        .pipe(Effect.provideService(ProviderAccountMode, "refuse"), Effect.flip);
+      expect(refused.message).toContain("(Leftover)");
+      yield* t.uses("v2");
+      yield* t.install("official").pipe(Effect.provideService(ProviderAccountMode, "allow"));
+      yield* t.uses("v3");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not approve at a start what a running change replaces", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      t.publish(official, yield* t.pack("v1"));
+      yield* t.install("official");
+      const before = yield* t.approvals;
+      yield* Effect.gen(function* () {
+        yield* holdPluginChangeLock(t.stateDir);
+        // Another process is changing the plugins. This start waits a little, then grants nothing.
+        expect((yield* t.start).loaded).toEqual([]);
+        expect(yield* t.approvals).toEqual(before);
+      }).pipe(Effect.scoped);
+      expect((yield* t.start).loaded).toEqual(["v1"]);
+
+      // A start that read its plugins before a change finished must not grant the old ones either.
+      const old = yield* readProviderPin(t.stateDir);
+      yield* t.change({ action: "uninstall", pluginId });
+      t.publish(community, yield* t.pack("other"), "Somebody else");
+      yield* t.install(yield* t.addCommunity);
+      const release = yield* t.release(old);
+      const requests = yield* holdUnapprovedProviders(t.stateDir, {
+        pointer: old === "none" ? undefined : old,
+        plugins: [{ enabled: true, release }],
+      });
+      expect(requests.map(({ pluginId }) => pluginId)).toEqual([pluginId]);
+      expect(yield* t.approvals).not.toContainEqual([`["${official}","Fixture"]`, [driverKind]]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives the change lock back after a change, so another process can go on", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      t.publish(official, yield* t.pack("v1"));
+      yield* t.install("official");
+      // A server that keeps running afterwards, unlike the command line.
+      const server = yield* t.runningServer;
+      yield* server.change({ action: "disable", pluginId });
+      expect(yield* t.fs.exists(t.state("plugin-changes.selection-lock"))).toBe(false);
+      yield* t.start;
+      expect(yield* t.fs.exists(t.state("plugin-changes.selection-lock"))).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends an approval before the new selection is saved", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      t.publish(official, yield* t.pack("v1"));
+      yield* t.install("official");
+      yield* t.start;
+      yield* t.saveAccount;
+      yield* t.uses("v1");
+      // Whatever fails between the two steps leaves the account held, never open.
+      t.breakWrites("activation.json");
+      yield* t.change({ action: "uninstall", pluginId }).pipe(Effect.flip);
+      t.breakWrites(undefined);
+      yield* t.held;
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts accounts it cannot see in the settings, or cannot read", () =>
+    Effect.gen(function* () {
+      const t = yield* setup;
+      const other = yield* t.pack("other");
+      const v1 = yield* t.pack("v1");
+      /** Replaces the source while `accounts` holds, and answers with what the next start loads. */
+      const replace = Effect.fnUntraced(function* (
+        accounts: Effect.Effect<void, PlatformError.PlatformError> = Effect.void,
+        managed: typeof PolicyAccounts.Service = Effect.succeed([]),
+      ) {
+        yield* t.saveSettings({});
+        yield* t.change({ action: "uninstall", pluginId }).pipe(Effect.ignore);
+        t.publish(official, v1);
+        yield* t.install("official");
+        expect((yield* t.start).loaded).toEqual(["v1"]);
+        t.publish(official, other, "Somebody else");
+        yield* accounts;
+        yield* t.change({ action: "uninstall", pluginId });
+        return yield* Effect.gen(function* () {
+          yield* t.install("official");
+          const { loaded } = yield* t.start;
+          return { loaded, accounts: (yield* t.waiting)?.accounts };
+        }).pipe(Effect.provideService(PolicyAccounts, managed));
+      });
+      expect(yield* replace()).toEqual({ loaded: ["other"], accounts: undefined });
+      const broken = t.fs.writeFileString(t.state("settings.json"), "{ no settings");
+      expect(yield* replace(broken)).toEqual({ loaded: [], accounts: [] });
+      expect(yield* replace(undefined, Effect.undefined)).toEqual({ loaded: [], accounts: [] });
+      const managed = policyAccounts({
+        schemaVersion: 1,
+        organization: "Example Corp",
+        settings: {
+          "providerInstances.team": {
+            locked: true,
+            value: { driver: driverKind, displayName: "Team" },
+          },
+        },
+      });
+      expect(yield* replace(undefined, Effect.succeed(managed))).toEqual({
+        loaded: [],
+        accounts: ["Team"],
+      });
+      const key = "ACCOUNT_FIXTURE_PROVIDER_API_KEY";
+      const found = yield* t.waiting.pipe(
+        Effect.provideService(HostProcess.Environment, {
+          [key]: FAKE_KEY,
+          CODEX_API_KEY: FAKE_KEY,
+        }),
+      );
+      expect(found?.accounts).toEqual([key]);
     }).pipe(Effect.scoped),
   );
 
@@ -521,7 +786,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       yield* t.providers.addPinned(v1.store, v1.lockSha256);
       // Older versions saved no sources. What already uses the accounts goes on without asking.
       yield* t.saveAccount;
-      yield* t.fs.remove(t.state("provider-account-sources.json"));
+      yield* t.beforeUpgrade;
       yield* t.uses("v1");
 
       yield* t.fs.writeFileString(t.state("plugin-registries.json"), "{");
@@ -538,7 +803,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       const get = (mode: "refuse" | "allow") =>
         t.install("official").pipe(Effect.provideService(ProviderAccountMode, mode));
       const refused = yield* get("refuse").pipe(Effect.flip);
-      expect(refused.message).toContain("Fix [2Jture in official.example.test");
+      expect(refused.message).toContain(`${official}, publisher "Fix [2Jture"`);
       expect(refused.message).toContain("(Work). Nothing was changed.");
       expect(refused.message).toContain("--allow-accounts");
       yield* t.uses("v1");

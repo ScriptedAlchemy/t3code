@@ -10,7 +10,7 @@ import * as ServerConfig from "../config.ts";
 import { serveInstalledNode } from "../plugins/installedNodeArtifacts.ts";
 import * as ProviderPluginSource from "../plugins/ProviderPluginSource.ts";
 import type { PreparedProviderInputs } from "../plugins/providerPreparation.ts";
-import { heldAccountReason } from "../plugins/providerAccounts.ts";
+import { allowedAccountReason, heldAccountReason } from "../plugins/providerAccounts.ts";
 import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 import { restoreProviderSecretFields } from "../settingsSecrets.ts";
@@ -22,6 +22,15 @@ import {
   type BuiltInUsageReadersEnv,
 } from "./builtInDrivers.ts";
 
+/** Plugins this server started without, because the user has not allowed them. */
+export interface HeldProviders {
+  /** Why accounts of this type wait. */
+  readonly reason: (driverKind: string) => string | undefined;
+  /** The user allowed it. It still needs a restart, and its accounts say so. */
+  readonly allow: (pluginId: string) => void;
+  readonly onChange: Set<() => void>;
+}
+
 export class ProviderDriverCatalog extends Context.Reference<{
   readonly drivers: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>>;
   readonly usageDrivers: ReadonlyArray<
@@ -29,8 +38,7 @@ export class ProviderDriverCatalog extends Context.Reference<{
   >;
   readonly preparedInputs?: PreparedProviderInputs;
   readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
-  /** Why accounts of a type wait for the user before their plugin may run. */
-  readonly heldAccounts?: ReadonlyMap<string, string>;
+  readonly held?: HeldProviders;
 }>("t3/provider/ProviderDriverCatalog", {
   defaultValue: () => ({ drivers: BUILT_IN_DRIVERS, usageDrivers: BUILT_IN_USAGE_DRIVERS }),
 }) {}
@@ -71,16 +79,27 @@ export const layer = Layer.unwrap(
           // What a loaded artifact declared about its secrets must survive a later cold start.
           yield* reserveProviderOwnership(selection, catalog.owners);
           const active = new Set<string>(catalog.drivers.map(({ driverKind }) => driverKind));
-          return {
-            ...catalog,
-            heldAccounts: new Map(
-              waiting.flatMap((request) =>
-                request.driverKinds
-                  .filter((kind) => !active.has(kind))
-                  .map((kind) => [kind, heldAccountReason(request)] as const),
-              ),
-            ),
+          const providerPlugins = [...catalog.providerPlugins];
+          const onChange = new Set<() => void>();
+          const held: HeldProviders = {
+            onChange,
+            reason: (driverKind) => {
+              const request = waiting.find(({ driverKinds }) => driverKinds.includes(driverKind));
+              return active.has(driverKind)
+                ? undefined
+                : providerPlugins.find(({ pluginId }) => pluginId === request?.pluginId)
+                    ?.heldReason;
+            },
+            allow: (pluginId) => {
+              const request = waiting.find((item) => item.pluginId === pluginId);
+              const index = providerPlugins.findIndex((item) => item.pluginId === pluginId);
+              if (!request || index === -1) return;
+              const heldReason = allowedAccountReason(request);
+              providerPlugins[index] = { ...providerPlugins[index]!, heldReason };
+              for (const notify of onChange) notify();
+            },
           };
+          return { ...catalog, providerPlugins, held };
         }),
       );
     }

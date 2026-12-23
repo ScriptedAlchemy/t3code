@@ -118,7 +118,13 @@ Publish each release at versioned artifact URLs and keep previous files availabl
 
 These commands work without contacting the publisher.
 
-Accounts are saved by provider type, so a plugin from another registry, publisher, address or local copy could otherwise use an existing account and its key. T3 does not load such a plugin until the user allows it. In **Settings → Plugins** it is marked **Needs confirmation**. Open it, choose **Allow accounts** and restart. On the command line, `get`, `add`, `install`, `enable` and `rollback` refuse and change nothing until you pass `--allow-accounts`. Refusing deletes nothing. Updates from the same registry and publisher do not ask. Uninstalling ends the permission. This protects against a changed source, not against a plugin you allowed: provider code runs inside the server.
+Accounts are saved by provider type, so a plugin from another registry, publisher, address or local copy could otherwise use an existing account and its key. T3 does not load such a plugin until the user allows it. In **Settings → Plugins** it is marked **Needs confirmation**. Open it, choose **Allow accounts** and restart. On the command line, `get`, `add`, `install`, `enable` and `rollback` refuse and change nothing until you pass `--allow-accounts`. Refusing deletes nothing. An update from the same registry and publisher asks only when it adds a provider type that already has an account. Uninstalling ends the permission.
+
+T3 counts the accounts in `settings.json`, those an administrator's policy adds, keys a plugin saved itself, and credentials in its environment whose names start with the provider type, such as `CURSOR_API_KEY` for `cursor`. It cannot see sign-ins kept elsewhere, such as the files of a provider's own command line tool. So it also asks whenever another source was allowed before, unless you uninstalled that one. After an uninstall it asks only if one of the accounts above remains.
+
+The permission is in `provider-account-sources.json`. If that file is damaged, or missing after T3 has used it once, nothing is allowed and T3 asks again.
+
+This protects against a changed source, not against a plugin you allowed. Provider code runs inside the server and in the page, with full access, and could send the **Allow accounts** request for another plugin itself.
 
 - `t3 plugins status` checks the saved selection and local files. It cannot confirm remote availability or tell you what a running process has loaded.
 - `t3 plugins disable <plugin-id>` pauses one local or remote plugin and all its drivers. Use the plugin ID from `t3 plugins status`, for example `t3/reference-provider`.

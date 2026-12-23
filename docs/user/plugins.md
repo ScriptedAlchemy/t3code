@@ -42,8 +42,10 @@ ones you haven't installed, and the options of installed ones.
   first, because a source can offer an older release. Updates never install by themselves, and a
   disabled plugin stays disabled.
 - **Needs confirmation** means a provider plugin comes from another source than before, and could use
-  accounts you already have. It doesn't run. Open it to see its source and those accounts, then
-  select **Allow accounts** and restart, or uninstall it. Nothing is deleted while it waits.
+  accounts you already have. It doesn't run. Open it and check the address of its source first,
+  because a source chooses its own name. **Allow accounts** lets it use those accounts and run with
+  full access after a restart. You can also uninstall it. Nothing is deleted while it waits. T3 Code
+  can't count sign-ins kept outside it, such as those of a provider's own command line tool.
 - **Files changed** means the source replaced the files of the version you installed. Your copy is
   not affected. Find out why before you accept the new files.
 - **Roll back**, in the menu beside **Check for updates**, undoes the last change, such as

@@ -4,6 +4,8 @@ import { PortSchema, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts
 
 // A supervisor must not restart a server refused by the state-directory owner.
 export const SERVER_EXIT_CODE_STATE_DIR_OWNED = 78;
+/** The server stopped in order, as it does when a page asks it to restart. */
+export const SERVER_EXIT_CODE_STOPPED = 130;
 // A server the managed policy refused, so the desktop app blames the policy rather than the release.
 export const SERVER_EXIT_CODE_MANAGED_POLICY = 77;
 // The bundled server rejected the database's migration history. Retrying the same build cannot help.

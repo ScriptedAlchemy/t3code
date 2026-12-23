@@ -319,6 +319,7 @@ export const layer = Layer.effect(
         FiberHandle.clear(updateMarkerWait).pipe(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
+      onRequestedRestart: environment.refreshActivations,
       onPreflightFailed: handlePrimaryPreflightFailure,
       onStateDirOwned: (run) => {
         if (run.runningDistro === undefined) {

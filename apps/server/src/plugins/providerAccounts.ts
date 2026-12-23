@@ -1,8 +1,11 @@
-import { ProviderInstallationError } from "@t3tools/plugin-api/installation";
+import { ProviderInstallationError, readProviderPin } from "@t3tools/plugin-api/installation";
 import {
   accountsUsing,
   type AllowedSource,
+  approvalsStartedFile,
+  describeSourceKey,
   encodeSavedSources,
+  firstApprovals,
   isAllowedSource,
   type ProviderSelectionSource,
   type ProviderSource,
@@ -13,12 +16,17 @@ import {
   savesOwnKeys,
 } from "@t3tools/plugin-api/provider-sources";
 import type { ProviderPluginRelease } from "@t3tools/plugin-api/release";
+import { canonicalizeJson } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { looksLikeAnotherName, visibleText } from "@t3tools/shared/displayText";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import { readMachineAccounts } from "./machineAccounts.ts";
+import { holdPluginChangeLock } from "./pluginChangeLock.ts";
 import type { ExpectedRelease } from "./pluginDistribution.ts";
 
 export interface AccountRequest {
@@ -28,6 +36,8 @@ export interface AccountRequest {
   readonly source: ProviderSource;
   /** Names of the saved accounts. Empty when only a sign-in outside T3 Code is at stake. */
   readonly accounts: ReadonlyArray<string>;
+  /** Where this plugin came from when the user last let it use accounts. */
+  readonly previous?: Omit<ProviderSource, "key">;
 }
 
 /** What a change does when it needs the user's agreement. Settings asks afterwards instead. */
@@ -52,20 +62,20 @@ const updateAllowed = Effect.fn("ProviderAccounts.updateAllowed")(function* (
   );
   const saved = yield* readAllowedSources(stateDir);
   const allowed = change(saved);
-  if (allowed === saved) return;
-  yield* encodeSavedSources({ format: 1, allowed }).pipe(
-    Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
+  const write = (filePath: string, contents: string) =>
+    writeFileStringAtomically({ filePath, contents, mode: 0o600 });
+  yield* Effect.gen(function* () {
+    if (allowed !== saved) yield* write(file, yield* encodeSavedSources({ format: 1, allowed }));
+    // Last, so an interrupted first start is still the first one.
+    const fs = yield* FileSystem.FileSystem;
+    const started = approvalsStartedFile(yield* Path.Path, stateDir);
+    if (yield* fs.exists(started)) return;
+    yield* fs.makeDirectory((yield* Path.Path).dirname(started), { recursive: true, mode: 0o700 });
+    yield* write(started, "1\n");
+  }).pipe(
     Effect.mapError((cause) => fail("Cannot save which plugins may use your accounts.", cause)),
   );
 }, Effect.scoped);
-
-const seed = (selection: ProviderSelectionSource, sources: ReadonlyMap<string, ProviderSource>) =>
-  selection.plugins.flatMap(({ release }): ReadonlyArray<AllowedSource> => {
-    const { key, uncertain } = sources.get(release.pluginId)!;
-    return uncertain
-      ? []
-      : [{ pluginId: release.pluginId, source: key, driverKinds: kindsOf(release) }];
-  });
 
 const kindsOf = (release: ProviderPluginRelease): ReadonlyArray<string> =>
   release.providers.map(({ driverKind }) => driverKind);
@@ -74,8 +84,7 @@ const add = (allowed: ReadonlyArray<AllowedSource>, grants: ReadonlyArray<Allowe
   grants.reduce<ReadonlyArray<AllowedSource>>((all, grant) => {
     const same = (item: AllowedSource) =>
       item.pluginId === grant.pluginId && item.source === grant.source;
-    const old = all.find((item) => same(item) && !item.provisional);
-    const kinds = new Set([...(old?.driverKinds ?? []), ...grant.driverKinds]);
+    const kinds = new Set([...(all.find(same)?.driverKinds ?? []), ...grant.driverKinds]);
     return [...all.filter((item) => !same(item)), { ...grant, driverKinds: [...kinds] }];
   }, allowed);
 
@@ -89,6 +98,10 @@ const builtInKinds = Effect.promise(() => import("../provider/builtInDrivers.ts"
 
 /** A source that was replaced before it had an account. It is known, but allowed nothing. */
 const formerSource = (key: string) => "former:" + key;
+/** The last source of a plugin that left. It decides nothing, and is only shown beside a new one. */
+const leftSource = (key: string) => "left:" + key;
+const isLeft = ({ source }: AllowedSource) => source.startsWith(leftSource(""));
+const bareSource = ({ source }: AllowedSource) => source.replace(/^(?:former|left):/, "");
 
 /** Splits what the user has not agreed to into questions, and sources with no account to protect. */
 const review = Effect.fn("ProviderAccounts.review")(function* (
@@ -98,15 +111,21 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
   expected?: ExpectedRelease,
 ) {
   const sources = yield* readProviderSources(stateDir, selection, expected);
-  const instances = yield* readProviderAccounts(stateDir);
   const builtIn = yield* builtInKinds;
+  const saved = yield* readProviderAccounts(stateDir);
+  const machine = yield* readMachineAccounts(
+    selection.plugins.flatMap(({ release }) => kindsOf(release)),
+  );
+  // Undefined when a place that adds accounts cannot be read, so nobody takes that for "none".
+  const instances = saved && machine && [...saved, ...machine];
   const requests: Array<AccountRequest> = [];
   const grants: Array<AllowedSource> = [];
   for (const { enabled, release } of selection.plugins) {
     if (!enabled) continue;
     const { pluginId } = release;
     const source = sources.get(pluginId)!;
-    const own = allowed.filter((item) => item.pluginId === pluginId && !item.provisional);
+    const known = allowed.filter((item) => item.pluginId === pluginId);
+    const own = known.filter((item) => !isLeft(item));
     const current = own.find((item) => item.source === source.key);
     const missing = kindsOf(release).filter((kind) => !current?.driverKinds.includes(kind));
     if (isAllowedSource(allowed, release, source)) continue;
@@ -114,7 +133,8 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
     const nothingToProtect =
       instances !== undefined &&
       accounts.length === 0 &&
-      !(yield* savesOwnKeys(stateDir, pluginId)) &&
+      // Its own saved keys, like the accounts it prepares, belong to a source allowed already.
+      (current !== undefined || !(yield* savesOwnKeys(stateDir, pluginId))) &&
       // Another source may have used a sign-in that is kept outside T3 Code.
       (current !== undefined || own.every((item) => item.source === formerSource(source.key))) &&
       !source.uncertain &&
@@ -122,50 +142,105 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
     if (nothingToProtect) {
       grants.push({ pluginId, source: source.key, driverKinds: missing });
     } else {
+      const last = known.findLast((item) => bareSource(item) !== source.key);
       requests.push({
         pluginId,
         title: release.title ?? pluginId,
         driverKinds: kindsOf(release),
         source,
         accounts,
+        ...(last ? { previous: describeSourceKey(bareSource(last)) } : {}),
       });
     }
   }
   return { requests, grants };
 });
 
-// Registry and plugin text is untrusted, and the command line prints it.
-const plain = (value: string) => value.replace(/[\p{Bidi_Control}\p{Cc}]/gu, " ");
-const describeSource = ({ origin, publisher, registry, url }: ProviderSource) =>
-  origin === "registry"
-    ? plain(`${publisher ?? "an unnamed publisher"} in ${registry}${url ? ` (${url})` : ""}`)
-    : origin === "unknown"
-      ? "a source T3 Code cannot identify"
-      : (url ?? "a local copy");
+/** Names are untrusted, and each registry chooses its own. So the address comes first. */
+const quoted = (name: string) =>
+  `"${visibleText(name)}"${looksLikeAnotherName(name) ? " (written with letters that look like others)" : ""}`;
+const describeSource = ({ origin, publisher, registry, url }: ProviderSource) => {
+  if (origin === "unknown") return "a source T3 Code cannot identify";
+  if (origin === "local") return "a local copy";
+  const address = visibleText(url ?? "this server's own catalog");
+  const names = [
+    ...(publisher === undefined ? [] : [`publisher ${quoted(publisher)}`]),
+    ...(registry === undefined ? [] : [`registry name ${quoted(registry)}`]),
+  ];
+  return names.length > 0 ? `${address}, ${names.join(", ")}` : address;
+};
 
 /** Shown on each held account. */
 export const heldAccountReason = ({ title, source }: AccountRequest) =>
-  `Needs your permission under Settings > Plugins. ${plain(title)} now comes from ${describeSource(source)}, so T3 Code keeps this account from it until you allow it.`;
+  `Needs your permission under Settings > Plugins. ${visibleText(title)} now comes from ${describeSource(source)}. T3 Code keeps this account from it until you allow it.`;
+/** Replaces it once the user agreed, because the plugin still has to be loaded. */
+export const allowedAccountReason = ({ title }: Pick<AccountRequest, "title">) =>
+  `Restart T3 Code to use this account. You allowed ${visibleText(title)}, and it starts with the restart.`;
 
-/** The plugins T3 must not load. Runs once per start, before any plugin code. */
+const asRequests = Effect.fnUntraced(function* (
+  stateDir: string,
+  selection: ProviderSelectionSource,
+  allowed: ReadonlyArray<AllowedSource>,
+) {
+  const { requests, grants } = yield* review(stateDir, selection, allowed);
+  const sources = yield* readProviderSources(stateDir, selection);
+  return [
+    ...requests,
+    ...grants.map(({ pluginId }): AccountRequest => {
+      const { release } = selection.plugins.find((item) => item.release.pluginId === pluginId)!;
+      return {
+        pluginId,
+        title: release.title ?? pluginId,
+        driverKinds: kindsOf(release),
+        source: sources.get(pluginId)!,
+        accounts: [],
+      };
+    }),
+  ];
+});
+
+/**
+ * The plugins T3 must not load. Runs once per start, before any plugin code. Under the lock that
+ * every change takes, it also saves what needs no question. A start that cannot have the lock, or
+ * whose selection was replaced meanwhile, saves nothing and holds all that is not allowed yet.
+ */
 export const holdUnapprovedProviders = Effect.fn("ProviderAccounts.holdUnapproved")(function* (
   stateDir: string,
   selection: ProviderSelectionSource,
 ) {
-  const saved = yield* readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
-  const save = (grants: ReadonlyArray<AllowedSource>) =>
-    updateAllowed(stateDir, (current) => add(current === "absent" ? [] : current, grants)).pipe(
-      Effect.catch((error) => Effect.logWarning(error.problem, { cause: error.cause })),
-    );
-  if (saved === "absent") {
-    // Updating T3 Code must not ask about the plugins that already use these accounts.
-    const grants = seed(selection, yield* readProviderSources(stateDir, selection));
-    yield* save(grants);
-    return (yield* review(stateDir, selection, grants)).requests;
-  }
-  const { requests, grants } = yield* review(stateDir, selection, saved);
-  if (grants.length > 0) yield* save(grants);
-  return requests;
+  const readSaved = readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
+  const decide = Effect.gen(function* () {
+    const now = yield* readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => undefined));
+    if (
+      selection.pointer !== undefined &&
+      (now === undefined || canonicalizeJson(now) !== canonicalizeJson(selection.pointer))
+    )
+      return undefined;
+    const saved = yield* readSaved;
+    const first =
+      saved === "absent"
+        ? firstApprovals(selection, yield* readProviderSources(stateDir, selection))
+        : [];
+    const allowed = saved === "absent" ? first : saved;
+    const { requests, grants } = yield* review(stateDir, selection, allowed);
+    // Also marks that this version has run, when there is nothing else to save.
+    yield* updateAllowed(stateDir, (current) =>
+      current !== "absent" && grants.length === 0
+        ? current
+        : add(current === "absent" ? first : current, grants),
+    ).pipe(Effect.catch((error) => Effect.logWarning(error.problem, { cause: error.cause })));
+    return requests;
+  });
+  const decided = yield* holdPluginChangeLock(stateDir, 5_000).pipe(
+    Effect.andThen(decide),
+    Effect.scoped,
+    Effect.catch((error) =>
+      Effect.logWarning(error.problem, { cause: error.cause }).pipe(Effect.as(undefined)),
+    ),
+  );
+  if (decided) return decided;
+  const saved = yield* readSaved;
+  return yield* asRequests(stateDir, selection, saved === "absent" ? [] : saved);
 });
 
 /** The questions for the saved selection, for Settings. */
@@ -174,13 +249,21 @@ export const pendingAccountRequests = Effect.fn("ProviderAccounts.pending")(func
   selection: ProviderSelectionSource,
 ) {
   const saved = yield* readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
-  return saved === "absent" ? [] : (yield* review(stateDir, selection, saved)).requests;
+  const allowed =
+    saved === "absent"
+      ? firstApprovals(selection, yield* readProviderSources(stateDir, selection))
+      : saved;
+  return (yield* review(stateDir, selection, allowed)).requests;
 });
 
-const allow = (stateDir: string, requests: ReadonlyArray<AccountRequest>) =>
+const allow = (
+  stateDir: string,
+  requests: ReadonlyArray<AccountRequest>,
+  first: ReadonlyArray<AllowedSource> = [],
+) =>
   updateAllowed(stateDir, (saved) =>
     add(
-      saved === "absent" ? [] : saved,
+      saved === "absent" ? first : saved,
       requests.map(({ pluginId, source, driverKinds }) => ({
         pluginId,
         source: source.key,
@@ -199,7 +282,8 @@ export const allowProviderAccounts = Effect.fn("ProviderAccounts.allow")(functio
     ({ pluginId, source }) => pluginId === input.pluginId && source.key === input.source,
   );
   if (!request) return yield* fail("This plugin changed. Check where it comes from and try again.");
-  yield* allow(stateDir, [request]);
+  const sources = yield* readProviderSources(stateDir, selection);
+  yield* allow(stateDir, [request], firstApprovals(selection, sources));
 });
 
 /**
@@ -240,16 +324,23 @@ export const changeProviderSelection = Effect.fn("ProviderAccounts.changeSelecti
     if (!used) unused.set(pluginId, key);
   }
   const isUnused = ({ pluginId, source }: AllowedSource) =>
-    unused.has(pluginId) && unused.get(pluginId) !== source && !source.startsWith(formerSource(""));
+    unused.has(pluginId) && unused.get(pluginId) !== source && !/^(?:former|left):/.test(source);
   const base = (saved: "absent" | ReadonlyArray<AllowedSource>) => {
-    const allowed = saved === "absent" ? (current ? seed(current, before!) : []) : saved;
+    const allowed = saved === "absent" ? (current ? firstApprovals(current, before!) : []) : saved;
     if (saved !== "absent" && !allowed.some((item) => changed.has(item.pluginId) || isUnused(item)))
       return saved;
-    return allowed
-      .filter((item) => !changed.has(item.pluginId))
-      .map((item) =>
-        isUnused(item) ? { ...item, source: formerSource(item.source), driverKinds: [] } : item,
-      );
+    const left = [...changed].flatMap((pluginId) => {
+      const last = allowed.findLast((item) => item.pluginId === pluginId);
+      return last ? [{ pluginId, source: leftSource(bareSource(last)), driverKinds: [] }] : [];
+    });
+    return [
+      ...left,
+      ...allowed
+        .filter((item) => !changed.has(item.pluginId))
+        .map((item) =>
+          isUnused(item) ? { ...item, source: formerSource(item.source), driverKinds: [] } : item,
+        ),
+    ];
   };
   const mode = yield* ProviderAccountMode;
   let requests: ReadonlyArray<AccountRequest> = [];
@@ -263,39 +354,25 @@ export const changeProviderSelection = Effect.fn("ProviderAccounts.changeSelecti
     requests = reviewed.requests.filter(
       (request) => pluginId === undefined || request.pluginId === pluginId,
     );
-    const runs = (request: AccountRequest) =>
-      current?.plugins.some(
-        ({ enabled, release }) => enabled && release.pluginId === request.pluginId,
-      ) && before?.get(request.pluginId)?.key === request.source.key;
-    const [refused] = mode === "refuse" ? requests.filter((request) => !runs(request)) : [];
+    // One that waits already, and that this change is not about, gains nothing by it.
+    const waitsAlready = ({ pluginId: id, source }: AccountRequest) => {
+      if (pluginId !== undefined || before?.get(id)?.key !== source.key) return false;
+      const releaseIn = (selection: ProviderSelectionSource | undefined) =>
+        selection?.plugins.find((item) => item.enabled && item.release.pluginId === id)?.release;
+      const [old, new_] = [releaseIn(current), releaseIn(next)];
+      return old !== undefined && canonicalizeJson(old) === canonicalizeJson(new_);
+    };
+    const [refused] = mode === "refuse" ? requests.filter((request) => !waitsAlready(request)) : [];
     if (refused) {
       const { title, accounts, source } = refused;
-      const names = accounts.length > 0 ? ` (${plain(accounts.slice(0, 5).join(", "))})` : "";
+      const names = accounts.length > 0 ? ` (${visibleText(accounts.slice(0, 5).join(", "))})` : "";
       return yield* fail(
-        `${plain(title)} comes from ${describeSource(source)}, which you have not allowed to use your existing accounts${names}. Nothing was changed. To allow it, run the command again with --allow-accounts.`,
+        `${visibleText(title)} comes from ${describeSource(source)}. You have not allowed it to use your existing accounts${names}. Nothing was changed. To allow it, run the command again with --allow-accounts. Its code then runs in T3 Code with full access.`,
       );
     }
   }
   yield* updateAllowed(stateDir, base);
   yield* save;
-  // For the desktop window, which decides before the server starts. An account can still appear
-  // until then, through the plugin that runs now, so this is no answer yet.
-  if (next) {
-    yield* readAllowedSources(stateDir).pipe(
-      Effect.flatMap((saved) => review(stateDir, next, saved === "absent" ? [] : saved, expected)),
-      Effect.flatMap(({ grants }) =>
-        grants.length === 0
-          ? Effect.void
-          : updateAllowed(stateDir, (saved) =>
-              add(
-                saved === "absent" ? [] : saved,
-                grants.map((grant) => ({ ...grant, provisional: true as const })),
-              ),
-            ),
-      ),
-      Effect.catch((error) => Effect.logWarning(error.problem, { cause: error.cause })),
-    );
-  }
   if (mode === "allow" && requests.length > 0) {
     yield* allow(stateDir, requests).pipe(
       Effect.mapError(({ cause }) =>

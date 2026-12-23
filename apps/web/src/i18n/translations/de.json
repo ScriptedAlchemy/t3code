@@ -25306,6 +25306,15 @@
     " wurde entfernt oder deaktiviert, daher erhält dieses Plugin keine Updates."
   ],
   "1d38bde35353a290": "Dieses Plugin wurde aus lokalen Dateien installiert und erhält daher keine Updates.",
+  "5ea1ad48d316305e": [
+    "T3 Code führt es erst aus und gibt ihm deine vorhandenen Konten erst, wenn du es erlaubst. Sein Code läuft dann in T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " mit vollem Zugriff."
+  ],
+  "379d5396c8209d79": "Erlaubt hattest du es zuvor von:",
   "d85842dbbf668fa3": "Falls dieses Plugin weitere Optionen hat, erscheinen sie hier nach dem Neustart.",
   "469c326076f5d2f8": "Aktiviere dieses Plugin, um seine Optionen zu ändern. Gespeicherte Optionen bleiben erhalten.",
   "a53a20a9cef0b2a7": "Dieses Plugin hat keine Optionen.",
@@ -25406,6 +25415,8 @@
     },
     " sehen, aber mit dieser Verbindung nicht ändern."
   ],
+  "63f45b1f05b70822": "Neu laden, um abzuschließen",
+  "c19006e08f9927e0": "Dieses Fenster führt noch den Code eines Plugins aus, das entfernt wurde oder nicht erlaubt ist.",
   "b7b7d22c19959f82": "Offiziell",
   "b16a0fa60a1ce747": "Diese Option konnte nicht gespeichert werden",
   "2c21739e2683ac5c": "Änderungen gelten ohne Neustart. Laufende Sitzungen behalten ihre ursprünglichen Einstellungen.",
@@ -25687,15 +25698,15 @@
   "86ba1d21ae6fd881": ["Erneut versuchen: ", ["source"]],
   "9b66d546e7aa8454": [["name"], " testen"],
   "4fea3739a53a651a": [["plugin"], " aktiviert"],
-  "9e972c81849e5287": [["plugin"], " may use your accounts after a restart"],
+  "9e972c81849e5287": [["plugin"], " darf nach einem Neustart deine Konten verwenden"],
   "34c56b92a49c5e80": [["plugin"], " deaktiviert"],
   "40a5e32cb34e21b2": [["plugin"], " deinstalliert"],
   "d33fa58188bac5cb": "Änderung an Plugins rückgängig gemacht",
   "fb2acb50633df0cd": "Für Konten verfügbar",
   "d9580f97c71efcea": "Dieses Plugin kommt aus einer neuen Quelle",
-  "053468eb70105a52": "T3 Code führt es erst aus und gibt ihm deine vorhandenen Konten erst, wenn du es erlaubst.",
   "3564f91d21208a6e": ["Herausgeber: ", ["publisher"]],
-  "e246de5c6e0bc0ce": ["Registry: ", ["registry"]],
+  "1b0f37254e278496": ["Name der Registry: ", ["registry"]],
+  "f71727054013b286": "Ein Name hier enthält Buchstaben aus einem anderen Alphabet, die anderen ähnlich sehen. Prüfe die Adresse.",
   "6b117b2b1036ec6b": "Aus einer lokalen Kopie installiert.",
   "7c2f0511b1d21503": "T3 Code kann nicht feststellen, woher diese Kopie stammt.",
   "8a453b75f11d5817": ["Konten: ", ["names"]],

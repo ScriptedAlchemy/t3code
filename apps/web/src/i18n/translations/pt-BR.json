@@ -25246,6 +25246,15 @@
     " foi removida ou desativada, então este plugin não recebe atualizações."
   ],
   "1d38bde35353a290": "Este plugin foi instalado de arquivos locais, então não recebe atualizações.",
+  "5ea1ad48d316305e": [
+    "O T3 Code não o executa nem fornece suas contas existentes até você permitir. Depois disso, o código dele é executado no T3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " com acesso total."
+  ],
+  "379d5396c8209d79": "Antes, você o permitiu de:",
   "d85842dbbf668fa3": "Se este plugin tiver mais opções, elas aparecerão aqui após a reinicialização.",
   "469c326076f5d2f8": "Ative este plugin para alterar as opções. Suas opções salvas são mantidas.",
   "a53a20a9cef0b2a7": "Este plugin não tem opções.",
@@ -25346,6 +25355,8 @@
     },
     ", mas esta conexão não pode alterá-los."
   ],
+  "63f45b1f05b70822": "Recarregue para concluir",
+  "c19006e08f9927e0": "Esta janela ainda executa o código de um plugin que foi removido ou não é permitido.",
   "b7b7d22c19959f82": "Oficial",
   "b16a0fa60a1ce747": "Não foi possível salvar esta opção",
   "2c21739e2683ac5c": "As mudanças valem sem reiniciar. As sessões em execução mantêm as configurações com que começaram.",
@@ -25627,15 +25638,15 @@
   "86ba1d21ae6fd881": ["Tentar novamente: ", ["source"]],
   "9b66d546e7aa8454": ["Testar ", ["name"]],
   "4fea3739a53a651a": [["plugin"], " ativado"],
-  "9e972c81849e5287": [["plugin"], " may use your accounts after a restart"],
+  "9e972c81849e5287": [["plugin"], " poderá usar suas contas após reiniciar"],
   "34c56b92a49c5e80": [["plugin"], " desativado"],
   "40a5e32cb34e21b2": [["plugin"], " desinstalado"],
   "d33fa58188bac5cb": "Plugins revertidos",
   "fb2acb50633df0cd": "Disponível para as contas",
   "d9580f97c71efcea": "Este plugin vem de uma nova fonte",
-  "053468eb70105a52": "O T3 Code não o executa nem fornece suas contas existentes até você permitir.",
   "3564f91d21208a6e": ["Editor: ", ["publisher"]],
-  "e246de5c6e0bc0ce": ["Registro: ", ["registry"]],
+  "1b0f37254e278496": ["Nome do registro: ", ["registry"]],
+  "f71727054013b286": "Um nome usa letras de outro alfabeto que se parecem com outras. Confira o endereço.",
   "6b117b2b1036ec6b": "Instalado de uma cópia local.",
   "7c2f0511b1d21503": "O T3 Code não consegue saber de onde veio esta cópia.",
   "8a453b75f11d5817": ["Contas: ", ["names"]],

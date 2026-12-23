@@ -25,6 +25,7 @@ import {
 import {
   findInstallRecord,
   type InstallRecord,
+  isCertainRecord,
   releaseSource,
 } from "@t3tools/plugin-api/provider-sources";
 import { isCompanionRelease } from "@t3tools/plugin-api/registry";
@@ -45,11 +46,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
-import { pluginWriteError } from "./pluginArtifactStore.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import { holdPluginChangeLock } from "./pluginChangeLock.ts";
 import * as PluginRegistries from "./PluginRegistries.ts";
+import * as ProviderPluginSource from "./ProviderPluginSource.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
 import type { AccountRequest } from "./providerAccounts.ts";
 import { preparationMarker } from "./providerPreparationSelection.ts";
@@ -124,6 +125,7 @@ const sameBuildTarget = (listing: BuiltFor, installed: BuiltFor) =>
 const accountRequestEntry = ({
   source: { key, origin, publisher, registry, url },
   accounts,
+  previous,
 }: AccountRequest): NonNullable<PluginCatalogEntry["accountRequest"]> => ({
   source: key,
   origin,
@@ -131,6 +133,15 @@ const accountRequestEntry = ({
   ...(registry === undefined ? {} : { registry }),
   ...(url === undefined ? {} : { url }),
   accounts,
+  ...(previous === undefined
+    ? {}
+    : {
+        previous: {
+          origin: previous.origin,
+          ...(previous.publisher === undefined ? {} : { publisher: previous.publisher }),
+          ...(previous.url === undefined ? {} : { url: previous.url }),
+        },
+      }),
 });
 
 const incompatible = (release: ProviderPluginRelease) => {
@@ -190,8 +201,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const features = yield* FeaturePluginInstaller.FeaturePluginInstaller;
   const registries = yield* PluginRegistries.PluginRegistries;
   const environment = yield* HostProcess.Environment;
-  const lockFile = (yield* Path.Path).join(stateDir, "plugin-changes");
   const changes = yield* Semaphore.make(1);
+  const path = yield* Path.Path;
   const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const overridden = {
     provider: environment.T3CODE_PROVIDER_PLUGINS !== undefined,
@@ -215,7 +226,14 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   };
   // Nothing asks about plugins that an environment variable chose.
   const accountRequests = overridden.provider ? Effect.succeed([]) : providers.accountRequests;
-  const heldAtStart = yield* accountRequests.pipe(Effect.orElseSucceed(() => []));
+  // What this server left out when it started. The command line has no server to ask.
+  const started = yield* Effect.serviceOption(ProviderPluginSource.ProviderPluginSource);
+  const heldAtStart = new Set(
+    (Option.isSome(started)
+      ? started.value.waiting
+      : yield* accountRequests.pipe(Effect.orElseSucceed(() => []))
+    ).map(({ pluginId }) => pluginId),
+  );
   const checkRestart = Effect.fn("PluginCatalog.checkRestart")(function* (
     plugins: ReadonlyArray<Installed>,
     requests: ReadonlyArray<AccountRequest>,
@@ -224,8 +242,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     // Enabling Peekaboo again does not revive the native runtime stopped by disabling it.
     return (
       (!overridden.provider && selectionKey(now.provider) !== loaded.provider) ||
-      // Allowed since, but this server started without it.
-      heldAtStart.some((held) => !requests.some(({ pluginId }) => pluginId === held.pluginId)) ||
+      // Allowed since this server started without it, or not allowed any more while it still runs.
+      heldAtStart.symmetricDifference(new Set(requests.map(({ pluginId }) => pluginId))).size > 0 ||
       (!overridden.feature &&
         (selectionKey(now.feature) !== loaded.feature ||
           canonicalizeJson(now.companions) !== loaded.companions ||
@@ -452,6 +470,12 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             }
           : {}),
         ...(request ? { accountRequest: accountRequestEntry(request) } : {}),
+        ...(plugin.kind === "provider" &&
+        plugin.enabled &&
+        !request &&
+        heldAtStart.has(plugin.pluginId)
+          ? { startsAfterRestart: true as const }
+          : {}),
       }),
     );
     const shown = new Set(joined.flatMap(({ listing }) => (listing ? [listing] : [])));
@@ -545,7 +569,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const expected = {
       ...entry,
       keepDisabled: current?.enabled === false,
-      changesSource: releaseSource(record) !== releaseSource({ ...entry, registryUrl: status.url }),
+      // What was allowed for one source is not for another, nor for files whose source is a guess.
+      changesSource:
+        !record ||
+        !isCertainRecord(record) ||
+        releaseSource(record) !== releaseSource({ ...entry, registryUrl: status.url }),
       registry: {
         registryUrl: status.url,
         registryName: status.name,
@@ -631,18 +659,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   // An install decides from what is installed, so nothing may change that until it finishes. The
   // file lock covers the CLI, which changes the same selection from another process.
   const exclusive: PluginCatalog["Service"]["exclusive"] = (change) =>
-    Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () => acquireServiceSelectionLock(lockFile),
-        catch: (cause) =>
-          pluginWriteError(
-            "Another plugin change is still running. Try again when it is done.",
-            cause,
-          ),
-      }),
-      (release) =>
-        Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
-    ).pipe(
+    holdPluginChangeLock(stateDir).pipe(
+      Effect.provideService(Path.Path, path),
       Effect.andThen(settleInstalls()),
       Effect.andThen(change),
       Effect.scoped,

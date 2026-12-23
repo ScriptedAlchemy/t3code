@@ -96,8 +96,18 @@ export const PluginCatalogEntry = Schema.Struct({
       registry: Schema.optionalKey(Schema.String),
       url: Schema.optionalKey(Schema.String),
       accounts: Schema.Array(Schema.String),
+      /** Where it came from when the user last let it use accounts. */
+      previous: Schema.optionalKey(
+        Schema.Struct({
+          origin: Schema.Literals(["registry", "url", "local", "unknown"]),
+          publisher: Schema.optionalKey(Schema.String),
+          url: Schema.optionalKey(Schema.String),
+        }),
+      ),
     }),
   ),
+  /** The user allowed it since this server started without it. */
+  startsAfterRestart: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PluginCatalogEntry = typeof PluginCatalogEntry.Type;
 

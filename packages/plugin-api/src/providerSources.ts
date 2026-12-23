@@ -7,6 +7,7 @@ import {
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -97,6 +98,10 @@ export const findInstallRecord = (
   );
 };
 
+/** A record found by release id alone, or tied to its files that way, proves no source. */
+export const isCertainRecord = (record: InstallRecord) =>
+  record.artifact !== undefined && record.restored !== true;
+
 /**
  * Who chose a release: a registry and the publisher it names, or else this server's operator, by
  * local copy or host catalog. A plugin id alone does not say who wrote the code.
@@ -136,6 +141,19 @@ const registrySource = (record: ListedRegistry): ProviderSource => ({
   registry: record.registryName,
   url: record.registryUrl || undefined,
 });
+
+const decodeKey = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.NullOr(Schema.String))),
+);
+/** What a saved key says about its source, for showing one that is not installed any more. */
+export function describeSourceKey(key: string): Omit<ProviderSource, "key"> {
+  if (key === "local") return { origin: "local" };
+  const [first, second, third] = Option.getOrElse(decodeKey(key), () => []);
+  if (first === "url" && second) return { origin: "url", url: second };
+  if (first === "restored" && third) return describeSourceKey(third);
+  if (!first || first === "unknown") return { origin: "unknown" };
+  return { origin: "registry", url: first, ...(second ? { publisher: second } : {}) };
+}
 
 /** `listed` is the registry of an install that runs now, whose record is not finished yet. */
 export const readProviderSources = Effect.fn("ProviderSources.read")(function* (
@@ -181,16 +199,16 @@ export const readProviderSources = Effect.fn("ProviderSources.read")(function* (
       if (!record) return [pluginId, { key: "local", origin: "local" }];
       const source = registrySource(record);
       // The same answer before and after the next change ties an interrupted record to its files.
-      return record.artifact === undefined || record.restored
-        ? [
+      return isCertainRecord(record)
+        ? [pluginId, source]
+        : [
             pluginId,
             {
               ...source,
               key: canonicalizeJson(["restored", artifact, source.key]),
               uncertain: true,
             },
-          ]
-        : [pluginId, source];
+          ];
     }),
   );
 });
@@ -203,8 +221,6 @@ const AllowedSource = Schema.Struct({
   pluginId: Schema.String,
   source: Schema.String,
   driverKinds: Schema.Array(Schema.String),
-  /** There was no account when it was installed. It says nothing about one that appears later. */
-  provisional: Schema.optionalKey(Schema.Literal(true)),
 });
 export type AllowedSource = typeof AllowedSource.Type;
 const SavedSources = Schema.fromJsonString(
@@ -216,25 +232,60 @@ export const encodeSavedSources = Schema.encodeEffect(SavedSources);
 export const providerSourcesFile = (path: Path.Path, stateDir: string) =>
   path.join(stateDir, "provider-account-sources.json");
 
+/**
+ * Says that a version of T3 Code that asks has saved approvals here before. It is kept apart from
+ * them, so that approvals which are missing afterwards count as lost and not as an upgrade. The
+ * activation file cannot say it: older versions refuse one with a field they do not know.
+ */
+export const approvalsStartedFile = (path: Path.Path, stateDir: string) =>
+  path.join(stateDir, "plugin-artifacts", "account-approvals-started");
+
 /** `absent` means no version of T3 Code that asks has changed or started these plugins yet. */
 export const readAllowedSources = Effect.fn("ProviderSources.readAllowed")(function* (
   stateDir: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const contents = yield* fs.readFileString(providerSourcesFile(yield* Path.Path, stateDir)).pipe(
+  const path = yield* Path.Path;
+  const contents = yield* fs.readFileString(providerSourcesFile(path, stateDir)).pipe(
     Effect.catchIf(
       (error) => error.reason._tag === "NotFound",
       () => Effect.undefined,
     ),
     Effect.mapError((cause) => fail("Cannot read which plugins may use your accounts.", cause)),
   );
-  if (contents === undefined) return "absent" as const;
+  if (contents === undefined) {
+    const started = yield* fs
+      .exists(approvalsStartedFile(path, stateDir))
+      .pipe(Effect.orElseSucceed(() => true));
+    return started ? [] : ("absent" as const);
+  }
   // A damaged file allows nothing.
   return yield* decodeSources(contents).pipe(
     Effect.map(({ allowed }) => allowed),
     Effect.orElseSucceed((): ReadonlyArray<AllowedSource> => []),
   );
 });
+
+/**
+ * What the first version that asks starts from: updating T3 Code must not ask about plugins that
+ * already use these accounts. That needs a source it can be sure of.
+ */
+export const firstApprovals = (
+  { plugins }: ProviderSelectionSource,
+  sources: ReadonlyMap<string, ProviderSource>,
+): ReadonlyArray<AllowedSource> =>
+  plugins.flatMap(({ release: { pluginId, providers } }) => {
+    const source = sources.get(pluginId);
+    return source && !source.uncertain
+      ? [
+          {
+            pluginId,
+            source: source.key,
+            driverKinds: providers.map(({ driverKind }) => driverKind),
+          },
+        ]
+      : [];
+  });
 
 /** Whether the user, or the lack of anything to protect, lets this source run. */
 export const isAllowedSource = (
@@ -244,7 +295,6 @@ export const isAllowedSource = (
 ) =>
   allowed.some(
     (item) =>
-      !item.provisional &&
       item.pluginId === pluginId &&
       item.source === source?.key &&
       providers.every(({ driverKind }) => item.driverKinds.includes(driverKind)),
@@ -313,33 +363,23 @@ export const savesOwnKeys = Effect.fn("ProviderSources.savesOwnKeys")(function* 
 });
 
 /**
- * For a host that only serves plugin pages, such as the desktop window. It must reach the same
- * answer as the server without asking it, because the window can open first.
+ * For a host that only serves plugin pages, such as the desktop window. It holds what the server
+ * would hold, and also what the server still has to decide when the page comes first.
  */
 export const heldProviderPlugins = Effect.fn("ProviderSources.held")(function* (
   stateDir: string,
   selection: ProviderSelectionSource,
 ) {
-  const allowed = yield* readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
-  if (allowed === "absent") return new Set<string>();
   const sources = yield* readProviderSources(stateDir, selection);
-  const accounts = yield* readProviderAccounts(stateDir);
-  const held = new Set<string>();
-  for (const { enabled, release } of selection.plugins) {
-    const { pluginId, providers } = release;
-    const source = sources.get(pluginId);
-    if (!enabled || isAllowedSource(allowed, release, source)) continue;
-    const kinds = providers.map(({ driverKind }) => driverKind);
-    const stillUnused =
-      allowed.some(
-        (item) => item.provisional && item.pluginId === pluginId && item.source === source?.key,
-      ) &&
-      accounts !== undefined &&
-      accountsUsing(accounts, pluginId, kinds, true).length === 0 &&
-      !(yield* savesOwnKeys(stateDir, pluginId));
-    if (!stillUnused) held.add(pluginId);
-  }
-  return held;
+  const saved = yield* readAllowedSources(stateDir).pipe(Effect.orElseSucceed(() => []));
+  const allowed = saved === "absent" ? firstApprovals(selection, sources) : saved;
+  return new Set(
+    selection.plugins.flatMap(({ enabled, release }) =>
+      enabled && !isAllowedSource(allowed, release, sources.get(release.pluginId))
+        ? [release.pluginId]
+        : [],
+    ),
+  );
 });
 
 /** Leaves held plugins out completely: a page runs plugin code with the user's session. */

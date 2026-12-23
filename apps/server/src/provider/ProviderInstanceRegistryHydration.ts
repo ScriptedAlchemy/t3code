@@ -182,7 +182,7 @@ export const layer: Layer.Layer<
 > = Layer.unwrap(
   Effect.gen(function* () {
     const serverSettings = yield* Settings.ServerSettingsService;
-    const { drivers, heldAccounts } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+    const { drivers, held } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
     yield* seedDevReplayInstance().pipe(
       Effect.catchCause((cause) => Effect.logWarning("Dev replay agent unavailable", cause)),
     );
@@ -210,7 +210,7 @@ export const layer: Layer.Layer<
       ),
       blockedReason: (driver) =>
         ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver) ??
-        heldAccounts?.get(driver),
+        held?.reason(driver),
       lockedFields: (driver) =>
         serverSettings.managedPolicy?.limits?.providers?.lockedInstanceFields?.[driver] ?? [],
     }).pipe(

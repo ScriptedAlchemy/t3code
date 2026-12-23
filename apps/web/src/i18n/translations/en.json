@@ -24933,6 +24933,15 @@
     " was removed or turned off, so this plugin doesn't get updates."
   ],
   "1d38bde35353a290": "This plugin was installed from local files, so it doesn't get updates.",
+  "5ea1ad48d316305e": [
+    "T3 Code does not run it or give it your existing accounts until you allow it. Its code then runs in T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " with full access."
+  ],
+  "379d5396c8209d79": "You allowed it before from:",
   "d85842dbbf668fa3": "If this plugin has more options, they appear here after the restart.",
   "469c326076f5d2f8": "Enable this plugin to change its options. Your saved options are kept.",
   "a53a20a9cef0b2a7": "This plugin has no options.",
@@ -25035,6 +25044,8 @@
     },
     ", but this connection can't change them."
   ],
+  "63f45b1f05b70822": "Reload to finish",
+  "c19006e08f9927e0": "This window still runs the code of a plugin that was removed or is not allowed.",
   "b7b7d22c19959f82": "Official",
   "b16a0fa60a1ce747": "Could not save this option",
   "2c21739e2683ac5c": "Changes apply without a restart. Running sessions keep the settings they started with.",
@@ -25322,9 +25333,9 @@
   "d33fa58188bac5cb": "Plugins rolled back",
   "fb2acb50633df0cd": "Available to accounts",
   "d9580f97c71efcea": "This plugin comes from a new source",
-  "053468eb70105a52": "T3 Code does not run it or give it your existing accounts until you allow it.",
   "3564f91d21208a6e": ["Publisher: ", ["publisher"]],
-  "e246de5c6e0bc0ce": ["Registry: ", ["registry"]],
+  "1b0f37254e278496": ["Name of the registry: ", ["registry"]],
+  "f71727054013b286": "A name here uses letters from another alphabet that look like others. Check the address.",
   "6b117b2b1036ec6b": "Installed from a local copy.",
   "7c2f0511b1d21503": "T3 Code cannot tell where this copy came from.",
   "8a453b75f11d5817": ["Accounts: ", ["names"]],
