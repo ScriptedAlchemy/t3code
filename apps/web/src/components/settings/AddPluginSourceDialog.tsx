@@ -132,7 +132,10 @@ export function AddPluginSourceDialog({
                       placeholder="https://example.com/registry.json"
                       value={url}
                       readOnly={busy}
-                      onChange={(event) => setUrl(event.target.value)}
+                      onChange={(event) => {
+                        setError(null);
+                        setUrl(event.target.value);
+                      }}
                     />
                   </div>
                 ) : (
