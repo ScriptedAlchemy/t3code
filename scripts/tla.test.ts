@@ -64,6 +64,36 @@ const guards = [
     ],
   },
   {
+    model: "mobile-side-question.tla.ts",
+    off: ["KEEP_MARKER"],
+    property: "privateWhileMarked",
+    steps: ["failedSend", "edit(TRUE)", "send(FALSE)"],
+  },
+  {
+    model: "mobile-side-question.tla.ts",
+    off: ["FRESH_IDS"],
+    property: "correctIdentity",
+    steps: ["failedSend", "edit(TRUE)", "send(FALSE)"],
+  },
+  {
+    model: "mobile-side-question.tla.ts",
+    off: ["RESTORE_EDIT"],
+    property: "privateWhileMarked",
+    steps: ["failedSend", "edit(TRUE)", "reload", "send(FALSE)"],
+  },
+  {
+    model: "mobile-side-question.tla.ts",
+    off: ["PRIVATE_APPROVAL"],
+    property: "privateWhileMarked",
+    steps: ["failedSend", "send(TRUE)"],
+  },
+  {
+    model: "mobile-side-question.tla.ts",
+    off: ["WAIT_TURN"],
+    property: "preserveWaitingQuestion",
+    steps: ["failedSend", "failedSend"],
+  },
+  {
     model: "stop-commit.tla.ts",
     off: ["STOP_MARKS_CHILD"],
     property: "stoppedChildStaysStopped",

@@ -2253,6 +2253,160 @@ describe("a /side message while its side chat starts", () => {
     expect(messages()).toMatchObject([{ ...attempt.ids, status: "shown" }]);
   });
 
+  it("sends an edited returned question privately with fresh IDs and leaves the note", async () => {
+    write();
+    const first = await send();
+    setComposerDraftText(draftKey, "note for later");
+    first.finish(false);
+    await first.done;
+    setComposerDraftText(draftKey, draft().text + " tweaked");
+    expect(sideSendDraft(draft()).text).toBe(text + " tweaked");
+    const edited = await send();
+    expect(edited.attempt.sentBefore).toBe(false);
+    for (const key of Object.keys(first.attempt.ids) as Array<keyof typeof first.attempt.ids>) {
+      expect(edited.attempt.ids[key]).not.toBe(first.attempt.ids[key]);
+    }
+    edited.finish(true);
+    await edited.done;
+    expect(draft()).toMatchObject({ text: "note for later", attachments: [] });
+  });
+
+  it("leaves an existing literal /side in the note when editing the returned question", async () => {
+    write();
+    const first = await send();
+    const note = "document /side usage";
+    setComposerDraftText(draftKey, note);
+    first.finish(false);
+    await first.done;
+    setComposerDraftText(draftKey, draft().text + " edited");
+    expect(sideSendDraft(draft()).text).toBe(text + " edited");
+    const edited = await send();
+    edited.finish(true);
+    await edited.done;
+    expect(draft().text).toBe(note);
+  });
+
+  it("keeps prefix edits on the same retry, even when the blank line disappears", async () => {
+    write();
+    const first = await send();
+    setComposerDraftText(draftKey, "note");
+    first.finish(false);
+    await first.done;
+    setComposerDraftText(draftKey, "changed" + text);
+    expect(sideSendDraft(draft()).text).toBe(text);
+    const retry = await send();
+    expect(retry.attempt.ids).toEqual(first.attempt.ids);
+    retry.finish(true);
+    await retry.done;
+    expect(draft().text).toBe("changed");
+    setComposerDraftText(draftKey, "ordinary " + text);
+    const ordinary = draft();
+    expect(sideSendDraft(ordinary)).toBe(ordinary);
+  });
+
+  it("keeps a crossing edit private through reload and separates files and late receipts", async () => {
+    write();
+    const first = await send();
+    const noteFile = { ...attachment, id: "note", fileUri: "file:///documents/note" };
+    setComposerDraftText(draftKey, "note");
+    appendComposerDraftAttachments(draftKey, [noteFile]);
+    first.finish(false);
+    await first.done;
+    setComposerDraftText(draftKey, "new/sidechanged?");
+    await flushComposerDrafts();
+    await kill();
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
+    expect(sideSendDraft(draft(), "full-access")).toMatchObject({
+      ...settings,
+      text: "/side changed?",
+      attachments: [attachment],
+    });
+    const edited = await send();
+    expect(edited.attempt.sentBefore).toBe(false);
+    edited.finish(true);
+    await edited.done;
+    expect(draft().text).toMatch(/^new \[build\.log\]\(t3-context:\/\/v1\/file\/note\) $/);
+    expect(draft().attachments).toEqual([noteFile]);
+  });
+
+  it("returns two questions one at a time and releases only the one whose marker is removed", async () => {
+    write();
+    const first = await send();
+    setComposerDraftText(draftKey, "/side second");
+    const second = await send();
+    setComposerDraftText(draftKey, "later");
+    first.finish(false);
+    await first.done;
+    second.finish(false);
+    await second.done;
+    setComposerDraftText(draftKey, draft().text + " edited");
+    expect(sideSendDraft(draft()).text).toBe(text + " edited");
+    const edited = await send();
+    edited.finish(true);
+    await edited.done;
+    settleSentSideMessage(draftKey, second.attempt.ids.messageId, false);
+    expect(sideSendDraft(draft()).text).toBe("/side second");
+    setComposerDraftText(draftKey, "later\n\nsecond");
+    expect(sideSendDraft(draft()).text).toBe("later\n\nsecond");
+    expect(messages()).toEqual([]);
+  });
+
+  it("never routes a marked returned question to main across random edit histories", async () => {
+    write();
+    const first = await send();
+    setComposerDraftText(draftKey, "note");
+    first.finish(false);
+    await first.done;
+    const returned = draft();
+    let seed = 269;
+    const pick = (limit: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * limit);
+    };
+    for (let history = 0; history < 10_000; history++) {
+      appAtomRegistry.set(composerDraftsAtom, { [draftKey]: returned });
+      let note = "note";
+      let separator = "\n\n";
+      let question = text;
+      const steps = 2 + pick(7);
+      for (let step = 0; step < steps; step++) {
+        switch (pick(6)) {
+          case 0:
+            note = pick(2) ? "later" : "";
+            break;
+          case 1:
+            separator = pick(2) ? "" : "\n";
+            break;
+          case 2:
+            question += " more";
+            break;
+          case 3:
+            question = "/side secret" + pick(100);
+            break;
+          case 4:
+            question += "\n/side another";
+            break;
+          case 5:
+            question = text;
+            break;
+        }
+        setComposerDraftText(draftKey, note + separator + question);
+        const live = draft();
+        const outgoing = sideSendDraft(live);
+        if (outgoing === live || outgoing.text !== question) {
+          throw new Error(`history ${history}, step ${step}: ${outgoing.text}`);
+        }
+      }
+      const attempt = await send();
+      attempt.finish(true);
+      await attempt.done;
+      if (draft().text.trim() !== note || messages().length) {
+        throw new Error(`history ${history} left private content in the composer`);
+      }
+    }
+    await flushComposerDrafts();
+  });
+
   it("keeps an uncertain send separate from later typing through failure, restart and confirmation", async () => {
     write();
     const first = await send();
@@ -2405,9 +2559,9 @@ describe("a /side message while its side chat starts", () => {
     settleSentSideMessage(draftKey, first.attempt.ids.messageId, false);
     expect(draft().text).toBe("archived\n\n" + text);
     await mergeComposerDraftContent(draftKey, { text: "share", attachments: [] });
-    expect(messages()).toEqual([]);
+    expect(messages()[0]?.messageId).not.toBe(first.attempt.ids.messageId);
     await kill();
-    expect(draft().text).toContain("share");
+    expect(sideSendDraft(draft()).text).toBe(text + "\n\nshare");
   });
 
   async function returnedQuestion() {
@@ -2603,7 +2757,8 @@ describe("a /side message while its side chat starts", () => {
     first.finish(false);
     await first.done;
     setComposerDraftText(draftKey, text + " edited");
-    expect(sideSendDraft(draft(), "full-access")).toMatchObject(choices);
+    expect(sideSendDraft(draft(), "full-access")).toMatchObject(settings);
+    expect(sideSendDraft(draft()).freshContext).toBeUndefined();
     const retry = await send();
     retry.finish(true);
     await retry.done;
@@ -2834,7 +2989,7 @@ describe("a /side message while its side chat starts", () => {
     expect(messages()).toMatchObject([attempt.ids]);
     setComposerDraftText(draftKey, `${text}!`);
     setComposerDraftText(draftKey, text);
-    expect(messages()).toEqual([]);
+    expect(messages()[0]?.messageId).not.toBe(attempt.ids.messageId);
   });
 
   it("goes with its environment, and loads from files without it or with a damaged one", async () => {

@@ -218,12 +218,17 @@ vi.mock("./composer-attachment-uploads", async () => {
   };
 });
 vi.mock("./use-composer-drafts", async (importOriginal) => {
-  const { composerDraftsAtom, useComposerDraftSettings, sideMessageRuntimeMode } =
-    await importOriginal<typeof import("./use-composer-drafts")>();
+  const {
+    composerDraftsAtom,
+    useComposerDraftSettings,
+    sideMessageRuntimeMode,
+    newSideMessageIds,
+  } = await importOriginal<typeof import("./use-composer-drafts")>();
   const { Atom } = await import("effect/reactivity");
   return {
     composerDraftsAtom,
     sideMessageRuntimeMode,
+    newSideMessageIds,
     composerContextImportsAtom: Atom.make({}),
     getComposerDraftSnapshot: () => state.draft,
     isFreshSessionPending: () => state.freshPending,
@@ -327,7 +332,7 @@ describe("mobile task permissions", () => {
     ["full-access", "approval-required"],
     ["approval-required", "full-access"],
   ] as const)(
-    "redirects the displayed question and prefix with its settings (thread %s, saved %s)",
+    "keeps a returned question out of an approval redirect (thread %s, saved %s)",
     async (threadMode, savedMode) => {
       state.grantedEnvironments.add("secondary");
       state.thread.runtimeMode = threadMode;
@@ -353,11 +358,24 @@ describe("mobile task permissions", () => {
       } as const;
       Object.assign(state.draft, { text, sentSideMessages: [side] });
       appAtomRegistry.set(composerDraftsAtom, { "secondary:thread": state.draft });
-      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      state.serverConfig = {
+        ...state.serverConfig,
+        environment: { capabilities: { sideChats: true } },
+      } as ServerConfig;
+      const startSideChat = vi.fn(async () => true);
+      const composer = useThreadComposerState({ startSideChat });
       const shown = { modelSelection, interactionMode: "plan", runtimeMode: "approval-required" };
       expect(composer).toMatchObject(shown);
-      expect(await composer.onSendMessage(undefined, async () => true)).toBe("message");
-      expect(state.enqueue).toHaveBeenCalledWith(expect.objectContaining({ ...shown, text }));
+      const redirect = vi.fn(async () => true);
+      expect(await composer.onSendMessage(undefined, redirect)).toBeNull();
+      expect(redirect).not.toHaveBeenCalled();
+      expect(state.enqueue).not.toHaveBeenCalled();
+      expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.objectContaining({ text: "q" }),
+        shown,
+        expect.anything(),
+      );
     },
   );
 

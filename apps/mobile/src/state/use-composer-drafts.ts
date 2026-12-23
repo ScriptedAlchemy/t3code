@@ -48,6 +48,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
+import { uuidv4 } from "../lib/uuid";
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
 import { discardAfterSideMessageLookup } from "./side-message-lookup";
@@ -543,13 +544,24 @@ const SideMessageIds = Schema.Struct({
 /** The side chat a `/side` message is for, and the ids that let the server recognize it again. */
 export type SideMessageIds = typeof SideMessageIds.Type;
 
+export function newSideMessageIds(): SideMessageIds {
+  return {
+    targetThreadId: ThreadIdSchema.make(uuidv4()),
+    forkCommandId: CommandIdSchema.make(uuidv4()),
+    commandId: CommandIdSchema.make(uuidv4()),
+    messageId: MessageIdSchema.make(uuidv4()),
+  };
+}
+
 /** Kept apart from the rest of the draft, which holds what the user typed since. */
 export interface SentSideMessage extends SideMessageIds {
+  /** A local revision has fresh IDs but no server receipt to look up. */
+  readonly edited?: boolean;
   /** The content and settings it was sent with. */
   readonly draft: ComposerDraft;
   /**
    * `sending` by this run of the app, which only memory knows; `unconfirmed`, as a restart finds it;
-   * or `shown`, back in the composer unchanged.
+   * or `shown`, back in the composer.
    */
   readonly status: "sending" | "unconfirmed" | "shown";
   /** While shown, this content belongs to the next message and survives a retry or receipt. */
@@ -647,6 +659,7 @@ const ComposerDraftSchema = Schema.Struct({
     ForwardCompatibleArray(
       Schema.Struct({
         ...SideMessageIds.fields,
+        edited: Schema.optional(Schema.Boolean),
         draft: Schema.Struct({
           ...composerDraftFields,
           text: Schema.String.check(
@@ -870,16 +883,27 @@ function appendSideContent(
   };
 }
 
-/**
- * Editing, sending or clearing a message that came back makes the draft a new one. Its ids go at
- * once: the same words typed again later are another message, which the server would then ignore.
- */
-function forgetEditedSideMessages(drafts: Record<string, ComposerDraft>) {
+function reconcileSideMessages(drafts: Record<string, ComposerDraft>) {
   let next = drafts;
   for (const [key, draft] of Object.entries(drafts)) {
     const messages = draft.sentSideMessages;
-    const shown = messages?.find(({ status }) => status === "shown");
-    if (!messages || !shown?.before) continue;
+    if (!messages?.length) continue;
+    const shown = messages.find(({ status }) => status === "shown");
+    if (!shown?.before) {
+      // Locally edited questions need no connection to return after a restart.
+      const local = messages.find((entry) => entry.edited);
+      if (local) {
+        const before = { text: draft.text, attachments: draft.attachments, context: draft.context };
+        next = withComposerDraft(next, key, {
+          ...draft,
+          ...appendSideContent(before, local.draft),
+          sentSideMessages: messages.map((entry) =>
+            entry === local ? { ...entry, status: "shown", before } : entry,
+          ),
+        });
+      }
+      continue;
+    }
     const before = shown.before;
     const sent = shown.draft;
     const displayed = appendSideContent(before, sent);
@@ -890,39 +914,49 @@ function forgetEditedSideMessages(drafts: Record<string, ComposerDraft>) {
       displayed.attachments.every((file, i) => file === draft.attachments[i])
     )
       continue;
-    // Removing or editing the prefix alone must not authorize a second run of the same question.
-    const suffix = `\n\n${shown.draft.text}`;
-    const prefix =
-      draft.text === shown.draft.text
-        ? ""
-        : draft.text.endsWith(suffix)
-          ? draft.text.slice(0, -suffix.length)
-          : null;
+    // The blank line is optional. If an edit spans the boundary, keep everything
+    // from the first surviving command private, even when it now touches the note.
+    const note = before.text && draft.text.startsWith(before.text + "\n\n") ? before.text : "";
+    const marker = draft.text.slice(note.length).search(/\/(?:side|btw)/i);
+    const start = marker < 0 ? -1 : note.length + marker;
+    const prefix = draft.text.slice(0, start).replace(/\n\n$/, "");
+    const question = draft.text.slice(start).replace(/^(\/(?:side|btw))(?=\S)/i, "$1 ");
     const sentIds = new Set(sent.attachments.map(({ id }) => id));
-    const attachments = draft.attachments.filter(({ id }) => sentIds.has(id));
-    const newer = draft.attachments.filter(({ id }) => !sentIds.has(id));
-    const updated =
-      prefix === null
-        ? null
-        : {
-            text: prefix,
-            context: referencedComposerContext(prefix, draft.context),
-            attachments: newer,
-          };
+    const belongsToQuestion = ({ id }: DraftComposerAttachment) =>
+      sentIds.has(id) || (!prefix && !before.attachments.some((file) => file.id === id));
+    const attachments = draft.attachments.filter(belongsToQuestion);
+    const newer = draft.attachments.filter((file) => !belongsToQuestion(file));
+    const updated = {
+      text: prefix,
+      context: referencedComposerContext(prefix, draft.context),
+      attachments: newer,
+    };
     const unchanged =
-      updated &&
+      start >= 0 &&
+      question === sent.text &&
       attachments.length === sent.attachments.length &&
-      (updated.text.length > 0 ||
-        newer.every(({ id }) => before.attachments.some((file) => file.id === id))) &&
+      attachments.every(({ id }) => sentIds.has(id)) &&
       Equal.equals(appendSideContent(updated, sent).context, draft.context);
-    const kept = unchanged
-      ? messages.map((entry) =>
-          entry === shown ? { ...entry, before: updated, draft: { ...sent, attachments } } : entry,
-        )
-      : messages.filter((entry) => entry !== shown);
-    if (!unchanged) {
+    if (!unchanged && !shown.edited) {
       if (shown.onDiscard) shown.onDiscard();
       else discardAfterSideMessageLookup(key, shown.messageId);
+    }
+    const kept = messages.filter((entry) => entry !== shown);
+    if (start >= 0) {
+      const revision: SentSideMessage =
+        unchanged || shown.edited
+          ? shown
+          : { ...newSideMessageIds(), status: "shown", edited: true, draft: sent };
+      kept.push({
+        ...revision,
+        before: updated,
+        draft: {
+          ...sent,
+          text: question,
+          context: referencedComposerContext(question, draft.context),
+          attachments,
+        },
+      });
     }
     next = withComposerDraft(next, key, {
       ...draft,
@@ -1416,7 +1450,7 @@ export function ensureComposerDraftsLoaded(): void {
           sentSideMessages: [...saved.sentSideMessages, ...(draft.sentSideMessages ?? [])],
         };
       }
-      appAtomRegistry.set(composerDraftsAtom, next);
+      appAtomRegistry.set(composerDraftsAtom, reconcileSideMessages(next));
     }
     if (
       persisted.stickyModelSelection !== null &&
@@ -1684,7 +1718,7 @@ function updateComposerDrafts(
   update: (current: Record<string, ComposerDraft>) => Record<string, ComposerDraft>,
 ): void {
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = forgetEditedSideMessages(update(current));
+  const next = reconcileSideMessages(update(current));
   if (next === current) {
     return;
   }
@@ -2241,7 +2275,7 @@ export async function mergeComposerDraftContent(
     persistTimer = null;
   }
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = forgetEditedSideMessages(mergeComposerDraftContentState(current, draftKey, content));
+  const next = reconcileSideMessages(mergeComposerDraftContentState(current, draftKey, content));
   const currentAttachmentIds = new Set(
     normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
   );
@@ -2343,7 +2377,7 @@ export async function undoComposerDraftMerge(
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  const next = forgetEditedSideMessages(
+  const next = reconcileSideMessages(
     undoComposerDraftMergeState(
       appAtomRegistry.get(composerDraftsAtom),
       draftKey,
@@ -2377,10 +2411,9 @@ export function clearComposerDraftContent(
 export const pendingSideMessageAtom = Atom.family((draftKey: string) =>
   Atom.make((get) => {
     const messages = get(composerDraftsAtom)[draftKey]?.sentSideMessages;
-    return (
-      messages?.find((entry) => entry.status === "shown") ??
-      messages?.find((entry) => entry.status === "unconfirmed")
-    );
+    const shown = messages?.find((entry) => entry.status === "shown");
+    if (shown) return shown.edited ? undefined : shown;
+    return messages?.find((entry) => entry.status === "unconfirmed");
   }).pipe(
     Atom.withEquality(
       (a: SentSideMessage | undefined, b: SentSideMessage | undefined) =>
@@ -2451,7 +2484,12 @@ export function settleSentSideMessage(
   const draft = getComposerDraftSnapshot(draftKey);
   const messages = draft.sentSideMessages;
   const message = messages?.find((entry) => entry.messageId === messageId);
-  if (!messages || !message || (attempt ? message !== attempt : message.status === "sending"))
+  if (
+    !messages ||
+    !message ||
+    message.edited ||
+    (attempt ? message !== attempt : message.status === "sending")
+  )
     return;
   if (arrived) {
     if (message.status === "shown") markComposerDraftReset(draftKey);

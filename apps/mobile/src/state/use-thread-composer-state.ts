@@ -680,11 +680,7 @@ export function useThreadComposerState(input: {
     if (startingSideChatRef.current) return null;
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     const live = getComposerDraftSnapshot(threadKey);
-    const draft = sideSendDraft(
-      live,
-      selectedThreadShell.runtimeMode,
-      beforeDispatch === undefined ? "question" : "composer",
-    );
+    const draft = sideSendDraft(live, selectedThreadShell.runtimeMode);
     if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
     const thread = selectedThreadShell;
     const text = trimMessageText(draft.text);
@@ -744,8 +740,11 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    // A redirect's text answers its approval, so `/side` there is that text, not the command.
-    const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
+    // A returned question is never an approval reply. A typed redirect is still literal.
+    const returnedQuestion = live !== draft;
+    const sideChatCommand =
+      beforeDispatch === undefined || returnedQuestion ? parseSideChatCommand(text) : null;
+    if (returnedQuestion && !sideChatCommand) return null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(resolve(msg("Side chat not started")), sideChatUnavailableReason);
@@ -774,13 +773,12 @@ export function useThreadComposerState(input: {
         };
         const started = await sendSideMessage({
           draftKey: threadKey,
-          reusable:
-            live === draft
-              ? input.reusableSideChat?.({
-                  environmentId: thread.environmentId,
-                  threadId: thread.id,
-                })
-              : null,
+          reusable: !returnedQuestion
+            ? input.reusableSideChat?.({
+                environmentId: thread.environmentId,
+                threadId: thread.id,
+              })
+            : null,
           settings,
           send: async (attempt) => {
             const prepared = await Effect.runPromise(
@@ -901,11 +899,7 @@ export function useThreadComposerState(input: {
       // A context paste still landing, or any draft or settings change while approvals were
       // declined, means this snapshot is no longer what the user sent.
       if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
-      const current = sideSendDraft(
-        getComposerDraftSnapshot(threadKey),
-        thread.runtimeMode,
-        "composer",
-      );
+      const current = sideSendDraft(getComposerDraftSnapshot(threadKey), thread.runtimeMode);
       if (
         current.text !== draft.text ||
         JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
