@@ -20547,7 +20547,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchCommandWithReceipt = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId> = [],
-    cancelledTask?: OrchestrationV2Subagent,
+    /** What a task_cancel writes to its task, after this Stop's own events in the same commit. */
+    taskCancelEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [],
     pendingRestartStop?: PendingRestartStop,
     stoppedChildren: ReadonlyArray<StoppedChild> = [],
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
@@ -21003,7 +21004,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       plan.events.length === 0 &&
       plan.effects.length === 0 &&
-      cancelledTask === undefined &&
+      taskCancelEvents.length === 0 &&
       !(command.type === "thread.stop" && approvalStore !== undefined)
     ) {
       // A settle that ended nothing still records its receipt: a replayed Stop
@@ -21058,19 +21059,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
         commandType: command.type,
         acceptedAt,
-        events:
-          cancelledTask === undefined
-            ? plan.events
-            : [
-                ...plan.events,
-                yield* makeSystemEvent({
-                  type: "subagent.updated",
-                  threadId: cancelledTask.threadId,
-                  nodeId: cancelledTask.id,
-                  occurredAt: cancelledTask.updatedAt,
-                  payload: cancelledTask,
-                }).pipe(mapDispatchError(command)),
-              ],
+        events: [
+          ...plan.events,
+          ...(yield* Effect.forEach(taskCancelEvents, (event) => makeSystemEvent(event)).pipe(
+            mapDispatchError(command),
+          )),
+        ],
         effects: plan.effects,
         ...(plan.cancelUnsettledEffects === undefined
           ? {}
@@ -22309,26 +22303,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * A follow-up that a person wrote or edited outlives its cancelled task. The task ends here, since
-   * no run is left to end it, and the message stays queued as an ordinary one.
+   * no run is left to end it, and the message stays queued as an ordinary one. Undefined when the
+   * follow-up is not a person's.
    */
   const leaveFollowUpToPerson = Effect.fn("Orchestrator.leaveFollowUpToPerson")(function* (
     task: OrchestrationV2Subagent,
-    childThreadId: ThreadId,
-    runId: RunId,
+    child: Pick<OrchestrationV2ThreadProjection, "messages">,
+    run: OrchestrationV2Run | undefined,
   ) {
-    const child = yield* projectionStore.getThreadRecords(childThreadId, ["runs", "messages"], {
-      messageRoles: ["user"],
-      messageRunIds: [runId],
-    });
-    const run = child.runs.find((candidate) => candidate.id === runId);
-    const message = child.messages.find((candidate) => candidate.id === run?.userMessageId);
-    if (
-      run?.status !== "queued" ||
-      run.policyWork !== undefined ||
-      message === undefined ||
-      queuedMessageOwner(message) !== "user"
-    )
-      return;
+    if (run?.status !== "queued" || run.policyWork !== undefined) return undefined;
+    const message = child.messages.find((candidate) => candidate.id === run.userMessageId);
+    if (message === undefined || queuedMessageOwner(message) !== "user") return undefined;
     const parent = yield* projectionStore.getThreadRecords(task.threadId, ["nodes", "turnItems"], {
       nodeIds: [task.id],
       turnItemNodeIds: [task.id],
@@ -22344,18 +22329,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
     };
     const { delegatedTaskId: _, ...ordinaryRun } = run;
-    yield* writeSystemEvents([
+    return [
       {
-        type: "run.updated",
-        threadId: childThreadId,
+        type: "run.updated" as const,
+        threadId: run.threadId,
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: ordinaryRun,
+        // Stop holds the queue in this commit.
+        payload: { ...ordinaryRun, queueHeld: true },
       },
       {
         ...scope,
-        type: "subagent.updated",
+        type: "subagent.updated" as const,
         payload: {
           ...task,
           ...ended,
@@ -22381,7 +22367,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ]
           : [],
       ),
-    ]);
+    ] satisfies ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>;
   });
 
   const cancelDelegatedTask: OrchestratorV2Shape["cancelDelegatedTask"] = Effect.fn(
@@ -22446,12 +22432,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               task !== undefined && unsettled && cancelledRun !== undefined
                 ? { ...task, cancelledRunId: cancelledRun.id, updatedAt: now }
                 : undefined;
+            const taskCancelEvents =
+              cancelledTask === undefined
+                ? []
+                : ((yield* leaveFollowUpToPerson(cancelledTask, child, followUpRun).pipe(
+                    mapDispatchError(command),
+                  )) ?? [
+                    {
+                      type: "subagent.updated" as const,
+                      threadId: cancelledTask.threadId,
+                      nodeId: cancelledTask.id,
+                      occurredAt: now,
+                      payload: cancelledTask,
+                    },
+                  ]);
             // The marker, Stop receipt and interrupt outbox commit together under both locks.
-            yield* dispatchWithReceiptEffect(command, [], cancelledTask);
-            if (cancelledTask !== undefined && followUpRun?.status === "queued")
-              yield* leaveFollowUpToPerson(cancelledTask, command.threadId, followUpRun.id).pipe(
-                mapDispatchError(command),
-              );
+            yield* dispatchWithReceiptEffect(command, [], taskCancelEvents);
           }),
         );
         yield* finalizeAppOwnedSubagent(command.threadId).pipe(mapDispatchError(command));
