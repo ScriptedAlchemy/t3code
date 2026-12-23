@@ -8,8 +8,8 @@ import { uuidv4 } from "../lib/uuid";
 import {
   type ComposerDraft,
   getComposerDraftSnapshot,
+  resolveComposerDraftSettings,
   saveSideMessage,
-  sideMessageRuntimeMode,
   settleSentSideMessage,
   type SentSideMessage,
   type SideMessageIds,
@@ -25,31 +25,16 @@ export interface SideMessageAttempt {
 const shownMessage = (draft: ComposerDraft) =>
   draft.sentSideMessages?.find(({ status }) => status === "shown");
 
-/** A redirect answers the approval with the whole composer, including any newer text. */
-export function sideSendDraft(
-  draft: ComposerDraft,
-  threadMode?: RuntimeMode,
-  content: "question" | "composer" = "question",
-): ComposerDraft {
-  const shown = shownMessage(draft);
-  const saved = shown?.draft;
-  const current = draft.runtimeMode ?? threadMode;
-  const withSideSettings = (base: ComposerDraft): ComposerDraft => {
-    const settings = saved ?? draft;
-    const runtimeMode = sideMessageRuntimeMode(settings.runtimeMode, current);
-    return {
-      ...base,
-      ...(settings.modelSelection ? { modelSelection: settings.modelSelection } : {}),
-      ...(settings.interactionMode ? { interactionMode: settings.interactionMode } : {}),
-      ...(runtimeMode ? { runtimeMode } : {}),
-    };
-  };
-  if (content === "composer") {
-    return saved ? withSideSettings(draft) : draft;
-  }
-  const parts = splitSideQuestionDraft(draft, shown);
+export function sideSendDraft(draft: ComposerDraft, threadMode?: RuntimeMode): ComposerDraft {
+  const parts = splitSideQuestionDraft(draft, shownMessage(draft));
   if (!parts) return draft;
-  return withSideSettings(parts.question);
+  const settings = resolveComposerDraftSettings(draft, threadMode);
+  return {
+    ...parts.question,
+    ...(settings.modelSelection ? { modelSelection: settings.modelSelection } : {}),
+    ...(settings.interactionMode ? { interactionMode: settings.interactionMode } : {}),
+    ...(settings.runtimeMode ? { runtimeMode: settings.runtimeMode } : {}),
+  };
 }
 
 const SAVE_TIMEOUT_MS = 5_000;

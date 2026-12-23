@@ -521,6 +521,12 @@ export class ComposerDraftPersistenceError extends Schema.TaggedError<ComposerDr
 
 const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
 
+export interface SideQuestionSettings {
+  readonly modelSelection?: ModelSelection;
+  readonly runtimeMode?: RuntimeMode;
+  readonly interactionMode?: ProviderInteractionMode;
+}
+
 export interface ComposerDraft {
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
@@ -537,6 +543,8 @@ export interface ComposerDraft {
   readonly project?: ComposerDraftProject;
   /** `/side` messages sent from here that their side chats have not confirmed. */
   readonly sentSideMessages?: ReadonlyArray<SentSideMessage>;
+  /** An edited question still on screen after its original arrived. */
+  readonly sideQuestionSettings?: SideQuestionSettings;
 }
 
 const SideMessageIds = Schema.Struct({
@@ -633,6 +641,12 @@ const PersistedComposerContextSchema = Schema.Struct({
   records: ForwardCompatibleArray(ComposerContextRecord),
 });
 
+const SideQuestionSettingsSchema = Schema.Struct({
+  modelSelection: Schema.optional(ModelSelectionSchema),
+  runtimeMode: Schema.optional(RuntimeModeSchema),
+  interactionMode: Schema.optional(ProviderInteractionModeSchema),
+});
+
 const composerDraftFields = {
   text: Schema.String,
   context: Schema.optional(PersistedComposerContextSchema),
@@ -645,6 +659,7 @@ const composerDraftFields = {
   freshContext: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
+  sideQuestionSettings: Schema.optional(SideQuestionSettingsSchema),
 };
 const ComposerDraftSchema = Schema.Struct({
   ...composerDraftFields,
@@ -1973,31 +1988,43 @@ export function updateComposerDraftSettings(
   updateComposerDrafts((current) => {
     const draft = normalizeDraft(current[draftKey]);
     const { modelSelection, interactionMode, runtimeMode } = settings;
+    const chosen = resolveComposerDraftSettings(draft);
+    const picker = source === "picker" && (modelSelection || interactionMode || runtimeMode);
     // Parent picks can be released as soon as the thread acknowledges them.
-    const sentSideMessages =
-      source === "picker" && (modelSelection || interactionMode || runtimeMode)
-        ? draft.sentSideMessages?.map((entry) => {
-            const prior = returnDraft(entry.draft);
-            const next = {
-              ...prior,
-              ...(modelSelection && { modelSelection }),
-              ...(interactionMode && { interactionMode }),
-              ...(runtimeMode && {
-                runtimeMode:
-                  entry.status === "shown"
-                    ? runtimeMode
-                    : (sideMessageRuntimeMode(prior.runtimeMode, runtimeMode) ?? runtimeMode),
-              }),
-            };
-            if (entry.status !== "sending") return { ...entry, draft: next };
-            pendingSideDrafts.set(entry.draft, next);
-            return entry;
-          })
-        : draft.sentSideMessages;
+    const sentSideMessages = picker
+      ? draft.sentSideMessages?.map((entry) => {
+          if (!chosen.questionLine && entry.status === "shown") return entry;
+          const prior = returnDraft(entry.draft);
+          const next = {
+            ...prior,
+            ...(modelSelection && { modelSelection }),
+            ...(interactionMode && { interactionMode }),
+            ...(runtimeMode && {
+              runtimeMode:
+                entry.status === "shown"
+                  ? runtimeMode
+                  : (sideMessageRuntimeMode(prior.runtimeMode, runtimeMode) ?? runtimeMode),
+            }),
+          };
+          if (entry.status !== "sending") return { ...entry, draft: next };
+          pendingSideDrafts.set(entry.draft, next);
+          return entry;
+        })
+      : draft.sentSideMessages;
+    const sideQuestionSettings =
+      picker && chosen.questionLine && draft.sideQuestionSettings
+        ? {
+            ...draft.sideQuestionSettings,
+            ...(modelSelection && { modelSelection }),
+            ...(interactionMode && { interactionMode }),
+            ...(runtimeMode && { runtimeMode }),
+          }
+        : draft.sideQuestionSettings;
     return withComposerDraft(current, draftKey, {
       ...draft,
       ...settings,
       ...(sentSideMessages && { sentSideMessages }),
+      ...(sideQuestionSettings && { sideQuestionSettings }),
     });
   });
 }
@@ -2110,6 +2137,7 @@ export function clearComposerDraftContentState(
     modelSelection,
     workspaceSelection,
     project: _project,
+    sideQuestionSettings: _sideQuestionSettings,
     ...retained
   } = existing;
   const draft = {
@@ -2451,7 +2479,11 @@ export async function saveSideMessage(
       (entry) => entry !== shown && entry.messageId !== message.messageId,
     );
     if (shown && shown.messageId !== message.messageId) retired = shown;
-    const { context: _context, ...withoutContext } = draft;
+    const {
+      context: _context,
+      sideQuestionSettings: _sideQuestionSettings,
+      ...withoutContext
+    } = draft;
     return {
       ...current,
       [draftKey]: {
@@ -2478,7 +2510,11 @@ export async function saveSideMessage(
 }
 
 function withoutSideQuestion(draft: ComposerDraft, note: ComposerDraftContent): ComposerDraft {
-  const { context: _context, ...withoutContext } = draft;
+  const {
+    context: _context,
+    sideQuestionSettings: _sideQuestionSettings,
+    ...withoutContext
+  } = draft;
   return {
     ...withoutContext,
     text: note.text,
@@ -2509,6 +2545,15 @@ export function settleSentSideMessage(
         const parts = splitSideQuestionDraft(liveDraft, message);
         if (parts && sameSideQuestionContent(parts.question, message.draft)) {
           kept = withoutSideQuestion(liveDraft, parts.note);
+        } else if (parts || hasInlineSideMarker(liveDraft.text)) {
+          kept = {
+            ...liveDraft,
+            sideQuestionSettings: {
+              modelSelection: message.draft.modelSelection,
+              runtimeMode: message.draft.runtimeMode,
+              interactionMode: message.draft.interactionMode,
+            },
+          };
         }
       }
       const remaining = (liveDraft.sentSideMessages ?? []).filter((entry) => entry !== message);
@@ -2805,31 +2850,48 @@ export function sideMessageRuntimeMode(
   return saved && isRuntimeModeAbove(saved, current) ? current : saved;
 }
 
-type DraftSettingsSnapshot = ComposerDraftSettings & { readonly sideRuntimeMode?: RuntimeMode };
-const EMPTY_DRAFT_SETTINGS: DraftSettingsSnapshot = {};
-const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
-  Atom.make((get): DraftSettingsSnapshot => {
-    const draft = get(composerDraftAtom(draftKey));
-    const shown = draft.sentSideMessages?.find((entry) => entry.status === "shown")?.draft;
+function stricterRuntimeMode(
+  left: RuntimeMode | undefined,
+  right: RuntimeMode | undefined,
+): RuntimeMode | undefined {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  return isRuntimeModeAbove(left, right) ? right : left;
+}
+
+export interface ComposerDraftSettingsChoice extends ComposerDraftSettings {
+  readonly questionLine: boolean;
+}
+
+/** What the composer shows and Send uses for this text: the saved question's settings on a
+ * question line (limited by the current permission), or the draft's own settings otherwise. */
+export function resolveComposerDraftSettings(
+  draft: ComposerDraft,
+  threadMode?: RuntimeMode,
+): ComposerDraftSettingsChoice {
+  const questionLine = splitSideQuestion(draft.text) !== null;
+  const shown = draft.sentSideMessages?.find((entry) => entry.status === "shown")?.draft;
+  const saved = questionLine ? (shown ?? draft.sideQuestionSettings) : undefined;
+  if (saved) {
     return {
-      modelSelection: shown?.modelSelection ?? draft.modelSelection,
-      runtimeMode: draft.runtimeMode,
-      sideRuntimeMode: shown?.runtimeMode,
-      interactionMode: shown?.interactionMode ?? draft.interactionMode,
+      modelSelection: saved.modelSelection ?? draft.modelSelection,
+      interactionMode: saved.interactionMode ?? draft.interactionMode,
+      runtimeMode: sideMessageRuntimeMode(
+        saved.runtimeMode,
+        stricterRuntimeMode(draft.runtimeMode, threadMode),
+      ),
       freshContext: draft.freshContext,
+      questionLine,
     };
-  }).pipe(
-    Atom.withEquality(
-      (a: DraftSettingsSnapshot, b: DraftSettingsSnapshot) =>
-        a.sideRuntimeMode === b.sideRuntimeMode &&
-        a.modelSelection === b.modelSelection &&
-        a.runtimeMode === b.runtimeMode &&
-        a.interactionMode === b.interactionMode &&
-        a.freshContext === b.freshContext,
-    ),
-  ),
-);
-const EMPTY_DRAFT_SETTINGS_ATOM = Atom.make(EMPTY_DRAFT_SETTINGS);
+  }
+  return {
+    modelSelection: draft.modelSelection,
+    interactionMode: draft.interactionMode,
+    runtimeMode: draft.runtimeMode,
+    freshContext: draft.freshContext,
+    questionLine,
+  };
+}
 
 // Permission readers must supply the live thread ceiling, including the sheet and managed notice.
 export function useComposerDraftSettings(
@@ -2843,22 +2905,14 @@ export function useComposerDraftSettings(
   draftKey: string | null,
   threadMode?: RuntimeMode,
 ): ComposerDraftSettings {
-  const settings = useAtomValue(
-    draftKey ? composerDraftSettingsAtom(draftKey) : EMPTY_DRAFT_SETTINGS_ATOM,
-  );
+  const draft = useAtomValue(draftKey ? composerDraftAtom(draftKey) : EMPTY_DRAFT_ATOM);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts loading persisted composer drafts from native storage on first use
   useEffect(() => {
     ensureComposerDraftsLoaded();
   }, []);
-  return settings.sideRuntimeMode
-    ? {
-        ...settings,
-        runtimeMode: sideMessageRuntimeMode(
-          settings.sideRuntimeMode,
-          settings.runtimeMode ?? threadMode,
-        ),
-      }
-    : settings;
+  const { modelSelection, interactionMode, runtimeMode, freshContext } =
+    resolveComposerDraftSettings(draft, threadMode);
+  return { modelSelection, interactionMode, runtimeMode, freshContext };
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {

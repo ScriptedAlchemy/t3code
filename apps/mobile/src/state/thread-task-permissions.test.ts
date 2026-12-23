@@ -218,12 +218,17 @@ vi.mock("./composer-attachment-uploads", async () => {
   };
 });
 vi.mock("./use-composer-drafts", async (importOriginal) => {
-  const { composerDraftsAtom, useComposerDraftSettings, sideMessageRuntimeMode } =
-    await importOriginal<typeof import("./use-composer-drafts")>();
+  const {
+    composerDraftsAtom,
+    useComposerDraftSettings,
+    sideMessageRuntimeMode,
+    resolveComposerDraftSettings,
+  } = await importOriginal<typeof import("./use-composer-drafts")>();
   const { Atom } = await import("effect/reactivity");
   return {
     composerDraftsAtom,
     sideMessageRuntimeMode,
+    resolveComposerDraftSettings,
     composerContextImportsAtom: Atom.make({}),
     getComposerDraftSnapshot: () => state.draft,
     isFreshSessionPending: () => state.freshPending,

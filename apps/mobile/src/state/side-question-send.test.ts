@@ -4,7 +4,9 @@ import {
   AuthOrchestrationOperateScope,
   ComposerContextId,
   EnvironmentId,
+  ProviderInstanceId,
   ThreadId,
+  type ModelSelection,
   type ServerConfig,
 } from "@t3tools/contracts";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
@@ -356,6 +358,15 @@ async function realSend(
   return { result, side, main };
 }
 
+function displayed(server: ReturnType<typeof makeServer>) {
+  const composer = useThreadComposerState({ startSideChat: server.startSideChat } as never);
+  return {
+    modelSelection: composer.modelSelection,
+    runtimeMode: composer.runtimeMode,
+    interactionMode: composer.interactionMode,
+  };
+}
+
 const Q = "/side secret question";
 const NOTE = "note for later";
 async function returned(
@@ -650,6 +661,187 @@ describe("a side question line in the phone composer", () => {
     expect(messages()).toEqual([]);
   });
 
+  it("shows and sends thread draft settings when a returned question loses its line", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "approval-required";
+    state.thread.interactionMode = "plan";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.4" };
+    await returned(s, NOTE, "fail");
+    // Another device widens the thread and changes its model and plan mode.
+    state.thread.runtimeMode = "full-access";
+    state.thread.interactionMode = "default";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.5" };
+    const questionShown = displayed(s);
+    expect(questionShown).toEqual({
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\nsecret question`);
+    const shown = displayed(s);
+    expect(shown).toEqual({
+      modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
+    const r = await realSend(s);
+    expect(r.side).toEqual([]);
+    expect(r.main).toHaveLength(1);
+    expect(r.main[0]).toMatchObject(shown);
+  });
+
+  it("clamps a returned question to the thread's current permission and shows draft settings without its line", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "full-access";
+    state.thread.interactionMode = "plan";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.4" };
+    await returned(s, NOTE, "fail");
+    // Another device narrows the thread and changes its model and plan mode.
+    state.thread.runtimeMode = "approval-required";
+    state.thread.interactionMode = "default";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.5" };
+    expect(displayed(s)).toEqual({
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
+    s.setNext("fail");
+    const side = await realSend(s);
+    expect(side.side[0]!.settings).toEqual({
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
+    expect(live().text).toBe(`${NOTE}\n\n${Q}`);
+
+    Drafts.setComposerDraftText(KEY, "plain text");
+    const shown = displayed(s);
+    expect(shown).toEqual({
+      modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    });
+    const r = await realSend(s);
+    expect(r.side).toEqual([]);
+    expect(r.main[0]).toMatchObject(shown);
+  });
+
+  it("shows the same draft settings for an approval redirect without a question line", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "approval-required";
+    state.thread.interactionMode = "plan";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.4" };
+    await returned(s, NOTE, "fail");
+    state.thread.runtimeMode = "full-access";
+    state.thread.interactionMode = "default";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.5" };
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\nsecret question`);
+    const shown = displayed(s);
+    const beforeDispatch = vi.fn(async () => true);
+    const r = await realSend(s, beforeDispatch);
+    expect(beforeDispatch).toHaveBeenCalledOnce();
+    expect(r.side).toEqual([]);
+    expect(r.main).toHaveLength(1);
+    expect(r.main[0]).toMatchObject(shown);
+  });
+
+  it("sends a pick to the draft only without a question line and leaves the saved entry alone", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "approval-required";
+    state.thread.interactionMode = "plan";
+    const original = await returned(s, NOTE, "fail");
+    const originalSettings = original.settings as { modelSelection: ModelSelection };
+    state.thread.runtimeMode = "full-access";
+    state.thread.interactionMode = "default";
+    Drafts.setComposerDraftText(KEY, "note only");
+    const pick: {
+      modelSelection: ModelSelection;
+      interactionMode: "default";
+      runtimeMode: "full-access";
+    } = {
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.5",
+      },
+      interactionMode: "default",
+      runtimeMode: "full-access",
+    };
+    Drafts.updateComposerDraftSettings(KEY, pick);
+    expect(messages().find(({ status }) => status === "shown")?.draft).toMatchObject({
+      modelSelection: originalSettings.modelSelection,
+      interactionMode: "plan",
+      runtimeMode: "approval-required",
+    });
+    expect(live()).toMatchObject(pick);
+    const shownWithoutLine = displayed(s);
+    expect(shownWithoutLine).toMatchObject(pick);
+
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n${Q}`);
+    expect(displayed(s)).toEqual({
+      modelSelection: originalSettings.modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
+    const r = await realSend(s);
+    expect(r.side[0]!.ids.messageId).toBe(original.ids.messageId);
+    expect(r.side[0]!.settings).toEqual({
+      modelSelection: originalSettings.modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
+  });
+
+  it("matches the shown and sent settings for a freshly typed question with a note", async () => {
+    const s = makeServer();
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.5",
+    };
+    Drafts.updateComposerDraftSettings(KEY, {
+      modelSelection,
+      interactionMode: "plan",
+      runtimeMode: "approval-required",
+    });
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/side fresh secret`);
+    const shown = displayed(s);
+    expect(shown).toEqual({
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
+    const r = await realSend(s);
+    expect(r.side[0]!.settings).toEqual(shown);
+    expect(live().text).toBe(NOTE);
+  });
+
+  it("keeps the saved question settings when an edited question stays after a late arrival", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "full-access";
+    state.thread.interactionMode = "plan";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.4" };
+    const original = await returned(s, NOTE, "lostAck");
+    state.thread.runtimeMode = "approval-required";
+    state.thread.interactionMode = "default";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.5" };
+    const beforeArrival = displayed(s);
+    expect(beforeArrival).toEqual({
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n${Q} edited`);
+    Drafts.settleSentSideMessage(KEY, original.ids.messageId as never, true);
+    expect(messages()).toEqual([]);
+    expect(live().text).toBe(`${NOTE}\n\n${Q} edited`);
+    await reloadDrafts();
+    expect(live().text).toBe(`${NOTE}\n\n${Q} edited`);
+    const afterArrival = displayed(s);
+    expect(afterArrival).toEqual(beforeArrival);
+    const r = await realSend(s);
+    expect(r.side[0]!.settings).toEqual(afterArrival);
+    expect(r.side[0]!.ids.messageId).not.toBe(original.ids.messageId);
+  });
+
   it("keeps the safety stop and the edited text across a reload", async () => {
     const s = makeServer();
     await returned(s, NOTE, "fail");
@@ -814,8 +1006,17 @@ describe("random side-question histories", () => {
         );
       };
 
+      const sameSettings = (
+        left: { modelSelection?: unknown; runtimeMode?: unknown; interactionMode?: unknown },
+        right: { modelSelection?: unknown; runtimeMode?: unknown; interactionMode?: unknown },
+      ) =>
+        left.runtimeMode === right.runtimeMode &&
+        left.interactionMode === right.interactionMode &&
+        JSON.stringify(left.modelSelection) === JSON.stringify(right.modelSelection);
+
       const verifySend = (
         before: Drafts.ComposerDraft,
+        shownBefore: ReturnType<typeof displayed>,
         sideBefore: number,
         mainBefore: number,
         outcome: Outcome,
@@ -824,11 +1025,18 @@ describe("random side-question histories", () => {
       ) => {
         const after = live();
         const side = server.calls.slice(sideBefore);
-        const main = state.enqueue.mock.calls
-          .slice(mainBefore)
-          .map((call) => call[0] as { text: string; attachments: ReadonlyArray<{ id: string }> });
+        const main = state.enqueue.mock.calls.slice(mainBefore).map(
+          (call) =>
+            call[0] as {
+              text: string;
+              attachments: ReadonlyArray<{ id: string }>;
+              modelSelection?: unknown;
+              runtimeMode?: unknown;
+              interactionMode?: unknown;
+            },
+        );
         const split = splitSideQuestion(before.text);
-        const shownBefore = before.sentSideMessages?.find((entry) => entry.status === "shown");
+        const shownEntry = before.sentSideMessages?.find((entry) => entry.status === "shown");
         if (server.ignored.length > 0) fail("ignored-edited-under-old-id", server.ignored);
         if (split) {
           if (main.length > 0) fail("question-line-reached-main", { before: before.text, main });
@@ -837,11 +1045,17 @@ describe("random side-question histories", () => {
             fail("side-question-answered-approval", beforeDispatch.mock.calls);
           if (side.length === 1) {
             const call = side[0]!;
+            if (!sameSettings(call.settings as never, shownBefore))
+              fail("side-settings-not-shown", {
+                before: before.text,
+                shownBefore,
+                sent: call.settings,
+              });
             const prompt = parseSideChatCommand(split.question)?.prompt ?? "";
             const qRefs = referenceAttachmentIds(split.question, before);
             const nRefs = referenceAttachmentIds(split.note, before);
             const savedIds = new Set(
-              shownBefore?.draft.attachments.map((attachment) => attachment.id) ?? [],
+              shownEntry?.draft.attachments.map((attachment) => attachment.id) ?? [],
             );
             const hasNote = split.note.trim().length > 0;
             const expectedQ = before.attachments
@@ -942,6 +1156,12 @@ describe("random side-question histories", () => {
               fail("ordinary-send-not-main", { before: before.text, main });
             if (main.length === 1) {
               const sent = main[0]!;
+              if (!sameSettings(sent, shownBefore))
+                fail("main-settings-not-shown", {
+                  before: before.text,
+                  shownBefore,
+                  sent,
+                });
               if (sent.text !== trimMessageText(before.text))
                 fail("main-text-not-shown", { before: before.text, sent });
               if (splitSideQuestion(sent.text) !== null) fail("main-text-has-question-line", sent);
@@ -950,8 +1170,8 @@ describe("random side-question histories", () => {
               if (JSON.stringify(sentIds) !== JSON.stringify(beforeIds))
                 fail("main-attachments-not-shown", { sentIds, beforeIds });
               if (
-                shownBefore &&
-                messages().some((entry) => entry.messageId === shownBefore.messageId)
+                shownEntry &&
+                messages().some((entry) => entry.messageId === shownEntry.messageId)
               )
                 fail("saved-entry-kept-after-main-send", {
                   before: before.text,
@@ -992,11 +1212,12 @@ describe("random side-question histories", () => {
           ];
           const sideBefore = server.calls.length;
           const mainBefore = state.enqueue.mock.calls.length;
+          const shownAtStart = displayed(server);
           vi.mocked(Alert.alert).mockClear();
           const roll = rnd();
           let kind = "";
 
-          if (roll < 0.17) {
+          if (roll < 0.14) {
             kind = "newQuestion";
             const token = nextToken("Q");
             const noteToken = rnd() < 0.75 ? nextToken("N") : null;
@@ -1028,6 +1249,7 @@ describe("random side-question histories", () => {
               uiAttach([file(id)], Math.min(at, live().text.length));
             }
             const beforeSend = live();
+            const shownBefore = displayed(server);
             const sideN = server.calls.length;
             const mainN = state.enqueue.mock.calls.length;
             const outcome = pick(["fail", "fail", "lostAck", "ok"] as const);
@@ -1058,7 +1280,7 @@ describe("random side-question histories", () => {
                   Drafts.getComposerDraftSnapshot(KEY).text,
                 )} -> ${outcome}`,
               );
-              verifySend(beforeSend, sideN, mainN, outcome, undefined, mutatedDuring);
+              verifySend(beforeSend, shownBefore, sideN, mainN, outcome, undefined, mutatedDuring);
             } else {
               server.setNext(outcome);
               await realSend(server);
@@ -1067,9 +1289,9 @@ describe("random side-question histories", () => {
                   live().text,
                 )}`,
               );
-              verifySend(beforeSend, sideN, mainN, outcome);
+              verifySend(beforeSend, shownBefore, sideN, mainN, outcome);
             }
-          } else if (roll < 0.37) {
+          } else if (roll < 0.3) {
             kind = "send";
             const outcome = pick(["fail", "lostAck", "ok", "ok"] as const);
             server.setNext(outcome);
@@ -1079,8 +1301,8 @@ describe("random side-question histories", () => {
                 live().text,
               )}`,
             );
-            verifySend(before, sideBefore, mainBefore, outcome);
-          } else if (roll < 0.46 && splitBefore) {
+            verifySend(before, shownAtStart, sideBefore, mainBefore, outcome);
+          } else if (roll < 0.37 && splitBefore) {
             kind = "noteEdit";
             const token = nextToken("M");
             const note = splitBefore.note ? `${splitBefore.note} ${token}` : `edited note ${token}`;
@@ -1098,7 +1320,7 @@ describe("random side-question histories", () => {
                   messages: messages().map((entry) => [entry.messageId, entry.status]),
                 });
             }
-          } else if (roll < 0.62) {
+          } else if (roll < 0.52) {
             kind = "edit";
             const text = live().text;
             const editRoll = rnd();
@@ -1123,7 +1345,7 @@ describe("random side-question histories", () => {
             textHistory.push(live().text);
             Drafts.setComposerDraftText(KEY, next);
             trace.push(`edit -> ${JSON.stringify(next)}`);
-          } else if (roll < 0.69) {
+          } else if (roll < 0.59) {
             kind = "paste";
             const token = nextToken("P");
             const pasted = pick([
@@ -1138,12 +1360,67 @@ describe("random side-question histories", () => {
             textHistory.push(live().text);
             Drafts.setComposerDraftText(KEY, pasted);
             trace.push(`paste -> ${JSON.stringify(pasted)}`);
-          } else if (roll < 0.75 && textHistory.length) {
+          } else if (roll < 0.65 && textHistory.length) {
             kind = "undo";
             const previous = textHistory[Math.max(0, textHistory.length - 1 - int(3))]!;
             Drafts.setComposerDraftText(KEY, previous);
             trace.push(`undo -> ${JSON.stringify(previous)}`);
-          } else if (roll < 0.83 && live().attachments.length < 6) {
+          } else if (roll < 0.74) {
+            kind = "pick";
+            const pickSettings = {
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: pick(["gpt-5.4", "gpt-5.5"]),
+              },
+              interactionMode: pick(["default", "plan"] as const),
+              runtimeMode: pick(["approval-required", "full-access"] as const),
+            };
+            const questionLine = splitSideQuestion(live().text) !== null;
+            const shownEntry = messages().find((message) => message.status === "shown");
+            const savedBefore = shownEntry
+              ? {
+                  modelSelection: shownEntry.draft.modelSelection,
+                  interactionMode: shownEntry.draft.interactionMode,
+                  runtimeMode: shownEntry.draft.runtimeMode,
+                }
+              : undefined;
+            Drafts.updateComposerDraftSettings(KEY, pickSettings);
+            trace.push(
+              `pick ${JSON.stringify(pickSettings)} before=${JSON.stringify(
+                before.text,
+              )} after=${JSON.stringify(live().text)}`,
+            );
+            if (shownEntry) {
+              const afterEntry = messages().find(
+                (message) => message.messageId === shownEntry.messageId,
+              );
+              if (questionLine) {
+                if (!afterEntry || !sameSettings(afterEntry.draft, pickSettings))
+                  fail("question-pick-not-on-entry", {
+                    before: before.text,
+                    pickSettings,
+                    entry: afterEntry?.draft,
+                  });
+              } else if (!afterEntry || !sameSettings(afterEntry.draft, savedBefore ?? {}))
+                fail("draft-pick-changed-saved-entry", {
+                  before: before.text,
+                  savedBefore,
+                  pickSettings,
+                  entry: afterEntry?.draft,
+                });
+            }
+          } else if (roll < 0.82) {
+            kind = "threadChange";
+            state.thread.runtimeMode = pick(["approval-required", "full-access"] as const);
+            state.thread.interactionMode = pick(["default", "plan"] as const);
+            state.thread.modelSelection = {
+              instanceId: "codex",
+              model: pick(["gpt-5.4", "gpt-5.5"]),
+            };
+            trace.push(
+              `threadChange ${state.thread.runtimeMode}/${state.thread.interactionMode}/${state.thread.modelSelection.model}`,
+            );
+          } else if (roll < 0.88 && live().attachments.length < 6) {
             kind = "attach";
             const id = `f${fileN++}`;
             const text = live().text;
@@ -1160,14 +1437,14 @@ describe("random side-question histories", () => {
             const caret = pick(safePositions);
             uiAttach([file(id)], caret);
             trace.push(`attach ${id} at ${caret} -> ${JSON.stringify(live().text)}`);
-          } else if (roll < 0.89) {
+          } else if (roll < 0.92) {
             kind = "reload";
             const textBefore = live().text;
             await reloadDrafts();
             if (live().text !== textBefore)
               fail("reload-changed-text", { textBefore, after: live().text });
             trace.push(`reload -> ${JSON.stringify(live().text)}`);
-          } else if (roll < 0.95 && messages().length > 0) {
+          } else if (roll < 0.96 && messages().length > 0) {
             kind = "lateArrival";
             const entry =
               messages().find((message) => message.status === "shown") ?? messages()[0]!;
@@ -1189,7 +1466,7 @@ describe("random side-question histories", () => {
                 beforeDispatch.mock.calls.length
               } after=${JSON.stringify(live().text)}`,
             );
-            verifySend(before, sideBefore, mainBefore, outcome, beforeDispatch);
+            verifySend(before, shownAtStart, sideBefore, mainBefore, outcome, beforeDispatch);
           }
 
           if (kind !== "edit" && kind !== "paste" && kind !== "undo" && kind !== "newQuestion") {

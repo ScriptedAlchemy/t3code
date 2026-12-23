@@ -102,6 +102,7 @@ import {
   isFreshSessionPending,
   mergeComposerDraftContent,
   removeComposerDraftAttachment,
+  resolveComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
   setComposerDraftText,
   setFreshSessionPending,
@@ -705,6 +706,7 @@ export function useThreadComposerState(input: {
       );
       return null;
     }
+    const chosen = resolveComposerDraftSettings(live, thread.runtimeMode);
     const draft = split ? sideSendDraft(live, thread.runtimeMode) : live;
     const text = trimMessageText(draft.text);
     const attachments = draft.attachments;
@@ -726,13 +728,13 @@ export function useThreadComposerState(input: {
     }
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     const modelSelection =
-      draft.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
+      chosen.modelSelection ?? resolveThreadModelSelection(serverConfig, thread);
     const provider = serverConfig?.providers.find(
       (entry) => entry.instanceId === modelSelection.instanceId,
     );
     const sendInteractionMode = resolveProviderInteractionMode(
       provider,
-      draft.interactionMode ?? thread.interactionMode,
+      chosen.interactionMode ?? thread.interactionMode,
     );
     const modelUnavailable =
       selectedEnvironmentRuntime?.connectionState === "connected" &&
@@ -786,7 +788,7 @@ export function useThreadComposerState(input: {
           .filter(isFileBackedComposerAttachment)
           .map(retainComposerAttachmentFileForPreview);
         const settings = {
-          runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+          runtimeMode: chosen.runtimeMode ?? thread.runtimeMode,
           interactionMode: sendInteractionMode,
           modelSelection,
         };
@@ -976,7 +978,7 @@ export function useThreadComposerState(input: {
       attachments,
       context: draft.context,
       modelSelection,
-      runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+      runtimeMode: chosen.runtimeMode ?? thread.runtimeMode,
       interactionMode: sendInteractionMode,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
@@ -1127,9 +1129,9 @@ export function useThreadComposerState(input: {
       return;
     }
     const liveDraft = getComposerDraftSnapshot(selectedThreadKey);
-    const shownSide = liveDraft.sentSideMessages?.find(({ status }) => status === "shown");
     const modelSelection =
-      shownSide?.draft.modelSelection ?? liveDraft.modelSelection ?? selectedThread?.modelSelection;
+      resolveComposerDraftSettings(liveDraft, selectedThread?.runtimeMode).modelSelection ??
+      selectedThread?.modelSelection;
     const provider = selectedEnvironmentRuntime?.serverConfig?.providers.find(
       (candidate) => candidate.instanceId === modelSelection?.instanceId,
     );
