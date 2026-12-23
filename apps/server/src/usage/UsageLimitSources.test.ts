@@ -921,8 +921,11 @@ describe("installed hub readers", () => {
   const claimsOf = (
     selection: ProviderPluginSelection,
     loader: () => Promise<unknown> = () => Promise.reject(new Error("not loaded")),
+    held?: ReadonlyMap<string, string>,
   ) =>
-    loadProviderPlugins(selection, loader).pipe(Effect.map((catalog) => catalog.usageLimitSources));
+    loadProviderPlugins(selection, loader, [], undefined, held).pipe(
+      Effect.map((catalog) => catalog.usageLimitSources),
+    );
 
   // A stand-in CPA hub on loopback: one Codex account, and the upstream answers it relays.
   const startHub = Effect.gen(function* () {
@@ -1058,7 +1061,7 @@ describe("installed hub readers", () => {
   );
 
   it.live(
-    "a selected plugin that cannot load keeps hub reads off, and removing it rolls back",
+    "a selected plugin that cannot load or waits keeps hub reads off, and removing it rolls back",
     () =>
       Effect.gen(function* () {
         const hub = yield* startHub;
@@ -1071,7 +1074,14 @@ describe("installed hub readers", () => {
           format: 1,
           plugins: [{ enabled: false, release: hubPlugin }],
         });
-        for (const claims of [unavailable, disabled]) {
+        // A new source waits for permission, and its code must not load meanwhile.
+        const held = yield* claimsOf(
+          { format: 1, plugins: [{ enabled: true, release: hubPlugin }] },
+          () => Promise.reject(new Error("loaded while held")),
+          new Map([[hubPlugin.pluginId, "Waits for your permission."]]),
+        );
+        expect(held.get("cliproxy")?.heldReason).toBe("Waits for your permission.");
+        for (const claims of [unavailable, disabled, held]) {
           const { snapshot, consume } = yield* withSources(claims, hub.url, http, (sources) =>
             Effect.gen(function* () {
               const consume = yield* Effect.flip(
@@ -1081,7 +1091,9 @@ describe("installed hub readers", () => {
             }),
           );
           expect(snapshot?.error).toBe(
-            "The selected hub reader plugin 'example/cpa' is unavailable on this device.",
+            claims === held
+              ? "Waits for your permission."
+              : "The selected hub reader plugin 'example/cpa' is unavailable on this device.",
           );
           expect(consume.detail).toBe(snapshot?.error);
         }

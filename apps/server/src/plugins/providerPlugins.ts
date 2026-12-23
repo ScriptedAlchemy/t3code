@@ -87,6 +87,8 @@ const decodeUsageSources = Schema.decodeUnknownSync(
 export interface UsageLimitSourceClaim {
   readonly pluginId: string;
   readonly implementation?: UsageLimitSourceImplementation;
+  /** Why it waits for the user, so its hubs say so. */
+  readonly heldReason?: string;
 }
 const decodePresets = Schema.decodeUnknownEffect(ProviderPreparationPresets);
 
@@ -236,12 +238,14 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
         driverKinds,
       });
     }
-    // Like a driver slot, a claim holds while disabled or unavailable, so no reader takes its place.
-    for (const kind of waits ? [] : (release.usageLimitSources ?? [])) {
+    // A claim holds while disabled, unavailable or waiting, so no reader takes its place. Unlike a
+    // driver, the bundled reader has no account row to show that it stood in.
+    for (const kind of release.usageLimitSources ?? []) {
       const implementation = contribution?.usageLimitSources?.find((item) => item.kind === kind);
       usageLimitSources.set(kind, {
         pluginId: release.pluginId,
         ...(implementation ? { implementation } : {}),
+        ...(waits ? { heldReason } : {}),
       });
     }
     const preparationPresets: NonNullable<ServerProviderPlugin["preparationPresets"]>[number][] =

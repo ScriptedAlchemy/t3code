@@ -275,7 +275,8 @@ export const make = Effect.gen(function* () {
   // A selected plugin owns hub reads even while it cannot load; nothing falls back silently.
   const unavailable = unavailableReader(
     claim
-      ? `The selected hub reader plugin '${claim.pluginId}' is unavailable on this device.`
+      ? (claim.heldReason ??
+          `The selected hub reader plugin '${claim.pluginId}' is unavailable on this device.`)
       : "The hub reader could not start.",
   );
   const implementation = claim ? claim.implementation : cliproxyUsageLimitSource;
