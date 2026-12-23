@@ -3,10 +3,12 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
   CommandId,
+  OrchestrationV2DispatchCommandError,
   type ModelSelection,
   type ProviderInteractionMode,
   type RuntimeMode,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
@@ -20,16 +22,21 @@ import {
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import * as Schema from "effect/Schema";
 import { useRef } from "react";
 
-import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { newThreadId, randomUUID } from "~/lib/utils";
+import { type SideMessageIds, useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { sideChatHasMessage } from "./sentSideMessages";
+
+// Anything else, such as no confirmation within a minute, can follow a message the server has.
+const isServerRefusal = Schema.is(OrchestrationV2DispatchCommandError);
 
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
@@ -45,6 +52,13 @@ export type SideChatMessage = Pick<
   readonly titleSeed: string;
   /** The composer's settings at Send, which an upload before the start can outlast. */
   readonly settings: SideChatSettings & { readonly interactionMode: ProviderInteractionMode };
+  readonly ids: SideMessageIds;
+  /** An earlier page or attempt used these ids, so the server may have the message. */
+  readonly sentBefore: boolean;
+  /** The side chat it goes to changed: an earlier one is reused, or was no use. */
+  readonly onTarget: (target: Pick<SideMessageIds, "targetThreadId" | "forkCommandId">) => void;
+  /** The server refused the message itself, so its ids are used up. */
+  readonly onRefused: () => void;
 };
 
 /** What a new side chat starts with: a message it sends, or a prompt left unsent in its composer. */
@@ -90,15 +104,32 @@ export function useSideChat(input: {
   ): Promise<boolean> => {
     const { message, draft } = content;
     const { runtimeMode, modelSelection } = settings;
+    const readTarget = (targetThreadId: ThreadId) =>
+      readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId));
+    let earlier: { targetThreadId: ThreadId; commandId: CommandId } | null = null;
+    if (reuseUnconfirmed && message?.sentBefore) {
+      const { targetThreadId, forkCommandId } = message.ids;
+      const arrived = await sideChatHasMessage(threadRef, message.ids);
+      if (arrived === null) {
+        input.onError(m(msg("Could not start a side chat.")));
+        return false;
+      }
+      if (arrived) {
+        useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+        return true;
+      }
+      const shell = readTarget(targetThreadId);
+      if (shell && !sideChatHasStarted(shell))
+        earlier = { targetThreadId, commandId: forkCommandId };
+    }
     const reused = reuseUnconfirmed
-      ? unconfirmedForks.readReusable(threadRef, (targetThreadId) =>
-          readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId)),
-        )
+      ? (earlier ?? unconfirmedForks.readReusable(threadRef, readTarget))
       : null;
     const { targetThreadId, commandId } = reused ?? {
       targetThreadId: newThreadId(),
       commandId: CommandId.make(randomUUID()),
     };
+    message?.onTarget({ targetThreadId, forkCommandId: commandId });
     // Stored before sending so a reload while the fork is in flight still resends it.
     unconfirmedForks.write(threadRef, { targetThreadId, commandId });
     const fork = await forkSideChat({
@@ -158,6 +189,10 @@ export function useSideChat(input: {
       const {
         titleSeed,
         settings: { interactionMode },
+        ids,
+        sentBefore: _sentBefore,
+        onTarget: _onTarget,
+        onRefused,
         ...content
       } = message;
       // The turn runs in the side chat's own mode, which the fork copied from its thread.
@@ -176,7 +211,8 @@ export function useSideChat(input: {
         environmentId: threadRef.environmentId,
         input: {
           threadId: targetThreadId,
-          message: { messageId: newMessageId(), role: "user", ...content },
+          commandId: ids.commandId,
+          message: { messageId: ids.messageId, role: "user", ...content },
           ...(modelSelection === undefined ? {} : { modelSelection }),
           titleSeed,
           runtimeMode,
@@ -188,6 +224,7 @@ export function useSideChat(input: {
         },
       });
       if (turn._tag === "Failure") {
+        if (isServerRefusal(squashAtomCommandFailure(turn))) onRefused();
         reportFailure(turn, m(msg("Could not send the side chat message.")));
         discard();
         return false;

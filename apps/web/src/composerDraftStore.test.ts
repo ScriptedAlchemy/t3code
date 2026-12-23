@@ -18,6 +18,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
+  MessageId,
+  CommandId,
   AuthSessionId,
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -838,6 +840,125 @@ describe("composerDraftStore context persistence", () => {
       }));
       await vi.advanceTimersByTimeAsync(300);
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
+    });
+
+    describe("with a sent /side message", () => {
+      const ids = {
+        targetThreadId: ThreadId.make("side-chat"),
+        forkCommandId: CommandId.make("fork"),
+        commandId: CommandId.make("command"),
+        messageId: MessageId.make("message"),
+      };
+      const settings = {
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+        modelSelectionByProvider: {},
+        activeProvider: null,
+      } as const;
+      const openModule = async () => {
+        vi.resetModules();
+        return import("./composerDraftStore");
+      };
+      const send = (store: DraftActions) => {
+        store.setPrompt(threadRef, "/side why?");
+        store.clearComposerContent(threadRef, { sideMessage: { ...ids, settings } });
+      };
+      const flush = () => vi.advanceTimersByTimeAsync(300);
+
+      it("saves it apart from what is typed next, for a second window and for a reload", async () => {
+        const first = await openModule();
+        send(first.useComposerDraftStore.getState());
+        await flush();
+        const second = await openModule();
+        const messages = () =>
+          second.selectSentSideMessages(threadRef)(second.useComposerDraftStore.getState());
+        expect(messages()).toMatchObject([
+          { ...ids, status: "unconfirmed", draft: { ...settings, prompt: "/side why?" } },
+        ]);
+        expect(
+          second.useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "",
+        ).toBe("");
+
+        // The second window types while the first learns that its message arrived.
+        second.useComposerDraftStore.getState().setPrompt(threadRef, "typed since");
+        await flush();
+        expect(savedDraft()).toMatchObject({ prompt: "typed since", sentSideMessages: [ids] });
+        first.updateSentSideMessage(threadRef, ids.messageId, null);
+        await flush();
+        expect(savedDraft()).toEqual({ prompt: "typed since", attachments: [] });
+      });
+
+      it("forgets its ids once the message it brought back is edited or cleared", async () => {
+        const { selectSentSideMessages, showSentSideMessage, useComposerDraftStore } =
+          await openModule();
+        const store = useComposerDraftStore.getState();
+        const messages = () => selectSentSideMessages(threadRef)(useComposerDraftStore.getState());
+        send(store);
+        expect(showSentSideMessage(threadRef, messages()[0]!)).toBe(true);
+        expect(messages()).toMatchObject([{ ...ids, status: "shown" }]);
+        await flush();
+        // Saved once, as the draft itself.
+        expect(savedDraft()).toMatchObject({ prompt: "/side why?", sentSideMessages: [ids] });
+        store.setRuntimeMode(threadRef, "full-access");
+        expect(messages()).toHaveLength(1);
+
+        store.setPrompt(threadRef, "");
+        // The same words again are another message, which must not pass for the one already sent.
+        store.setPrompt(threadRef, "/side why?");
+        expect(messages()).toEqual([]);
+        await flush();
+        expect(savedDraft()).not.toHaveProperty("sentSideMessages");
+      });
+
+      it("goes with its thread or environment, and never to another draft", async () => {
+        const { clearComposerDraftsEnvironment, useComposerDraftStore } = await openModule();
+        const store = useComposerDraftStore.getState();
+        const saved = () =>
+          JSON.stringify(
+            JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state,
+          );
+        const otherRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other-thread"));
+        send(store);
+        store.setPrompt(otherRef, "other draft");
+        store.clearDraftThread(otherRef);
+        await flush();
+        expect(saved()).toContain("/side why?");
+        store.clearDraftThread(threadRef);
+        await flush();
+        expect(saved()).not.toContain("/side why?");
+        send(store);
+        await flush();
+        expect(saved()).toContain("/side why?");
+        clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
+        await flush();
+        expect(saved()).not.toContain("/side why?");
+      });
+
+      it("loads a draft saved without the field, and one whose field is damaged", async () => {
+        for (const sentSideMessages of [undefined, "damaged", [{ messageId: 1 }, null]]) {
+          sharedStorage.setItem(
+            COMPOSER_DRAFT_STORAGE_KEY,
+            JSON.stringify({
+              version: 9,
+              state: {
+                draftsByThreadKey: {
+                  [scopedThreadKey(threadRef)]: {
+                    prompt: "typed",
+                    attachments: [],
+                    ...(sentSideMessages === undefined ? {} : { sentSideMessages }),
+                  },
+                },
+                draftThreadsByThreadKey: {},
+                logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+              },
+            }),
+          );
+          const { selectSentSideMessages, useComposerDraftStore } = await openModule();
+          const state = useComposerDraftStore.getState();
+          expect(state.getComposerDraft(threadRef)?.prompt).toBe("typed");
+          expect(selectSentSideMessages(threadRef)(state)).toEqual([]);
+        }
+      });
     });
 
     it("leaves the other tab's draft alone after a send with no follow-up", async () => {

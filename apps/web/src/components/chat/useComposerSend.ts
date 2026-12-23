@@ -94,6 +94,7 @@ import {
   restoreFailedDraftThread,
   checkoutPullRequestUrlToLink,
   composerDraftHasUserContent,
+  updateSentSideMessage,
   composerTargetKey,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -122,6 +123,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated, useEnvironmentSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { beginSideMessage, endSideMessage, useSentSideMessages } from "./sentSideMessages";
 import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
@@ -248,6 +250,7 @@ interface ComposerSendInput {
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
+  readonly routeThreadRef: ScopedThreadRef;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly draftId: DraftId | null;
   readonly draftThread: DraftSessionState | null;
@@ -357,6 +360,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const {
     environmentId,
     routeThreadKey,
+    routeThreadRef,
     currentRouteThreadKeyRef,
     draftId,
     draftThread,
@@ -497,6 +501,13 @@ export function useComposerSend(input: ComposerSendInput) {
   });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
   const composerSendGenerationRef = useRef(0);
+  const showComposerDraft = useStableCallback(() => {
+    const prompt =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+    promptRef.current = prompt;
+    composerRef.current?.resetCursorState({ prompt });
+  });
+  useSentSideMessages(routeThreadRef, showComposerDraft);
   const environmentUnavailableSendToastSlotRef = useRef(0);
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
   const pendingApprovalsRef = useRef(pendingApprovals);
@@ -832,16 +843,32 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
+      const threadRef = scopeThreadRef(environmentId, activeThread.id);
+      const { sentBefore, ...ids } = beginSideMessage(sendsDraft ? threadRef : null);
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
       if (sendsDraft) {
-        clearComposerDraftContent(composerDraftTarget);
+        // Saved with its ids until the side chat has it, so a reload brings it back.
+        const { modelSelection } = settings;
+        clearComposerDraftContent(composerDraftTarget, {
+          sideMessage: {
+            ...ids,
+            settings: {
+              runtimeMode: settings.runtimeMode,
+              interactionMode: settings.interactionMode,
+              modelSelectionByProvider: { [modelSelection.instanceId]: modelSelection },
+              activeProvider: modelSelection.instanceId,
+            },
+          },
+        });
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = "";
           composerRef.current?.resetCursorState();
         }
       }
+      // Another window may send this message too, so only a refusal uses its ids up.
+      let keepsIds = true;
       const started = await settlePromise(async () => {
         if (!hasSendableContent) return onSideChat(undefined);
         const attachments = await prepareTurnAttachments({
@@ -867,6 +894,12 @@ export function useComposerSend(input: ComposerSendInput) {
           }),
           titleSeed: deriveComposerSendTitle(snapshot, m),
           settings,
+          ids,
+          sentBefore,
+          onTarget: (sideChat) => updateSentSideMessage(threadRef, ids.messageId, sideChat),
+          onRefused: () => {
+            keepsIds = false;
+          },
         });
       }).finally(() => {
         sendInFlightRef.current = false;
@@ -884,8 +917,14 @@ export function useComposerSend(input: ComposerSendInput) {
           releaseDraftAttachments(snapshot.attachments);
         }
         // A restore clones the images first, so the sent previews can go either way.
-        if (!startedOk)
+        if (!startedOk) {
+          // Joined to what the user typed since, it is a new message.
+          keepsIds &&= !composerDraftHasUserContent(
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+          );
           restoreComposerDraft(composerDraftTarget, { ...snapshot, draftText: promptAtSend });
+        }
+        endSideMessage(threadRef, ids.messageId, !startedOk && keepsIds);
         for (const image of snapshot.images) {
           if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
         }
