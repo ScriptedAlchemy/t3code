@@ -13,8 +13,8 @@ import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import { threadContextPagesRelease } from "@t3tools/plugin-thread-context/release";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import "~/components/ChatView";
@@ -175,9 +175,9 @@ async function mountHost(
 
 async function mountApp(options: { readonly guideScope?: PluginPageScope | false } = {}) {
   await using stack = new AsyncDisposableStack();
-  const guideProps = vi.fn<(props: PluginPageProps) => void>();
-  const preferencesProps = vi.fn<(props: PluginPageProps) => void>();
-  const tuningProps = vi.fn<(props: PluginPageProps) => void>();
+  const guideProps = rs.fn<(props: PluginPageProps) => void>();
+  const preferencesProps = rs.fn<(props: PluginPageProps) => void>();
+  const tuningProps = rs.fn<(props: PluginPageProps) => void>();
   const registry = createComposerUiRegistry({
     format: 1,
     plugins: [guideRelease, otherRelease, settingsOnlyRelease].map((release) => ({
@@ -261,7 +261,7 @@ async function mountApp(options: { readonly guideScope?: PluginPageScope | false
 }
 
 const settingsHeading = () => page.getByRole("heading", { name: "Draft guide preferences page" });
-const lastProps = (props: ReturnType<typeof vi.fn<(props: PluginPageProps) => void>>) =>
+const lastProps = (props: ReturnType<typeof rs.fn<(props: PluginPageProps) => void>>) =>
   props.mock.lastCall![0];
 
 it("opens the sibling settings page for the project and returns to the same thread", async () => {
@@ -379,7 +379,7 @@ it("drops a thread that is no longer live and never writes a broader target", as
   );
   await expect.element(settingsHeading()).toBeVisible();
   // The direct link is rewritten to the Settings axes, keeping a thread only while it is live.
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(router.state.location.search).toMatchObject({ machine: ENVIRONMENT_ID }),
   );
   expect(router.state.location.search.projectId).toBe(PROJECT_ID);
@@ -450,7 +450,7 @@ it("opens plain and keyed search hits on settings pages, one key per hit, on the
   const seen: Array<string | undefined> = [];
   for (const [index, title] of [/^First keyed hit/, /^Second keyed hit/].entries()) {
     await open(title);
-    await vi.waitFor(() => expect(lastProps(preferencesProps).resultKey).toBe(keys[index]));
+    await rs.waitFor(() => expect(lastProps(preferencesProps).resultKey).toBe(keys[index]));
     expect(router.state.location.search).toMatchObject({ resultKey: keys[index] });
     seen.push(lastProps(preferencesProps).resultKey);
   }
@@ -487,7 +487,7 @@ it("opens settings hits of a settings-only release and drops them when it unload
   await act(() =>
     router.navigate(pluginSettingsPageLink({ id: tuningId }, { machine: ENVIRONMENT_ID }, keys[1])),
   );
-  await vi.waitFor(() => expect(lastProps(tuningProps).resultKey).toBeUndefined());
+  await rs.waitFor(() => expect(lastProps(tuningProps).resultKey).toBeUndefined());
 
   await act(unloadSettingsOnly);
   await expect.element(page.getByText("This extension page is unavailable.")).toBeVisible();
@@ -516,18 +516,18 @@ it("opens a plugin Settings row on the palette's project and thread, and not aft
 it("refuses a retained Settings row after its checkout disappears and keeps an unscoped row usable", async () => {
   const { app, scope, router, preferencesProps, patches } = await mountApp({ guideScope: false });
   await using _app = app;
-  const rows = vi.fn<(items: ReturnType<typeof useCommandPaletteSettingsItems>) => void>();
+  const rows = rs.fn<(items: ReturnType<typeof useCommandPaletteSettingsItems>) => void>();
   function Probe({ origin }: { origin?: PluginPageScope }) {
     rows(useCommandPaletteSettingsItems(true, origin));
     return null;
   }
   await using screen = await render(<Probe origin={scope} />, { router: "/" });
-  const navigate = vi
+  const navigate = rs
     .spyOn(screen.router!, "navigate")
     .mockImplementation((link) => router.navigate(link));
   const row = () =>
     rows.mock.lastCall![0].find((item) => item.value === `plugin-settings:${preferencesId}`)!;
-  await vi.waitFor(() => expect(row()).toBeDefined());
+  await rs.waitFor(() => expect(row()).toBeDefined());
   const retained = row();
   await act(() => appAtomRegistry.ensureNode(environmentProjects.projectsAtom).setInitialValue([]));
   await act(() => retained.run!());
@@ -578,7 +578,7 @@ it("refuses a replacement project at the same checkout until the host selects a 
 it("does not navigate from a retained plugin Settings row after its release unloads", async () => {
   const { app, registry, unload } = await mountApp({ guideScope: false });
   await using _app = app;
-  const rows = vi.fn<(items: ReturnType<typeof useCommandPaletteSettingsItems>) => void>();
+  const rows = rs.fn<(items: ReturnType<typeof useCommandPaletteSettingsItems>) => void>();
   function Probe() {
     rows(
       useCommandPaletteSettingsItems(true, {
@@ -589,10 +589,10 @@ it("does not navigate from a retained plugin Settings row after its release unlo
     return null;
   }
   await using screen = await render(<Probe />, { router: "/" });
-  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  const navigate = rs.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   const row = () =>
     rows.mock.lastCall![0].find((item) => item.value === `plugin-settings:${preferencesId}`)!;
-  await vi.waitFor(() => expect(row()).toBeDefined());
+  await rs.waitFor(() => expect(row()).toBeDefined());
   const retained = row();
 
   await retained.run!();
@@ -613,25 +613,25 @@ it("does not navigate from a retained plugin Settings row after its release unlo
 it("uses only the active environment catalog for navigation keywords and revokes old rows", async () => {
   const { app, scope, unload, registerGuide } = await mountApp({ guideScope: false });
   await using _app = app;
-  const rows = vi.fn<(items: ReturnType<typeof usePluginPaletteItems>["pageItems"]) => void>();
+  const rows = rs.fn<(items: ReturnType<typeof usePluginPaletteItems>["pageItems"]) => void>();
   function Probe() {
     rows(usePluginPaletteItems("", scope).pageItems);
     return null;
   }
   await using screen = await render(<Probe />, { router: "/" });
   const row = () => rows.mock.lastCall![0].find((item) => item.value === `plugin-page:${guideId}`);
-  await vi.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title]));
+  await rs.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title]));
   const active = {
     ...featurePlugin(guideRelease),
     navigationPageSearchTerms: { [guideId]: ["tutorial"], [otherId]: ["foreign"] },
   };
   await act(() => publishFeaturePlugins([active, featurePlugin(otherRelease)]));
-  await vi.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title, "tutorial"]));
+  await rs.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title, "tutorial"]));
   expect(
     rows.mock.lastCall![0].find((item) => item.value === `plugin-page:${otherId}`)?.searchTerms,
   ).toEqual([other.title]);
   const retained = row()!;
-  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  const navigate = rs.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
   await act(() => {
     unload();
     registerGuide();
@@ -643,9 +643,9 @@ it("uses only the active environment catalog for navigation keywords and revokes
     { ...active, available: false },
   ]) {
     await act(() => publishFeaturePlugins([stale]));
-    await vi.waitFor(() => expect(row()).toBeUndefined());
+    await rs.waitFor(() => expect(row()).toBeUndefined());
     await act(() => publishFeaturePlugins([active]));
-    await vi.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title, "tutorial"]));
+    await rs.waitFor(() => expect(row()?.searchTerms).toEqual([guide.title, "tutorial"]));
   }
 });
 
@@ -691,7 +691,7 @@ it("opens the emitted guide by keyword, keeps its scope in Preferences and revok
     .element(page.getByText(`${ENVIRONMENT_ID} / ${PROJECT_ID} / ${thread.id}`))
     .toBeVisible();
   await toggle.click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(patches).toEqual([
       { extensionSettings: { [JSON.stringify([preferencesId, "labels", PROJECT_ID])]: true } },
     ]),
@@ -711,11 +711,11 @@ it("opens the emitted guide by keyword, keeps its scope in Preferences and revok
   });
   await act(() => registry.markUnavailable(release.pluginId, new Error("unloaded")));
   await expect.element(page.getByText("This extension page is unavailable.")).toBeVisible();
-  await expect.element(toggle).not.toBeInTheDocument();
+  await expect.element(toggle).not.toBeAttached();
   await act(() => router.history.push(`/${ENVIRONMENT_ID}/${thread.id}`));
   openCommandPalette({ query: "tutorial" });
   await expect.element(page.getByRole("combobox")).toHaveValue("tutorial");
-  await expect.element(guide).not.toBeInTheDocument();
+  await expect.element(guide).not.toBeAttached();
   expect(registry.getSnapshot().searchSources).toHaveLength(0);
 });
 

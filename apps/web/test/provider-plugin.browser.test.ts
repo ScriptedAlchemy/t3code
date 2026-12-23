@@ -6,7 +6,7 @@ import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugi
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import * as Schema from "effect/Schema";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { initializeFederatedProviderClients } from "../src/federation/providerClients";
 import { createTestFederationHost } from "./federationHost";

@@ -1,8 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -14,6 +14,8 @@ import { ENVIRONMENT_ID, installFakeEnvironment, threadWithHistory } from "./fak
 import { createTestFederationHost } from "./federationHost";
 import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { render } from "./render";
+import { within } from "@testing-library/dom";
+import { commands } from "@rstest/browser";
 
 // A separate module gives this unavailable-server scenario its own connection runtime/session.
 it("keeps all federated composer controls separate when the feature backend is unavailable", async () => {
@@ -67,14 +69,14 @@ it("keeps all federated composer controls separate when the feature backend is u
   await expect.element(page.getByTestId("federated-thread-context")).toBeDisabled();
   await expect
     .element(page.getByTestId("federated-thread-context-status"))
-    .toHaveTextContent("Thread context is unavailable for this environment.");
+    .toContainText("Thread context is unavailable for this environment.");
 
   for (const width of [1100, 900]) {
     await page.viewport(width, 780);
     try {
-      await vi.waitFor(() => {
+      await rs.waitFor(() => {
         const footer = document.querySelector('[data-chat-composer-footer="true"]');
-        const item = page.getByTestId("federated-thread-context-item").element();
+        const item = within(document.body).getByTestId("federated-thread-context-item");
         expect(footer).toBeInstanceOf(HTMLElement);
         if (!(footer instanceof HTMLElement))
           throw new Error("The host composer footer is missing.");
@@ -118,11 +120,11 @@ it("keeps all federated composer controls separate when the feature backend is u
         );
       });
     } finally {
-      await page.screenshot({ path: `__screenshots__/feature-combined-unavailable-${width}.png` });
+      await commands.screenshot({
+        path: `__screenshots__/feature-combined-unavailable-${width}.png`,
+      });
     }
   }
   await page.getByRole("button", { name: "Insert fixture draft", exact: true }).click();
-  await expect
-    .element(page.getByTestId("composer-editor"))
-    .toHaveTextContent("Federated draft action");
+  await expect.element(page.getByTestId("composer-editor")).toContainText("Federated draft action");
 });
