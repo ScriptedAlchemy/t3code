@@ -182,6 +182,18 @@ describe("UI release selection", () => {
         "invalid contribution implementation",
       );
     }
+    const page = (retainAcrossProjects: unknown) => {
+      const { uiPlugin } = remote({});
+      const [first, second] = uiPlugin.contributions;
+      return {
+        uiPlugin: { ...uiPlugin, contributions: [first, { ...second, retainAcrossProjects }] },
+      };
+    };
+    expect(() => validateUiPluginIdentity(page(true), panelRelease)).not.toThrow();
+    for (const retained of [false, "true", 1, null])
+      expect(() => validateUiPluginIdentity(page(retained), panelRelease)).toThrow(
+        "invalid contribution implementation",
+      );
     for (const pane of [{ kind: "navigation.page" }, { kind: "toolbar" }, { localId: "other" }]) {
       expect(() => validateUiPluginIdentity(remote(pane), panelRelease)).toThrow(
         "undeclared contribution",

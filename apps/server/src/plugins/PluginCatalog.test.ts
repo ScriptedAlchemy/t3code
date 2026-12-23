@@ -2,17 +2,20 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import type { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./PluginCatalog.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
-import { onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
+import { featureToolName } from "./canonicalIdentity.ts";
+import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
 
 const official = "https://official.example.test/registry.json";
 const community = "https://community.example.test/registry.json";
@@ -33,6 +36,9 @@ const listing = (
   url: `${path}/federation-artifacts.json`,
   sha256: companion.pin,
 });
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
 const setup = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -73,6 +79,7 @@ const setup = Effect.gen(function* () {
   const online = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
   return {
+    stateDir,
     site,
     registries,
     publish,
@@ -160,6 +167,82 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
       expect(row(offline, "official")?.installed).toMatchObject({ enabled: true });
       const off = yield* change({ action: "setRegistryEnabled", id: "official", enabled: false });
       expect(row(off)?.installed).toMatchObject({ enabled: true, source: { detached: true } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a plugin's permissions through updates from its own source only", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir, site, publish, publishFiles, list, change } = yield* setup;
+      const release = (name: string, releaseId: string, executableWorker = false) =>
+        writeCompanion(path.join(site, name), { hosted: true, releaseId, executableWorker });
+      const v1 = yield* release("v1", "v1");
+      const rebuilt = yield* release("v1b", "v1", true);
+      const v2 = yield* release("v2", "v2");
+      const v3 = yield* release("v3", "v3");
+      yield* publishFiles;
+      const { pluginId } = v1;
+      const local = yield* installer(stateDir);
+      const settingsPath = path.join(stateDir, "settings.json");
+      const granted = (...plugins: ReadonlyArray<string>) => ({
+        pluginGeneration: Object.fromEntries(plugins.map((id) => [id, { enabled: true }])),
+        codexMcpToolApprovals: plugins.map((id) => ({
+          projectId: "project",
+          instanceId: "codex",
+          server: "t3-code",
+          tool: featureToolName(id, "search"),
+        })),
+      });
+      const outside = "example/packaged";
+      const check = Effect.fnUntraced(function* (
+        label: string,
+        keeps: boolean,
+        step: Effect.Effect<unknown, ProviderInstallationError, FileSystem.FileSystem | Path.Path>,
+      ) {
+        yield* fs.writeFileString(settingsPath, encodeJson(granted(outside, pluginId)));
+        yield* step;
+        expect(
+          yield* fs.readFileString(settingsPath).pipe(Effect.flatMap(decodeJson)),
+          label,
+        ).toEqual(keeps ? granted(outside, pluginId) : granted(outside));
+      });
+      const offer = Effect.fnUntraced(function* (
+        companion: typeof v1,
+        folder: string,
+        publisher = "Fixture",
+      ) {
+        publish(official, [{ ...listing(companion, folder), publisher }]);
+        yield* list(true);
+        yield* change({ action: "install", registryId: "official", pluginId });
+      });
+      publish(community, []);
+
+      yield* check("first install", false, offer(v1, "v1"));
+      yield* check("rebuilt release", true, offer(rebuilt, "v1b"));
+      yield* check("new release", true, offer(v2, "v2"));
+      yield* check("disable", true, change({ action: "disable", pluginId }));
+      yield* check("enable", true, change({ action: "enable", pluginId }));
+      const added = yield* change({ action: "addRegistry", url: community });
+      const { id } = added.registries.find(({ url }) => url === community)!;
+      yield* check(
+        "registry off",
+        true,
+        change({ action: "setRegistryEnabled", id, enabled: false }),
+      );
+      yield* check("registry removed", true, change({ action: "removeRegistry", id }));
+      yield* check("another publisher", false, offer(v3, "v3", "Somebody else"));
+      yield* check("uninstall", false, change({ action: "uninstall", pluginId }));
+
+      yield* local.enable(path.join(site, "v1"), v1.pin);
+      yield* check("local update", true, local.enable(path.join(site, "v2"), v2.pin));
+      yield* check("local copy replaced from a registry", false, offer(v3, "v3"));
+      yield* check("local again", false, local.enable(path.join(site, "v1"), v1.pin));
+      yield* check(
+        "rollback to the registry's",
+        false,
+        change({ action: "rollback", kind: "feature" }),
+      );
     }).pipe(Effect.scoped),
   );
 

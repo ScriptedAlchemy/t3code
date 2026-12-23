@@ -207,22 +207,11 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     };
   });
 
-  const recordOf = (records: ReadonlyArray<PluginRegistries.InstallRecord>, plugin: Installed) => {
-    // A provider added by URL has no artifact, and nothing here installed it.
-    if (plugin.artifact === undefined) return undefined;
-    const own = records.filter(
-      (record) => record.kind === plugin.kind && record.pluginId === plugin.pluginId,
-    );
-    return (
-      own.find((record) => record.artifact === plugin.artifact) ??
-      own.find(
-        (record) =>
-          record.artifact === undefined &&
-          record.releaseId === plugin.releaseId &&
-          record.replaces !== plugin.artifact,
-      )
-    );
-  };
+  // A provider added by URL has no artifact, and nothing here installed it.
+  const recordOf = (records: ReadonlyArray<PluginRegistries.InstallRecord>, plugin: Installed) =>
+    plugin.artifact === undefined
+      ? undefined
+      : PluginRegistries.findInstallRecord(records, { ...plugin, artifact: plugin.artifact });
 
   /** The registry an installed release came from. The host's catalog predates install records. */
   const originOf = (
@@ -435,12 +424,18 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       );
     }
     const { url, sha256 } = entry;
+    const expected = {
+      ...entry,
+      changesSource:
+        PluginRegistries.releaseSource(record) !==
+        PluginRegistries.releaseSource({ ...entry, registryUrl: status.url }),
+    };
     const installer: Effect.Effect<unknown, ProviderInstallationError> =
       entry.kind === "provider"
-        ? providers.addPinned(url, sha256, entry)
+        ? providers.addPinned(url, sha256, expected)
         : isCompanionRelease(entry)
-          ? features.enable(url, sha256, entry)
-          : features.add(url, sha256, entry);
+          ? features.enable(url, sha256, expected)
+          : features.add(url, sha256, expected);
     const source = {
       kind: entry.kind,
       pluginId,

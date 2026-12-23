@@ -492,6 +492,11 @@ jobs:
         timeout-minutes: 5
         run: vp test run --config test/composer-ui.vite.config.ts
 
+      - name: Use the host hooks from emitted plugins and a nested remote
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: vp test run --config test/plugin-host.vite.config.ts
+
       - name: Verify keyboard request navigation in the composer and timeline
         working-directory: apps/web
         timeout-minutes: 5

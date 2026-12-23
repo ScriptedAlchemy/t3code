@@ -16,6 +16,7 @@ import type {
   WorkspaceResource,
 } from "./activity.ts";
 import type { FeatureClient } from "./featureClient.ts";
+import { panelHostSurface, PluginHostProvider } from "./uiHost.ts";
 import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "./uiRegistry.ts";
 
 export type WorkspaceSourceLocation = ActivityScope &
@@ -145,6 +146,8 @@ export interface WorkspacePanelProps {
   readonly projectNavigation?: PluginProjectNavigation;
   /** Opaque identity for visual continuity within one chat view. Grants no access to another scope. */
   readonly followSession?: object;
+  /** The same identity as `PluginPageProps.presentation`. Absent in a thread pop-out window. */
+  readonly presentation?: object | undefined;
   /** Visible destination file displaced by the following panel, when authorized. */
   readonly followFile?: string | undefined;
   /** Local focus in this thread. Composing means recent editor input. Absent when inactive or unavailable. */
@@ -323,8 +326,14 @@ export function scopeWorkspacePanelProps(
     }),
   };
   const scopedKeys = entry.followActiveThread
-    ? (["followFile", "followSession", "operatorPresence", "operatorActivity"] as const)
-    : (["operatorPresence", "operatorActivity"] as const);
+    ? ([
+        "followFile",
+        "followSession",
+        "presentation",
+        "operatorPresence",
+        "operatorActivity",
+      ] as const)
+    : (["presentation", "operatorPresence", "operatorActivity"] as const);
   for (const key of scopedKeys) {
     if (!(key in props)) continue;
     Object.defineProperty(scoped, key, {
@@ -374,8 +383,9 @@ function WorkspacePanelInstance(props: {
     () => scopeWorkspacePanelProps(props.panelProps, props.registry, props.entry),
     [props.panelProps, props.registry, props.entry],
   );
+  const surface = useMemo(() => panelHostSurface(scoped), [scoped]);
   // createElement copies the scoped getters into plain values.
-  return jsx(props.entry.Component, scoped);
+  return createElement(PluginHostProvider, { surface }, jsx(props.entry.Component, scoped));
 }
 
 export function WorkspacePanelSurface(props: {
