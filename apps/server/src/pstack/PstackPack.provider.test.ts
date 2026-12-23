@@ -21,12 +21,15 @@ import {
   PstackProviderResponse,
 } from "@t3tools/pstack/provider";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -75,7 +78,7 @@ const entries = pstackPackEntries(
 ).map((entry) => ({ ...entry, bytes: new Uint8Array(NodeFS.readFileSync(entry.sourcePath)) }));
 const content = { hash: pstackHash(entries) };
 const packBytes = Buffer.concat(entries.map((entry) => entry.bytes));
-const servePack = (hash: string) =>
+const servePack = (hash: string, chunkBytes = 36 * 1024) =>
   implementFeatureOperation(readPack, ({ offset }) =>
     offset === null
       ? Effect.succeed({
@@ -90,7 +93,7 @@ const servePack = (hash: string) =>
       : offset >= packBytes.length
         ? Effect.fail("out-of-range" as const)
         : Effect.succeed({
-            data: packBytes.subarray(offset, offset + 36 * 1024).toString("base64"),
+            data: packBytes.subarray(offset, offset + chunkBytes).toString("base64"),
           }),
   );
 
@@ -128,7 +131,10 @@ const layerRecords = Layer.merge(ProjectStore.layer, ProjectionStore.layer).pipe
 );
 
 /** The real plugin operation behind the host's dispatcher, as an installed release runs it. */
-const makeProvider = Effect.fn("makeProvider")(function* (served = content) {
+const makeProvider = Effect.fn("makeProvider")(function* (
+  operation = servePack(content.hash),
+  beforeRead = (_input: PluginOperationInput) => Effect.void,
+) {
   const context = yield* Layer.build(layerRecords);
   const scope = yield* Scope.fork(yield* Effect.scope);
   const invoke = yield* makeFeatureInvoker(
@@ -140,7 +146,7 @@ const makeProvider = Effect.fn("makeProvider")(function* (served = content) {
           generation,
           scope,
           queryWorker: undefined,
-          operations: compileFeatureOperations([servePack(served.hash)], release),
+          operations: compileFeatureOperations([operation], release),
         },
       ],
     ]),
@@ -162,7 +168,10 @@ const makeProvider = Effect.fn("makeProvider")(function* (served = content) {
     },
     invoke: (input, principal) => {
       calls.push(input);
-      return invoke(input, principal).pipe(Effect.provide(context));
+      return beforeRead(input).pipe(
+        Effect.andThen(invoke(input, principal)),
+        Effect.provide(context),
+      );
     },
   };
   const bind = PstackPack.bindFeatureRuntime(runtime).pipe(Effect.provide(context));
@@ -181,6 +190,7 @@ const makeLayers = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.deriveServerPaths(root, undefined);
   return {
     stateDir,
+    missingBundle: PstackPack.layerFromSource(root).pipe(Layer.provide(providers)),
     provider: PstackPack.layerFromProvider(release.pluginId).pipe(Layer.provide(providers)),
     bundled: PstackPack.layerFromSource(
       new URL("../../../../packages/pstack", import.meta.url).pathname,
@@ -243,13 +253,24 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
       assert.isTrue(restarted?.some((skill) => skill.name === "pstack:architect"));
       assert.equal(provider.calls.length, calls);
 
-      // Unsetting the provider restores the bundled pack.
+      const markerPath = path.join(packDir, ".t3-pstack-provider");
+      assert.equal(
+        yield* fs.readFileString(markerPath),
+        `${release.pluginId} ${release.releaseId}`,
+      );
+      const missingBundle = yield* Effect.gen(function* () {
+        return yield* (yield* PstackPack.PstackPack).catalog;
+      }).pipe(Effect.provide(layers.missingBundle));
+      assert.isUndefined(missingBundle);
+
+      // The bundled pack has the same hash and must still replace the release marker.
       const bundled = yield* Effect.gen(function* () {
         return (yield* (yield* PstackPack.PstackPack).expandComposer(architect, {
           createdBy: "user",
         })).text;
       }).pipe(Effect.provide(layers.bundled));
       assert.include(bundled, `<pstack>: ${packDir}\n`);
+      assert.isFalse(yield* fs.exists(markerPath));
       assert.match(bundled, /- architect runners[^\n]*"claude-fable-5-2"/);
     }).pipe(Effect.scoped),
   );
@@ -275,19 +296,52 @@ it.layer(NodeServices.layer)("PstackPack with an installed provider", (it) => {
         assert.equal(provider.calls.length, 0);
       }).pipe(Effect.provide(layers.provider));
 
-      // A pack whose bytes do not match its declared hash is never published.
-      const tampered = yield* makeProvider({ ...content, hash: "0".repeat(16) });
-      yield* Effect.gen(function* () {
-        yield* tampered.bind;
-        const pack = yield* PstackPack.PstackPack;
-        assert.equal(yield* pack.catalog, undefined);
+      const fs = yield* FileSystem.FileSystem;
+      const packDir = path.join(layers.stateDir, "pstack", "pack-v4");
+      const tinyChunks = servePack(content.hash, 1);
+      for (const operation of [servePack("0".repeat(16)), tinyChunks]) {
+        const rejected = yield* makeProvider(operation);
+        const expanded = yield* Effect.gen(function* () {
+          yield* rejected.bind;
+          return yield* (yield* PstackPack.PstackPack).expandComposer(architect, {
+            createdBy: "user",
+          });
+        }).pipe(Effect.provide(layers.provider));
         assert.include(
-          (yield* pack.expandComposer(architect, { createdBy: "user" })).text,
+          expanded.text,
           "pstack is unavailable: The pstack provider 't3/pstack' supplied an invalid pack.",
         );
-        const fs = yield* FileSystem.FileSystem;
-        assert.isFalse(yield* fs.exists(path.join(layers.stateDir, "pstack", "pack-v4")));
-      }).pipe(Effect.provide(layers.provider));
+        assert.isFalse(yield* fs.exists(packDir));
+        if (operation === tinyChunks) assert.lengthOf(rejected.calls, 2);
+      }
+
+      const firstChunk = yield* Deferred.make<void>();
+      const nextChunk = yield* Deferred.make<void>();
+      const slow = yield* makeProvider(servePack(content.hash), (input: PluginOperationInput) => {
+        const { offset } = input.input as { offset: number | null };
+        return offset === null
+          ? Effect.void
+          : Deferred.succeed(offset === 0 ? firstChunk : nextChunk, undefined).pipe(
+              Effect.andThen(Effect.sleep("20 seconds")),
+            );
+      });
+      const pending = yield* Effect.gen(function* () {
+        yield* slow.bind;
+        return yield* (yield* PstackPack.PstackPack).expandComposer(architect, {
+          createdBy: "user",
+        });
+      }).pipe(Effect.provide(layers.provider), Effect.forkChild);
+      yield* Deferred.await(firstChunk);
+      yield* TestClock.adjust("20 seconds");
+      yield* Deferred.await(nextChunk);
+      yield* TestClock.adjust("10 seconds");
+      const result = yield* Fiber.join(pending).pipe(
+        Effect.timeout("3 seconds"),
+        TestClock.withLive,
+      );
+      assert.include(result.text, "did not supply its pack in time");
+      assert.lengthOf(slow.calls, 3);
+      assert.deepEqual(yield* fs.readDirectory(path.dirname(packDir)), []);
     }).pipe(Effect.scoped),
   );
 });

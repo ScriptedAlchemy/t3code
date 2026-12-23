@@ -100,6 +100,7 @@ const isPstackProviderError = Schema.is(PstackProviderError);
 const decodeProviderResponse = Schema.decodeUnknownEffect(PstackProviderResponse);
 // The bundled pack is about 4 MB; anything far larger is not a pstack pack.
 const MAX_PROVIDER_PACK_BYTES = 64 * 1024 * 1024;
+const MIN_PROVIDER_CHUNK_BYTES = 16 * 1024;
 const isProviderPackPath = (packPath: string) =>
   !packPath.startsWith(".t3-") &&
   !/[\\:\0]/.test(packPath) &&
@@ -213,6 +214,18 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string, plugin
       () => Effect.void,
     ),
   );
+  const readProviderMarker = fs.readFileString(providerPath).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.void,
+    ),
+  );
+  const matchesStamp = Effect.fn("PstackPack.matchesStamp")(function* (
+    hash: string,
+    marker?: string,
+  ) {
+    return (yield* readStamp) === hash && (yield* readProviderMarker) === marker;
+  });
   const remove = Effect.fn("PstackPack.remove")(function* (target: string) {
     yield* fs
       .remove(target, { recursive: true, force: true })
@@ -269,9 +282,12 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string, plugin
   let source: { root: string; hash: string } | undefined;
   let verifiedOwnStamp = false;
   let warnedForeignStamp: string | undefined;
-  const readStampedMetadata = Effect.fn("PstackPack.readStampedMetadata")(function* (hash: string) {
+  const readStampedMetadata = Effect.fn("PstackPack.readStampedMetadata")(function* (
+    hash: string,
+    marker?: string,
+  ) {
     const metadata = cached?.hash === hash ? cached.metadata : yield* readMetadata(packDir);
-    if ((yield* readStamp) !== hash)
+    if (!(yield* matchesStamp(hash, marker)))
       return yield* new PstackPackError({
         path: packDir,
         operation: "materialize",
@@ -281,7 +297,7 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string, plugin
     return metadata;
   });
   /** Fills a private directory, then swaps it in for the published pack. */
-  const publish = <E>(fill: (temporary: string) => Effect.Effect<string, E>) =>
+  const publish = <E>(fill: (temporary: string) => Effect.Effect<string, E>, marker?: string) =>
     Effect.scoped(
       Effect.gen(function* () {
         const temporary = yield* Effect.acquireRelease(
@@ -292,7 +308,9 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string, plugin
         const hash = yield* fill(temporary);
         const metadata = yield* readMetadata(temporary);
         yield* fs.writeFileString(path.join(temporary, ".t3-pstack-hash"), hash);
-        if ((yield* readStamp) === hash) return { hash, metadata };
+        if (marker !== undefined)
+          yield* fs.writeFileString(path.join(temporary, ".t3-pstack-provider"), marker);
+        if (yield* matchesStamp(hash, marker)) return { hash, metadata };
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             yield* fs.rename(packDir, trash).pipe(
@@ -303,8 +321,8 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string, plugin
             );
             yield* fs.rename(temporary, packDir).pipe(
               Effect.catch((error) =>
-                readStamp.pipe(
-                  Effect.flatMap((stamp) => (stamp === hash ? Effect.void : Effect.fail(error))),
+                matchesStamp(hash, marker).pipe(
+                  Effect.flatMap((matches) => (matches ? Effect.void : Effect.fail(error))),
                 ),
               ),
               Effect.onError(() => fs.rename(trash, packDir).pipe(Effect.ignoreCause)),
@@ -319,7 +337,7 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string, plugin
             );
           }),
         );
-        if ((yield* readStamp) !== hash)
+        if (!(yield* matchesStamp(hash, marker)))
           return yield* new PstackPackError({
             path: packDir,
             operation: "materialize",
@@ -348,7 +366,7 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string, plugin
       const { root, hash } = source;
       yield* fs.makeDirectory(directory, { recursive: true });
       const stamp = yield* readStamp;
-      if (stamp === hash) {
+      if (stamp === hash && (yield* readProviderMarker) === undefined) {
         const metadata = yield* readStampedMetadata(hash);
         verifiedOwnStamp = true;
         return metadata;
@@ -407,12 +425,6 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string, plugin
     Effect.tap(() => prune()),
   );
 
-  const readProviderMarker = fs.readFileString(providerPath).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
-      () => Effect.void,
-    ),
-  );
   // A selected provider never falls back to the bundled pack, even when it is unavailable.
   const readProviderPack = Effect.fn("PstackPack.readProviderPack")(
     function* (pluginId: string, projectId: ProjectId | undefined) {
@@ -437,93 +449,99 @@ const make = Effect.fn("PstackPack.make")(function* (sourceRoot?: string, plugin
       yield* fs.makeDirectory(directory, { recursive: true });
       const stamp = yield* readStamp;
       if (stamp !== undefined && (yield* readProviderMarker) === marker)
-        return yield* readStampedMetadata(stamp);
+        return yield* readStampedMetadata(stamp, marker);
       const project = projectId ?? (yield* binding.anyProject);
       if (project === undefined) return yield* failed("no-project");
       const { hash, metadata } = yield* publish(
-        Effect.fn("PstackPack.fillFromProvider")(function* (temporary) {
-          const read = (offset: number | null) =>
-            binding.runtime
-              .invoke(
-                {
-                  pluginId,
-                  releaseId,
-                  generation,
-                  operationId: PSTACK_PROVIDER_OPERATION.localId,
-                  operationVersion: PSTACK_PROVIDER_OPERATION.version,
-                  requestId: SecureRandom.uuidV4Unsafe(),
-                  scope: {
-                    type: "project",
-                    environmentId: binding.environmentId,
-                    projectId: project,
-                  },
-                  input: { offset },
-                  deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
-                },
-                providerPrincipal,
-              )
-              .pipe(
-                Effect.tapError((error) =>
-                  Effect.logWarning("pstack provider call failed", {
+        Effect.fn("PstackPack.fillFromProvider")(
+          function* (temporary) {
+            const read = (offset: number | null) =>
+              binding.runtime
+                .invoke(
+                  {
                     pluginId,
-                    code: error.code,
-                  }),
-                ),
-                Effect.mapError((error) =>
-                  failed(error.code === "deadline" ? "timed-out" : "failed"),
-                ),
-                Effect.flatMap((result) =>
-                  decodeProviderResponse(result.value).pipe(
-                    Effect.mapError(() => failed("invalid-result")),
+                    releaseId,
+                    generation,
+                    operationId: PSTACK_PROVIDER_OPERATION.localId,
+                    operationVersion: PSTACK_PROVIDER_OPERATION.version,
+                    requestId: SecureRandom.uuidV4Unsafe(),
+                    scope: {
+                      type: "project",
+                      environmentId: binding.environmentId,
+                      projectId: project,
+                    },
+                    input: { offset },
+                    deadlineMs: PLUGIN_OPERATION_MAX_DEADLINE_MS,
+                  },
+                  providerPrincipal,
+                )
+                .pipe(
+                  Effect.tapError((error) =>
+                    Effect.logWarning("pstack provider call failed", {
+                      pluginId,
+                      code: error.code,
+                    }),
                   ),
-                ),
-              );
-          const index = yield* read(null);
-          if (!("files" in index)) return yield* failed("invalid-result");
-          const total = index.files.reduce((sum, file) => sum + file.size, 0);
-          if (
-            total > MAX_PROVIDER_PACK_BYTES ||
-            new Set(index.files.map((file) => file.path)).size !== index.files.length ||
-            !index.files.every((file) => isProviderPackPath(file.path))
-          )
-            return yield* failed("invalid-result");
-          const bytes = new Uint8Array(total);
-          for (let offset = 0; offset < total;) {
-            const chunk = yield* read(offset);
-            const decoded = "data" in chunk ? Base64.decode(chunk.data) : undefined;
+                  Effect.mapError((error) =>
+                    failed(error.code === "deadline" ? "timed-out" : "failed"),
+                  ),
+                  Effect.flatMap((result) =>
+                    decodeProviderResponse(result.value).pipe(
+                      Effect.mapError(() => failed("invalid-result")),
+                    ),
+                  ),
+                );
+            const index = yield* read(null);
+            if (!("files" in index)) return yield* failed("invalid-result");
+            const total = index.files.reduce((sum, file) => sum + file.size, 0);
             if (
-              decoded === undefined ||
-              Result.isFailure(decoded) ||
-              decoded.success.length === 0 ||
-              offset + decoded.success.length > total
+              total > MAX_PROVIDER_PACK_BYTES ||
+              new Set(index.files.map((file) => file.path)).size !== index.files.length ||
+              !index.files.every((file) => isProviderPackPath(file.path))
             )
               return yield* failed("invalid-result");
-            bytes.set(decoded.success, offset);
-            offset += decoded.success.length;
-          }
-          let offset = 0;
-          const entries = index.files.map((file) => {
-            const entry = {
-              packPath: file.path,
-              executable: file.executable,
-              bytes: bytes.subarray(offset, offset + file.size),
-            };
-            offset += file.size;
-            return entry;
-          });
-          if (pstackHash(entries) !== index.hash) return yield* failed("invalid-result");
-          for (const entry of entries) {
-            const destination = path.join(temporary, entry.packPath);
-            yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
-            yield* fs.writeFile(destination, entry.bytes);
-            yield* fs.chmod(destination, entry.executable ? 0o755 : 0o644);
-          }
-          yield* fs.writeFileString(path.join(temporary, ".t3-pstack-provider"), marker);
-          return index.hash;
-        }),
+            const bytes = new Uint8Array(total);
+            for (let offset = 0; offset < total;) {
+              const chunk = yield* read(offset);
+              const decoded = "data" in chunk ? Base64.decode(chunk.data) : undefined;
+              if (
+                decoded === undefined ||
+                Result.isFailure(decoded) ||
+                decoded.success.length === 0 ||
+                offset + decoded.success.length > total ||
+                (decoded.success.length < MIN_PROVIDER_CHUNK_BYTES &&
+                  offset + decoded.success.length < total)
+              )
+                return yield* failed("invalid-result");
+              bytes.set(decoded.success, offset);
+              offset += decoded.success.length;
+            }
+            let offset = 0;
+            const entries = index.files.map((file) => {
+              const entry = {
+                packPath: file.path,
+                executable: file.executable,
+                bytes: bytes.subarray(offset, offset + file.size),
+              };
+              offset += file.size;
+              return entry;
+            });
+            if (pstackHash(entries) !== index.hash) return yield* failed("invalid-result");
+            for (const entry of entries) {
+              const destination = path.join(temporary, entry.packPath);
+              yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
+              yield* fs.writeFile(destination, entry.bytes);
+              yield* fs.chmod(destination, entry.executable ? 0o755 : 0o644);
+            }
+            return index.hash;
+          },
+          Effect.timeoutOrElse({
+            duration: PLUGIN_OPERATION_MAX_DEADLINE_MS,
+            orElse: () => Effect.fail(failed("timed-out")),
+          }),
+        ),
+        marker,
       );
-      // An identical pack was already published without this provider's marker.
-      if ((yield* readProviderMarker) !== marker) yield* fs.writeFileString(providerPath, marker);
       cached = { hash, metadata };
       return metadata;
     },
