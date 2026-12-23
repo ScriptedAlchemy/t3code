@@ -41,6 +41,7 @@ import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
   BUILTIN_CHAT_POLICY_BINDING,
+  type ChatAttachment,
   ChatAttachmentId,
   CheckpointId,
   CheckpointRef,
@@ -793,10 +794,9 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     };
     return { id, attachment, exists: fileSystem.exists(file) };
   });
-  type StoredFile = Effect.Success<ReturnType<typeof storeFile>>["attachment"];
   const sendFile = Effect.fnUntraced(function* (
     threadId: ThreadId,
-    attachment: StoredFile,
+    attachment: ChatAttachment,
     runId: RunId | null = null,
   ) {
     const sink = yield* EventSink.EventSinkV2;
@@ -1110,6 +1110,67 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         assert.deepEqual(
           files.filter((file) => file.includes(name)),
           [`${stored[0]!.id}.png`],
+        );
+      }),
+  );
+
+  it.effect.each([true, false])(
+    "an upload leaves no file behind when an earlier id is freed meanwhile (its own claimed=%s)",
+    (ownClaimed) =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const name = `freed-${ownClaimed}`;
+        const { threadId } = yield* seedThread(name);
+        const upload = persistChatAttachments({
+          threadId,
+          messageId: MessageId.make(`message:${name}`),
+          attachments: [
+            {
+              type: "image",
+              name: "map.png",
+              mimeType: "image/png",
+              sizeBytes: 3,
+              dataUrl: "data:image/png;base64,AQID",
+            },
+          ],
+        });
+        // The first copy is in use, and a cleanup that still names it has yet to find that out.
+        const [first] = yield* upload;
+        yield* sendFile(threadId, first!);
+        yield* outbox.enqueue([
+          {
+            id: `effect:${name}`,
+            commandId: CommandId.make(`command:${name}`),
+            threadId,
+            request: { type: "attachment.cleanup", attachmentIds: [first!.id] },
+          },
+        ]);
+        let written: string | undefined;
+        const [stored] = yield* upload.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            writeFile: (file, bytes, options) =>
+              Effect.gen(function* () {
+                if (written === undefined) {
+                  written = path.parse(file).name;
+                  yield* worker.drain().pipe(Effect.orDie);
+                  if (ownClaimed) yield* projections.claimUnusedFiles([written]).pipe(Effect.orDie);
+                }
+                yield* fileSystem.writeFile(file, bytes, options);
+              }),
+          }),
+        );
+        assert.notEqual(written, first!.id);
+        assert.equal(stored!.id, ownClaimed ? first!.id : written);
+        const files = yield* fileSystem.readDirectory(attachmentsDir);
+        assert.sameMembers(
+          files.filter((file) => file.includes(name)),
+          [...new Set([first!.id, stored!.id])].map((id) => `${id}.png`),
         );
       }),
   );

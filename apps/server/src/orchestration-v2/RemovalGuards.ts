@@ -298,6 +298,18 @@ export const claimUnusedFiles = Effect.fn("RemovalGuards.claimUnusedFiles")(func
   return claimed;
 });
 
+/** Whether a file's id was claimed for removal, or a cleanup that names it has yet to decide. */
+export const fileRemovalState = Effect.fn("RemovalGuards.fileRemovalState")(function* (id: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const [state] = yield* sql<{ claimed: number; queued: number }>`SELECT
+    EXISTS (SELECT 1 FROM orchestration_v2_attachment_removals
+      WHERE attachment_id = ${id}) AS claimed,
+    EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox
+      WHERE effect_type = 'attachment.cleanup' AND status IN ('pending', 'running')
+        AND instr(payload_json, ${id}) > 0) AS queued`;
+  return state!.claimed === 1 ? "claimed" : state!.queued === 1 ? "queued" : "free";
+});
+
 /**
  * The first candidate id that is not claimed or queued for removal, and the claimed ones before it.
  * An upload repeated while nothing else changed gets the same id, and one that was removed since
@@ -306,18 +318,12 @@ export const claimUnusedFiles = Effect.fn("RemovalGuards.claimUnusedFiles")(func
 export const firstUsableFileId = Effect.fn("RemovalGuards.firstUsableFileId")(function* (
   candidate: (attempt: number) => string | null,
 ) {
-  const sql = yield* SqlClient.SqlClient;
   const claimed: Array<string> = [];
   for (let attempt = 0; ; attempt += 1) {
     const id = candidate(attempt);
     if (id === null) return { id, claimed };
-    const [state] = yield* sql<{ claimed: number; queued: number }>`SELECT
-      EXISTS (SELECT 1 FROM orchestration_v2_attachment_removals
-        WHERE attachment_id = ${id}) AS claimed,
-      EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox
-        WHERE effect_type = 'attachment.cleanup' AND status IN ('pending', 'running')
-          AND instr(payload_json, ${id}) > 0) AS queued`;
-    if (state!.claimed === 1) claimed.push(id);
-    else if (state!.queued === 0) return { id, claimed };
+    const state = yield* fileRemovalState(id);
+    if (state === "free") return { id, claimed };
+    if (state === "claimed") claimed.push(id);
   }
 });

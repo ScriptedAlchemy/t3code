@@ -16,7 +16,7 @@ import {
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { parseBase64DataUrl } from "../imageMime.ts";
-import { firstUsableFileId } from "../orchestration-v2/RemovalGuards.ts";
+import { fileRemovalState, firstUsableFileId } from "../orchestration-v2/RemovalGuards.ts";
 
 export const persistChatAttachments = Effect.fn("PersistChatAttachments.persistAll")(
   function* (input: {
@@ -75,9 +75,11 @@ export const persistChatAttachments = Effect.fn("PersistChatAttachments.persistA
             file: path.join(config.attachmentsDir, attachmentRelativePath(persisted)!),
           };
         };
+        const remove = (id: string) =>
+          fileSystem.remove(storedAs(id).file, { force: true }).pipe(Effect.mapError(failed));
         // An image taken out of a queued message and added back must not reuse the leaving file's
-        // id. A cleanup can claim an id while its file is written, so look again after each write.
-        for (let written: string | null = null; ;) {
+        // id. A cleanup can claim an id while its file is written, so look at it again afterwards.
+        while (true) {
           const { id, claimed } = yield* firstUsableFileId((attempt) =>
             createDeterministicAttachmentId(
               input.threadId,
@@ -90,14 +92,13 @@ export const persistChatAttachments = Effect.fn("PersistChatAttachments.persistA
             });
           }
           // Nothing live can use a claimed file, so what a write put back there goes again.
-          for (const gone of claimed)
-            yield* fileSystem
-              .remove(storedAs(gone).file, { force: true })
-              .pipe(Effect.mapError(failed));
+          for (const gone of claimed) yield* remove(gone);
           const { persisted, file } = storedAs(id);
-          if (id === written) return persisted;
           yield* fileSystem.writeFile(file, bytes).pipe(Effect.mapError(failed));
-          written = id;
+          const state = yield* fileRemovalState(id).pipe(Effect.mapError(failed));
+          if (state === "free") return persisted;
+          // Another upload may already use this image's file, so only a claimed one goes.
+          if (state === "claimed") yield* remove(id);
         }
       }),
       { concurrency: 2 },
