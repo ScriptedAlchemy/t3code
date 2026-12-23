@@ -7918,6 +7918,8 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
+  "4984b069e93dc2f7": "The server did not answer, so it was not restarted.",
+  "c75197998c328a75": "The server has not come back. Check T3 Code on that machine.",
   "806f44c2bf6a1aa6": "T3 Code tools",
   "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",

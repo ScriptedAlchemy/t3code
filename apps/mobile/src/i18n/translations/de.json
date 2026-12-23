@@ -8092,6 +8092,8 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "4984b069e93dc2f7": "Der Server hat nicht geantwortet und wurde daher nicht neu gestartet.",
+  "c75197998c328a75": "Der Server ist nicht zurückgekehrt. Prüfe T3 Code auf diesem Rechner.",
   "806f44c2bf6a1aa6": "T3 Code-Tools",
   "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",

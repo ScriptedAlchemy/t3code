@@ -8002,6 +8002,8 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
+  "4984b069e93dc2f7": "Servern svarade inte, så den startades inte om.",
+  "c75197998c328a75": "Servern har inte kommit tillbaka. Kontrollera T3 Code på den datorn.",
   "806f44c2bf6a1aa6": "T3 Code-verktyg",
   "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",

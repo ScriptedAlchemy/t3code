@@ -18797,7 +18797,6 @@
   "73c2ae7a56f0cb77": "Rozszerzenia funkcji",
   "a4969565290fdef2": "Wtyczka nadal się uruchamia. Będzie tu dostępna, gdy będzie gotowa.",
   "78945b092c503d2d": "Oczekiwanie na inną wtyczkę, od której zależy.",
-  "9dddf2448abea6b7": "Nie uruchomiono. Dziennik serwera pokazuje, który krok się nie powiódł.",
   "8629b6a1f81cbaa5": "Nie uruchomiono. Uruchom ponownie T3 Code, aby spróbować jeszcze raz.",
   "35f731166a75fa9f": "Wtyczka zmieniła się podczas uruchamiania. Uruchom ponownie T3 Code, aby zastosować zmianę.",
   "02219ce936e20269": "Gotowe. Odśwież, aby użyć tutaj.",
@@ -27018,6 +27017,7 @@
     },
     ", aby zakończyć"
   ],
+  "2d23211033f92df6": "Zmiany wtyczek zaczną działać po ponownym uruchomieniu. Zatrzymuje ono działających agentów.",
   "2324ba2b5457fce4": "Wtyczki dostawców są ustawione poza T3 Code",
   "2517dab3e0e80993": "Wtyczki aplikacji są ustawione poza T3 Code",
   "6bf133e5b806bd4f": [
@@ -27181,7 +27181,6 @@
     },
     " używa tej wtyczki, ale ta aplikacja jej nie wczytała. Jeśli ponowne wczytanie nie pomoże, zainstaluj wtyczkę na komputerze, który udostępnia aplikację."
   ],
-  "99d0664a2e0b92a1": "Zmiany wtyczek zaczną działać po ponownym uruchomieniu. Zamknij aplikację T3 Code na tym komputerze i otwórz ją ponownie albo uruchom ponownie jej serwer, jeśli działa bez aplikacji. Ponowne uruchomienie zatrzymuje działających agentów.",
   "0eaff39ddd09585f": "Wczytywanie wtyczki…",
   "6aab57afadf6f153": "Przed instalacją",
   "ecd547300ae54f58": "Wymagane ponowne uruchomienie",
@@ -27201,5 +27200,102 @@
       "v": "v"
     },
     ". Jeśli ma opcje, ustawisz je na tej stronie."
-  ]
+  ],
+  "97f2e1a8a95c7c51": "Uruchom ponownie to środowisko, aby używać wtyczki Peekaboo.",
+  "bc74a5a861b9f496": "Wyłączenie Peekaboo wyłączyło też jego dostęp. Po włączeniu wtyczki i ponownym uruchomieniu włącz dostęp jeszcze raz.",
+  "345dd7e8462fbf7a": "Nie uruchomiono. Jeśli wymaga konfiguracji w tym środowisku, dokończ ją i uruchom ponownie T3 Code. Dziennik serwera pokazuje, który krok się nie powiódł.",
+  "1b94344a40d3b431": "To środowisko nie może jej uruchomić. Powód znajdziesz w dzienniku serwera.",
+  "399045ffedf327fd": "Użycie modeli",
+  "1528be0563b08f97": "Uruchomienia agentów, które rozpoczyna w wątkach, nie są tu ograniczane ani liczone.",
+  "1cebc07daa63a1ba": "Wywołania modeli w tle",
+  "d8aa7e66e97ef5d5": "Wstrzymano dla wszystkich wtyczek.",
+  "4470088f510e74ee": "Limity dla wszystkich wtyczek",
+  "ee1f3ff02fb64ddf": "Zawsze dozwolone narzędzia",
+  "9dd7bb18a26da4c2": "Agenci używają tych narzędzi bez pytania.",
+  "394f80b18404035c": "Zmiany tutaj zaczną działać po ponownym uruchomieniu.",
+  "ac1e976e69a027c2": "Gdzie to znaleźć",
+  "aece6dffdce6baf7": "Panel w rozpoczętych wątkach. Otwórz go przyciskiem + w prawym panelu lub wyszukaj w palecie poleceń.",
+  "9da2aa370f25707f": "Edytor wiadomości",
+  "1d004af8d64d4ef4": "Dodaje elementy sterujące pod tekstem, który piszesz w wątku.",
+  "4984b069e93dc2f7": "Serwer nie odpowiedział, więc nie został uruchomiony ponownie.",
+  "c75197998c328a75": "Serwer nie wrócił. Sprawdź T3 Code na tym komputerze.",
+  "b631ed84236a4fa3": "Uruchom ponownie",
+  "2c6667c682fec5da": [
+    "Uruchomić ponownie T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "Nie działają tam żadne agenty.",
+  "b2322a813dc971d9": "Po ponownym uruchomieniu T3 Code wznawia przerwane wątki, gdy to możliwe.",
+  "e3a99102d006e274": "Polecenia w tamtejszych terminalach też zostaną zatrzymane.",
+  "08e32852ba2b6dde": [
+    "Na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zamknij aplikację desktopową T3 Code i otwórz ją ponownie."
+  ],
+  "cc080536941a85b1": [
+    "Na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " uruchom ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "Jeśli ta aplikacja uruchomiła tam T3 Code przez SSH, zamknij ją i otwórz ponownie. W przeciwnym razie zatrzymaj T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i uruchom tym samym poleceniem co wcześniej."
+  ],
+  "fe0e394a916ee70c": [
+    "W terminalu, w którym działa T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", naciśnij ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Następnie uruchom to samo polecenie co wcześniej."
+  ],
+  "04aca7cb400f1bbd": ["Ponownie uruchomiono T3 Code na ", ["environment"]],
+  "dc6df0a5478ff928": ["Nie udało się ponownie uruchomić T3 Code na ", ["environment"]],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " działające agenty zostaną zatrzymane."],
+        "many": [["count"], " działających agentów zostanie zatrzymanych."],
+        "one": [["count"], " działający agent zostanie zatrzymany."],
+        "other": [["count"], " działającego agenta zostanie zatrzymane."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Ponowne uruchamianie T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "Ta strona połączy się ponownie sama."
 }
