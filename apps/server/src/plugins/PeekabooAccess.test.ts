@@ -242,7 +242,7 @@ it.layer(layer)("Peekaboo access", (it) => {
                   stopped.push(id);
                 }),
             },
-            installer: { manageCompanions: () => Effect.succeed(enabled) },
+            installer: { overridden: false, manageCompanions: () => Effect.succeed(enabled) },
           };
           yield* PeekabooAccess.manageCompanions(
             { action: "disable", pluginId: "t3/other" },
@@ -253,6 +253,10 @@ it.layer(layer)("Peekaboo access", (it) => {
             services,
           );
           yield* PeekabooAccess.manageCompanions({ action: "rollback" }, services);
+          yield* PeekabooAccess.manageCompanions(
+            { action: "uninstall", pluginId: PEEKABOO_PLUGIN_ID },
+            { ...services, installer: { ...services.installer, overridden: true } },
+          );
           expect(access.current()).toEqual(restricted);
           expect(stopped).toEqual([]);
           yield* PeekabooAccess.manageCompanions(
@@ -260,6 +264,7 @@ it.layer(layer)("Peekaboo access", (it) => {
             {
               ...services,
               installer: {
+                overridden: false,
                 // The installer revokes before it saves a selection without Peekaboo.
                 manageCompanions: (_input, revoke) =>
                   (revoke ?? Effect.void).pipe(Effect.as({ ...enabled, companions: [] })),
@@ -292,7 +297,7 @@ it.layer(layer)("Peekaboo access", (it) => {
               {
                 access,
                 previews: { endPlugin: () => Effect.void },
-                installer: { manageCompanions: () => Effect.succeed(result) },
+                installer: { overridden: false, manageCompanions: () => Effect.succeed(result) },
               },
             );
         expect((yield* boot(baseDir)).current()).toBeUndefined();
@@ -324,6 +329,7 @@ it.layer(layer)("Peekaboo access", (it) => {
           access,
           previews: { endPlugin: () => Effect.void },
           installer: {
+            overridden: false,
             manageCompanions: () =>
               ++attempts === 1 ? Effect.fail(error) : Effect.succeed(result),
           },
