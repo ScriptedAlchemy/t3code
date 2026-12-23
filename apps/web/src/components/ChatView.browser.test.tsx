@@ -605,6 +605,7 @@ it("a draft opened with a pull request chip starts with the caret after the chip
 it("a rejected send leaves the timeline and tells panels nothing, unlike an accepted one", async () => {
   const thread = threadWithHistory("rejected-send", 1);
   let hold = true;
+  using _runs = answerRuns(() => []);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     holdCommand: (command) => hold && command.type === "message.dispatch",
@@ -636,14 +637,16 @@ it("a rejected send leaves the timeline and tells panels nothing, unlike an acce
   );
   await expect.element(page.getByText("Failed prompt")).toBeVisible();
   await editor.focus();
-  await pressKeys("Next draft");
+  await insertText("Next draft");
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  await rs.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("Next draft"));
 
   await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");
 
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   // It is offered beside the new draft, once, and is nowhere in the timeline.
   const failed = page.getByRole("region", { name: "Another version of this draft" });
-  await expect.element(failed.getByText("Failed prompt")).toBeVisible();
+  await expect.element(failed.getByText("Failed prompt")).toBeVisible(LATE);
   await expect
     .poll(() => within(document.body).queryAllByText("Failed prompt", { exact: false }))
     .toHaveLength(1);

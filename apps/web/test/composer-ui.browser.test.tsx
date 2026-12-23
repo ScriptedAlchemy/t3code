@@ -1,3 +1,4 @@
+import { isMacPlatform } from "~/lib/utils";
 import { toFeatureUiRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import { COMPOSER_LAYOUT_SLOTS } from "@t3tools/plugin-api/ui-release";
@@ -340,7 +341,7 @@ it("composes independent UI artifacts around the real composer without replacing
     dispatchedCommands().filter((command) => command.type === "message.dispatch");
   expect(messages()).toHaveLength(0);
   await asLocator(editor).click();
-  await pressKeys("{End}");
+  await editor.press(isMacPlatform(navigator.platform) ? "Meta+ArrowDown" : "Control+End");
   await commands2.sendCdp("Input.insertText", { text: " keyboard" });
   await expect.element(editor).toContainText("Federated draft action [fixture-block] keyboard");
   await expect.element(validation).not.toBeAttached();

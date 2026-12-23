@@ -1174,11 +1174,13 @@ describe("source file highlight quoting", () => {
       </div>,
     );
 
-    const root = await rs.waitFor(() => {
-      const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
-      expect(shadowRoot?.querySelector("[data-content]")).not.toBeNull();
-      return shadowRoot!;
-    });
+    const findRoot = () =>
+      rs.waitFor(() => {
+        const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
+        expect(shadowRoot?.querySelector("[data-content]")).toBeTruthy();
+        return shadowRoot!;
+      });
+    const root = await findRoot();
     const firstLine = root.querySelector<HTMLElement>('[data-line="1"]')!;
     await asLocator(firstLine).click();
     await rs.waitFor(() => {
@@ -1212,15 +1214,18 @@ describe("source file highlight quoting", () => {
         diff: "const alpha = 1;\nconst beta = 2;\nconst gamma = 3;",
       });
     });
-    await rs.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
-    );
+    await rs.waitFor(() => {
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
+      const shadowRoot = screen.container.querySelector("diffs-container")?.shadowRoot;
+      expect(shadowRoot?.querySelector("[data-selection-range]") ?? null).toBeNull();
+    });
 
     // Highlight again and click Comment -> inline form exposes zero-note Quote action.
-    await asLocator(firstLine).click();
+    const commentRoot = await findRoot();
+    await asLocator(commentRoot.querySelector<HTMLElement>('[data-line="1"]')!).click();
     await rs.waitFor(() => {
       expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
-      expect(root.querySelector("[data-caret]")).not.toBeNull();
+      expect(commentRoot.querySelector("[data-caret]")).not.toBeNull();
     });
     await pressKeys("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
     const commentButton = await rs.waitFor(() => {

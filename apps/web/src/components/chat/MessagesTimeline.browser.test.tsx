@@ -735,7 +735,7 @@ describe("MessagesTimeline work rows", () => {
         }),
       }) as Entry;
     const props = baseProps();
-    const parent = props.routeThreadKey;
+    const parent = `${props.routeThreadKey}-work-disclosure`;
     const fork = `${parent}-fork`;
     const timeline = (routeThreadKey: string) => (
       <MessagesTimeline
