@@ -20,6 +20,7 @@ import {
   ThreadId,
   ThreadPolicyRefusal,
   type OrchestrationV2Command,
+  type ServerFeaturePlugin,
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
@@ -36,10 +37,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as Command from "effect/cli/Command";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { acquireThreadContextArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
+import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
+import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
@@ -53,6 +57,8 @@ import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as ThreadPolicyRegistry from "../src/plugins/ThreadPolicyRegistry.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
+import * as ServerSettings from "../src/serverSettings.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
@@ -82,7 +88,7 @@ const rebind = {
   selection: selection("Reviewed"),
 };
 
-const load: FeatureRuntime.FeatureRemoteLoader = async (release) => {
+const load = async (release: FeaturePluginRelease) => {
   const remote = (await loadNodePluginArtifact(
     { pluginId: release.pluginId, releaseId: release.releaseId, artifact: release.artifacts.node },
     featureNodeShares,
@@ -96,12 +102,37 @@ const load: FeatureRuntime.FeatureRemoteLoader = async (release) => {
   return remote;
 };
 
-function host(filename: string, release: FeaturePluginRelease, loader = load) {
+interface DeclaredDefault {
+  readonly policy: ThreadPolicySelection;
+  /** Holds the settings file the server reads at each start. */
+  readonly settingsRoot: string;
+}
+
+const settingsIn = (root: string) =>
+  ServerSettings.layer.pipe(
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), root)),
+    Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+    Layer.orDie,
+  );
+
+function host(
+  filename: string,
+  release: FeaturePluginRelease,
+  loader: FeatureRuntime.FeatureRemoteLoader = load,
+  declared?: DeclaredDefault,
+) {
   const database = SqlitePersistence.layerFromPath(filename).pipe(
     Layer.provide(NodeServices.layer),
   );
   const activation = FeatureRuntime.layerFromSelection(
-    { format: 1, plugins: [{ enabled: true, release }] },
+    {
+      format: declared ? 2 : 1,
+      plugins: [{ enabled: true, release }],
+      ...(declared && { defaultThreadPolicySelection: declared.policy }),
+    },
     loader,
   ).pipe(
     Layer.provide(
@@ -124,6 +155,7 @@ function host(filename: string, release: FeaturePluginRelease, loader = load) {
     {
       databaseLayer: database,
       runEffectWorker: false,
+      ...(declared && { serverSettings: settingsIn(declared.settingsRoot) }),
     },
   );
   return Layer.fresh(
@@ -218,6 +250,82 @@ const verifyHistory = Effect.gen(function* () {
   NodeAssert.equal(older.binding.revision, 5);
   NodeAssert.doesNotMatch(encodeJson(yield* api.getThreadShell(forkId)), /界/);
   NodeAssert.doesNotMatch(encodeJson(yield* api.getThreadProjection(forkId)), /界/);
+});
+
+const offline = () => Promise.reject(new Error("Fixture offline"));
+
+/** Its first activation fails, so the host offers a retry. */
+const failsOnce: FeatureRuntime.FeatureRemoteLoader = async (release) => {
+  const { featurePlugin } = await load(release);
+  let failed = false;
+  const activate = Effect.suspend(() => {
+    if (failed) return featurePlugin.activate;
+    failed = true;
+    return Effect.die("Fixture failure");
+  });
+  return { featurePlugin: { ...featurePlugin, activate } };
+};
+
+const checkDeclaredDefault = Effect.fn("checkDeclaredDefault")(function* (
+  root: string,
+  release: FeaturePluginRelease,
+) {
+  const path = yield* Path.Path;
+  const filename = path.join(root, "declared-default.sqlite");
+  const settingsRoot = path.join(root, "settings");
+  const start = (label: string, loader?: FeatureRuntime.FeatureRemoteLoader) =>
+    host(filename, release, loader, { policy: selection(label), settingsRoot });
+  const first = ThreadId.make("inherits-first");
+  const bindingOf = (id: ThreadId) =>
+    Orchestrator.OrchestratorV2.use((api) =>
+      api.getScopedThreadPolicy({ scope: scope(id) }, read),
+    ).pipe(Effect.map(({ binding }) => binding));
+  const reportsAvailable = FeatureRuntime.FeatureRuntime.use(
+    (runtime) => runtime.distributionThreadPolicyDefaultAvailable,
+  );
+
+  yield* Effect.gen(function* () {
+    const api = yield* Orchestrator.OrchestratorV2;
+    yield* createProject;
+    yield* ServerSettings.ServerSettingsService.use((settings) =>
+      settings.updateSettings({ defaultThreadPolicySelection: "distribution" }),
+    );
+    NodeAssert.equal(yield* reportsAvailable, true);
+    yield* api.dispatch(create(first));
+    NodeAssert.deepStrictEqual(yield* bindingOf(first), { ...selection("Declared"), revision: 1 });
+  }).pipe(Effect.provide(Layer.merge(start("Declared"), settingsIn(settingsRoot))), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    const api = yield* Orchestrator.OrchestratorV2;
+    NodeAssert.equal(yield* reportsAvailable, false);
+    const refused = yield* api.dispatch(create(ThreadId.make("inherits-none"))).pipe(Effect.flip);
+    NodeAssert.equal(refused._tag === "ThreadPolicyRefusal" && refused.reason, "unavailable");
+    NodeAssert.deepStrictEqual(yield* bindingOf(first), { ...selection("Declared"), revision: 1 });
+    const { catalogChanges, retry } = yield* FeatureRuntime.FeatureRuntime;
+    const settled = (matches: (plugin: ServerFeaturePlugin) => boolean) =>
+      catalogChanges.pipe(
+        Stream.filter((catalog) => catalog.some(matches)),
+        Stream.runHead,
+      );
+    yield* settled(({ startup }) => startup?.canRetry === true);
+    NodeAssert.equal(yield* retry(release.pluginId), "started");
+    yield* settled(({ available }) => available);
+    NodeAssert.equal(yield* reportsAvailable, true);
+    const retried = ThreadId.make("inherits-retried");
+    yield* api.dispatch(create(retried));
+    NodeAssert.deepStrictEqual(yield* bindingOf(retried), {
+      ...selection("Declared"),
+      revision: 1,
+    });
+  }).pipe(Effect.provide(start("Declared", failsOnce)), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    const api = yield* Orchestrator.OrchestratorV2;
+    const second = ThreadId.make("inherits-second");
+    yield* api.dispatch(create(second));
+    NodeAssert.deepStrictEqual(yield* bindingOf(second), { ...selection("Changed"), revision: 1 });
+    NodeAssert.deepStrictEqual(yield* bindingOf(first), { ...selection("Declared"), revision: 1 });
+  }).pipe(Effect.provide(start("Changed")), Effect.scoped);
 });
 
 export const checkThreadPolicyRuntime = Effect.gen(function* () {
@@ -317,10 +425,7 @@ export const checkThreadPolicyRuntime = Effect.gen(function* () {
       .pipe(Effect.flip);
     NodeAssert.equal(refused._tag === "ThreadPolicyRefusal" && refused.reason, "unavailable");
     NodeAssert.equal((yield* api.getThreadProjection(threadId)).messages.length, 0);
-  }).pipe(
-    Effect.provide(host(filename, release, () => Promise.reject(new Error("Fixture offline")))),
-    Effect.scoped,
-  );
+  }).pipe(Effect.provide(host(filename, release, offline)), Effect.scoped);
 
   yield* Effect.gen(function* () {
     const api = yield* Orchestrator.OrchestratorV2;
@@ -364,8 +469,10 @@ export const checkThreadPolicyRuntime = Effect.gen(function* () {
     NodeAssert.equal(changed.binding.revision, 3);
   }).pipe(Effect.provide(host(filename, release)), Effect.scoped);
 
+  yield* checkDeclaredDefault(root, release);
+
   yield* Console.log(
-    "Thread policy passed. Verified emitted SDK identity, binding, fork, history, replay without code and restored activation across SQLite reopen.",
+    "Thread policy passed. Verified emitted SDK identity, binding, fork, history, replay without code, restored activation and a declared default across SQLite reopen.",
   );
 });
 

@@ -491,6 +491,7 @@ import {
   ProviderPluginManagementResult,
   ProviderRuntimeModeLimitsInput,
   ProviderRuntimeModeLimitsResult,
+  ServerRestartError,
   ServerSelfUpdateError,
   ServerNpmRelease,
   ServerNpmReleaseError,
@@ -777,6 +778,7 @@ export const WS_METHODS = {
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
+  serverRestart: "server.restart",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
@@ -1240,6 +1242,11 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
   payload: Schema.Struct({}),
   error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRestartRpc = Rpc.make(WS_METHODS.serverRestart, {
+  payload: Schema.Struct({}),
+  error: Schema.Union([ServerRestartError, EnvironmentAuthorizationError]),
 });
 
 const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
@@ -3221,6 +3228,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDatabaseStorageRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
+  WsServerRestartRpc,
   WsServerUpdateSettingsRpc,
   WsServerManageProviderPluginsRpc,
   WsServerManageFeatureCompanionsRpc,

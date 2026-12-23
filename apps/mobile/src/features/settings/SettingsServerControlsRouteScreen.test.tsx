@@ -3,6 +3,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderInstanceId,
+  type ServerConfig,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -108,8 +109,29 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
   }),
 }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
-vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
-vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
+vi.mock("./components/SettingsSection", () => ({
+  SettingsSection: ({ children, footer }: { children?: ReactNode; footer?: ReactNode }) => (
+    <>
+      {children}
+      <p>{footer}</p>
+    </>
+  ),
+}));
+vi.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: ({
+    label,
+    disabled,
+    onPress,
+  }: {
+    label: string;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <button role="radio" disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
 vi.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
@@ -185,6 +207,10 @@ function environment(
     label,
     connection: { phase: "connected" },
     serverConfig: {
+      distributionThreadPolicyDefault: undefined as
+        | ServerConfig["distributionThreadPolicyDefault"]
+        | undefined,
+      distributionThreadPolicyDefaultAvailable: undefined as boolean | undefined,
       settings: {
         ...DEFAULT_SERVER_SETTINGS,
         defaultAutoPull: false,
@@ -345,6 +371,37 @@ describe("SettingsServerControlsRouteScreen", () => {
       const overrides =
         mocks.updateSettings.mock.lastCall?.[0].input.patch.projectSettingsOverrides;
       expect(overrides.project ?? {}).toEqual(cannotOperate ? threadType : {});
+    },
+  );
+
+  it.each([false, true])(
+    "locks only the thread type rows for a session that cannot run agents: %s",
+    async (cannotOperate) => {
+      const target = environment("local", "Local");
+      target.serverConfig.distributionThreadPolicyDefault = {
+        pluginId: "example/review",
+        localId: "review",
+        contractVersion: "1",
+      };
+      target.serverConfig.distributionThreadPolicyDefaultAvailable = false;
+      mocks.targets = [target];
+      mocks.cannotOperate = cannotOperate;
+      act(() => root.render(<SettingsThreadsRouteScreen />));
+      const row = (label: string) =>
+        [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+          (button) => button.textContent === label,
+        )!;
+
+      expect(row("Built-in chat").disabled).toBe(cannotOperate);
+      expect(row("Distribution default").disabled).toBe(cannotOperate);
+      expect(container.textContent).toContain("The distribution default cannot run on Local.");
+      const others = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+      expect(others.some((button) => !button.disabled)).toBe(true);
+
+      await act(async () => row("Distribution default").click());
+      expect(mocks.updateSettings.mock.calls.map(([write]) => write.input.patch)).toEqual(
+        cannotOperate ? [] : [{ defaultThreadPolicySelection: "distribution" }],
+      );
     },
   );
 

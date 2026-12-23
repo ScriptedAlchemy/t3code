@@ -1273,40 +1273,55 @@ it.effect.each(
   }).pipe(Effect.scoped),
 );
 
-it.effect("a call held over midnight cannot exceed the limit of the day it is sent", () => {
-  let sent = 0;
-  return Effect.gen(function* () {
-    const now = DateTime.setZone(yield* DateTime.now, DateTime.zoneMakeLocal());
-    const midnight = DateTime.startOf(DateTime.add(now, { days: 1 }), "day");
-    yield* TestClock.setTime(DateTime.toEpochMillis(midnight) - 1_000);
-    const early = yield* taskFor("before-midnight");
-    const late = yield* taskFor("after-midnight");
-    const refusal = yield* early
-      .withDispatchAdmission(
-        TestClock.adjust("2 seconds").pipe(
-          Effect.andThen(late.generate(request)),
-          Effect.orDie,
-          Effect.asVoid,
-        ),
-        early.generate(request),
-      )
-      .pipe(Effect.flip);
-    assert.strictEqual(refusal.code, "daily-limit");
-    assert.isTrue(refusal.notSent);
-    assert.strictEqual(sent, 1);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      layerTransport({
-        settings: limited(1),
-        http: Effect.sync(() => {
-          sent++;
-          return answers();
+it.effect.each(["the plugin's check", "the last checks"] as const)(
+  "a call held over midnight by %s cannot exceed the limit of the day it is sent",
+  (held) => {
+    let sent = 0;
+    return Effect.gen(function* () {
+      const now = DateTime.setZone(yield* DateTime.now, DateTime.zoneMakeLocal());
+      const midnight = DateTime.startOf(DateTime.add(now, { days: 1 }), "day");
+      yield* TestClock.setTime(DateTime.toEpochMillis(midnight) - 1_000);
+      const late = yield* taskFor("after-midnight");
+      const passMidnight = TestClock.adjust("2 seconds").pipe(
+        Effect.andThen(late.generate(request)),
+        Effect.orDie,
+        Effect.asVoid,
+      );
+      let admitted = false;
+      const early = yield* taskFor(
+        "before-midnight",
+        Effect.suspend(() => {
+          if (held !== "the last checks" || !admitted) return Effect.succeed(true);
+          admitted = false;
+          return Effect.as(passMidnight, true);
         }),
-      }),
-    ),
-  );
-});
+      );
+      const refusal = yield* early
+        .withDispatchAdmission(
+          Effect.suspend(() => {
+            admitted = true;
+            return held === "the plugin's check" ? passMidnight : Effect.void;
+          }),
+          early.generate(request),
+        )
+        .pipe(Effect.flip);
+      assert.strictEqual(refusal.code, "daily-limit");
+      assert.isTrue(refusal.notSent);
+      assert.strictEqual(sent, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTransport({
+          settings: limited(1),
+          http: Effect.sync(() => {
+            sent++;
+            return answers();
+          }),
+        }),
+      ),
+    );
+  },
+);
 
 it.effect.each([
   { selection: "[]", answered: true },

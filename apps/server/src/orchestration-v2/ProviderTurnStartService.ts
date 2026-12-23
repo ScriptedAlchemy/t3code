@@ -571,7 +571,10 @@ export const layer: Layer.Layer<
           Effect.mapError(
             (refusal) =>
               new ThreadPolicyRegistry.ThreadPolicyResolutionError({
-                reason: refusal.reason === "unavailable" ? "unavailable" : "stale",
+                reason:
+                  refusal.reason === "unavailable" || refusal.reason === "busy"
+                    ? "unavailable"
+                    : "stale",
               }),
           ),
         );

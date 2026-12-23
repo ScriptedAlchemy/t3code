@@ -31,10 +31,11 @@ export const makeScratchLedgerDatabase: Effect.Effect<
   const open = Effect.suspend(() => Layer.build(NodeSqliteClient.layer({ filename }))).pipe(
     Effect.map((context) => Context.get(context, SqlClient.SqlClient)),
   );
-  yield* migrateDispatchLedger.pipe(
-    Effect.provideServiceEffect(SqlClient.SqlClient, open),
-    Effect.scoped,
-  );
+  yield* Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT)`;
+    yield* migrateDispatchLedger;
+  }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, open), Effect.scoped);
   return { open };
 }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
 

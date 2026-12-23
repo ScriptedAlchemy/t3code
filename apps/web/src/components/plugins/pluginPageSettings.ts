@@ -66,8 +66,9 @@ export function resolvePluginSetting(
   return Object.freeze({ value: field.default, source: "default" as const });
 }
 
-export function pluginSettingsPagePath(page: { readonly id: string }) {
-  return `/settings/extensions/${page.id}`;
+/** A page ID is its plugin's ID and one more segment. */
+export function pluginIdOfSettingsPage(pageId: string) {
+  return pageId.slice(0, pageId.lastIndexOf("/"));
 }
 
 /**
@@ -84,6 +85,7 @@ export interface PluginSettingsSearch {
 }
 
 /**
+ * Opens the details page of the plugin that declares `page`, at that page's options.
  * `search` is absent for an unscoped link, which keeps the Settings scope already selected. A
  * result key names a search hit and is only meaningful inside the scope that found it.
  */
@@ -93,9 +95,13 @@ export function pluginSettingsPageLink(
   resultKey?: string,
 ) {
   return {
-    to: "/settings/extensions/$" as const,
-    params: { _splat: page.id },
-    ...(search && { search: { ...search, ...(resultKey !== undefined && { resultKey }) } }),
+    to: "/settings/plugins/$" as const,
+    params: { _splat: pluginIdOfSettingsPage(page.id) },
+    search: {
+      ...search,
+      page: page.id,
+      ...(search && resultKey !== undefined && { resultKey }),
+    },
   };
 }
 

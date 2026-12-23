@@ -235,6 +235,8 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 plugins feature uninstall",
   "t3 plugins feature editor",
   "t3 plugins feature rollback",
+  "t3 plugins feature companion",
+  "t3 plugins feature forget-companion",
   "t3 policy",
   "t3 policy show",
   "t3 policy check",

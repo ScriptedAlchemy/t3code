@@ -2615,7 +2615,7 @@
   ],
   "192c9355c404e1c1": "Configure um provedor com login no app nas Configurações da web ou do desktop.",
   "939fb3a63e144fe3": "Direto",
-  "c9a9af377eff09bf": "Preparação do provedor",
+  "68f1c6fce251985a": "Conexão",
   "2c11d08fee52b9e3": "Não foi possível ler o estado do login.",
   "caa7d94f4b91f896": "Não foi possível atualizar o login do provedor.",
   "87db335d17f1a59a": "Descobrindo métodos de login…",
@@ -8004,7 +8004,8 @@
   "d4c2ae84e841347e": ["Isto remove ", ["count"], " entradas de projeto agrupadas."],
   "883dcb0264d65bf1": "Essas threads e as threads arquivadas são excluídas do T3 Code. As sessões do provedor são mantidas.",
   "f8991a490732b907": "As threads arquivadas são excluídas do T3 Code. As sessões do provedor são mantidas.",
-  "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
+  "f0f93e6377406b2d": "Os dados que plugins salvaram para este projeto também são excluídos. Os arquivos no disco são mantidos.",
+  "4fa595c89e45eb46": "Os dados que plugins salvaram para este checkout também são excluídos. Os arquivos no disco são mantidos.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
   "fc2ffe5f298d89fa": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o T3 Code.",
@@ -8069,6 +8070,8 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
+  "4984b069e93dc2f7": "O servidor não respondeu, então não foi reiniciado.",
+  "c75197998c328a75": "O servidor não voltou. Verifique o T3 Code nessa máquina.",
   "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
@@ -8151,7 +8154,21 @@
   "0a4087a49999bc9d": "Chat integrado",
   "a7cf1b9a8ae7570b": "Inicia novas threads como chats comuns.",
   "e924b08b4c9577cc": "Padrão da distribuição",
-  "d491007c7a99a079": "Padrão da distribuição (não declarado por este servidor)",
+  "245d86d821ce389b": [
+    "O padrão da distribuição não pode ser executado em ",
+    ["environments"],
+    ". Novas threads que o usam são recusadas lá."
+  ],
+  "f4e0ab0625ab5237": [
+    "Nenhum padrão da distribuição está declarado em ",
+    ["environments"],
+    ". Novas threads que o usam são recusadas lá."
+  ],
+  "c16414475330f80b": [
+    "Não se sabe se há um padrão da distribuição declarado em ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Iniciando",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " em ", ["elapsed"]],
@@ -10709,6 +10726,8 @@
   ],
   "691c08f08800a319": "Provedor não permitido",
   "7f6dda27bd0ba283": [["message"], " Escolha outro modelo."],
+  "57cd4c3d3a5351c0": "Conexão do provedor",
+  "1e0d054bedd42ec0": "Escolha uma conexão disponível ou volte para Direto.",
   "06e3ce911dc8cc02": "Modelo desativado neste projeto",
   "daa3a3fe99993cdb": "Ative-o novamente pela web ou pelo desktop, ou escolha outro modelo.",
   "95893f3af79e8bf9": ["Modelo do ", ["provider"], " indisponível"],
@@ -12131,7 +12150,6 @@
   "cf9c7762c7a980e2": "Limite diário de chamadas",
   "4e75e24839ff0af8": ["Remover ", ["name"], " do projeto"],
   "37e80263a4e725ab": "Remover",
-  "592a06e022fdeaaa": "Escolha uma preparação disponível ou volte para Direto.",
   "fb3e47fd490abb12": "Limpar pesquisa de threads",
   "73c444d8a301d049": "Abra um formulário de tarefa agendada primeiro.",
   "82d19e72f239570e": "Nenhuma thread correspondente",
@@ -12228,22 +12246,22 @@
   "ae211d5b43d0bd29": "Oculta o projeto nos seletores de projeto. As threads e os arquivos são mantidos.",
   "fbc4eeaff3065c7c": "Zona de perigo",
   "728196a992e71c49": "Remover este projeto de todos os lugares",
-  "d58cd2a76b084587": "Exclui as entradas de checkout da máquina selecionada e as threads delas. Outras máquinas e os arquivos no disco não são afetados.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Exclui as entradas de checkout da máquina selecionada, as threads delas e os dados salvos por plugins. Outras máquinas e os arquivos no disco não são afetados.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
       {
-        "one": "Exclui a entrada de checkout e as threads dela em todas as máquinas. Os arquivos no disco não são afetados.",
+        "one": "Exclui a entrada de checkout, as threads dela e os dados salvos por plugins em todas as máquinas. Os arquivos no disco não são afetados.",
         "other": [
           "Exclui todas as ",
           ["count"],
-          " entradas de checkout e as threads delas em todas as máquinas. Os arquivos no disco não são afetados."
+          " entradas de checkout, as threads delas e os dados salvos por plugins em todas as máquinas. Os arquivos no disco não são afetados."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Exclui a entrada do projeto e as threads dela. Os arquivos no disco não são afetados.",
+  "e02c97ba72a92cc5": "Exclui a entrada do projeto, as threads dela e os dados salvos por plugins. Os arquivos no disco não são afetados.",
   "f6847180c0cc3391": ["Remover o checkout ", ["path"]],
   "82c158f932fbb0db": "Escolha um projeto com o filtro acima para gerenciar o nome, os checkouts e a remoção dele.",
   "fa38c677c3af4f00": "Este projeto não tem checkout nos ambientes conectados selecionados. Altere o filtro acima.",
@@ -14623,8 +14641,8 @@
   "6d9e35f578d63286": "User",
   "9e7efc7aa9e65225": "Assistant",
   "15166c1be00d83be": "Unavailable",
-  "f6b7991d8ed034de": ["Endpoint ", ["number"], " · Catálogo ao iniciar (", ["count"], ")"],
-  "6c458125e4d8f377": "Não foi possível salvar a preparação do provedor.",
+  "d8798672f3fb2cf2": ["Usando o endereço ", ["number"], ". Modelos: ", ["count"]],
+  "b413ee25ac506f75": "Não foi possível salvar a conexão.",
   "19b5de43dfdebc14": "Tool",
   "1c8d815da2ff7a15": ["Summary ", ["id"]],
   "062c8ac9b4b2c90f": [
