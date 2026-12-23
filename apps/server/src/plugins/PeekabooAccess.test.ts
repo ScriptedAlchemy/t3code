@@ -261,8 +261,10 @@ it.layer(layer)("Peekaboo access", (it) => {
               ...services,
               installer: {
                 // The installer revokes before it saves a selection without Peekaboo.
-                manageCompanions: (_input, revoke) =>
-                  (revoke ?? Effect.void).pipe(Effect.as({ ...enabled, companions: [] })),
+                manageCompanions: (_input, revocation) =>
+                  (revocation?.peekaboo ?? Effect.void).pipe(
+                    Effect.as({ ...enabled, companions: [] }),
+                  ),
               },
             },
           );

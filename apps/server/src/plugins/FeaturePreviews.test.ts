@@ -830,8 +830,8 @@ describe("shared feature preview sessions", () => {
                   ...services,
                   installer: {
                     // This selection drops Peekaboo, so the installer revokes before it saves.
-                    manageCompanions: (_input, revoke = Effect.void) =>
-                      (blocked === "installer" ? stall : revoke).pipe(
+                    manageCompanions: (_input, { peekaboo = Effect.void } = {}) =>
+                      (blocked === "installer" ? stall : peekaboo).pipe(
                         Effect.as({
                           companions: [],
                           releases: [],
