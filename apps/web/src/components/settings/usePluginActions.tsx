@@ -128,7 +128,8 @@ export function usePluginActions(
         plugin,
         <>
           <T>
-            This deletes the plugin from <Var>{environmentLabel}</Var>. Rolling back can't restore it.
+            This deletes the plugin from <Var>{environmentLabel}</Var>. Rolling back can't restore
+            it.
           </T>{" "}
           {plugin.kind === "feature" ? (
             <T>T3 Code also forgets what you allowed it to do. Data it saved stays.</T>
