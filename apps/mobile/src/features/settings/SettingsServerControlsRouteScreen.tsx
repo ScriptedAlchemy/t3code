@@ -1,7 +1,10 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
-import { threadPolicyDefaultChoice } from "@t3tools/client-runtime/thread-policy-default";
+import {
+  threadPolicyDefaultChoice,
+  threadPolicyDefaultRows,
+} from "@t3tools/client-runtime/thread-policy-default";
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
@@ -357,7 +360,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     m,
   );
   const threadType = threadPolicyDefaultChoice(
-    displayTargets.map(({ environment, settings }) => ({
+    displayTargets.map(({ environment, settings, sources }) => ({
+      label: environment.label,
+      overridden: sources.defaultThreadPolicySelection === "project",
       serverConfig: environment.serverConfig,
       selection: settings.defaultThreadPolicySelection,
     })),
@@ -465,32 +470,26 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 {threadType === null ? null : (
                   <SettingsSection
                     title={gt`Default thread type`}
-                    footer={managed("defaultThreadPolicySelection")}
+                    footer={[managed("defaultThreadPolicySelection"), threadType.notice]
+                      .filter(Boolean)
+                      .join(" ")}
                     trailing={
                       pendingWrites === 0 && threadType.mixed ? (
                         <MixedValuesLabel projectSelected={projectSelected} />
                       ) : null
                     }
                   >
-                    {threadType.other === null ? null : (
+                    {threadPolicyDefaultRows(threadType, {
+                      canOperate: canChangeThreadType,
+                      disabled: disabledFor("defaultThreadPolicySelection"),
+                    }).map(({ id, value, ...row }, index) => (
                       <SettingsChoiceRow
-                        label={threadType.other}
-                        selected
-                        disabled
-                        onPress={() => {}}
-                      />
-                    )}
-                    {threadType.options.map((option, index) => (
-                      <SettingsChoiceRow
-                        key={option.id}
-                        label={option.label}
-                        description={option.description}
-                        selected={threadType.selected === option}
-                        separated={index > 0 || threadType.other !== null}
-                        disabled={
-                          !canChangeThreadType || disabledFor("defaultThreadPolicySelection")
-                        }
-                        onPress={() => write({ defaultThreadPolicySelection: option.value })}
+                        key={id}
+                        {...row}
+                        separated={index > 0}
+                        onPress={() => {
+                          if (value !== undefined) write({ defaultThreadPolicySelection: value });
+                        }}
                       />
                     ))}
                   </SettingsSection>

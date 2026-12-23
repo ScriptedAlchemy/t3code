@@ -46,6 +46,7 @@ import {
   planThreadDeletion,
   threadOwnedAttachmentIds,
 } from "../orchestration-v2/ThreadDeletion.ts";
+import { causedByProjectStillUsed } from "../orchestration-v2/RemovalGuards.ts";
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverrideKeys } from "../provider/ProjectSettingsOverrideSweep.ts";
@@ -957,10 +958,18 @@ export const make = Effect.gen(function* () {
       }
 
       const isFirstDelete = existing.value.deletedAt === null;
-      if (isFirstDelete) {
-        yield* deleteChildThreads(input);
-      }
-      yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
+      const deleteProjectRow = commit({
+        type: "project.delete",
+        commandId: input.commandId,
+        projectId,
+      });
+      yield* isFirstDelete
+        ? deleteChildThreads(input).pipe(
+            Effect.andThen(deleteProjectRow),
+            // A thread that joined after the listing refuses the commit, so list again.
+            Effect.retry({ while: causedByProjectStillUsed, times: 3 }),
+          )
+        : deleteProjectRow;
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);
       }

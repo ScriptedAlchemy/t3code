@@ -4,15 +4,14 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as Console from "effect/Console";
 import * as Command from "effect/cli/Command";
 import type { UiPluginSelection } from "@t3tools/plugin-api/ui-release";
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
+import { composerLayoutRelease, draftActionRelease } from "../apps/web/test/uiReleases.ts";
 
 export const packagedComposerSelection = (): UiPluginSelection => ({
   format: 1,
   selectedReplacement: "t3/composer-layout/compact",
   plugins: [
-    { enabled: true, release: composerLayoutRelease() },
-    { enabled: true, release: draftActionRelease() },
+    { enabled: true, release: composerLayoutRelease },
+    { enabled: true, release: draftActionRelease },
   ],
 });
 

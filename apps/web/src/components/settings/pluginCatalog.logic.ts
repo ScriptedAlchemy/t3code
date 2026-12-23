@@ -47,6 +47,12 @@ export function pluginSource(catalog: PluginCatalog | null, plugin: PluginCatalo
   return source?.type === "registry" ? source.url || source.name : undefined;
 }
 
+/** Installed from local files, or from a source that is gone or turned off. */
+export function getsNoUpdates(plugin: PluginCatalogEntry) {
+  const source = plugin.installed?.source;
+  return source?.type === "local" || (source?.type === "registry" && source.detached === true);
+}
+
 /** A plugin's version and where it came from. */
 export function pluginOrigin(catalog: PluginCatalog, plugin: PluginCatalogEntry) {
   return [

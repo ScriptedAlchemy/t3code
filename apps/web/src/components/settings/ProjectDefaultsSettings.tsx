@@ -113,6 +113,8 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const operable = useEnvironmentsWithScope(connectedEnvironments, AuthOrchestrationOperateScope);
   const threadType = threadPolicyDefaultChoice(
     targets.map((candidate) => ({
+      label: candidate.label,
+      overridden: candidate.sources.defaultThreadPolicySelection === "project",
       serverConfig: environments.find(
         (environment) => environment.environmentId === candidate.environmentId,
       )?.serverConfig,
@@ -299,6 +301,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
           ? gt`The kind of agent thread new threads in this project start as.`
           : gt`The kind of agent thread new threads start as. Projects can override it.`
       }
+      status={threadType.notice}
       resetAction={
         !isProjectScope && (threadType.mixed || threadType.selected?.id !== "builtin") ? (
           <SettingResetButton
@@ -315,8 +318,12 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             if (option) updateSettings({ defaultThreadPolicySelection: option.value });
           }}
         >
-          <SelectTrigger size="sm" aria-label={gt`Default thread type`}>
-            <SelectValue>
+          <SelectTrigger
+            size="sm"
+            aria-label={gt`Default thread type`}
+            className="@min-[32rem]/settings-row:max-w-72"
+          >
+            <SelectValue className="my-0.5 whitespace-normal wrap-anywhere">
               {threadType.mixed
                 ? gt({ context: "values differ across targets" })`Mixed`
                 : (threadType.selected?.label ?? threadType.other)}
