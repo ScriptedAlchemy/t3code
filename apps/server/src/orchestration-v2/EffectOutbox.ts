@@ -519,11 +519,14 @@ export interface EffectOutboxV2Shape {
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
-  /** Steers whose delivery has no outcome yet, without those waiting for policy admission if asked. */
-  readonly listUnsettledSteers: (input: {
-    readonly threadId?: ThreadId;
-    readonly exceptPolicyWaits?: boolean;
-  }) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
+  /** Discover owners without decoding another thread's potentially damaged request. */
+  readonly listUnsettledSteerThreadIds: () => Effect.Effect<
+    ReadonlyArray<ThreadId>,
+    EffectOutboxError
+  >;
+  readonly listUnsettledSteers: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
@@ -1072,14 +1075,26 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
+      listUnsettledSteerThreadIds: Effect.fn("EffectOutbox.listUnsettledSteerThreadIds")(() =>
+        sql<{ readonly thread_id: ThreadId }>`
+          SELECT DISTINCT thread_id FROM orchestration_v2_effect_outbox
+          WHERE status IN ('pending', 'running') AND effect_type = 'provider-turn.steer'
+            AND (${policyAdmissionState(true)}) IS NULL
+        `.pipe(
+          Effect.map((rows) => rows.map((row) => row.thread_id)),
+          Effect.mapError(
+            (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
+          ),
+        ),
+      ),
       listUnsettledSteers: Effect.fn("EffectOutbox.listUnsettledSteers")(
-        function* ({ threadId, exceptPolicyWaits }) {
+        function* (threadId) {
           const rows = yield* sql<EffectRow>`
             SELECT * FROM orchestration_v2_effect_outbox
             WHERE status IN ('pending', 'running')
               AND effect_type = 'provider-turn.steer'
-              ${threadId === undefined ? sql`` : sql`AND thread_id = ${threadId}`}
-              ${exceptPolicyWaits ? sql`AND (${policyAdmissionState(true)}) IS NULL` : sql``}
+              AND thread_id = ${threadId}
+              AND (${policyAdmissionState(true)}) IS NULL
             ORDER BY created_at ASC, effect_id ASC
           `;
           return yield* decodeRows("list-unsettled-steers", rows);
@@ -1261,7 +1276,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           WHERE status IN ('pending', 'running')
             AND (${policyAdmissionState(true)}) IS NULL
             AND (
-              effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
+              -- Only settleSteersAfterProcessLoss can retire a steer, in the same
+              -- transaction as its outcome. Leave failed settlements recoverable.
+              (effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)} AND effect_type <> 'provider-turn.steer')
               OR (
                 effect_type = 'plugin.task' AND json_valid(payload_json)
                 AND json_extract(payload_json, '$.policy.recovery') = 'process-bound'

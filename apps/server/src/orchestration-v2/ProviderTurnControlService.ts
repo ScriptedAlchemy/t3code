@@ -1092,7 +1092,12 @@ export const layer: Layer.Layer<
                 attemptId: loaded.providerTurn.runAttemptId,
               }))
             )
-              return;
+              return yield* new ProviderTurnControlError({
+                threadId: input.threadId,
+                operation: "steer",
+                providerTurnId: input.providerTurnId,
+                steerDeclined: true,
+              });
             return yield* session.steerTurn({
               threadId: input.threadId,
               runId: run.id,

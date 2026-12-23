@@ -913,7 +913,7 @@ export const make = Effect.gen(function* () {
             updatedAt: now,
             type: "system_notice",
             message: uncertainPrompt
-              ? `Resend your message if the agent does not act on it. The connection failed before the agent confirmed it, so it was not sent again: "${uncertainPrompt.text}"`
+              ? `Resend your message if the agent does not act on it. The agent did not confirm reading it, so it was not sent again: "${uncertainPrompt.text}"`
               : detail,
           },
         });
@@ -1247,21 +1247,30 @@ export const make = Effect.gen(function* () {
     let stoppedSessions = 0;
     let closedRequests = 0;
     let retiredEffects = 0;
-    // Before anything below ends their runs or cancels them.
-    retiredEffects += yield* Effect.all([
-      outbox.listUnsettledSteers({ exceptPolicyWaits: true }),
+    // Settle before anything below ends the run or cancels its work. A failed
+    // transaction leaves this thread intact for the next recovery pass.
+    const [unsettled, open] = yield* Effect.all([
+      outbox.listUnsettledSteerThreadIds(),
       projections.getRecoveryThreadIds("open-steers"),
     ]).pipe(
-      Effect.flatMap(([steers, open]) =>
-        Effect.forEach(new Set([...steers.map((steer) => steer.threadId), ...open]), (threadId) =>
-          eventSink.settleSteersAfterProcessLoss({ threadId, reason: cancelledDetail(trigger) }),
-        ),
-      ),
-      Effect.map((counts) => counts.reduce((total, count) => total + count, 0)),
       Effect.mapError(
         (cause) => new ProviderRuntimeRecoveryError({ operation: "reconcile", cause }),
       ),
     );
+    const failedSettlements = new Set<ThreadId>();
+    for (const threadId of new Set([...unsettled, ...open])) {
+      retiredEffects += yield* eventSink
+        .settleSteersAfterProcessLoss({ threadId, reason: cancelledDetail(trigger) })
+        .pipe(
+          Effect.catch((cause) => {
+            failedSettlements.add(threadId);
+            return Effect.logWarning("Failed to settle steers during recovery", {
+              threadId,
+              cause,
+            }).pipe(Effect.as(0));
+          }),
+        );
+    }
     const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
     const stoppedThisPass = new Map<string, RecoverySession>();
     const grouped = trigger === "shutdown" && threadIds.length > 1;
@@ -1271,6 +1280,7 @@ export const make = Effect.gen(function* () {
       // Read and decide on the writer so shared sessions see earlier updates in this group.
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
+          if (failedSettlements.has(threadId)) continue;
           const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
             Effect.mapError(
               (cause) =>

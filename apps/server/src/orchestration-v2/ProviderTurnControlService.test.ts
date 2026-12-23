@@ -637,6 +637,7 @@ it.effect.each([
 
 it.effect.each([
   "sent",
+  "claim-refused",
   "stale",
   "budget",
   "budget-null-turn-window",
@@ -655,6 +656,7 @@ it.effect.each([
   (mode) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
+      let refuseClaim = mode === "claim-refused";
       const threadId = ThreadId.make("knowledge-steer-thread");
       const projectId = ProjectId.make("knowledge-steer-project");
       const providerSessionId = ProviderSessionId.make("knowledge-steer-session");
@@ -755,7 +757,14 @@ it.effect.each([
             disabledLayer,
             McpAppModelContext.layerEmpty,
             ServerSettings.layerTest(),
-            Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
+            Layer.mock(EventSink.EventSinkV2)({
+              updateSteer: () =>
+                Effect.sync(() => {
+                  const refused = refuseClaim;
+                  refuseClaim = false;
+                  return !refused;
+                }),
+            }),
             ThreadPolicyRegistry.layer,
             Layer.mock(ProjectKnowledge.ProjectKnowledge)({
               nativeDeliveryEstimate: (target) =>
@@ -984,6 +993,14 @@ it.effect.each([
               return yield* Fiber.join(sending);
             })
           : control.steer(input).pipe(Effect.result);
+        if (mode === "claim-refused") {
+          assert.isEmpty(received);
+          assert.equal(receipts[0]?.status, "failed");
+          yield* control.steer(input);
+          assert.lengthOf(received, 1);
+          assert.include(received[0]!, "Use the project-selected test runner.");
+          return;
+        }
         if (mode.includes("replaced")) {
           assert.equal(first._tag, "Success");
           completed = true;

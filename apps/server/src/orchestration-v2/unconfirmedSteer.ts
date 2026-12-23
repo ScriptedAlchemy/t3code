@@ -55,7 +55,9 @@ export function steerUpdates(
     case "next":
       return item.steerUnsent ? [] : [{ ...current, steerUnsent: true, updatedAt: now }];
     case "read":
-      return [{ ...current, status: "completed", completedAt: now, updatedAt: now }];
+      return [
+        { ...current, steerUnsent: false, status: "completed", completedAt: now, updatedAt: now },
+      ];
     case "notice":
       return [
         { ...current, status: "cancelled", completedAt: now, updatedAt: now },
@@ -100,7 +102,7 @@ const unconfirmedSteerNotice = (
   // The action comes first, because a collapsed notice shows only its first line.
   message: input.stopped
     ? `Resend your steer if you still need it. The agent did not confirm reading it before Stop, so it may not have been delivered: "${input.text}"`
-    : `Resend your steer if the agent does not act on it. The connection failed before the agent confirmed it, so it was not sent again: "${input.text}"`,
+    : `Resend your steer if the agent does not act on it. The agent did not confirm reading it, so it was not sent again: "${input.text}"`,
   startedAt: input.now,
   completedAt: input.now,
   updatedAt: input.now,

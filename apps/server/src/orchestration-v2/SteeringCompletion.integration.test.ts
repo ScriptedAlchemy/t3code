@@ -1969,6 +1969,7 @@ it.effect.each(
       const held = phase === "queued" && end === "stop";
       assert.lengthOf(notices, phase === "read" || held ? 0 : 1);
       if (end !== "stop") assert.notInclude(notices[0] ?? "", "before Stop");
+      assert.notInclude(notices[0] ?? "", "The connection failed");
       const item = turnItems.find(
         (item) => item.type === "user_message" && item.messageId === messageId,
       );
