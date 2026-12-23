@@ -808,6 +808,9 @@ jobs:
             app=$(ls -d "$mount"/*.app)
             executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")
             if [[ "${{ inputs.arch }}" == "x64" ]]; then
+              if [[ "$(uname -m)" == arm64 ]]; then
+                check+=(--rosetta)
+              fi
               resources="$app/Contents/Resources"
               lipo "$app/Contents/MacOS/$executable" -verify_arch x86_64
               lipo "$resources/resource-monitor/t3-resource-monitor" -verify_arch x86_64
