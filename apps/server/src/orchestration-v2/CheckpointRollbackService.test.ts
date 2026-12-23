@@ -1239,6 +1239,33 @@ it.layer(layerRollbackHistory.pipe(Layer.provideMerge(SqlitePersistence.layerMem
         ),
     );
 
+    it.effect("records a provider rewind whose file restore failed", () =>
+      Effect.gen(function* () {
+        const restoreError = new CheckpointService.CheckpointRestoreError({
+          scopeId: CheckpointScopeId.make("rollback-history-root"),
+          checkpointId: CheckpointId.make("rollback-history-checkpoint-2"),
+          cause: "checkpoint ref is unavailable",
+        });
+        const deleteStaleRefs = vi.fn(() => Effect.void);
+        const history = yield* seedRollbackHistory({
+          checkpoints: { restore: () => Effect.fail(restoreError), deleteStaleRefs },
+        });
+        const sql = yield* SqlClient.SqlClient;
+
+        assert.equal((yield* Effect.exit(history.rollback(2)))._tag, "Failure");
+
+        assert.deepEqual(history.rollbackCounts, [4]);
+        const runs = yield* sql<{ status: string }>`
+          SELECT status FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${history.threadId} ORDER BY ordinal`;
+        assert.deepEqual(
+          runs.map((run) => run.status),
+          ["completed", "completed", ...Array.from({ length: 5 }, () => "rolled_back")],
+        );
+        assert.equal(deleteStaleRefs.mock.calls.length, 0);
+      }),
+    );
+
     it.effect("rolls back later terminal runs despite obsolete unrelated SQLite payloads", () =>
       Effect.gen(function* () {
         const history = yield* seedRollbackHistory();

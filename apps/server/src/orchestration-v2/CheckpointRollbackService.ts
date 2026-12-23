@@ -503,7 +503,8 @@ export const layer: Layer.Layer<
         rollbackProviderThread.nativeThreadRef?.nativeId == null &&
         providerThreadTurns.length === 0;
       let rolledBackThread = providerThread;
-      if (runsToRollback.length > 0 && !providerNeverStarted) {
+      const providerRewinds = runsToRollback.length > 0 && !providerNeverStarted;
+      if (providerRewinds) {
         const snapshot = yield* session.rollbackThread({
           providerThread: rollbackProviderThread,
           target: rollbackTarget,
@@ -525,9 +526,14 @@ export const layer: Layer.Layer<
               : null,
         };
       }
-      if (restoreFiles) {
-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
-      }
+      const restored = restoreFiles
+        ? yield* Effect.exit(
+            checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] }),
+          )
+        : Exit.void;
+      // The provider already forgot the discarded turns: record that, or a retry rewinds kept
+      // turns and plugins keep counting context told in them as known. Files stay as they were.
+      if (Exit.isFailure(restored) && !providerRewinds) return yield* restored;
       const rootNodesById = new Map(context.rootNodes.map((node) => [node.id, node]));
       // Lock against full-row thread writes that could restore the old native session after rollback.
       yield* threadCommands.withLock(
@@ -689,6 +695,8 @@ export const layer: Layer.Layer<
           );
         }),
       );
+      // Later snapshots stay for a retried file restore.
+      if (Exit.isFailure(restored)) return yield* restored;
 
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
