@@ -38,8 +38,13 @@ export function AddPluginSourceDialog({
   const [step, setStep] = useState<Step>({ kind: "url" });
   const [error, setError] = useState<string | null>(null);
   const busy = api.pending !== null;
+  const registryOnly = api.catalog?.overridden.provider === true;
+  const blocked =
+    registryOnly &&
+    (step.kind === "plugin" || (step.kind === "url" && isProviderReleaseUrl(url.trim())));
 
   const submit = async () => {
+    if (blocked) return;
     setError(null);
     if (step.kind === "url") {
       const address = url.trim();
@@ -96,7 +101,11 @@ export function AddPluginSourceDialog({
                     : gt`Install this plugin?`}
               </DialogTitle>
               <DialogDescription>
-                {step.kind === "url" ? (
+                {registryOnly && step.kind !== "registry" ? (
+                  <T>
+                    Paste a registry address. This server sets provider plugins outside T3 Code.
+                  </T>
+                ) : step.kind === "url" ? (
                   <T>
                     Paste the address of a registry to list its plugins on{" "}
                     <Var>{environmentLabel}</Var>, or a <code>provider.json</code> address to
@@ -158,7 +167,7 @@ export function AddPluginSourceDialog({
                     {error}
                   </p>
                 ) : null}
-                {error && step.kind === "url" ? (
+                {error && step.kind === "url" && !registryOnly ? (
                   <Button
                     type="button"
                     size="xs"
@@ -188,7 +197,7 @@ export function AddPluginSourceDialog({
               >
                 {step.kind === "url" ? gt`Cancel` : gt`Back`}
               </Button>
-              <Button type="submit" disabled={busy || !url.trim()}>
+              <Button type="submit" disabled={busy || blocked || !url.trim()}>
                 {step.kind === "url"
                   ? busy
                     ? gt`Checking…`
