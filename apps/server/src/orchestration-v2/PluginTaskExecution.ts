@@ -25,6 +25,7 @@ import type * as Scope from "effect/Scope";
 import type * as DomainCommit from "../plugins/DomainCommit.ts";
 import {
   ProjectStorageTask,
+  trackCommits,
   unavailableProjectStorage,
 } from "../plugins/FeatureProjectStorageStore.ts";
 import type { FinalizationContributions } from "../plugins/FinalizationContributions.ts";
@@ -184,6 +185,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
             );
             const execution = Effect.gen(function* () {
               let closed = false;
+              const storageCommits = trackCommits();
               const active = Effect.suspend(() =>
                 closed || !registered.isCurrent()
                   ? Effect.succeed(false)
@@ -343,6 +345,8 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                         )
                       : Effect.succeed(false),
                   ),
+                  claimCommit: () =>
+                    !closed && registered.isCurrent() ? storageCommits.claim() : undefined,
                 }),
                 Effect.provideService(FeatureResources, {
                   run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
@@ -396,7 +400,17 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                 Effect.ensuring(
                   Effect.sync(() => {
                     closed = true;
-                  }),
+                  }).pipe(
+                    // No new COMMIT can be claimed now. Turning the plugin off waits for this one.
+                    Effect.andThen(
+                      storageCommits.settledOrStuck(
+                        Effect.logWarning("Plugin task ended before its commit settled", {
+                          pluginId: claim.pluginId,
+                          taskId: claim.taskId,
+                        }),
+                      ),
+                    ),
+                  ),
                 ),
                 Effect.asSome,
                 // Plugins map the refusal to their own errors, so the failure itself cannot show it.

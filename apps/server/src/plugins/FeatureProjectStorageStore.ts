@@ -18,7 +18,9 @@ import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureStateMigrationDeclaration } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -39,6 +41,11 @@ export class ProjectStorageTask extends Context.Service<
     readonly commandId: string;
     readonly projectId: ProjectId;
     readonly isCurrent: Effect.Effect<boolean, FeatureProjectStorageError>;
+    /**
+     * Claims COMMIT for a live attempt, or returns undefined once it has ended. An ending attempt
+     * waits for a claimed commit, so call the result as soon as the transaction is over.
+     */
+    readonly claimCommit: () => (() => void) | undefined;
   }
 >()("t3/plugins/FeatureProjectStorageStore/ProjectStorageTask") {}
 
@@ -50,13 +57,35 @@ export class ProjectStorageWorker extends Context.Service<
     readonly projectId: ProjectId;
     readonly scope: Scope.Scope;
     readonly isCurrent: Effect.Effect<boolean, FeatureProjectStorageError>;
-    /**
-     * Claims COMMIT for a live attempt, or returns undefined once it has ended. An ending attempt
-     * waits for a claimed commit, so call the result as soon as the transaction is over.
-     */
+    /** As for a task. */
     readonly claimCommit: () => (() => void) | undefined;
   }
 >()("t3/plugins/FeatureProjectStorageStore/ProjectStorageWorker") {}
+
+/** How long an ending attempt waits for its own COMMIT before a stuck database stops holding it up. */
+const COMMIT_WAIT = "5 seconds";
+
+/** The latest claimed COMMIT of one owner. Only one transaction can reach COMMIT at a time. */
+export const trackCommits = () => {
+  let latest: Deferred.Deferred<void> | undefined;
+  const settled = Effect.suspend(() =>
+    latest === undefined ? Effect.void : Deferred.await(latest),
+  );
+  return {
+    claim: () => {
+      const settled = Deferred.makeUnsafe<void>();
+      latest = settled;
+      return () => {
+        if (latest === settled) latest = undefined;
+        Deferred.doneUnsafe(settled, Exit.void);
+      };
+    },
+    settled,
+    /** For an ending attempt, once it can claim nothing new. */
+    settledOrStuck: (onStuck: Effect.Effect<void>) =>
+      Effect.timeoutOrElse(settled, { duration: COMMIT_WAIT, orElse: () => onStuck }),
+  };
+};
 
 export interface ProjectStorageSource {
   readonly pluginId: string;
@@ -503,6 +532,29 @@ const make = Effect.gen(function* () {
           return yield* new FeatureProjectStorageError({ reason: "stale" });
         return Object.freeze({ revision, replayed: false });
       });
+      /** Commits for one attempt of a worker or task, which claims its COMMIT. */
+      const commitOwned = (
+        collectionId: string,
+        request: FeatureProjectStorageCommit,
+        attempt: Pick<ProjectStorageTask["Service"], "isCurrent" | "claimCommit">,
+        receipt: { readonly key: string; readonly commandId: string },
+      ) =>
+        Effect.suspend(() => {
+          let settle: (() => void) | undefined;
+          return sql
+            .withTransaction(
+              commitPrepared(collectionId, request, {
+                ...receipt,
+                isCurrent: attempt.isCurrent,
+                claimCommit: () => (settle = attempt.claimCommit()) !== undefined,
+              }),
+            )
+            .pipe(
+              Effect.ensuring(Effect.sync(() => settle?.())),
+              leaveOnInterrupt,
+              Effect.mapError(normalizeError),
+            );
+        });
       const commit = Effect.fn("FeatureProjectStorage.commit")(function* (
         collectionId: string,
         input: FeatureProjectStorageCommit,
@@ -526,21 +578,10 @@ const make = Effect.gen(function* () {
           )
             return yield* new FeatureProjectStorageError({ reason: "read-only" });
           const worker = access.value;
-          let settle: (() => void) | undefined;
-          return yield* sql
-            .withTransaction(
-              commitPrepared(collectionId, request, {
-                key: canonicalJson(["worker", worker.workerId]),
-                commandId: canonicalJson(["worker", worker.workerId, request.mutationId]),
-                isCurrent: worker.isCurrent,
-                claimCommit: () => (settle = worker.claimCommit()) !== undefined,
-              }),
-            )
-            .pipe(
-              Effect.ensuring(Effect.sync(() => settle?.())),
-              leaveOnInterrupt,
-              Effect.mapError(normalizeError),
-            );
+          return yield* commitOwned(collectionId, request, worker, {
+            key: canonicalJson(["worker", worker.workerId]),
+            commandId: canonicalJson(["worker", worker.workerId, request.mutationId]),
+          });
         }
         const access = yield* Effect.serviceOption(ProjectStorageTask);
         if (
@@ -553,15 +594,10 @@ const make = Effect.gen(function* () {
         )
           return yield* new FeatureProjectStorageError({ reason: "read-only" });
         const task = access.value;
-        return yield* sql
-          .withTransaction(
-            commitPrepared(collectionId, request, {
-              key: `task:${task.taskId}`,
-              commandId: task.commandId,
-              isCurrent: task.isCurrent,
-            }),
-          )
-          .pipe(Effect.mapError(normalizeError));
+        return yield* commitOwned(collectionId, request, task, {
+          key: `task:${task.taskId}`,
+          commandId: task.commandId,
+        });
       });
       const compileWrites: ProjectStorageBinding["compileWrites"] = (writes, owner) => {
         if (new Set(writes.map((write) => write.collectionId)).size !== writes.length)
