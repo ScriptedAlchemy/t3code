@@ -33,6 +33,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import { pluginWriteError } from "./pluginArtifactStore.ts";
 import { readCompanionCatalog } from "./companionCatalog.ts";
 import { readRemoteCompanionFile, readRemotePluginFile } from "./remoteFeatureCompanion.ts";
 
@@ -100,7 +101,14 @@ const loadSaved = Effect.fn("PluginRegistries.loadSaved")(function* (file: strin
             })
           : Effect.fail(error),
     }),
-    Effect.mapError((cause) => fail(`Cannot read the saved plugin registries in ${file}.`, cause)),
+    Effect.mapError((cause) =>
+      fail(
+        cause._tag === "SchemaError"
+          ? "The server’s plugin-registries.json file is invalid. Repair it or restore a backup and try again."
+          : "Cannot read plugin-registries.json. Check file permissions on the server and try again.",
+        cause,
+      ),
+    ),
   );
 });
 
@@ -204,7 +212,11 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => acquireServiceSelectionLock(file),
-          catch: (cause) => fail("Another change to the plugin registries is running.", cause),
+          catch: (cause) =>
+            pluginWriteError(
+              "Another change to the plugin registries is running. Try again when it is done.",
+              cause,
+            ),
         }),
         (release) =>
           Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
@@ -214,7 +226,12 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       if (next === saved) return;
       yield* encodeSaved(next).pipe(
         Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
-        Effect.mapError((cause) => fail("Cannot save the plugin registries.", cause)),
+        Effect.mapError((cause) =>
+          pluginWriteError(
+            "Cannot save the plugin registries. Check the server’s plugin-registries.json file and try again.",
+            cause,
+          ),
+        ),
       );
     },
     Effect.scoped,

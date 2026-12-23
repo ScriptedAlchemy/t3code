@@ -3,38 +3,29 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import {
-  ProviderInstallationError,
-  readFeatureDistribution,
-} from "@t3tools/plugin-api/installation";
-import * as Digest from "effect/crypto/Digest";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { readRemotePluginFile } from "../apps/server/src/plugins/remoteFeatureCompanion.ts";
+import { readFeatureDistribution } from "@t3tools/plugin-api/installation";
+import { localDistribution } from "../apps/server/src/plugins/pluginDistribution.ts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Command from "effect/cli/Command";
 
-// Registry pins cover lock.json. Verify the archive separately before extracting it.
 const fixtures = [
   {
     name: "composer-layout",
-    releaseId: "composer-layout-v2",
-    pin: "dae62a717c00bac1676b880b1a4692918ac15fe59fd61fc67093f5bb874e0708",
-    archiveSha256: "1f2292aaac623a4257812a1a0a57de789ac5f2823b0ae1ad0a16dfda80ea8aa7",
+    releaseId: "composer-layout-v3",
+    pin: "ed42f7ef82ed2c0239b7b98d7b50d74a115bf2f9f880c16d0bc8b277fb9df385",
   },
   {
     name: "draft-action",
-    releaseId: "draft-action-v1",
-    pin: "1cb4c8da7cc769b3253d329f172b90386aca05c2a59fa900a0bf98e00b5b2575",
-    archiveSha256: "dc510e05b5f3197cdac1e2c7606c1b2de32ced4e58a10d639c159bd951e3d4c8",
+    releaseId: "draft-action-v2",
+    pin: "f08bb943169d41505cedd843dc1d34c6f9fecf8616675e2dbbe579ddfa3d40ca",
   },
   {
     name: "follow",
-    releaseId: "follow-v1",
-    pin: "f5c93ad5d1adb47a37dbbecf040ca489bed92553786889c3faa921ce9f079831",
-    archiveSha256: "610d603410193add45475745c4ddbbd3b515f34b96e8042f3c9c1e8e13466f89",
+    releaseId: "follow-v2",
+    pin: "66a239ec8b01833a22cdee5d399b02b2ede54d399903a450968533b89259392b",
   },
 ];
 
@@ -48,28 +39,13 @@ export const stageComposerFederation = Effect.fn("stageComposerFederation")(func
     directory: destinationRoot,
     prefix: ".composer-stage-",
   });
-  const digest = yield* Digest.Digest;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  for (const { name, releaseId, pin, archiveSha256 } of fixtures) {
-    const url = new URL(
-      `https://scriptedalchemy.github.io/t3-plugins/${name}/${releaseId}/${pin.slice(0, 12)}/${name}.tar.gz`,
+  for (const { name, releaseId, pin } of fixtures) {
+    const directory = yield* localDistribution(
+      `https://scriptedalchemy.github.io/t3-plugins/${name}/${releaseId}/${pin.slice(0, 12)}/package/`,
+      pin,
     );
-    const bytes = yield* readRemotePluginFile(url, 8 * 1024 * 1024);
-    if ((yield* digest.digestHex(Digest.sha256, bytes)) !== archiveSha256) {
-      return yield* new ProviderInstallationError({
-        problem: `Unexpected archive digest for ${name}.`,
-      });
-    }
-    const archive = path.join(temporary, name + ".tar.gz");
-    yield* fs.writeFile(archive, bytes);
-    const status = yield* spawner.exitCode(
-      ChildProcess.make("tar", ["-xzf", archive, "-C", temporary]),
-    );
-    if (status !== 0)
-      return yield* new ProviderInstallationError({ problem: `Cannot unpack ${name}.` });
-    const directory = path.join(temporary, name);
     const { inventorySha256 } = yield* readFeatureDistribution(directory, pin);
-    yield* fs.rename(
+    yield* fs.copy(
       path.join(directory, "installed", inventorySha256, "files/web"),
       path.join(temporary, name + ".web"),
     );

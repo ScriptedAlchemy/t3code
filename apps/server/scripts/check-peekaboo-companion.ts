@@ -2,7 +2,6 @@
 
 // oxlint-disable effecttsgo/node-builtin-import -- This isolated package check replaces the remote's CLI boundary before loading it.
 import * as NodeAssert from "node:assert/strict";
-import * as NodeUtil from "node:util";
 import * as NodeEvents from "node:events";
 import * as NodeModule from "node:module";
 import * as NodeFSP from "node:fs/promises";
@@ -259,8 +258,8 @@ const stores = Layer.mergeAll(
 const check = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v1/0f9044cc4e32/";
-  const pin = "0f9044cc4e32afb9085bfafc725e90b6a60ea470e23ee4b71f0119a859e98101";
+  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
+  const pin = "c6aa32b79eb702e4b68012040986896a9297c5d7926b413b0dd8f8802c1e61b8";
   const digest = yield* Digest.Digest;
   yield* Effect.gen(function* () {
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
@@ -922,8 +921,6 @@ if (import.meta.main) {
     cli(executable, args, options).then(({ stdout }) => finish(null, stdout), finish);
     return child;
   };
-  // Published v1 uses promisified execFile directly, before the shell guard was added.
-  NodeAssert.ok(Reflect.set(fixture, NodeUtil.promisify.custom, cli));
   NodeAssert.ok(Reflect.set(childProcess, "execFile", fixture));
   const os: typeof import("node:os") = NodeModule.createRequire(import.meta.url)("node:os");
   NodeAssert.ok(Reflect.set(os, "platform", () => "darwin"));

@@ -52,7 +52,7 @@ export const peekabooRelease = {
   format: 29,
   ...featureHostCompatibility,
   pluginId: "t3/peekaboo",
-  releaseId: "peekaboo-v1",
+  releaseId: "peekaboo-v2",
   operations: peekabooOperations.map(({ localId, version, scope, access }) => ({
     localId,
     version,
@@ -142,7 +142,7 @@ export const tlaRelease = {
   format: 29,
   ...featureHostCompatibility,
   pluginId: "t3/tla-ts",
-  releaseId: "tla-ts-v1",
+  releaseId: "tla-ts-v3",
   operations: [
     { localId: resultsOperation.localId, version: "1", scope: "thread", access: "read" },
   ],

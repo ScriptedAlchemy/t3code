@@ -985,9 +985,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(
       Layer.unwrap(
         Effect.map(
-          ServerConfig.ServerConfig,
-          ({ stateDir, providerActivation, featureActivation }) =>
+          Effect.all([ServerConfig.ServerConfig, PeekabooAccess.PeekabooAccess]),
+          ([{ stateDir, providerActivation, featureActivation }, access]) =>
             PluginCatalog.layer(stateDir, {
+              companionDisabled: access.companionDisabled,
               provider: providerActivation,
               feature: featureActivation,
             }).pipe(

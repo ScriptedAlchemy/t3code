@@ -52,6 +52,7 @@ import {
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentQueryAtomFamily,
+  createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
@@ -1349,6 +1350,29 @@ export function createServerEnvironmentAtoms<R, E>(
       return `${get(mcpGatewayRevision(environmentId))}\n${addresses}`;
     }),
   );
+  const pluginCatalog = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:plugin-catalog",
+    tag: WS_METHODS.serverListPlugins,
+    execute: (input) => requestGuarded(WS_METHODS.serverListPlugins, input),
+    // Accounts start and stop using a plugin in Providers, and a change here names them first.
+    staleTimeMs: 0,
+  });
+  const pluginSettings = createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:plugin-settings",
+    tag: WS_METHODS.serverReadPluginSettings,
+    execute: (input) => requestGuarded(WS_METHODS.serverReadPluginSettings, input),
+  });
+  /** Settles with the new answer, so a finished change never shows beside the old state. */
+  const reread = <A, E>(
+    registry: AtomRegistry.AtomRegistry,
+    query: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  ) =>
+    Effect.suspend(() => {
+      registry.refresh(query);
+      return AtomRegistry.getResult(registry, query, { suspendOnWaiting: true });
+    }).pipe(Effect.ignore);
+  const rereadPluginCatalog = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    reread(registry, pluginCatalog({ environmentId, input: {} }));
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
   const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
@@ -2019,25 +2043,29 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:manage-peekaboo-access",
       tag: WS_METHODS.serverManagePeekabooAccess,
     }),
-    manageProviderPlugins: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:manage-provider-plugins",
-      tag: WS_METHODS.serverManageProviderPlugins,
-    }),
-    listPlugins: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:list-plugins",
+    pluginCatalog,
+    /** Reads every registry again. `pluginCatalog` has the answer once this settles. */
+    refreshPlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:refresh-plugins",
       tag: WS_METHODS.serverListPlugins,
+      onSuccess: ({ environmentId }, registry) => rereadPluginCatalog(registry, environmentId),
     }),
     changePlugins: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:change-plugins",
       tag: WS_METHODS.serverChangePlugins,
+      onSuccess: ({ environmentId, input }, registry) =>
+        input.action === "previewRegistry" || input.action === "previewRollback"
+          ? Effect.void
+          : rereadPluginCatalog(registry, environmentId),
     }),
-    readPluginSettings: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:read-plugin-settings",
-      tag: WS_METHODS.serverReadPluginSettings,
-    }),
+    pluginSettings,
     changePluginSettings: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:change-plugin-settings",
       tag: WS_METHODS.serverChangePluginSettings,
+      onSuccess: ({ environmentId, input: { action, pluginId } }, registry) =>
+        action === "test"
+          ? Effect.void
+          : reread(registry, pluginSettings({ environmentId, input: { pluginId } })),
     }),
     prepareAcpRegistryAgent: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:prepare",

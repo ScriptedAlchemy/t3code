@@ -17,17 +17,17 @@ function release(
   };
 }
 
-export const composerLayoutRelease = release("composer-layout", "composer-layout-v2", [
+export const composerLayoutRelease = release("composer-layout", "composer-layout-v3", [
   { localId: "plain-editor", kind: "composer.editor", order: 0 },
   { localId: "frame", kind: "decorator", order: 10 },
   { localId: "compact", kind: "replacement", order: 0, slots: ["controls", "toolbar"] },
 ]);
 
-export const draftActionRelease = release("draft-action", "draft-action-v1", [
+export const draftActionRelease = release("draft-action", "draft-action-v2", [
   { localId: "insert", kind: "toolbar", order: 10 },
   { localId: "validate", kind: "composer.intent.validate", order: 10, required: true },
 ]);
 
-export const followRelease = release("follow", "follow-v1", [
+export const followRelease = release("follow", "follow-v2", [
   { localId: "pane", kind: "workspace.panel", order: 20, title: "Follow" },
 ]);

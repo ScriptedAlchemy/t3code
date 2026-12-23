@@ -11,20 +11,20 @@ const guards = [
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_ACTS_PAST_LATER_WORK"],
     property: "stopReachesSource",
-    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+    steps: ["commitStop(TRUE,FALSE)", "sendLaterWork", "runCleanup"],
   },
   {
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_INTERRUPTS_SOURCE"],
     property: "stopReachesSource",
-    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+    steps: ["commitStop(TRUE,FALSE)", "sendLaterWork", "runCleanup"],
   },
   {
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_MARKS_SETTLED_SOURCE"],
     property: "stoppedSourceCannotDelegate",
     steps: [
-      "commitStop",
+      "commitStop(TRUE,FALSE)",
       "sendLaterWork",
       "completeSource",
       "reportBackgroundWork",
@@ -37,13 +37,19 @@ const guards = [
     model: "delegated-stop.tla.ts",
     off: ["STOP_MARKS_REMOTE_SOURCE", "CLEANUP_MARKS_SETTLED_SOURCE"],
     property: "stoppedSourceCannotDelegate",
-    steps: ["commitStop", "sendLaterWork", "completeSource", "runCleanup", "followUpRemotely"],
+    steps: [
+      "commitStop(TRUE,TRUE)",
+      "sendLaterWork",
+      "completeSource",
+      "runCleanup",
+      "followUpRemotely",
+    ],
   },
   {
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_REQUIRES_SCOPE"],
     property: "laterWorkIsUntouched",
-    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+    steps: ["commitStop(FALSE,FALSE)", "sendLaterWork", "runCleanup"],
   },
   {
     model: "stop-retry.tla.ts",
@@ -96,13 +102,13 @@ const guards = [
     model: "summary-opt-out.tla.ts",
     off: ["CHECKS_BEFORE_CALL"],
     property: "callsOnlyWhileOn",
-    steps: ["startPass", "setSummaries", "callModel"],
+    steps: ["startPass", "setSummaries(FALSE)", "callModel"],
   },
   {
     model: "summary-opt-out.tla.ts",
     off: ["CHECKS_BEFORE_SAVE"],
     property: "savesOnlyWhileOn",
-    steps: ["startPass", "callModel", "setSummaries", "receiveReply", "saveSummary"],
+    steps: ["startPass", "callModel", "setSummaries(FALSE)", "receiveReply(TRUE)", "saveSummary"],
   },
 ];
 
@@ -139,7 +145,7 @@ it.effect("this repository's models all pass, and each fails once a guarded rule
         const { violation } = yield* Effect.promise(() => verify(file, mutant));
         expect(violation?.name, off.join()).toBe(property);
         expect(
-          violation?.trace.slice(1).map((step) => step.action),
+          violation?.trace.slice(1).map((step) => step.label?.split(" line ")[0] ?? step.action),
           off.join(),
         ).toEqual(steps);
       }
