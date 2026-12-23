@@ -251,7 +251,11 @@ it.effect.each(["purged", "kept"] as const)(
         const sql = yield* SqlClient.SqlClient;
         const ledger = yield* Dispatches.make;
         const now = yield* DateTime.now;
-        const midnight = DateTime.startOf(DateTime.add(now, { days: 1 }), "day");
+        // The limit follows the machine's own day.
+        const midnight = DateTime.startOf(
+          DateTime.setZone(DateTime.add(now, { days: 1 }), DateTime.zoneMakeLocal()),
+          "day",
+        );
         yield* TestClock.setTime(DateTime.toEpochMillis(midnight) - 1_000);
         // Another call already used the new day's only call.
         const other = sql`INSERT INTO t3_feature_provider_dispatches (dispatch_id, task_id,
