@@ -66,6 +66,9 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
     return provider ? deriveProviderInstanceEntry(provider).displayName : name;
   };
   const canChange = useAtomValue(serverEnvironment.changePlugins.permissionAtom(environmentId));
+  const canChangeSettings = useAtomValue(
+    serverEnvironment.changePluginSettings.permissionAtom(environmentId),
+  );
   const refresh = useAtomCommand(serverEnvironment.refreshPlugins, { reportFailure: false });
   const change = useAtomCommand(serverEnvironment.changePlugins, { reportFailure: false });
   const toResult = useCommandResult();
@@ -91,6 +94,7 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
     retry: query.refresh,
     isLoading: query.isPending,
     canChange,
+    canChangeSettings,
     /** The change in flight, so its control can show progress and the others can wait. */
     pending,
     checkForUpdates: () => run("refresh", refresh({ environmentId, input: { refresh: true } })),

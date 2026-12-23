@@ -15685,6 +15685,7 @@
   "e62cedcbcdbafc75": "Management key",
   "f1b3d0634ec035cb": "Label (optional)",
   "b35256ca61016104": "Add source",
+  "166240ed155efa18": "Paste a registry address. This server sets provider plugins outside T3 Code.",
   "52814dd6f7d0a15c": "Add hub",
   "27b770d3402abfa2": "Advanced",
   "2f0c483a5aea8b35": "Artwork",
@@ -24971,6 +24972,7 @@
   "bd2be494b5da8bae": "Roll back provider plugins",
   "75e83ec1bf2d15a1": "Roll back app plugins",
   "547f8d12b12244c7": "No plugins yet. Install one from the list below.",
+  "38323dafff7d21f9": "No plugins installed.",
   "13ac2fbb458c0977": [
     "Some plugins may be missing because",
     " ",
@@ -24984,6 +24986,7 @@
   "24cada65426a0921": "No plugins match your search.",
   "f1a065bd59e1b9d1": "Nothing else to install from your sources.",
   "d1e66e25f20838ea": "Turn on a source below to see plugins you can install.",
+  "2c89e66a52ff2d70": "No sources are enabled.",
   "d8ad38c1c8f74552": [
     "Where ",
     {

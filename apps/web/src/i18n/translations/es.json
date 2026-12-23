@@ -15873,6 +15873,7 @@
   "e62cedcbcdbafc75": "Clave de gestión",
   "f1b3d0634ec035cb": "Etiqueta (opcional)",
   "b35256ca61016104": "Añadir origen",
+  "166240ed155efa18": "Pega la dirección de un registro. En este servidor, los plugins de proveedores se configuran fuera de T3 Code.",
   "52814dd6f7d0a15c": "Añadir hub",
   "27b770d3402abfa2": "Avanzado",
   "2f0c483a5aea8b35": "Ilustración",
@@ -25287,6 +25288,7 @@
   "bd2be494b5da8bae": "Revertir plugins de proveedor",
   "75e83ec1bf2d15a1": "Revertir plugins de la app",
   "547f8d12b12244c7": "Aún no hay plugins. Instala uno de la lista de abajo.",
+  "38323dafff7d21f9": "No hay plugins instalados.",
   "13ac2fbb458c0977": [
     "Puede que falten plugins porque no se pudo leer ",
     {
@@ -25299,6 +25301,7 @@
   "24cada65426a0921": "Ningún plugin coincide con tu búsqueda.",
   "f1a065bd59e1b9d1": "No hay nada más que instalar de tus fuentes.",
   "d1e66e25f20838ea": "Activa una fuente abajo para ver los plugins que puedes instalar.",
+  "2c89e66a52ff2d70": "No hay fuentes activadas.",
   "d8ad38c1c8f74552": [
     "Dónde busca ",
     {

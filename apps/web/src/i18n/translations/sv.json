@@ -15798,6 +15798,7 @@
   "e62cedcbcdbafc75": "Hanteringsnyckel",
   "f1b3d0634ec035cb": "Etikett (valfritt)",
   "b35256ca61016104": "Lägg till källa",
+  "166240ed155efa18": "Klistra in adressen till ett register. På den här servern konfigureras leverantörsplugin utanför T3 Code.",
   "52814dd6f7d0a15c": "Lägg till hubb",
   "27b770d3402abfa2": "Avancerat",
   "2f0c483a5aea8b35": "Grafik",
@@ -25112,6 +25113,7 @@
   "bd2be494b5da8bae": "Återställ leverantörsplugins",
   "75e83ec1bf2d15a1": "Återställ appplugins",
   "547f8d12b12244c7": "Inga plugins än. Installera ett från listan nedan.",
+  "38323dafff7d21f9": "Inga plugin är installerade.",
   "13ac2fbb458c0977": [
     "Vissa plugins kan saknas eftersom ",
     {
@@ -25124,6 +25126,7 @@
   "24cada65426a0921": "Inga plugins matchar din sökning.",
   "f1a065bd59e1b9d1": "Det finns inget mer att installera från dina källor.",
   "d1e66e25f20838ea": "Slå på en källa nedan för att se plugins du kan installera.",
+  "2c89e66a52ff2d70": "Inga källor är aktiverade.",
   "d8ad38c1c8f74552": [
     "Där ",
     {
