@@ -5,6 +5,16 @@ import * as Hex from "effect/encoding/Hex";
 
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
+/**
+ * The scope that owns a retry. A restarted provider gets a new session, so a thread's agent retries
+ * as its thread; keyed by session, the retry would do the work again. Use this only where a replay
+ * is compared with its first request: an agent may pick the same key again in a later session.
+ */
+export const retryOwner = <Scope extends McpInvocationScope>(scope: Scope): Scope =>
+  scope.thread === undefined
+    ? scope
+    : { ...scope, requestNamespace: `thread:${scope.thread.threadId}` };
+
 const encodeParts = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 /** Provider credentials change on restart; the caller's thread owns its retry keys. */

@@ -417,4 +417,26 @@ describe("an agent's request key", () => {
       assert.deepEqual(yield* textsOf(ThreadId.make(id)), ["From the UI"]);
     }).pipe(Effect.provide(makeLayer())),
   );
+
+  it.effect("a thread agent's retry after its provider restarts repeats nothing", () =>
+    Effect.gen(function* () {
+      const { call, threadId, userSend, state, textsOf } = yield* setup();
+      const before = threadAgent("session-1");
+      const after = threadAgent("session-2");
+      const sent = yield* call("t3_thread_send", { message: "Once" }, before);
+      const resent = yield* call("t3_thread_send", { message: "Once" }, after);
+      assert.deepEqual(yield* textsOf(threadId), ["Once"]);
+      assert.deepEqual(resent.value, sent.value);
+      refused(yield* call("t3_thread_send", { message: "Another" }, after), different);
+
+      const stop = { stop: true };
+      const stopped = yield* call("t3_thread_interrupt", stop, before);
+      assert.equal(stopped.value.status, "interrupt_requested", stopped.text);
+      yield* userSend("Working again");
+      yield* call("t3_thread_interrupt", stop, after);
+      assert.equal((yield* state).runs.at(-1)!.status, "starting");
+      // Another thread's agent, or a client, never shares these keys.
+      accepted(yield* call("t3_thread_send", { message: "From a client" }, client));
+    }).pipe(Effect.provide(makeLayer())),
+  );
 });

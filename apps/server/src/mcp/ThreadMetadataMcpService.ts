@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
+import { retryOwner } from "./requestIdentity.ts";
 import { threadNotFound } from "./threadAccess.ts";
 
 export class ThreadMetadataMcpService extends Context.Service<
@@ -153,7 +154,7 @@ const make = Effect.gen(function* () {
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
     const updateCommandId = commandId({
-      scope,
+      scope: retryOwner(scope),
       threadId,
       action: input.action,
       requestKey,

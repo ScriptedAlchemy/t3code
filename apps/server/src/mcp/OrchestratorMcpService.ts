@@ -133,6 +133,7 @@ import {
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
+import { retryOwner } from "./requestIdentity.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -4327,8 +4328,9 @@ const make = Effect.gen(function* () {
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
+      const owner = retryOwner(scope);
       const messageId = stableOperationMessageId({
-        scope,
+        scope: owner,
         requestKey: key,
         operation: "thread-send",
       });
@@ -4336,7 +4338,7 @@ const make = Effect.gen(function* () {
         .sendToThread({
           projectId: target.thread.projectId,
           commandId: stableCommandId({
-            scope,
+            scope: owner,
             requestKey: key,
             operation: "thread-send",
           }),
@@ -4453,10 +4455,15 @@ const make = Effect.gen(function* () {
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       const key = yield* requestKey(input.clientRequestId);
+      const owner = retryOwner(scope);
       // A peer from before `stop` drops it when decoding, so it interrupts
       // the run instead, as this call did then.
       if (input.stop === true) {
-        const commandId = stableCommandId({ scope, requestKey: key, operation: "thread-stop" });
+        const commandId = stableCommandId({
+          scope: owner,
+          requestKey: key,
+          operation: "thread-stop",
+        });
         const reason = agentStopReason(input.reason);
         // The cause goes to the log; the caller learns only that the stop failed.
         const stopFailed = (error: unknown) => {
@@ -4543,7 +4550,7 @@ const make = Effect.gen(function* () {
         .interruptThread({
           projectId: target.thread.projectId,
           commandId: stableCommandId({
-            scope,
+            scope: owner,
             requestKey: key,
             operation: "thread-interrupt",
           }),

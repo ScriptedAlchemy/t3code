@@ -23,6 +23,7 @@ import {
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
+import { retryOwner } from "../../requestIdentity.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
 const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
@@ -35,7 +36,7 @@ const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
     return { commandId, messageId: MessageId.make(commandId) };
   }
   const commandId = stableCommandId({
-    scope,
+    scope: retryOwner(scope),
     requestKey: input.clientRequestId,
     operation: "thread-send-attachments",
   });
