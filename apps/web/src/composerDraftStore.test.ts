@@ -842,13 +842,14 @@ describe("composerDraftStore context persistence", () => {
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
 
-    describe("with a sent /side message", () => {
-      const ids = {
-        targetThreadId: ThreadId.make("side-chat"),
+    describe("with a saved send", () => {
+      const delivery = {
+        threadId: ThreadId.make("side-chat"),
         forkCommandId: CommandId.make("fork"),
         commandId: CommandId.make("command"),
         messageId: MessageId.make("message"),
       };
+      const sent = { kind: "side-chat", deliveries: [delivery] } as const;
       const settings = {
         runtimeMode: "approval-required",
         interactionMode: "plan",
@@ -859,9 +860,20 @@ describe("composerDraftStore context persistence", () => {
         vi.resetModules();
         return import("./composerDraftStore");
       };
+      type StoreModule = Awaited<ReturnType<typeof openModule>>;
+      const sendsOf = ({ selectSavedSends, useComposerDraftStore }: StoreModule) =>
+        selectSavedSends(threadRef)(useComposerDraftStore.getState());
+      const draftOf = ({ useComposerDraftStore }: StoreModule) =>
+        useComposerDraftStore.getState().getComposerDraft(threadRef);
+      const show = (tab: StoreModule) =>
+        expect(tab.showSavedSend(threadRef, sendsOf(tab)[0]!)).toBe(true);
+      const hearStorage = () =>
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
+        );
       const send = (store: DraftActions) => {
         store.setPrompt(threadRef, "/side why?");
-        store.clearComposerContent(threadRef, { sideMessage: { ...ids, settings } });
+        store.clearComposerContent(threadRef, { savedSend: { ...sent, settings } });
       };
       const flush = () => vi.advanceTimersByTimeAsync(300);
 
@@ -871,9 +883,9 @@ describe("composerDraftStore context persistence", () => {
         await flush();
         const second = await openModule();
         const messages = () =>
-          second.selectSentSideMessages(threadRef)(second.useComposerDraftStore.getState());
+          second.selectSavedSends(threadRef)(second.useComposerDraftStore.getState());
         expect(messages()).toMatchObject([
-          { ...ids, status: "unconfirmed", draft: { ...settings, prompt: "/side why?" } },
+          { ...sent, status: "unconfirmed", draft: { ...settings, prompt: "/side why?" } },
         ]);
         expect(
           second.useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "",
@@ -882,23 +894,61 @@ describe("composerDraftStore context persistence", () => {
         // The second window types while the first learns that its message arrived.
         second.useComposerDraftStore.getState().setPrompt(threadRef, "typed since");
         await flush();
-        expect(savedDraft()).toMatchObject({ prompt: "typed since", sentSideMessages: [ids] });
-        first.updateSentSideMessage(threadRef, ids.messageId, null);
-        await flush();
+        expect(savedDraft()).toMatchObject({ prompt: "typed since", savedSends: [sent] });
+        first.settleSavedSend(threadRef, delivery.messageId);
         expect(savedDraft()).toEqual({ prompt: "typed since", attachments: [] });
       });
 
-      it("forgets its ids once the message it brought back is edited or cleared", async () => {
-        const { selectSentSideMessages, showSentSideMessage, useComposerDraftStore } =
-          await openModule();
-        const store = useComposerDraftStore.getState();
-        const messages = () => selectSentSideMessages(threadRef)(useComposerDraftStore.getState());
+      it("is in storage as soon as it is sent, before a crash could skip the delayed save", async () => {
+        const store = (await openModule()).useComposerDraftStore.getState();
         send(store);
-        expect(showSentSideMessage(threadRef, messages()[0]!)).toBe(true);
-        expect(messages()).toMatchObject([{ ...ids, status: "shown" }]);
+        expect(savedDraft()).toMatchObject({
+          prompt: "",
+          savedSends: [
+            { ...sent, draft: { prompt: "/side why?", runtimeMode: "approval-required" } },
+          ],
+        });
+      });
+
+      it("keeps sends to a thread and to several new ones through a reload and a save", async () => {
+        const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.5");
+        const saves = [
+          { kind: "thread", deliveries: [delivery] },
+          {
+            kind: "new-threads",
+            deliveries: [
+              { ...delivery, messageId: MessageId.make("first"), modelSelection: model },
+              { ...delivery, messageId: MessageId.make("second"), modelSelection: model },
+            ],
+          },
+        ] as const;
+        const first = (await openModule()).useComposerDraftStore.getState();
+        for (const saved of saves) {
+          first.setPrompt(threadRef, saved.kind);
+          first.clearComposerContent(threadRef, { savedSend: { ...saved, settings } });
+        }
+        const second = (await openModule()).useComposerDraftStore.getState();
+        second.setPrompt(threadRef, "typed since");
         await flush();
-        // Saved once, as the draft itself.
-        expect(savedDraft()).toMatchObject({ prompt: "/side why?", sentSideMessages: [ids] });
+        expect(savedDraft()).toMatchObject({
+          prompt: "typed since",
+          savedSends: saves.map((saved) => ({ ...saved, draft: { prompt: saved.kind } })),
+        });
+      });
+
+      it("forgets its ids once the message it brought back is edited or cleared", async () => {
+        const { selectSavedSends, showSavedSend, useComposerDraftStore } = await openModule();
+        const store = useComposerDraftStore.getState();
+        const messages = () => selectSavedSends(threadRef)(useComposerDraftStore.getState());
+        send(store);
+        expect(showSavedSend(threadRef, messages()[0]!)).toBe(true);
+        expect(messages()).toMatchObject([{ ...sent, shown: { now: { prompt: "/side why?" } } }]);
+        await flush();
+        // Saved once, as the message and not as the text another window may replace.
+        expect(savedDraft()).toMatchObject({
+          prompt: "",
+          savedSends: [{ ...sent, draft: { prompt: "/side why?" } }],
+        });
         store.setRuntimeMode(threadRef, "full-access");
         expect(messages()).toHaveLength(1);
 
@@ -907,7 +957,7 @@ describe("composerDraftStore context persistence", () => {
         store.setPrompt(threadRef, "/side why?");
         expect(messages()).toEqual([]);
         await flush();
-        expect(savedDraft()).not.toHaveProperty("sentSideMessages");
+        expect(savedDraft()).not.toHaveProperty("savedSends");
       });
 
       it("keeps its ids and every record of the held messages put back in the draft", async () => {
@@ -919,12 +969,11 @@ describe("composerDraftStore context persistence", () => {
         const first = (await openModule()).useComposerDraftStore.getState();
         first.setPrompt(threadRef, "/side why?");
         first.addRestoredMessage(threadRef, restored("held", "/side why?"));
-        first.clearComposerContent(threadRef, { sideMessage: { ...ids, settings } });
+        first.clearComposerContent(threadRef, { savedSend: { ...sent, settings } });
         await flush();
-        const { selectSentSideMessages, showSentSideMessage, useComposerDraftStore } =
-          await openModule();
+        const { selectSavedSends, showSavedSend, useComposerDraftStore } = await openModule();
         const store = useComposerDraftStore.getState();
-        const messages = () => selectSentSideMessages(threadRef)(useComposerDraftStore.getState());
+        const messages = () => selectSavedSends(threadRef)(useComposerDraftStore.getState());
         const records = () =>
           useComposerDraftStore
             .getState()
@@ -934,19 +983,187 @@ describe("composerDraftStore context persistence", () => {
         store.setPrompt(threadRef, "another");
         store.addRestoredMessage(threadRef, restored("undone", "another"));
         store.setPrompt(threadRef, "");
-        expect(showSentSideMessage(threadRef, messages()[0]!)).toBe(true);
+        expect(showSavedSend(threadRef, messages()[0]!)).toBe(true);
         expect(records()).toEqual(["undone", "held"]);
         // Noting where the text came from does not make it another message; adding text does.
         store.addRestoredMessage(threadRef, restored("same words", "/side why?"));
-        expect(messages()).toMatchObject([{ ...ids, status: "shown" }]);
+        expect(messages()).toMatchObject([{ ...sent, shown: {} }]);
         await flush();
         expect(savedDraft()).toMatchObject({
-          sentSideMessages: [ids],
-          restoredMessages: [{ approvalId: "held" }, { approvalId: "same words" }],
+          savedSends: [
+            {
+              ...sent,
+              draft: { restoredMessages: [{ approvalId: "held" }, { approvalId: "same words" }] },
+            },
+          ],
         });
         store.setPrompt(threadRef, "/side why?\n\nanother");
         expect(messages()).toEqual([]);
         expect(records()).toEqual(["undone", "held", "same words"]);
+      });
+
+      it("keeps its own content when another window types while one shows it", async () => {
+        const first = await openModule();
+        send(first.useComposerDraftStore.getState());
+        const second = await openModule();
+        show(second);
+        await flush();
+        first.useComposerDraftStore.getState().setPrompt(threadRef, "my next message");
+        await flush();
+        const reloaded = await openModule();
+        expect(draftOf(reloaded)?.prompt).toBe("my next message");
+        expect(sendsOf(reloaded)).toMatchObject([{ ...sent, draft: { prompt: "/side why?" } }]);
+        reloaded.settleSavedSend(threadRef, delivery.messageId);
+        expect(draftOf(reloaded)?.prompt).toBe("my next message");
+        expect(savedDraft()).toEqual({ prompt: "my next message", attachments: [] });
+      });
+
+      it("leaves every window that shows it once one of them settles it", async () => {
+        const first = await openModule();
+        send(first.useComposerDraftStore.getState());
+        const second = await openModule();
+        show(second);
+        const third = await openModule();
+        show(third);
+        third.useComposerDraftStore.getState().setPrompt(threadRef, "/side why? And how?");
+        // Another draft's save is not news about this one.
+        hearStorage();
+        expect(sendsOf(second)).toHaveLength(1);
+
+        first.settleSavedSend(threadRef, delivery.messageId);
+        hearStorage();
+        expect(sendsOf(second)).toEqual([]);
+        expect(draftOf(second)?.prompt ?? "").toBe("");
+        // The user made this one a new message.
+        expect(draftOf(third)?.prompt).toBe("/side why? And how?");
+      });
+
+      it("still goes, and comes back, when storage is full at Send", async () => {
+        const tab = await openModule();
+        const quota = vi.spyOn(sharedStorage, "setItem").mockImplementation(() => {
+          throw new DOMException("full", "QuotaExceededError");
+        });
+        send(tab.useComposerDraftStore.getState());
+        expect(draftOf(tab)?.prompt ?? "").toBe("");
+        expect(sendsOf(tab)).toMatchObject([{ ...sent, status: "sending" }]);
+        // Another window's save is not news that this one settled.
+        hearStorage();
+        expect(sendsOf(tab)).toHaveLength(1);
+        quota.mockRestore();
+        tab.useComposerDraftStore.getState().setPrompt(threadRef, "typed");
+        await flush();
+        expect(savedDraft()).toMatchObject({ prompt: "typed", savedSends: [sent] });
+      });
+
+      it("follows the side chat another window sends it to", async () => {
+        const first = await openModule();
+        send(first.useComposerDraftStore.getState());
+        const second = await openModule();
+        show(second);
+        const deliveries = [{ ...delivery, threadId: ThreadId.make("another-side-chat") }] as const;
+        first.redirectSavedSend(threadRef, delivery.messageId, deliveries);
+        hearStorage();
+        expect(sendsOf(second)).toMatchObject([{ deliveries, shown: {} }]);
+      });
+
+      it("leaves what was typed before it when it turns out to have arrived", async () => {
+        const first = await openModule();
+        send(first.useComposerDraftStore.getState());
+        first.useComposerDraftStore.getState().setPrompt(threadRef, "typed");
+        await flush();
+        const tab = await openModule();
+        const before = draftOf(tab);
+        expect(tab.showSavedSend(threadRef, sendsOf(tab)[0]!)).toBe(false);
+        tab.useComposerDraftStore.getState().setPrompt(threadRef, "typed\n\n/side why?");
+        tab.markSavedSendShown(threadRef, delivery.messageId, before);
+        // Together they are a new message.
+        expect(sendsOf(tab).map(tab.isShownAlone)).toEqual([false]);
+        await flush();
+        expect(savedDraft()).toMatchObject({
+          prompt: "typed",
+          savedSends: [{ ...sent, draft: { prompt: "/side why?" } }],
+        });
+        tab.settleSavedSend(threadRef, delivery.messageId);
+        expect(draftOf(tab)?.prompt).toBe("typed");
+      });
+
+      const leaves = [
+        [
+          "deleted",
+          (tab: StoreModule) => tab.useComposerDraftStore.getState().setPrompt(threadRef, ""),
+        ],
+        [
+          "edited",
+          (tab: StoreModule) =>
+            tab.useComposerDraftStore.getState().setPrompt(threadRef, "/side why not?"),
+        ],
+        ["settled", (tab: StoreModule) => tab.settleSavedSend(threadRef, delivery.messageId)],
+        [
+          "sent again",
+          (tab: StoreModule) =>
+            tab.useComposerDraftStore
+              .getState()
+              .clearComposerContent(threadRef, { savedSend: { ...sent, settings } }),
+        ],
+        ["reloaded", () => flush()],
+      ] as const;
+      // A pick made while it is shown is the user's last one, also when it is what it showed.
+      const picks = [
+        { picked: [], last: "approval-required" },
+        { picked: ["full-access"], last: "full-access" },
+        { picked: ["full-access", "approval-required"], last: "approval-required" },
+      ] as const;
+      it.each(leaves.flatMap(([how, leave]) => picks.map((pick) => ({ how, leave, ...pick }))))(
+        "leaves the last pick, $last, when it is $how after picking $picked",
+        async ({ how, leave, picked, last }) => {
+          const first = (await openModule()).useComposerDraftStore.getState();
+          first.setRuntimeMode(threadRef, "full-access");
+          first.setPrompt(threadRef, "/side why?");
+          first.clearComposerContent(threadRef, {
+            savedSend: { ...sent, settings: { ...settings, runtimeMode: "full-access" } },
+          });
+          first.setRuntimeMode(threadRef, "approval-required");
+          await flush();
+          let tab = await openModule();
+          show(tab);
+          // Its own plan mode, but not its wider permissions.
+          expect(draftOf(tab)).toMatchObject({
+            runtimeMode: "approval-required",
+            interactionMode: "plan",
+          });
+          for (const pick of picked) {
+            tab.useComposerDraftStore.getState().setRuntimeMode(threadRef, pick);
+          }
+          await leave(tab);
+          await flush();
+          if (how === "reloaded") tab = await openModule();
+          expect(draftOf(tab)?.runtimeMode).toBe(last);
+          expect(draftOf(tab)?.interactionMode ?? null).toBeNull();
+          expect(draftOf(tab)?.modelSelectionExplicit ?? false).toBe(false);
+        },
+      );
+
+      it("comes back from a failure with its own choices, and never with wider permissions", async () => {
+        for (const { own, later, shown } of [
+          { own: "approval-required", later: "full-access", shown: "approval-required" },
+          { own: "full-access", later: "approval-required", shown: "approval-required" },
+        ] as const) {
+          const tab = await openModule();
+          const store = tab.useComposerDraftStore.getState();
+          store.setPrompt(threadRef, "/side why?");
+          store.clearComposerContent(threadRef, {
+            savedSend: { ...sent, settings: { ...settings, runtimeMode: own } },
+          });
+          store.setRuntimeMode(threadRef, later);
+          const before = draftOf(tab);
+          store.setPrompt(threadRef, "/side why?");
+          tab.markSavedSendShown(threadRef, delivery.messageId, before);
+          expect(draftOf(tab)).toMatchObject({ runtimeMode: shown, interactionMode: "plan" });
+          store.setPrompt(threadRef, "an ordinary message");
+          expect(draftOf(tab)).toMatchObject({ runtimeMode: later, interactionMode: null });
+          store.clearDraftThread(threadRef);
+          await flush();
+        }
       });
 
       it("goes with its thread or environment, and never to another draft", async () => {
@@ -974,7 +1191,13 @@ describe("composerDraftStore context persistence", () => {
       });
 
       it("loads a draft saved without the field, and one whose field is damaged", async () => {
-        for (const sentSideMessages of [undefined, "damaged", [{ messageId: 1 }, null]]) {
+        for (const savedSends of [
+          undefined,
+          "damaged",
+          [{ kind: "side-chat", deliveries: [] }, { kind: "later", deliveries: [delivery] }, null],
+          // Without its content, the typed text would pass for the message.
+          [sent],
+        ]) {
           sharedStorage.setItem(
             COMPOSER_DRAFT_STORAGE_KEY,
             JSON.stringify({
@@ -984,7 +1207,7 @@ describe("composerDraftStore context persistence", () => {
                   [scopedThreadKey(threadRef)]: {
                     prompt: "typed",
                     attachments: [],
-                    ...(sentSideMessages === undefined ? {} : { sentSideMessages }),
+                    ...(savedSends === undefined ? {} : { savedSends }),
                   },
                 },
                 draftThreadsByThreadKey: {},
@@ -992,10 +1215,10 @@ describe("composerDraftStore context persistence", () => {
               },
             }),
           );
-          const { selectSentSideMessages, useComposerDraftStore } = await openModule();
+          const { selectSavedSends, useComposerDraftStore } = await openModule();
           const state = useComposerDraftStore.getState();
           expect(state.getComposerDraft(threadRef)?.prompt).toBe("typed");
-          expect(selectSentSideMessages(threadRef)(state)).toEqual([]);
+          expect(selectSavedSends(threadRef)(state)).toEqual([]);
         }
       });
     });

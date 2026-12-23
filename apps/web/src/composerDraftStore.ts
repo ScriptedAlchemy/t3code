@@ -23,6 +23,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   EnvironmentId,
+  isRuntimeModeAbove,
   ModelSelection,
   ProjectId,
   ProviderInstanceId,
@@ -202,27 +203,27 @@ function mergeDraftRecord<V>(
 }
 
 type PersistedDrafts = PersistedComposerDraftStoreState["draftsByThreadKey"];
-type PersistedSentSideMessages = NonNullable<PersistedDrafts[string]["sentSideMessages"]>;
+type PersistedSavedSends = NonNullable<PersistedDrafts[string]["savedSends"]>;
 
-/** Drafts without their sent `/side` messages, which another tab can settle while this one types. */
-function splitSentSideMessages(drafts: PersistedDrafts) {
+/** Drafts without their saved sends, which another tab can settle while this one types. */
+function splitSavedSends(drafts: PersistedDrafts) {
   const texts: Record<string, PersistedDrafts[string]> = {};
-  const messages: Record<string, PersistedSentSideMessages> = {};
-  for (const [key, { sentSideMessages, ...draft }] of Object.entries(drafts)) {
-    if (sentSideMessages) messages[key] = sentSideMessages;
+  const messages: Record<string, PersistedSavedSends> = {};
+  for (const [key, { savedSends, ...draft }] of Object.entries(drafts)) {
+    if (savedSends) messages[key] = savedSends;
     const { prompt, attachments, ...rest } = draft;
     if (prompt || attachments.length > 0 || Object.keys(rest).length > 0) texts[key] = draft;
   }
   return { texts, messages };
 }
 
-function mergeSentSideMessages(
-  stored: PersistedSentSideMessages = [],
-  local: PersistedSentSideMessages = [],
-  baseline: PersistedSentSideMessages = [],
-): PersistedSentSideMessages {
-  const byId = (messages: PersistedSentSideMessages) =>
-    Object.fromEntries(messages.map((message) => [message.messageId, message]));
+function mergeSavedSends(
+  stored: PersistedSavedSends = [],
+  local: PersistedSavedSends = [],
+  baseline: PersistedSavedSends = [],
+): PersistedSavedSends {
+  const byId = (messages: PersistedSavedSends) =>
+    Object.fromEntries(messages.map((message) => [message.deliveries[0].messageId, message]));
   return Object.values(mergeDraftRecord(byId(stored), byId(local), byId(baseline)));
 }
 
@@ -237,9 +238,9 @@ function mergeComposerDraftStates(
     const value = Equal.equals(local[key], baseline[key]) ? stored[key] : local[key];
     return value === undefined ? {} : { [key]: value };
   };
-  const saved = splitSentSideMessages(stored.draftsByThreadKey);
-  const ours = splitSentSideMessages(local.draftsByThreadKey);
-  const before = splitSentSideMessages(baseline.draftsByThreadKey);
+  const saved = splitSavedSends(stored.draftsByThreadKey);
+  const ours = splitSavedSends(local.draftsByThreadKey);
+  const before = splitSavedSends(baseline.draftsByThreadKey);
   const draftsByThreadKey: Record<string, PersistedDrafts[string]> = mergeDraftRecord(
     saved.texts,
     ours.texts,
@@ -255,15 +256,15 @@ function mergeComposerDraftStates(
         : draft,
   );
   for (const key of new Set([saved, ours, before].flatMap((side) => Object.keys(side.messages)))) {
-    const sentSideMessages = mergeSentSideMessages(
+    const savedSends = mergeSavedSends(
       saved.messages[key],
       ours.messages[key],
       before.messages[key],
     );
-    if (sentSideMessages.length === 0) continue;
+    if (savedSends.length === 0) continue;
     draftsByThreadKey[key] = {
       ...(draftsByThreadKey[key] ?? { prompt: "", attachments: [] }),
-      sentSideMessages,
+      savedSends,
     };
   }
   return {
@@ -500,26 +501,32 @@ const persistedComposerDraftFields = {
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
 };
-const SideMessageIds = Schema.Struct({
-  targetThreadId: ThreadId,
-  forkCommandId: CommandId,
+const SendDelivery = Schema.Struct({
+  threadId: ThreadId,
   commandId: CommandId,
   messageId: MessageId,
+  /** The command that makes `threadId`, for a side chat. */
+  forkCommandId: Schema.optionalKey(CommandId),
+  /** For a message sent to several models; otherwise the draft has it. */
+  modelSelection: Schema.optionalKey(ModelSelection),
 });
-/** The side chat a `/side` message is for, and the ids that let the server recognize it again. */
-export type SideMessageIds = typeof SideMessageIds.Type;
-const isSideMessageIds = Schema.is(SideMessageIds);
+/** One thread a message goes to, and the ids that let the server recognize it again. */
+export type SendDelivery = typeof SendDelivery.Type;
+const savedSendFields = {
+  /** Where it goes: a side chat of the draft's thread, that thread, or threads it creates. */
+  kind: Schema.Literals(["side-chat", "thread", "new-threads"]),
+  /** The first one's message id also identifies the send. */
+  deliveries: Schema.NonEmptyArray(SendDelivery),
+};
+const decodeSavedSendTarget = Schema.decodeUnknownOption(Schema.Struct(savedSendFields));
 const PersistedComposerThreadDraftState = Schema.Struct({
   ...persistedComposerDraftFields,
-  /**
-   * `/side` messages sent from here that may not have arrived. Without `draft`, the message is the
-   * saved draft itself, back in the composer unchanged.
-   */
-  sentSideMessages: Schema.optionalKey(
+  /** Messages sent from here that may not have arrived, each with its own content. */
+  savedSends: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        ...SideMessageIds.fields,
-        draft: Schema.optionalKey(Schema.Struct(persistedComposerDraftFields)),
+        ...savedSendFields,
+        draft: Schema.Struct(persistedComposerDraftFields),
       }),
     ),
   ),
@@ -657,20 +664,32 @@ export interface ComposerThreadDraftState {
   restoredMessages?: ReadonlyArray<RestoredHeldMessage> | undefined;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
-  modelSelectionExplicit?: boolean;
+  modelSelectionExplicit?: boolean | undefined;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
 
-/** A `/side` message sent from a thread whose side chat has not confirmed it. */
-export interface SentSideMessage extends SideMessageIds {
+export const savedSendId = ({ deliveries }: Pick<SavedSend, "deliveries">): MessageId =>
+  deliveries[0].messageId;
+const sameSend = (a: Pick<SavedSend, "deliveries">, b: Pick<SavedSend, "deliveries">) =>
+  savedSendId(a) === savedSendId(b);
+
+/** A message sent from a draft that the server has not confirmed. */
+export interface SavedSend {
+  readonly kind: "side-chat" | "thread" | "new-threads";
+  readonly deliveries: readonly [SendDelivery, ...SendDelivery[]];
   /** The content and settings it was sent with. */
   readonly draft: ComposerThreadDraftState;
+  /** `sending` in this window, which only memory knows; or `unconfirmed`, as a reload finds it. */
+  readonly status: "sending" | "unconfirmed";
   /**
-   * `sending` in this window, which only memory knows; `unconfirmed`, as a reload finds it; or
-   * `shown`, back in the composer unchanged.
+   * While it is back in the composer, unchanged: the composer's draft without it and with it. Text
+   * in `before` makes the two together a new message, which must not be sent with these ids.
    */
-  readonly status: "sending" | "unconfirmed" | "shown";
+  readonly shown?: {
+    readonly before: ComposerThreadDraftState;
+    readonly now: ComposerThreadDraftState;
+  };
 }
 
 export function composerDraftHasNonPromptContent(
@@ -773,7 +792,7 @@ interface ComposerDraftStoreState {
   /** Content cleared by a send that is still uploading, saved in place of an empty draft until then. */
   sendingDraftsByThreadKey: Record<string, ComposerThreadDraftState>;
   /** Kept apart from the draft, which holds what the user typed since. */
-  sentSideMessagesByThreadKey: Record<string, ReadonlyArray<SentSideMessage>>;
+  savedSendsByThreadKey: Record<string, ReadonlyArray<SavedSend>>;
   rewindingThreadKeys: ReadonlySet<string>;
   stickyModelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   stickyOptionsByModelByProvider: Partial<
@@ -1009,8 +1028,8 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     options?: {
       readonly keepSavedUntil?: Promise<unknown>;
-      /** Saves the content as this message until `updateSentSideMessage` settles it. */
-      readonly sideMessage?: SideMessageIds & {
+      /** Saves the content as this message, at once, until `settleSavedSend`. */
+      readonly savedSend?: Pick<SavedSend, "kind" | "deliveries"> & {
         /** What it was sent with; the draft may leave these to its thread, which can change. */
         readonly settings: Pick<
           ComposerThreadDraftState,
@@ -1188,6 +1207,23 @@ function composerDraftContent({
   ...content
 }: ComposerThreadDraftState) {
   return content;
+}
+
+/** The rest of a draft: what its next message is sent with. */
+function draftSettings({
+  modelSelectionByProvider,
+  activeProvider,
+  modelSelectionExplicit,
+  runtimeMode,
+  interactionMode,
+}: ComposerThreadDraftState) {
+  return {
+    modelSelectionByProvider,
+    activeProvider,
+    modelSelectionExplicit,
+    runtimeMode,
+    interactionMode,
+  };
 }
 
 export function composerFileDedupKey(
@@ -2579,24 +2615,22 @@ function normalizePersistedDraftsByThreadId(
 
     const hasModelData =
       Object.keys(modelSelectionByProvider).length > 0 || activeProvider !== null;
-    const sentSideMessages = Array.isArray(draftCandidate.sentSideMessages)
-      ? draftCandidate.sentSideMessages.flatMap((entry: unknown) => {
-          if (!isSideMessageIds(entry)) return [];
-          const { targetThreadId, forkCommandId, commandId, messageId } = entry;
-          const ids = { targetThreadId, forkCommandId, commandId, messageId };
-          if (!("draft" in entry)) return [ids];
-          const { sentSideMessages: _nested, ...draft } =
+    const savedSends = Array.isArray(draftCandidate.savedSends)
+      ? draftCandidate.savedSends.flatMap((entry: unknown) => {
+          const target = Option.getOrNull(decodeSavedSendTarget(entry));
+          if (!target || typeof entry !== "object" || !entry || !("draft" in entry)) return [];
+          const { savedSends: _nested, ...draft } =
             Object.values(
               normalizePersistedDraftsByThreadId(
                 { [threadKeyOrId]: entry.draft },
                 draftThreadsByThreadKey,
               ),
             )[0] ?? {};
-          return "prompt" in draft ? [{ ...ids, draft }] : [];
+          return "prompt" in draft ? [{ ...target, draft }] : [];
         })
       : [];
     if (
-      sentSideMessages.length === 0 &&
+      savedSends.length === 0 &&
       promptCandidate.length === 0 &&
       attachments.length === 0 &&
       files.length === 0 &&
@@ -2648,7 +2682,9 @@ function normalizePersistedDraftsByThreadId(
         : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
       ...(interactionMode ? { interactionMode } : {}),
-      ...(sentSideMessages.length > 0 ? { sentSideMessages } : {}),
+      ...(savedSends.length > 0
+        ? { savedSends: savedSends as DeepMutable<PersistedSavedSends> }
+        : {}),
     };
   }
 
@@ -2830,36 +2866,34 @@ export function partializeComposerDraftStoreState(
   const draftKeys = new Set([
     ...Object.keys(state.draftsByThreadKey),
     ...Object.keys(state.sendingDraftsByThreadKey),
-    ...Object.keys(state.sentSideMessagesByThreadKey),
+    ...Object.keys(state.savedSendsByThreadKey),
   ]);
   for (const threadKey of draftKeys) {
     if (threadKey.length === 0) {
       continue;
     }
-    const live = state.draftsByThreadKey[threadKey];
+    const live = shownSend(state, threadKey)?.shown.before ?? state.draftsByThreadKey[threadKey];
     const sending = state.sendingDraftsByThreadKey[threadKey];
     // A reload before the upload finishes would otherwise lose the message the server never got.
     const draft =
       sending && !composerDraftHasUserContent(live)
         ? { ...(live ?? sending), ...composerDraftContent(sending) }
-        : (live ??
-          (state.sentSideMessagesByThreadKey[threadKey] ? createEmptyThreadDraft() : null));
+        : (live ?? (state.savedSendsByThreadKey[threadKey] ? createEmptyThreadDraft() : null));
     if (!draft) continue;
     const savedBefore = baseline?.draftsByThreadKey[threadKey];
-    const sentSideMessages = (state.sentSideMessagesByThreadKey[threadKey] ?? []).map(
-      ({ draft: sent, status, ...ids }) => {
-        if (status === "shown") return ids;
+    const savedSends = (state.savedSendsByThreadKey[threadKey] ?? []).map(
+      ({ draft: sent, status: _status, shown: _shown, ...target }) => {
         // Its images may still have been encoding at Send; an earlier save can have them.
         const saved = new Map(
           [
             ...(savedBefore?.attachments ?? []),
-            ...(savedBefore?.sentSideMessages?.find(({ messageId }) => messageId === ids.messageId)
-              ?.draft?.attachments ?? []),
+            ...(savedBefore?.savedSends?.find((other) => sameSend(other, target))?.draft
+              ?.attachments ?? []),
             ...sent.persistedAttachments,
           ].map((attachment) => [attachment.id, attachment]),
         );
         const attachments = sent.images.flatMap(({ id }) => saved.get(id) ?? []);
-        return { ...ids, draft: persistComposerDraft(sent, attachments) };
+        return { ...target, draft: persistComposerDraft(sent, attachments) };
       },
     );
     if (state.draftThreadsByThreadKey[threadKey] !== undefined && !keptSessionKeys.has(threadKey)) {
@@ -2887,7 +2921,7 @@ export function partializeComposerDraftStoreState(
     const hasModelData =
       Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
     if (
-      sentSideMessages.length === 0 &&
+      savedSends.length === 0 &&
       draft.prompt.length === 0 &&
       attachments.length === 0 &&
       draft.files.length === 0 &&
@@ -2907,7 +2941,9 @@ export function partializeComposerDraftStoreState(
     }
     persistedDraftsByThreadKey[threadKey] = {
       ...persistComposerDraft(draft, attachments),
-      ...(sentSideMessages.length > 0 ? { sentSideMessages } : {}),
+      ...(savedSends.length > 0
+        ? { savedSends: savedSends as DeepMutable<PersistedSavedSends> }
+        : {}),
     };
   }
   const persistedDraftThreadsByThreadKey: DeepMutable<
@@ -3011,6 +3047,14 @@ function normalizeCurrentPersistedComposerDraftStoreState(
   };
 }
 
+/** The images saved for a draft, or for a message that is back in its composer. */
+const savedDraftAttachments = (
+  draft: PersistedDrafts[string] | undefined,
+): ReadonlyArray<PersistedComposerImageAttachment> => [
+  ...(draft?.attachments ?? []),
+  ...(draft?.savedSends ?? []).flatMap((send) => send.draft.attachments),
+];
+
 function readPersistedAttachmentsFromStorage(
   threadKey: string,
 ): ReadonlyArray<PersistedComposerImageAttachment> {
@@ -3025,7 +3069,7 @@ function readPersistedAttachmentsFromStorage(
     if (!persisted || persisted.version !== COMPOSER_DRAFT_STORAGE_VERSION) {
       return [];
     }
-    return persisted.state.draftsByThreadKey[threadKey]?.attachments ?? [];
+    return savedDraftAttachments(persisted.state.draftsByThreadKey[threadKey]);
   } catch {
     return [];
   }
@@ -3091,7 +3135,7 @@ function confirmWrittenAttachments(written: PersistedComposerDraftStoreState): v
     for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
       if (draft.nonPersistedImageIds.length === 0) continue;
       const savedUrls = new Map(
-        (written.draftsByThreadKey[threadKey]?.attachments ?? []).map(({ id, dataUrl }) => [
+        savedDraftAttachments(written.draftsByThreadKey[threadKey]).map(({ id, dataUrl }) => [
           id,
           dataUrl,
         ]),
@@ -3285,7 +3329,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         backgroundSubmissionThreadKeys: {},
         promotedDraftRedirects: {},
         sendingDraftsByThreadKey: {},
-        sentSideMessagesByThreadKey: {},
+        savedSendsByThreadKey: {},
         rewindingThreadKeys: new Set<string>(),
         stickyModelSelectionByProvider: {},
         stickyOptionsByModelByProvider: {},
@@ -3726,20 +3770,15 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               state.logicalProjectDraftThreadKeyByLogicalProjectKey,
             ).includes(threadKey);
             const hasComposerDraft = state.draftsByThreadKey[threadKey] !== undefined;
-            const { [threadKey]: sentSideMessages, ...sentSideMessagesByThreadKey } =
-              state.sentSideMessagesByThreadKey;
-            if (
-              !hasDraftThread &&
-              !hasLogicalProjectMapping &&
-              !hasComposerDraft &&
-              !sentSideMessages
-            ) {
+            const { [threadKey]: savedSends, ...savedSendsByThreadKey } =
+              state.savedSendsByThreadKey;
+            if (!hasDraftThread && !hasLogicalProjectMapping && !hasComposerDraft && !savedSends) {
               return state;
             }
             if (hasComposerDraft) composerDraftClearedKeys.add(threadKey);
             return {
               ...removeDraftThreadReferences(state, threadKey),
-              sentSideMessagesByThreadKey,
+              savedSendsByThreadKey,
             };
           });
         },
@@ -5106,11 +5145,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (!current) {
             return;
           }
-          const { settings, ...sideMessageIds } = options?.sideMessage ?? {};
+          const savedSend = options?.savedSend;
           composerDraftClearedKeys.add(threadKey);
           const nextDraft: ComposerThreadDraftState = {
             ...current,
             ...composerDraftContent(createEmptyThreadDraft()),
+            // The settings of a message that came back leave with it.
+            ...(savedSend &&
+              draftSettings(
+                shownSend(get(), composerTargetKey(threadRef))?.shown.before ?? current,
+              )),
             extensionContext: undefined,
             knowledgeContexts: [],
           };
@@ -5123,16 +5167,17 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return {
               draftsByThreadKey: nextDraftsByThreadKey,
-              ...(options?.sideMessage && {
-                sentSideMessagesByThreadKey: {
-                  ...state.sentSideMessagesByThreadKey,
+              ...(savedSend && {
+                savedSendsByThreadKey: {
+                  ...state.savedSendsByThreadKey,
                   [composerTargetKey(threadRef)]: [
-                    ...(
-                      state.sentSideMessagesByThreadKey[composerTargetKey(threadRef)] ?? []
-                    ).filter(({ messageId }) => messageId !== options.sideMessage!.messageId),
+                    ...(state.savedSendsByThreadKey[composerTargetKey(threadRef)] ?? []).filter(
+                      (other) => !sameSend(other, savedSend),
+                    ),
                     {
-                      ...(sideMessageIds as SideMessageIds),
-                      draft: { ...current, ...settings, modelSelectionExplicit: true },
+                      kind: savedSend.kind,
+                      deliveries: savedSend.deliveries,
+                      draft: { ...current, ...savedSend.settings, modelSelectionExplicit: true },
                       status: "sending" as const,
                     },
                   ],
@@ -5146,6 +5191,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               }),
             };
           });
+          // A crash saves nothing, and the server can have the message before the delayed save runs.
+          if (savedSend) composerDebouncedStorage.flush();
           const release = () =>
             set((state) => {
               if (state.sendingDraftsByThreadKey[threadKey] !== current) return state;
@@ -5249,18 +5296,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         const normalizedPersisted =
           normalizeCurrentPersistedComposerDraftStoreState(persistedState);
         const draftsByThreadKey: Record<string, ComposerThreadDraftState> = {};
-        const sentSideMessagesByThreadKey: Record<string, ReadonlyArray<SentSideMessage>> = {};
+        const savedSendsByThreadKey: Record<string, ReadonlyArray<SavedSend>> = {};
         for (const [threadKey, saved] of Object.entries(normalizedPersisted.draftsByThreadKey)) {
           const draft = toHydratedThreadDraft(saved);
           if (!shouldRemoveDraft(draft)) draftsByThreadKey[threadKey] = draft;
-          if (!saved.sentSideMessages) continue;
-          sentSideMessagesByThreadKey[threadKey] = saved.sentSideMessages.map(
-            ({ draft: sent, ...ids }) => ({
-              ...ids,
-              draft: sent ? toHydratedThreadDraft(sent) : draft,
-              status: sent ? ("unconfirmed" as const) : ("shown" as const),
-            }),
-          );
+          if (!saved.savedSends) continue;
+          savedSendsByThreadKey[threadKey] = saved.savedSends.map(({ draft: sent, ...target }) => ({
+            ...target,
+            draft: toHydratedThreadDraft(sent),
+            status: "unconfirmed" as const,
+          }));
         }
         const draftThreadsByThreadKey = Object.fromEntries(
           Object.entries(normalizedPersisted.draftThreadsByThreadKey).map(
@@ -5270,7 +5315,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         return {
           ...currentState,
           draftsByThreadKey,
-          sentSideMessagesByThreadKey,
+          savedSendsByThreadKey,
           draftThreadsByThreadKey,
           logicalProjectDraftThreadKeyByLogicalProjectKey:
             normalizedPersisted.logicalProjectDraftThreadKeyByLogicalProjectKey,
@@ -5288,7 +5333,7 @@ composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.
 export const useComposerDraftStore = composerDraftStore;
 
 /** What a message says, without its settings, how its images are saved or where its text came from. */
-function sameSideMessageContent(a: ComposerThreadDraftState, b: ComposerThreadDraftState): boolean {
+function sameSentContent(a: ComposerThreadDraftState, b: ComposerThreadDraftState): boolean {
   if (a === b) return true;
   const content = (draft: ComposerThreadDraftState) => {
     const { attachments: _attachments, files: _files, ...rest } = persistComposerDraft(draft, []);
@@ -5306,77 +5351,193 @@ function sameSideMessageContent(a: ComposerThreadDraftState, b: ComposerThreadDr
   return Equal.equals(content(a), content(b));
 }
 
-// Editing, sending or clearing a message that came back makes the draft a new one. Its ids must go
-// at once: typing the same text again later is another message, which the server would then ignore.
-composerDraftStore.subscribe((state, previous) => {
-  if (state.draftsByThreadKey === previous.draftsByThreadKey) return;
-  for (const [threadKey, messages] of Object.entries(state.sentSideMessagesByThreadKey)) {
-    const draft = state.draftsByThreadKey[threadKey];
-    if (draft === previous.draftsByThreadKey[threadKey]) continue;
-    const kept = messages.filter(
-      (message) =>
-        message.status !== "shown" || (draft && sameSideMessageContent(message.draft, draft)),
-    );
-    if (kept.length < messages.length) setSentSideMessages(threadKey, kept);
-  }
-});
+/** The saved send that is back in the composer; the composer takes one at a time. */
+function shownSend(state: ComposerDraftStoreState, threadKey: string) {
+  return state.savedSendsByThreadKey[threadKey]?.find(
+    (send): send is SavedSend & Required<Pick<SavedSend, "shown">> => send.shown !== undefined,
+  );
+}
 
-function setSentSideMessages(threadKey: string, messages: ReadonlyArray<SentSideMessage>): void {
+/** Whether the composer has this message and nothing else, so that sending it again is a repeat. */
+export const isShownAlone = ({ shown }: SavedSend): boolean =>
+  shown !== undefined && !composerDraftHasUserContent(shown.before);
+
+/** The settings picked between two versions of a draft. */
+function changedSettings(from: ComposerThreadDraftState, to: ComposerThreadDraftState) {
+  const previous = draftSettings(from);
+  return Object.fromEntries(
+    Object.entries(draftSettings(to)).filter(
+      ([key, value]) => !Equal.equals(value, previous[key as keyof typeof previous]),
+    ),
+  ) as Partial<typeof previous>;
+}
+
+/** Replaces a saved send, or forgets it with null, together with its thread's draft if given. */
+function replaceSavedSend(
+  threadKey: string,
+  id: MessageId,
+  next: SavedSend | null,
+  draft?: ComposerThreadDraftState,
+): void {
   composerDraftStore.setState((state) => {
-    const { [threadKey]: _replaced, ...rest } = state.sentSideMessagesByThreadKey;
+    const { [threadKey]: sends = [], ...others } = state.savedSendsByThreadKey;
+    const kept = sends.flatMap((send) => (savedSendId(send) !== id ? [send] : (next ?? [])));
+    const { [threadKey]: _draft, ...otherDrafts } = state.draftsByThreadKey;
     return {
-      sentSideMessagesByThreadKey: messages.length > 0 ? { ...rest, [threadKey]: messages } : rest,
+      savedSendsByThreadKey: kept.length > 0 ? { ...others, [threadKey]: kept } : others,
+      ...(draft && {
+        draftsByThreadKey: shouldRemoveDraft(draft)
+          ? otherDrafts
+          : { ...otherDrafts, [threadKey]: draft },
+      }),
     };
   });
 }
 
-const NO_SENT_SIDE_MESSAGES: ReadonlyArray<SentSideMessage> = [];
-export const selectSentSideMessages =
-  (threadRef: ScopedThreadRef) =>
-  (state: ComposerDraftStoreState): ReadonlyArray<SentSideMessage> =>
-    state.sentSideMessagesByThreadKey[scopedThreadKey(threadRef)] ?? NO_SENT_SIDE_MESSAGES;
+// Editing, sending or clearing a message that came back makes the draft a new one. Its ids must go
+// at once: typing the same text again later is another message, which the server would then ignore.
+// So must its settings, which were never picked for a new message.
+composerDraftStore.subscribe((state) => {
+  for (const threadKey of Object.keys(state.savedSendsByThreadKey)) {
+    const send = shownSend(state, threadKey);
+    const draft = state.draftsByThreadKey[threadKey];
+    if (!send || draft === send.shown.now) continue;
+    const now = draft ?? createEmptyThreadDraft();
+    const picked = draft ? changedSettings(send.shown.now, draft) : {};
+    const before = { ...send.shown.before, ...picked };
+    if (sameSentContent(send.shown.now, now)) {
+      replaceSavedSend(threadKey, savedSendId(send), {
+        ...send,
+        draft: isShownAlone(send) ? now : send.draft,
+        shown: { before, now },
+      });
+    } else {
+      replaceSavedSend(threadKey, savedSendId(send), null, { ...now, ...draftSettings(before) });
+    }
+  }
+});
 
-/** Changes a sent `/side` message, or forgets it with null. One already gone stays gone. */
-export function updateSentSideMessage(
-  threadRef: ScopedThreadRef,
-  messageId: MessageId,
-  change: Partial<SentSideMessage> | null,
+const NO_SAVED_SENDS: ReadonlyArray<SavedSend> = [];
+export const selectSavedSends =
+  (target: ComposerThreadTarget) =>
+  (state: ComposerDraftStoreState): ReadonlyArray<SavedSend> =>
+    state.savedSendsByThreadKey[composerTargetKey(target)] ?? NO_SAVED_SENDS;
+
+const findSavedSend = (target: ComposerThreadTarget, id: MessageId) =>
+  selectSavedSends(target)(composerDraftStore.getState()).find((send) => savedSendId(send) === id);
+
+/** Records at once where a message goes now, or its next ids, for other windows to follow. */
+export function redirectSavedSend(
+  target: ComposerThreadTarget,
+  id: MessageId,
+  deliveries: SavedSend["deliveries"],
 ): void {
-  const messages = selectSentSideMessages(threadRef)(composerDraftStore.getState());
-  if (!messages.some((message) => message.messageId === messageId)) return;
-  setSentSideMessages(
-    scopedThreadKey(threadRef),
-    messages.flatMap((message) => {
-      if (message.messageId !== messageId) return [message];
-      return change === null ? [] : [{ ...message, ...change }];
-    }),
+  const send = findSavedSend(target, id);
+  if (!send || Equal.equals(send.deliveries, deliveries)) return;
+  replaceSavedSend(composerTargetKey(target), id, { ...send, deliveries });
+  composerDebouncedStorage.flush();
+}
+
+/** Takes a saved send out of its composer, if it is there, and forgets it. */
+function dropSavedSend(threadKey: string, send: SavedSend): void {
+  if (send.shown) forgetComposerDraftEditorState(threadKey);
+  replaceSavedSend(threadKey, savedSendId(send), null, send.shown?.before);
+}
+
+/** Forgets a send that needs nothing more, at once and in every window. */
+export function settleSavedSend(target: ComposerThreadTarget, id: MessageId): void {
+  const send = findSavedSend(target, id);
+  if (!send) return;
+  dropSavedSend(composerTargetKey(target), send);
+  composerDebouncedStorage.flush();
+}
+
+/** What a message was sent with, but never wider permissions than the user picked since. */
+function ownSettings(sent: ComposerThreadDraftState, before: ComposerThreadDraftState) {
+  const own = draftSettings(sent);
+  return own.runtimeMode &&
+    before.runtimeMode &&
+    isRuntimeModeAbove(own.runtimeMode, before.runtimeMode)
+    ? { ...own, runtimeMode: before.runtimeMode }
+    : own;
+}
+
+/**
+ * Notes that the composer has a saved send again, after the content of `before`. By itself it also
+ * has its own settings again.
+ */
+export function markSavedSendShown(
+  target: ComposerThreadTarget,
+  id: MessageId,
+  before: ComposerThreadDraftState | null,
+): void {
+  const send = findSavedSend(target, id);
+  const live = composerDraftStore.getState().getComposerDraft(target);
+  if (!send || !live) return;
+  const under = before ?? createEmptyThreadDraft();
+  const alone = !composerDraftHasUserContent(under);
+  const now = alone ? { ...live, ...ownSettings(send.draft, under) } : live;
+  replaceSavedSend(
+    composerTargetKey(target),
+    id,
+    {
+      ...send,
+      status: "unconfirmed",
+      draft: alone ? now : send.draft,
+      shown: { before: under, now },
+    },
+    now,
   );
 }
 
 /**
- * Puts a sent `/side` message back in an empty composer as it was, with its settings. False when the
+ * Puts a saved send back in an empty composer as it was, with its settings. False when the
  * composer has content of its own.
  */
-export function showSentSideMessage(threadRef: ScopedThreadRef, message: SentSideMessage): boolean {
-  const threadKey = scopedThreadKey(threadRef);
-  const live = composerDraftStore.getState().draftsByThreadKey[threadKey];
+export function showSavedSend(target: ComposerThreadTarget, send: SavedSend): boolean {
+  const live = composerDraftStore.getState().getComposerDraft(target);
   if (composerDraftHasUserContent(live)) return false;
   // An emptied draft still knows which held messages it had, for an undo.
-  const restoredMessages = (message.draft.restoredMessages ?? []).reduce(
+  const restoredMessages = (send.draft.restoredMessages ?? []).reduce(
     withRestoredHeldMessage,
     live?.restoredMessages ?? [],
   );
-  composerDraftStore.setState((state) => ({
-    draftsByThreadKey: {
-      ...state.draftsByThreadKey,
-      [threadKey]: {
-        ...message.draft,
-        restoredMessages: restoredMessages.length > 0 ? restoredMessages : undefined,
-      },
-    },
-  }));
-  updateSentSideMessage(threadRef, message.messageId, { status: "shown" });
+  replaceSavedSend(composerTargetKey(target), savedSendId(send), send, {
+    ...send.draft,
+    restoredMessages: restoredMessages.length > 0 ? restoredMessages : undefined,
+  });
+  markSavedSendShown(target, savedSendId(send), live);
   return true;
+}
+
+/** Forgets the messages another window settled since, and follows those it sends elsewhere. */
+export function followSavedSends(): void {
+  const waiting = Object.entries(composerDraftStore.getState().savedSendsByThreadKey).flatMap(
+    ([threadKey, sends]) =>
+      sends.flatMap((send) => (send.status === "sending" ? [] : [{ threadKey, send }])),
+  );
+  if (waiting.length === 0) return;
+  const known = composerDraftLastWrite?.merged ?? composerDraftLoadedState;
+  let stored: PersistedComposerDraftStoreState | null = null;
+  try {
+    stored = readStoredComposerDraftState();
+  } catch {}
+  if (!known || !stored) return;
+  for (const { threadKey, send } of waiting) {
+    const find = (drafts: PersistedDrafts) =>
+      drafts[threadKey]?.savedSends?.find((other) => sameSend(other, send));
+    const saved = find(stored.draftsByThreadKey);
+    if (saved) {
+      if (!Equal.equals(saved.deliveries, send.deliveries))
+        replaceSavedSend(threadKey, savedSendId(send), { ...send, deliveries: saved.deliveries });
+    } else if (find(known.draftsByThreadKey)) dropSavedSend(threadKey, send);
+  }
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", ({ key }) => {
+    if (key === COMPOSER_DRAFT_STORAGE_KEY) followSavedSends();
+  });
 }
 
 export function subscribeComposerDraftModelReconciliation(input: {
@@ -5479,7 +5640,7 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
     for (const threadKey of [
       ...Object.keys(state.draftsByThreadKey),
       ...Object.keys(state.sendingDraftsByThreadKey),
-      ...Object.keys(state.sentSideMessagesByThreadKey),
+      ...Object.keys(state.savedSendsByThreadKey),
     ]) {
       if (draftKeyBelongsToEnvironment(threadKey, environmentId)) {
         removedThreadKeys.add(threadKey);
@@ -5534,8 +5695,8 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
     return {
       draftsByThreadKey: nextDrafts,
       sendingDraftsByThreadKey: nextSendingDrafts,
-      sentSideMessagesByThreadKey: Object.fromEntries(
-        Object.entries(state.sentSideMessagesByThreadKey).filter(
+      savedSendsByThreadKey: Object.fromEntries(
+        Object.entries(state.savedSendsByThreadKey).filter(
           ([threadKey]) => !removedThreadKeys.has(threadKey),
         ),
       ),

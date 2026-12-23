@@ -7,7 +7,9 @@ import {
 import {
   CommandId,
   EnvironmentId,
+  MessageId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetThreadProjectionError,
   PlanId,
   ProviderInstanceId,
   ThreadId,
@@ -17,6 +19,7 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { makeUnconfirmedSideChatForks } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -35,7 +38,8 @@ import {
   COMPOSER_DRAFT_STORAGE_KEY,
   DraftId,
   readComposerDraftPrompt,
-  selectSentSideMessages,
+  type SavedSend,
+  selectSavedSends,
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { draftSendState } from "~/components/chat/chatViewSend";
@@ -54,6 +58,7 @@ import {
   abandonPendingCommand,
   answerRpc,
   dispatchedCommands,
+  dropConnection,
   installFakeEnvironment,
   rejectPendingCommand,
   threadWithHistory,
@@ -69,7 +74,10 @@ const PNG = Uint8Array.from(
   (char) => char.charCodeAt(0),
 );
 
-/** Accepts every attachment upload without sending its bytes, once `until` settles, until disposed. */
+/**
+ * Accepts every attachment upload without sending its bytes, once `until` settles, until disposed.
+ * Uploads fail if it rejects.
+ */
 function acceptAttachmentUploads(until?: Promise<void>): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
@@ -82,7 +90,10 @@ function acceptAttachmentUploads(until?: Promise<void>): Disposable {
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {
-    void Promise.resolve(until).then(() => this.dispatchEvent(new ProgressEvent("load")));
+    void Promise.resolve(until).then(
+      () => this.dispatchEvent(new ProgressEvent("load")),
+      () => this.dispatchEvent(new ProgressEvent("error")),
+    );
   });
   return {
     [Symbol.dispose]: () => {
@@ -728,6 +739,7 @@ async function renderSideChatDraft(
   options: Parameters<typeof installFakeEnvironment>[1],
   /** A side chat an earlier start made without learning that it did. */
   unconfirmed?: FakeThread,
+  beforeSend?: (threadRef: ScopedThreadRef) => void,
 ) {
   const thread = threadWithHistory(name, 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -767,6 +779,7 @@ async function renderSideChatDraft(
       previewUrl: URL.createObjectURL(file),
     },
   ]);
+  beforeSend?.(threadRef);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -779,13 +792,12 @@ async function renderSideChatDraft(
   return {
     threadRef,
     store,
-    /** Starts a page from what this one saved. Its held command ends first, as a reload ends it. */
-    async reload(held: string | null) {
+    /** Starts a page from what this one saved. `stop` ends its send first, as a reload does. */
+    async reload(stop: () => unknown = () => rejectPendingCommand("The page is gone.")) {
       window.dispatchEvent(new Event("beforeunload"));
       const saved = localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!;
       const { sendInFlight } = draftSendState(scopedThreadKey(threadRef));
-      if (held === null) sendInFlight.current = false;
-      else await rejectPendingCommand("The page is gone.");
+      await stop();
       await vi.waitFor(() => expect(sendInFlight.current).toBe(false));
       await app[Symbol.asyncDispose]();
       localStorage.setItem(COMPOSER_DRAFT_STORAGE_KEY, saved);
@@ -860,11 +872,14 @@ it.each([
       },
     );
     afterSend(draft.store, draft.threadRef);
+    const [send] = selectSavedSends(draft.threadRef)(useComposerDraftStore.getState());
     upload.resolve();
 
     await vi.waitFor(() =>
       expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
     );
+    // Where a second window would send it too.
+    expect(sideChatCommands()[0]).toMatchObject({ threadId: send!.deliveries[0].threadId });
     expect(sideChatCommands()).toEqual([
       // The side chat inherits full access from its thread.
       ...(runtimeMode === "full-access"
@@ -960,11 +975,219 @@ it.each([
     await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
     expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?");
     // The same message still, so a second window that has it too cannot run it again.
-    expect(selectSentSideMessages(draft.threadRef)(useComposerDraftStore.getState())).toMatchObject(
-      [{ status: "shown" }],
+    expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toMatchObject([
+      { shown: { now: { prompt: "/side what is this?" } } },
+    ]);
+  },
+);
+
+it.each([
+  { refused: "thread.fork" },
+  { refused: "thread.runtime-mode.set" },
+  { refused: "message.dispatch" },
+] as const)(
+  "a /side message can still be sent as it was after a refused $refused",
+  async ({ refused }) => {
+    using _uploads = acceptAttachmentUploads();
+    using _messages = answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+      ({ threadId }: { readonly threadId: ThreadId }) =>
+        Effect.fail(
+          new OrchestrationV2GetThreadProjectionError({ threadId, message: "No such thread" }),
+        ),
+    );
+    let refusing = true;
+    await using draft = await renderSideChatDraft(
+      `side-refused-${refused.replaceAll(".", "-")}`,
+      "approval-required",
+      { acceptCommands: true, holdCommand: (command) => refusing && command.type === refused },
+    );
+    const commands = <T extends string>(type: T) =>
+      dispatchedCommands().filter(
+        (command): command is Extract<typeof command, { type: T }> => command.type === type,
+      );
+    await vi.waitFor(() => expect(commands(refused)).toHaveLength(1));
+    const [{ deliveries }] = selectSavedSends(draft.threadRef)(
+      useComposerDraftStore.getState(),
+    ) as [SavedSend];
+    draft.store.setRuntimeMode(draft.threadRef, "full-access");
+    draft.store.setInteractionMode(draft.threadRef, "default");
+    // Not proof that the server has not got it: a database error after the save reads the same.
+    await rejectPendingCommand("Not now.");
+    refusing = refused === "message.dispatch";
+    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+    await page.getByRole("button", { name: "Submit message", exact: true }).click();
+
+    const [fork, forkAgain] = await vi.waitFor(() => {
+      expect(commands("thread.fork")).toHaveLength(2);
+      return commands("thread.fork");
+    });
+    // The server repeats its refusal of an id, so a new side chat needs a new one.
+    expect(forkAgain!.commandId).not.toBe(fork!.commandId);
+    if (refused === "message.dispatch") {
+      await vi.waitFor(() => expect(commands("message.dispatch")).toHaveLength(2));
+      // This is: the receipt says so. The message goes on under its next ids by itself.
+      refusing = false;
+      const receipt = new Error("Command was previously rejected.");
+      receipt.name = "OrchestratorCommandPreviouslyRejectedError";
+      await rejectPendingCommand("Failed to dispatch orchestration V2 command", receipt);
+    }
+    await vi.waitFor(() =>
+      expect(commands("message.dispatch").map(({ commandId }) => commandId)).toEqual(
+        refused === "message.dispatch"
+          ? [
+              deliveries[0].commandId,
+              deliveries[0].commandId,
+              // Any window that hears of the refusal derives the same next ids.
+              `${deliveries[0].commandId}~1`,
+            ]
+          : [deliveries[0].commandId],
+      ),
+    );
+    const sent = commands("message.dispatch").at(-1)!;
+    expect(sent.threadId).toBe(forkAgain!.targetThreadId);
+    expect(sent.messageId).toBe(
+      `${deliveries[0].messageId}${refused === "message.dispatch" ? "~1" : ""}`,
+    );
+    // What it was sent with, not what the user picked since.
+    expect(sideChatCommands()).toMatchObject([
+      { type: "thread.runtime-mode.set", runtimeMode: "approval-required" },
+      { type: "thread.interaction-mode.set", interactionMode: "plan" },
+      { type: "message.dispatch", modelSelection: { model: "gpt-5.5" } },
+      ...(refused === "message.dispatch" ? [{ type: "message.dispatch" }] : []),
+    ]);
+    // Nothing is left of the first side chat; the second has the message.
+    expect(commands("thread.delete")).toMatchObject(
+      refused === "thread.fork" ? [] : [{ threadId: fork!.targetThreadId, onlyIfUnused: true }],
+    );
+    // The thread keeps what the user picked for it.
+    await vi.waitFor(() =>
+      expect(draft.store.getComposerDraft(draft.threadRef)).toMatchObject({
+        prompt: "",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      }),
     );
   },
 );
+
+it.each([
+  { failure: "a busy database", cause: "OrchestratorDispatchError" },
+  { failure: "a server shutting down", cause: "ServerRuntimeStartupError" },
+])(
+  "a /side message runs once through $failure while sending and while retrying",
+  async ({ failure, cause: name }) => {
+    using _uploads = acceptAttachmentUploads();
+    let saved = false;
+    using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () => {
+      const message = dispatchedCommands().find((command) => command.type === "message.dispatch");
+      return Effect.succeed({
+        runs: saved ? [{ userMessageId: message!.messageId }] : [],
+        turnItems: [],
+      });
+    });
+    await using draft = await renderSideChatDraft(
+      `side-${failure.replaceAll(" ", "-")}`,
+      "full-access",
+      {
+        acceptCommands: true,
+        holdCommand: (command) => command.type === "message.dispatch",
+      },
+    );
+    const sent = () =>
+      dispatchedCommands().flatMap((command) =>
+        command.type === "message.dispatch" ? [command] : [],
+      );
+    const fail = () => {
+      const cause = new Error("Not now.");
+      cause.name = name;
+      return rejectPendingCommand("Failed to dispatch orchestration V2 command", cause);
+    };
+    const comesBack = () =>
+      vi.waitFor(() =>
+        expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?"),
+      );
+    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await fail();
+    await comesBack();
+    await page.getByRole("button", { name: "Submit message", exact: true }).click();
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    // This time the server had saved the message before it failed.
+    saved = true;
+    await fail();
+    await vi.waitFor(() =>
+      expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toEqual([]),
+    );
+    expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
+    // The server knows it by its ids, so neither attempt can run beside the other.
+    const { commandId, messageId } = sent()[0]!;
+    expect(sent()).toMatchObject([
+      { commandId, messageId },
+      { commandId, messageId },
+    ]);
+  },
+);
+
+it("an ordinary message after /side keeps what the user picked for the thread", async () => {
+  using _uploads = acceptAttachmentUploads();
+  await using draft = await renderSideChatDraft("side-then-ordinary", "approval-required", {
+    acceptCommands: true,
+  });
+  const sent = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "message.dispatch" ? [command] : [],
+    );
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  await vi.waitFor(() =>
+    expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toEqual([]),
+  );
+  // The side chat covers the narrow page's composer.
+  useRightPanelStore.getState().close(draft.threadRef);
+  draft.store.setPrompt(draft.threadRef, "carry on");
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1]).toMatchObject({
+    threadId: draft.threadRef.threadId,
+    modelSelection: { model: "gpt-5.5" },
+  });
+  expect(
+    dispatchedCommands().filter(
+      (command) => "threadId" in command && command.threadId === draft.threadRef.threadId,
+    ),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "thread.runtime-mode.set",
+        runtimeMode: "approval-required",
+      }),
+      expect.objectContaining({ type: "thread.interaction-mode.set", interactionMode: "plan" }),
+    ]),
+  );
+});
+
+it("losing the environment during a /side send brings the message back", async () => {
+  using _uploads = acceptAttachmentUploads();
+  using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () => Effect.never);
+  let gone = false;
+  await using draft = await renderSideChatDraft("side-environment-lost", "full-access", {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.fork",
+    openSession: (session) => (gone ? Effect.never : Effect.succeed(session)),
+  });
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.fork"),
+  );
+  gone = true;
+  dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Gone" }));
+  // The socket takes the request with it.
+  await abandonPendingCommand();
+  await vi.waitFor(() =>
+    expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toMatchObject([
+      { status: "unconfirmed", shown: { now: { prompt: "/side what is this?" } } },
+    ]),
+  );
+  await expect.element(page.getByText("/side what is this?")).toBeVisible();
+});
 
 it.each([
   { step: "its upload", held: null },
@@ -972,9 +1195,11 @@ it.each([
   { step: "its permissions", held: "thread.runtime-mode.set" },
   { step: "its message", held: "message.dispatch" },
 ] as const)("a reload during $step brings a /side message back to send once", async ({ held }) => {
-  using _uploads = acceptAttachmentUploads(held === null ? new Promise(() => {}) : undefined);
+  const upload = Promise.withResolvers<void>();
+  if (held !== null) upload.resolve();
+  using _uploads = acceptAttachmentUploads(upload.promise);
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ messages: [], turnItems: [] }),
+    Effect.succeed({ runs: [], turnItems: [] }),
   );
   let holding = true;
   await using draft = await renderSideChatDraft(
@@ -988,7 +1213,9 @@ it.each([
     );
   }
   draft.store.setRuntimeMode(draft.threadRef, "full-access");
-  const saved = await draft.reload(held);
+  const saved = await draft.reload(
+    held === null ? () => upload.reject(new Error("The page is gone.")) : undefined,
+  );
   holding = false;
 
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
@@ -1007,7 +1234,7 @@ it.each([
   await vi.waitFor(() => expect(sent()).toHaveLength(held === "message.dispatch" ? 2 : 1));
   const { commandId, messageId } = JSON.parse(saved!).state.draftsByThreadKey[
     scopedThreadKey(draft.threadRef)
-  ].sentSideMessages[0];
+  ].savedSends[0].deliveries[0];
   // The server answers a repeated command from its receipt, so these ids keep it to one run.
   for (const message of sent()) expect(message).toMatchObject({ commandId, messageId });
   if (held === "message.dispatch") expect(sent()[1]!.threadId).toBe(sent()[0]!.threadId);
@@ -1019,7 +1246,7 @@ it.each([
 it("a /side message that got no answer goes out again as the same message", async () => {
   using _uploads = acceptAttachmentUploads();
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ messages: [], turnItems: [] }),
+    Effect.succeed({ runs: [], turnItems: [] }),
   );
   await using draft = await renderSideChatDraft("side-unanswered", "full-access", {
     acceptCommands: true,
@@ -1038,6 +1265,18 @@ it("a /side message that got no answer goes out again as the same message", asyn
   await vi.waitFor(() => expect(sent()).toHaveLength(2));
   const { threadId, commandId, messageId } = sent()[0]!;
   expect(sent()[1]).toMatchObject({ threadId, commandId, messageId });
+
+  // Edited, it is another message, and leaves no empty side chat behind.
+  await abandonPendingCommand();
+  await vi.waitFor(() =>
+    expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?"),
+  );
+  draft.store.setPrompt(draft.threadRef, "/side what is that?");
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  expect(sent()[2]!.threadId).toBe(threadId);
+  expect(sent()[2]!.commandId).not.toBe(commandId);
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
 });
 
 it.each([
@@ -1054,8 +1293,8 @@ it.each([
       const policyApproval = { sourceCommandId: message!.commandId };
       return Effect.succeed(
         held
-          ? { messages: [], turnItems: [{ type: "system_notice", policyApproval }] }
-          : { messages: [{ id: message!.messageId }], turnItems: [] },
+          ? { runs: [], turnItems: [{ type: "system_notice", policyApproval }] }
+          : { runs: [{ userMessageId: message!.messageId }], turnItems: [] },
       );
     },
   );
@@ -1066,32 +1305,298 @@ it.each([
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
-  await draft.reload("message.dispatch");
+  await draft.reload();
   const fork = dispatchedCommands().find((command) => command.type === "thread.fork");
-  await vi.waitFor(() => expect(asked).toEqual([fork!.targetThreadId]));
+  await vi.waitFor(() => expect(asked).toContain(fork!.targetThreadId));
   await vi.waitFor(() =>
-    expect(selectSentSideMessages(draft.threadRef)(useComposerDraftStore.getState())).toEqual([]),
+    expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toEqual([]),
   );
   expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
 });
 
-it("a reload keeps both a /side message and what the user typed after it", async () => {
-  using _uploads = acceptAttachmentUploads(new Promise(() => {}));
+it("a reload keeps both a /side message and what the user typed after it, as a new message", async () => {
+  using _uploads = acceptAttachmentUploads();
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ messages: [], turnItems: [] }),
+    Effect.succeed({ runs: [], turnItems: [] }),
   );
-  await using draft = await renderSideChatDraft("side-reload-typed", "full-access", {
-    acceptCommands: true,
-  });
+  let holding = true;
+  await using draft = await renderSideChatDraft(
+    "side-reload-typed",
+    "full-access",
+    {
+      acceptCommands: true,
+      holdCommand: (command) => holding && command.type === "message.dispatch",
+    },
+    undefined,
+    (threadRef) =>
+      useComposerDraftStore.getState().addRestoredMessage(threadRef, {
+        approvalId: "held before",
+        text: "/side what is this?",
+        attachmentIds: [],
+      }),
+  );
+  const sent = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "message.dispatch" ? [command] : [],
+    );
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
   await userEvent.click(page.getByTestId("composer-editor"));
   await insertText("Next draft");
   await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
-  await draft.reload(null);
+  await draft.reload();
+  holding = false;
   await vi.waitFor(() =>
     expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft\n\n/side what is this?"),
   );
   await expect.element(page.getByText("/side what is this?")).toBeVisible();
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(draft.threadRef)?.restoredMessages,
+  ).toMatchObject([{ approvalId: "held before" }]);
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1]!.commandId).not.toBe(sent()[0]!.commandId);
+  expect(sent()[1]!.messageId).not.toBe(sent()[0]!.messageId);
+});
+
+it.each([{ page: "offline" }, { page: "without an answer" }])(
+  "a reload $page brings a /side message back, and takes it away once it is known to have arrived",
+  async ({ page: state }) => {
+    using _uploads = acceptAttachmentUploads();
+    const answer = Promise.withResolvers<void>();
+    using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () => {
+      const message = dispatchedCommands().find((command) => command.type === "message.dispatch");
+      return Effect.promise(() => answer.promise).pipe(
+        Effect.as({ runs: [{ userMessageId: message!.messageId }], turnItems: [] }),
+      );
+    });
+    let offline = false;
+    await using draft = await renderSideChatDraft(
+      `side-reload-${state.replaceAll(" ", "-")}`,
+      "full-access",
+      {
+        acceptCommands: true,
+        holdCommand: (command) => command.type === "message.dispatch",
+        openSession: (session) =>
+          offline
+            ? Effect.promise(() => answer.promise).pipe(Effect.as(session))
+            : Effect.succeed(session),
+      },
+    );
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+    );
+    await draft.reload(async () => {
+      await rejectPendingCommand("The page is gone.");
+      if (state !== "offline") return;
+      offline = true;
+      dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Offline" }));
+    });
+    expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
+    await vi.waitFor(
+      () => expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?"),
+      7_000,
+    );
+    await expect.element(page.getByText("/side what is this?")).toBeVisible();
+    answer.resolve();
+    await vi.waitFor(
+      () => expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toEqual([]),
+      5_000,
+    );
+    await expect.element(page.getByText("/side what is this?")).not.toBeInTheDocument();
+  },
+);
+
+/** Opens a page while another window, with its own memory, sends "/side why?" from the same thread. */
+async function renderBesideSender(
+  name: string,
+  options: Parameters<typeof installFakeEnvironment>[1],
+  /** A second message of the sender's. */
+  other?: string,
+) {
+  const thread = threadWithHistory(name, 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const environment = installFakeEnvironment([thread], options);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const sender: typeof import("~/composerDraftStore") =
+    // @ts-expect-error The query makes it a module of its own, with its own memory.
+    await import("../composerDraftStore?window=sender");
+  const settings = {
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    modelSelectionByProvider: {},
+    activeProvider: null,
+  } as const;
+  const save = (key: string, prompt: string) => {
+    const delivery = {
+      threadId: ThreadId.make(`${name}-${key}-side-chat`),
+      forkCommandId: CommandId.make(`${name}-${key}-fork`),
+      commandId: CommandId.make(`${name}-${key}-command`),
+      messageId: MessageId.make(`${name}-${key}-message`),
+    };
+    sender.useComposerDraftStore.getState().setPrompt(threadRef, prompt);
+    sender.useComposerDraftStore.getState().clearComposerContent(threadRef, {
+      savedSend: { kind: "side-chat", deliveries: [delivery], settings },
+    });
+    return delivery;
+  };
+  const delivery = save("first", "/side why?");
+  const page = Promise.withResolvers<void>();
+  const lock = `t3code:saved-send:${delivery.messageId}`;
+  void navigator.locks.request(lock, { mode: "shared" }, () => page.promise);
+  const otherDelivery = other === undefined ? null : save("other", other);
+  await useComposerDraftStore.persist.rehydrate();
+  // Loading the module, a page also notes what it loaded; here, a write does.
+  const elsewhere = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(`${name}-elsewhere`));
+  useComposerDraftStore.getState().setPrompt(elsewhere, "typed in this window");
+  window.dispatchEvent(new Event("beforeunload"));
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  // AppRoot brings its own router.
+  const app = await render(<AppRoot router={router} />, { router: false });
+  return {
+    threadRef,
+    delivery,
+    otherDelivery,
+    lock,
+    /** The sender's page ends before it learns what became of the message. */
+    senderCloses: page.resolve,
+    senderSettles(options?: { readonly heard: boolean }) {
+      sender.settleSavedSend(threadRef, delivery.messageId);
+      if (options?.heard === false) return;
+      window.dispatchEvent(new StorageEvent("storage", { key: COMPOSER_DRAFT_STORAGE_KEY }));
+    },
+    async [Symbol.asyncDispose]() {
+      page.resolve();
+      await app[Symbol.asyncDispose]();
+      environment[Symbol.dispose]();
+    },
+  };
+}
+
+it("a second window shows a /side message once the first no longer sends it, until that settles", async () => {
+  const asked: unknown[] = [];
+  using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, (input) => {
+    asked.push(input);
+    return Effect.succeed({ runs: [], turnItems: [] });
+  });
+  await using beside = await renderBesideSender("side-two-windows", { acceptCommands: true });
+  await vi.waitFor(async () =>
+    expect((await navigator.locks.query()).pending?.map(({ name }) => name)).toContain(beside.lock),
+  );
+  expect(asked).toEqual([]);
+  expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
+  beside.senderCloses();
+  await expect.element(page.getByText("/side why?")).toBeVisible();
+  beside.senderSettles();
+  await expect.element(page.getByText("/side why?")).not.toBeInTheDocument();
+  expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
+});
+
+it("two /side messages of one thread come back one after the other", async () => {
+  const asked: unknown[] = [];
+  using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, (input) => {
+    asked.push(input);
+    return Effect.succeed({ runs: [], turnItems: [] });
+  });
+  await using beside = await renderBesideSender(
+    "side-two-messages",
+    { acceptCommands: true },
+    "/side and how?",
+  );
+  await expect.element(page.getByText("/side and how?")).toBeVisible();
+  beside.senderCloses();
+  const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  expect(readComposerDraftPrompt(beside.threadRef)).toBe("/side and how?");
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() => expect(readComposerDraftPrompt(beside.threadRef)).toBe("/side why?"));
+  expect(sent()).toMatchObject([{ messageId: beside.otherDelivery!.messageId }]);
+  // By itself, so it still goes as the message it was.
+  expect(selectSavedSends(beside.threadRef)(useComposerDraftStore.getState())).toMatchObject([
+    { deliveries: [beside.delivery], shown: { now: { prompt: "/side why?" } } },
+  ]);
+});
+
+it("typing does not ask the server again about a message that waits", async () => {
+  let asked = 0;
+  using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () => {
+    asked += 1;
+    return Effect.succeed({ runs: [], turnItems: [] });
+  });
+  await using beside = await renderBesideSender(
+    "side-typing",
+    { acceptCommands: true },
+    "/side and how?",
+  );
+  beside.senderCloses();
+  await expect.element(page.getByText("/side and how?")).toBeVisible();
+  const { setPrompt } = useComposerDraftStore.getState();
+  // The first edit makes the shown one a new message; the other still waits.
+  setPrompt(beside.threadRef, "/side and how? T");
+  const waits = () => selectSavedSends(beside.threadRef)(useComposerDraftStore.getState());
+  await vi.waitFor(() => expect(waits()).toMatchObject([{ deliveries: [beside.delivery] }]));
+  await expect.element(page.getByText("/side and how? T")).toBeVisible();
+  const before = asked;
+  for (const typed of ["Ty", "Typ", "Typi"]) {
+    setPrompt(beside.threadRef, `/side and how? ${typed}`);
+    await expect.element(page.getByText(`/side and how? ${typed}`, { exact: true })).toBeVisible();
+  }
+  expect(asked).toBe(before);
+  expect(waits()[0]!.shown).toBeUndefined();
+  expect(readComposerDraftPrompt(beside.threadRef)).toBe("/side and how? Typi");
+});
+
+it("a second window never shows a /side message that settled before it could hear so", async () => {
+  const asked: unknown[] = [];
+  using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, (input) => {
+    asked.push(input);
+    return Effect.succeed({ runs: [], turnItems: [] });
+  });
+  await using beside = await renderBesideSender("side-settled-unheard", { acceptCommands: true });
+  beside.senderSettles({ heard: false });
+  beside.senderCloses();
+  await vi.waitFor(
+    () => expect(selectSavedSends(beside.threadRef)(useComposerDraftStore.getState())).toEqual([]),
+    5_000,
+  );
+  expect(asked).toEqual([]);
+  expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
+});
+
+it("a /side message the server ran for another window is not sent as a new one", async () => {
+  using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
+    Effect.succeed({ runs: [], turnItems: [] }),
+  );
+  await using beside = await renderBesideSender("side-already-handled", {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  beside.senderCloses();
+  await expect.element(page.getByText("/side why?")).toBeVisible();
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()).toMatchObject([
+    { commandId: beside.delivery.commandId, messageId: beside.delivery.messageId },
+  ]);
+  const handled = new Error("Command was already handled for another thread.");
+  handled.name = "OrchestratorCommandIdConflictError";
+  await rejectPendingCommand("Failed to dispatch orchestration V2 command", handled);
+  const { sendInFlight } = draftSendState(scopedThreadKey(beside.threadRef));
+  await vi.waitFor(() => expect(sendInFlight.current).toBe(false));
+  expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
+  expect(selectSavedSends(beside.threadRef)(useComposerDraftStore.getState())).toEqual([]);
+  // The side chat made for the repeat stays empty.
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.delete", onlyIfUnused: true }),
+    ),
+  );
 });
 
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {

@@ -757,7 +757,6 @@ export function installFakeEnvironment(
   };
 }
 
-/** Answers the oldest unanswered command with the server's rejection. */
 /** Ends the oldest held command as the client does when the server confirms nothing for a minute. */
 export async function abandonPendingCommand(): Promise<void> {
   const pending = pendingDispatches.shift();
@@ -767,7 +766,8 @@ export async function abandonPendingCommand(): Promise<void> {
   );
 }
 
-export async function rejectPendingCommand(message: string): Promise<void> {
+/** Answers the oldest unanswered command with the server's rejection. */
+export async function rejectPendingCommand(message: string, cause?: Error): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");
   await Effect.runPromise(
@@ -777,6 +777,7 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         commandId: pending.command.commandId,
         commandType: pending.command.type,
         message,
+        ...(cause && { cause }),
       }),
     ),
   );
