@@ -160,7 +160,7 @@ import {
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { InspectorContentScope, ThreadInspectorPreview } from "./thread-inspector-preview";
 import { useSentSideMessages } from "./sideChatMessages";
-import { reusableSideChat, useStartSideChat } from "./useStartSideChat";
+import { discardUnusedSideChat, reusableSideChat, useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -761,7 +761,11 @@ function ThreadRouteContent(
     reusableSideChat,
     workspaceMissing: missingWorkspace !== null,
   });
-  useSentSideMessages(selectedThread, selectedEnvironmentRuntime?.connectionState === "connected");
+  useSentSideMessages(
+    selectedThread,
+    selectedEnvironmentRuntime?.connectionState === "connected",
+    discardUnusedSideChat,
+  );
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();

@@ -11,6 +11,7 @@ import {
   v2ShellSnapshot,
   v2ThreadShell,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -21,6 +22,7 @@ import {
   type ComposerContextRecord,
   EnvironmentId,
   MessageId,
+  OrchestrationV2DispatchCommandError,
   ProjectFactId,
   ProjectId,
   ProviderInstanceId,
@@ -204,6 +206,8 @@ import {
   subscribeComposerDraftModelReconciliation,
   clearComposerDraftsEnvironment,
   composerDraftsAtom,
+  composerDraftResetAtom,
+  setFreshSessionPending,
   composerCloudDraftsAtom,
   createNewTaskDraft,
   createComposerDraftContextHistory,
@@ -2187,6 +2191,7 @@ describe("a /side message while its side chat starts", () => {
               lineage: { sideChat: true, parentThreadId: ThreadId.make("thread-1") },
             }),
             hasMessage: async () => false,
+            discard: () => {},
             setRuntimeMode: success,
             setInteractionMode: success,
             startTurn: async ({ input }) => {
@@ -2267,11 +2272,208 @@ describe("a /side message while its side chat starts", () => {
     expect(draft()).toMatchObject({ text: "later", attachments: [] });
   });
 
+  it.each(["fork", "message", "missing", "used", "unknown", "disk failure"] as const)(
+    "saves replacement IDs before another fork and leaves later typing alone (%s)",
+    async (reason) => {
+      write();
+      const first = await send();
+      const old = first.attempt.ids;
+      first.finish(false);
+      await first.done;
+      const source = {
+        threadId: ThreadId.make("thread-1"),
+        environmentId: EnvironmentId.make("environment-1"),
+      };
+      const discard = vi.fn();
+      const success = async () => AsyncResult.success(undefined);
+      const denied = (commandType: string, commandId: CommandId) =>
+        AsyncResult.failure(
+          Cause.fail(
+            new OrchestrationV2DispatchCommandError({ commandType, commandId, message: "refused" }),
+          ),
+        );
+      let accepted = 0;
+      let replacementForks = 0;
+      const saved = () =>
+        decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument())).drafts[
+          draftKey
+        ]!.sentSideMessages![0]!;
+      await sendSideMessage({
+        draftKey,
+        settings,
+        send: async (attempt) => {
+          setComposerDraftText(draftKey, "typed later");
+          if (reason === "disk failure") composerDraftFileMocks.setWriteError(new Error("full"));
+          const result = await startSavedSideChat({
+            source,
+            attempt,
+            settings,
+            title: "Side chat",
+            message: { text: "why?", titleSeed: "why?", attachments: [] },
+            discard,
+            hasMessage: async () =>
+              reason === "unknown"
+                ? null
+                : reason === "missing" || reason === "disk failure"
+                  ? "missing"
+                  : reason === "used"
+                    ? "used"
+                    : false,
+            forkSideChat: async ({ input }) => {
+              if (input.targetThreadId === old.targetThreadId) {
+                return reason === "fork" ? denied("thread.fork", old.forkCommandId) : success();
+              }
+              replacementForks++;
+              expect(saved()).toMatchObject({
+                targetThreadId: input.targetThreadId,
+                forkCommandId: input.commandId,
+              });
+              return success();
+            },
+            loadSideChat: async (id) => ({
+              id,
+              lineage: { parentThreadId: source.threadId, sideChat: true },
+              latestRun: null,
+              latestUserMessageAt: null,
+              runtimeMode: "full-access",
+            }),
+            setRuntimeMode: success,
+            setInteractionMode: success,
+            startTurn: async ({ input }) => {
+              if (input.commandId === old.commandId && reason === "message")
+                return denied("message.dispatch", old.commandId);
+              expect(saved()).toMatchObject({
+                targetThreadId: input.threadId,
+                commandId: input.commandId,
+                messageId: input.message.messageId,
+              });
+              expect(input.commandId).not.toBe(old.commandId);
+              expect(input.message.messageId).not.toBe(old.messageId);
+              accepted++;
+              return success();
+            },
+          });
+          return result === null;
+        },
+      });
+      composerDraftFileMocks.setWriteError(null);
+      const blocked = reason === "unknown" || reason === "disk failure";
+      expect(replacementForks).toBe(blocked ? 0 : 1);
+      expect(accepted).toBe(blocked ? 0 : 1);
+      expect(draft().text).toBe(blocked ? "typed later\n\n" + text : "typed later");
+      if (reason === "unknown") {
+        expect(messages()).toMatchObject([old]);
+        expect(discard).not.toHaveBeenCalled();
+      } else if (reason !== "fork") expect(discard).toHaveBeenCalledWith(old.targetThreadId);
+      await flushComposerDrafts();
+    },
+  );
+
+  it("discards a verified empty side chat only when its question is edited", async () => {
+    write();
+    const first = await send();
+    first.finish(false);
+    await first.done;
+    const discard = vi.fn();
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, false, undefined, discard);
+    setComposerDraftText(draftKey, "later\n\n" + text);
+    expect(discard).not.toHaveBeenCalled();
+    setComposerDraftText(draftKey, text + "!");
+    expect(discard).toHaveBeenCalledOnce();
+  });
+
+  it("keeps pending choices on the parent through an edited retry", async () => {
+    write();
+    const choices = { ...settings, freshContext: true };
+    updateComposerDraftSettings(draftKey, choices);
+    const first = await send();
+    expect(draft()).toMatchObject({ ...choices, text: "", attachments: [] });
+    first.finish(false);
+    await first.done;
+    setComposerDraftText(draftKey, text + " edited");
+    expect(sideSendDraft(draft(), "full-access")).toMatchObject(choices);
+    const retry = await send();
+    retry.finish(true);
+    await retry.done;
+    expect(draft()).toMatchObject(choices);
+  });
+
+  it("revokes an in-flight save when its draft is removed", async () => {
+    write();
+    composerDraftFileMocks.setOnWrite(() => appAtomRegistry.set(composerDraftsAtom, {}));
+    const outbound = vi.fn(async () => true);
+    await sendSideMessage({ draftKey, settings, send: outbound });
+    expect(outbound).not.toHaveBeenCalled();
+  });
+
+  it("invalidates editor events on send, return and confirmation", async () => {
+    write();
+    const generation = () => appAtomRegistry.get(composerDraftResetAtom(draftKey));
+    const initial = generation();
+    const first = await send();
+    const sent = generation();
+    expect(sent).toBeGreaterThan(initial);
+    first.finish(false);
+    await first.done;
+    const restored = generation();
+    expect(restored).toBeGreaterThan(sent);
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
+    expect(generation()).toBeGreaterThan(restored);
+  });
+
+  it("retains archived files and checks interrupted sends alongside new messages after sign-in", async () => {
+    write();
+    const first = await send();
+    const env = EnvironmentId.make("environment-1");
+    await archiveCloudComposerDrafts("owner", new Set([env]), [env]);
+    first.finish(false);
+    await first.done;
+    await releaseUnusedComposerAttachmentFiles([attachment]);
+    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+    setComposerDraftText(draftKey, "/side newer");
+    const newer = await send();
+    await restoreCloudComposerDrafts("owner");
+    expect(messages()).toContainEqual(
+      expect.objectContaining({ ...first.attempt.ids, status: "unconfirmed" }),
+    );
+    newer.finish(true);
+    await newer.done;
+    expect(messages()).toHaveLength(1);
+  });
+
+  it("keeps a newer file separate and uses the uploaded original on retry", async () => {
+    write();
+    const first = await send();
+    setComposerDraftText(draftKey, "later");
+    first.finish(false);
+    await first.done;
+    const newer = {
+      ...attachment,
+      id: "newer",
+      name: "newer.log",
+      fileUri: "file:///documents/newer.log",
+    };
+    appendComposerDraftAttachments(draftKey, [newer]);
+    const uploaded = {
+      ...attachment,
+      uploadedAttachmentId: ChatAttachmentId.make("uploaded"),
+      uploadEnvironmentId: EnvironmentId.make("environment-1"),
+    };
+    setComposerDraftAttachmentUpload(draftKey, uploaded);
+    expect(sideSendDraft(draft()).attachments).toEqual([uploaded]);
+    const again = await send();
+    expect(again.attempt.ids).toEqual(first.attempt.ids);
+    again.finish(true);
+    await again.done;
+    expect(draft()).toMatchObject({ text: "later", attachments: [newer] });
+  });
+
   it("never lends a recovered message's full access, model, plan or consumed /clear to another send", async () => {
     write();
     updateComposerDraftSettings(draftKey, { freshContext: true });
     const previous = { ...settings, runtimeMode: "full-access" as const };
     await sendSideMessage({ draftKey, settings: previous, send: async () => false });
+    setFreshSessionPending(draftKey, false);
     await flushComposerDrafts();
     await kill();
     const id = messages()[0]!.messageId;
@@ -2393,7 +2595,11 @@ describe("a /side message while its side chat starts", () => {
       drafts: {
         [draftKey]: {
           ...DRAFT,
-          sentSideMessages: [{ ...saved, draft: { ...saved.draft, runtimeMode: "broken" } }, saved],
+          sentSideMessages: [
+            { ...saved, draft: { ...saved.draft, runtimeMode: "broken" } },
+            { ...saved, draft: { ...saved.draft, text: "ordinary" } },
+            saved,
+          ],
         },
         [other]: { ...DRAFT, sentSideMessages: "broken" },
       },

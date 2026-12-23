@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  runAtomCommand,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -47,6 +48,15 @@ export function reusableSideChat(source: ScopedThreadRef) {
   return fork;
 }
 
+export function discardUnusedSideChat({ environmentId, threadId }: ScopedThreadRef) {
+  void runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.delete,
+    { environmentId, input: { threadId, onlyIfUnused: true } },
+    { reportFailure: false, label: threadEnvironment.delete.label },
+  );
+}
+
 /**
  * Forks `source` at its latest stable point into a side chat, sends `message` there, and opens
  * it like any linked thread. Resolves false when the side chat did not start. `settings` are
@@ -79,7 +89,6 @@ export function useStartSideChat() {
     settings: SideChatSettings,
     attempt: SideMessageAttempt,
   ): Promise<boolean> => {
-    const { targetThreadId } = attempt.ids;
     const failed = await startSavedSideChat({
       source,
       message,
@@ -90,6 +99,8 @@ export function useStartSideChat() {
       setRuntimeMode,
       setInteractionMode,
       startTurn,
+      discard: (threadId) =>
+        discardUnusedSideChat({ environmentId: source.environmentId, threadId }),
       hasMessage: () => sideChatHasMessage(source, attempt.ids),
       loadSideChat: async (id) =>
         (await waitForThreadShell(scopeThreadRef(source.environmentId, id)))
@@ -110,6 +121,7 @@ export function useStartSideChat() {
       alertFailure(failed.result, fallback[failed.step]);
       return false;
     }
+    const { targetThreadId } = attempt.ids;
     const sideChat = readShell(source, targetThreadId);
     if (!sideChat) return true;
     armAgentAwarenessLiveActivityForLocalWork({

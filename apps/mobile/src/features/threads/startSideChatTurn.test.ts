@@ -88,6 +88,41 @@ it("finds the original user item beyond the latest page and after deletion, reje
     threadId: ids.targetThreadId,
     messageId: ids.messageId,
   };
+  expect(
+    await readSideMessage(
+      ids,
+      async () => undefined,
+      async () => ({ thread: { id: ids.targetThreadId }, runs: [], turnItems: [] }),
+    ),
+  ).toBeNull();
+  const missing = async () => true;
+  expect(
+    await readSideMessage(
+      ids,
+      async () => null,
+      async () => null,
+      missing,
+    ),
+  ).toBe("missing");
+  expect(
+    await readSideMessage(
+      ids,
+      async () => undefined,
+      async () => null,
+      missing,
+    ),
+  ).toBeNull();
+  expect(
+    await readSideMessage(
+      ids,
+      async () => null,
+      async () => ({
+        thread: { id: ids.targetThreadId },
+        runs: [{ threadId: ids.targetThreadId, userMessageId: MessageId.make("other") }],
+        turnItems: [],
+      }),
+    ),
+  ).toBe("used");
   const lookup = async (threadId: ThreadId, itemId: string) =>
     threadId === "side" && itemId === "turn-item:message:message%3Aid" ? item : null;
   expect(await readSideMessage(ids, lookup, async () => null)).toBe(true);
@@ -129,7 +164,7 @@ it("finds the original user item beyond the latest page and after deletion, reje
   ).toBe(true);
 });
 
-it("keeps a reused side chat narrow and waits for a definite answer before sending again", async () => {
+it("uses the chosen permissions after a failed mode change and checks receipts before forking", async () => {
   const source = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("parent") };
   const ids = {
     targetThreadId: ThreadId.make("side"),
@@ -139,10 +174,12 @@ it("keeps a reused side chat narrow and waits for a definite answer before sendi
   };
   const success = async () => AsyncResult.success(undefined);
   const seen: string[] = [];
-  const retry = (arrived: boolean | null) =>
+  let forks = 0;
+  const retry = (arrived: boolean | null, used = false) =>
     startSavedSideChat({
       source,
-      attempt: { ids, sentBefore: true },
+      attempt: { ids, sentBefore: true, replaceIds: async () => false },
+      discard: () => {},
       title: "Side chat",
       message: { text: "why?", attachments: [], titleSeed: "why?" },
       settings: {
@@ -152,13 +189,16 @@ it("keeps a reused side chat narrow and waits for a definite answer before sendi
         freshContext: true,
       },
       hasMessage: async () => arrived,
-      forkSideChat: success,
+      forkSideChat: async () => {
+        forks++;
+        return success();
+      },
       loadSideChat: async (id) => ({
         id,
         lineage: { parentThreadId: source.threadId, sideChat: true },
         runtimeMode: "approval-required",
         latestUserMessageAt: null,
-        latestRun: null,
+        latestRun: used ? {} : null,
       }),
       setRuntimeMode: async ({ input }) => {
         seen.push(input.runtimeMode);
@@ -175,8 +215,11 @@ it("keeps a reused side chat narrow and waits for a definite answer before sendi
       },
     });
   expect(await retry(null)).toEqual({ step: "unavailable" });
+  forks = 0;
   expect(await retry(true)).toBeNull();
+  expect(forks).toBe(0);
+  expect(await retry(false, true)).toEqual({ step: "unavailable" });
   expect(seen).toEqual([]);
   expect(await retry(false)).toBeNull();
-  expect(seen).toEqual(["approval-required", "plan", "send"]);
+  expect(seen).toEqual(["full-access", "plan", "send"]);
 });

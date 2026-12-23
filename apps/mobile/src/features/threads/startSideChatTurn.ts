@@ -6,7 +6,9 @@ import type {
 } from "@t3tools/client-runtime/operations";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { sideChatHasStarted } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import { TurnItemId, isRuntimeModeAbove } from "@t3tools/contracts";
+import { TurnItemId, OrchestrationV2DispatchCommandError } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import type { SideMessageAttempt } from "../../state/sent-side-messages";
 import type { SideMessageIds } from "../../state/use-composer-drafts";
 import type {
@@ -95,74 +97,109 @@ type SideChatShell = {
   readonly lineage: { readonly sideChat?: boolean; readonly parentThreadId: ThreadId | null };
   readonly latestRun: unknown;
   readonly latestUserMessageAt: unknown;
-  readonly runtimeMode: RuntimeMode;
 };
 
-/** The caller has saved these exact IDs. Never redirect a retry, even on a refusal or missing shell. */
+/** Only an explicit absence can distinguish a reusable empty fork from a missing or used one. */
+export type SideMessageReceipt = boolean | null | "missing" | "used";
+
+const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
+
+/** A retry may replace a refused command or a verified absent question on an unusable fork, once. */
 export async function startSavedSideChat<E>(input: {
   readonly source: ScopedThreadRef;
   readonly attempt: SideMessageAttempt;
   readonly message: SideChatMessage;
   readonly settings: SideChatSettings;
   readonly title: string;
-  readonly hasMessage: () => Promise<boolean | null>;
+  readonly hasMessage: () => Promise<SideMessageReceipt>;
+  readonly discard: (id: ThreadId) => void;
   readonly loadSideChat: (id: ThreadId) => Promise<SideChatShell | null>;
   readonly forkSideChat: Command<ForkSideChatInput, E>;
   readonly setRuntimeMode: Command<SetThreadRuntimeModeInput, E>;
   readonly setInteractionMode: Command<SetThreadInteractionModeInput, E>;
   readonly startTurn: Command<StartThreadTurnInput, E>;
 }) {
-  const {
-    source,
-    attempt: { ids, sentBefore },
-  } = input;
-  const { targetThreadId, commandId, messageId, forkCommandId } = ids;
-  if (sentBefore && (await input.hasMessage()) === true) return null;
-  const fork = await input.forkSideChat({
-    environmentId: source.environmentId,
-    input: {
-      commandId: forkCommandId,
-      sourceThreadId: source.threadId,
-      targetThreadId,
-      title: input.title,
-      creationSource: "mobile",
-    },
-  });
-  if (fork._tag === "Failure") return { step: "fork", result: fork } as const;
-  const sideChat = await input.loadSideChat(targetThreadId);
-  if (
-    !sideChat ||
-    sideChat.id !== targetThreadId ||
-    sideChat.lineage.sideChat !== true ||
-    sideChat.lineage.parentThreadId !== source.threadId
-  )
-    return { step: "unavailable" } as const;
-  if (sentBefore) {
-    const arrived = await input.hasMessage();
-    if (arrived === true) return null;
-    if (arrived === null) return { step: "unavailable" } as const;
+  const { source, attempt } = input;
+  const unavailable = { step: "unavailable" } as const;
+  const start = async (retry: boolean) => {
+    const { targetThreadId, commandId, messageId, forkCommandId } = attempt.ids;
+    if (retry) {
+      const receipt = await input.hasMessage();
+      if (receipt === true) return null;
+      if (receipt === "missing" || receipt === "used") return { step: "replace" } as const;
+    }
+    const fork = await input.forkSideChat({
+      environmentId: source.environmentId,
+      input: {
+        commandId: forkCommandId,
+        sourceThreadId: source.threadId,
+        targetThreadId,
+        title: input.title,
+        creationSource: "mobile",
+      },
+    });
+    if (fork._tag === "Failure") return { step: "fork", result: fork } as const;
+    const sideChat = await input.loadSideChat(targetThreadId);
+    // The replay may have created the fork, or the original dispatch may have finished while it ran.
+    if (retry) {
+      const arrived = await input.hasMessage();
+      if (arrived === true) return null;
+      if (arrived === null) return unavailable;
+      if (arrived === "missing" || arrived === "used") return { step: "replace" } as const;
+    }
+    if (
+      !sideChat ||
+      sideChat.id !== targetThreadId ||
+      sideChat.lineage.sideChat !== true ||
+      sideChat.lineage.parentThreadId !== source.threadId
+    )
+      return unavailable;
+    if (sideChatHasStarted(sideChat)) return unavailable;
+    return startSideChatTurn({
+      ...input,
+      environmentId: source.environmentId,
+      sideChat,
+      commandId,
+      messageId,
+      createdAt: new Date().toISOString(),
+    });
+  };
+  let retry = attempt.sentBefore;
+  for (;;) {
+    const failure = await start(retry);
+    if (!failure || failure.step === "unavailable") return failure;
+    const { targetThreadId, forkCommandId, commandId } = attempt.ids;
+    if (failure.step !== "replace") {
+      const error = Cause.squash(failure.result.cause);
+      if (!isDispatchError(error)) return failure;
+      if (
+        failure.step === "fork" &&
+        (error.commandType !== "thread.fork" || error.commandId !== forkCommandId)
+      )
+        return failure;
+      if (
+        failure.step === "message" &&
+        (error.commandType !== "message.dispatch" || error.commandId !== commandId)
+      )
+        return failure;
+      if (failure.step !== "fork") input.discard(targetThreadId);
+      if (!retry || failure.step === "permissions" || failure.step === "mode") return failure;
+    } else input.discard(targetThreadId);
+    if (!(await attempt.replaceIds())) return unavailable;
+    retry = false;
   }
-  if (sideChatHasStarted(sideChat)) return { step: "unavailable" } as const;
-  const settings =
-    sentBefore && isRuntimeModeAbove(input.settings.runtimeMode, sideChat.runtimeMode)
-      ? { ...input.settings, runtimeMode: sideChat.runtimeMode }
-      : input.settings;
-  return startSideChatTurn({
-    ...input,
-    environmentId: source.environmentId,
-    sideChat,
-    settings,
-    commandId,
-    messageId,
-    createdAt: new Date().toISOString(),
-  });
 }
 
 type ReceiptProjection = {
-  readonly thread: { readonly id: ThreadId };
-  readonly runs: ReadonlyArray<{ readonly userMessageId: MessageId | null }>;
+  readonly thread: { readonly id: ThreadId; readonly deletedAt?: unknown };
+  readonly runs: ReadonlyArray<{
+    readonly userMessageId: MessageId | null;
+    readonly threadId?: ThreadId;
+  }>;
   readonly turnItems: ReadonlyArray<{
     readonly type: string;
+    readonly threadId?: ThreadId;
+    readonly messageId?: MessageId;
     readonly policyApproval?: { readonly sourceCommandId: CommandId };
   }>;
 };
@@ -178,8 +215,9 @@ export async function readSideMessage(
     | null
     | undefined
   >,
-  readProjection: (threadId: ThreadId) => Promise<ReceiptProjection | null>,
-): Promise<boolean | null> {
+  readProjection: (threadId: ThreadId) => Promise<ReceiptProjection | null | undefined>,
+  missingTarget?: (threadId: ThreadId) => Promise<boolean>,
+): Promise<SideMessageReceipt> {
   const item = await readItem(
     targetThreadId,
     TurnItemId.make(`turn-item:message:${encodeURIComponent(messageId)}`),
@@ -191,14 +229,30 @@ export async function readSideMessage(
   )
     return true;
   const projection = await readProjection(targetThreadId);
-  if (!projection || projection.thread.id !== targetThreadId) return null;
+  if (projection === undefined) return null;
+  if (!projection) {
+    return item === null && (await missingTarget?.(targetThreadId)) ? "missing" : null;
+  }
+  if (projection.thread.id !== targetThreadId) return null;
   if (
     projection.runs.some((run) => run.userMessageId === messageId) ||
     projection.turnItems.some(
       (entry) =>
-        entry.type === "system_notice" && entry.policyApproval?.sourceCommandId === commandId,
+        (entry.type === "system_notice" && entry.policyApproval?.sourceCommandId === commandId) ||
+        (entry.type === "user_message" &&
+          entry.threadId === targetThreadId &&
+          entry.messageId === messageId),
     )
   )
     return true;
-  return item === null ? false : null;
+  if (item !== null) return null;
+  if (projection.thread.deletedAt != null) return "missing";
+  if (
+    projection.runs.some((run) => run.threadId === targetThreadId) ||
+    projection.turnItems.some(
+      (entry) => entry.threadId === targetThreadId && entry.type === "user_message",
+    )
+  )
+    return "used";
+  return false;
 }

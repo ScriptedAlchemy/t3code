@@ -234,7 +234,6 @@ vi.mock("./use-composer-drafts", async () => {
     appendComposerDraftAttachments: state.appendAttachments,
     appendComposerDraftText: vi.fn(),
     mergeComposerDraftContent: state.mergeDraft,
-    composerDraftHasContent: () => true,
     saveSideMessage: async () => {
       state.clearDraft();
       return true;
