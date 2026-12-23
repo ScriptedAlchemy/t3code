@@ -13,6 +13,7 @@ import { memo, useState, type ReactNode } from "react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 
 import { useSettingsPages } from "../plugins/pluginPageSettings";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -28,7 +29,13 @@ import {
   PluginStateBadge,
 } from "./PluginNotices";
 import { usePluginCatalog, usePluginEnvironment } from "./pluginCatalog";
-import { isOfficialPlugin, pluginLists, pluginOrigin, pluginSource } from "./pluginCatalog.logic";
+import {
+  getsNoUpdates,
+  isOfficialPlugin,
+  pluginLists,
+  pluginOrigin,
+  pluginSource,
+} from "./pluginCatalog.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
 
@@ -253,7 +260,14 @@ function PluginList({
                 kind={plugin.kind}
                 source={plugin.registryId}
                 title={plugin.title}
-                badge={<PluginStateBadge plugin={plugin} />}
+                badge={
+                  <>
+                    <PluginStateBadge plugin={plugin} />
+                    {getsNoUpdates(plugin) ? (
+                      <Badge variant="outline">{gt`No updates`}</Badge>
+                    ) : null}
+                  </>
+                }
                 description={plugin.description}
                 status={plugin.installed?.unavailable ?? pluginOrigin(catalog, plugin).join(" · ")}
               >

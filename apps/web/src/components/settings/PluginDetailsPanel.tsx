@@ -61,6 +61,7 @@ import { PluginToolApprovals } from "./PluginToolApprovals";
 import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
 import {
   findCatalogPlugin,
+  getsNoUpdates,
   isOfficialPlugin,
   PEEKABOO_PLUGIN_ID,
   pluginDisplayText,
@@ -393,7 +394,7 @@ function PluginSummary({
           <T>Added from an address. Its publisher can change the code there at any time.</T>
         </p>
       ) : null}
-      {installed && (from?.type === "registry" ? from.detached : from?.type === "local") ? (
+      {getsNoUpdates(plugin) ? (
         <p className="px-3 text-xs text-muted-foreground sm:px-4">
           {from?.type === "registry" ? (
             <T>
