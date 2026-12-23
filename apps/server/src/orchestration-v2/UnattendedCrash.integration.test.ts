@@ -1,0 +1,413 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type RunId,
+  ScheduledTaskId,
+  ThreadId,
+  type OrchestrationV2Command,
+} from "@t3tools/contracts";
+import type { FeatureContextDeclaration } from "@t3tools/plugin-api/feature-context";
+import {
+  FEATURE_PLUGIN_API_VERSION,
+  type FeaturePluginRelease,
+} from "@t3tools/plugin-api/feature-release";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import effectPackageJson from "effect/package.json" with { type: "json" };
+
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { awaitProviderTurn, awaitRunStatus } from "../../testkit/ThreadPolicyChildWorkFixture.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
+import * as ContextRegistry from "../plugins/ContextRegistry.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
+
+const environmentId = EnvironmentId.make("context-delivery-environment");
+const projectId = ProjectId.make("context-delivery-project");
+const threadId = ThreadId.make("context-delivery-thread");
+const modelSelection = {
+  instanceId: ProviderInstanceId.make("context-delivery-provider"),
+  model: "context-delivery-model",
+};
+const targetId = ThreadId.make("unattended-target-thread");
+const PROMPT = "Do this exactly once.";
+const NOTE = "Project note: keep changes small.";
+const declaration: FeatureContextDeclaration = {
+  localId: "note",
+  version: 1,
+  order: 0,
+  policy: "required",
+  maxTokens: 4_096,
+  phases: ["start", "steer"],
+};
+const release: FeaturePluginRelease = {
+  format: 25,
+  pluginId: "example/context-delivery",
+  releaseId: "context-v1",
+  hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+  effectVersion: effectPackageJson.version,
+  reactVersion: "19.2.4",
+  operations: [],
+  contributions: [],
+  artifacts: { node: { entry: "https://plugins.example.test/mf-manifest.json", expose: "./f" } },
+  contexts: [declaration],
+};
+
+/** One host process with the real coordinator, receipts and outbox over the given database. */
+const layerHost = (filename: string, providers: ProviderLayer, hasPlugin = true) => {
+  const database = SqlitePersistence.layerFromPath(filename).pipe(
+    Layer.provide(NodeServices.layer),
+    Layer.orDie,
+  );
+  const identity = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    getEnvironmentId: Effect.succeed(environmentId),
+  });
+  const registry = Layer.effect(
+    ContextRegistry.ContextRegistry,
+    Effect.gen(function* () {
+      const contexts = yield* ContextRegistry.ContextRegistry;
+      yield* contexts.configure({
+        format: 1,
+        plugins: hasPlugin ? [{ enabled: true, release }] : [],
+      });
+      if (hasPlugin)
+        yield* contexts.register({
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          generation: "generation-1",
+          declaration,
+          implementation: {
+            declaration,
+            collect: () =>
+              Effect.succeed([
+                { localId: "note", sourceId: "project-note", sourceRevision: "7", text: NOTE },
+              ]),
+            revalidate: () => Effect.succeed(true),
+          },
+          invocation: ({ scope }) => ({
+            scope,
+            readNativeSession: Effect.die("This contributor reads no native session."),
+            readDeliveries: Effect.die("This contributor reads no receipts."),
+            queryDeliveries: () => Effect.die("This contributor reads no receipts."),
+            readDeliveryObservations: () => Effect.die("This contributor reads no receipts."),
+            readDomainSnapshot: () => Effect.die("This contributor reads no domain."),
+          }),
+          isCurrent: () => true,
+        });
+      yield* contexts.finish;
+      return contexts;
+    }),
+  ).pipe(Layer.provide(ContextRegistry.layer), Layer.orDie);
+  const deliveries = ContextDeliveryStore.layer.pipe(
+    Layer.provide(SecureRandom.layerWebCrypto),
+    Layer.provide(database),
+  );
+  return ProviderReplayHarness.layerWithRegistry({ name: "context-delivery" }, providers, {
+    databaseLayer: database,
+    runEffectWorker: false,
+    continueThreadsAfterServerUpdate: true,
+    // The worker drops a steer's follow-up when its provider instance is disabled.
+    settings: {
+      providerInstances: {
+        [modelSelection.instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    },
+  }).pipe(
+    Layer.provideMerge(
+      ContextCoordinator.layer.pipe(
+        Layer.provide(registry),
+        Layer.provideMerge(Layer.mergeAll(deliveries, identity)),
+      ),
+    ),
+    Layer.provideMerge(database),
+  );
+};
+type Provider = Effect.Success<ReturnType<typeof makeControlledProvider>>;
+type ProviderLayer = Provider["layer"];
+
+const createThread = Effect.gen(function* () {
+  const sink = yield* EventSink.EventSinkV2;
+  const api = yield* Orchestrator.OrchestratorV2;
+  const now = yield* DateTime.now;
+  const occurredAt = DateTime.formatIso(now);
+  const commandId = CommandId.make("context-delivery:project");
+  yield* sink.commitProjectCommand({
+    commandId,
+    commandType: "project.create",
+    projectId,
+    acceptedAt: now,
+    event: {
+      eventId: EventId.make("context-delivery:project-created"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      commandId,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      occurredAt,
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Context delivery",
+        workspaceRoot: "/fixture/context-delivery",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: occurredAt,
+        updatedAt: occurredAt,
+      },
+    },
+  });
+  for (const id of [threadId, targetId])
+    yield* api.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${id}:create`),
+      threadId: id,
+      projectId,
+      createdBy: "user",
+      creationSource: "web",
+      title: "Context delivery",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+    });
+});
+
+const send = (
+  id: string,
+  text: string,
+  overrides: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = {},
+) =>
+  ({
+    type: "message.dispatch",
+    commandId: CommandId.make(`${id}:send`),
+    threadId,
+    createdBy: "user",
+    creationSource: "web",
+    messageId: MessageId.make(`${id}:message`),
+    text,
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    ...overrides,
+  }) satisfies OrchestrationV2Command;
+
+const drain = EffectWorker.OrchestrationEffectWorkerV2.use((worker) => worker.drain());
+
+const temporaryDatabase = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return `${yield* fs.makeTempDirectoryScoped()}/state.sqlite`;
+}).pipe(Effect.provide(NodeServices.layer));
+
+const kinds = ["agent-sent", "delegated", "scheduled"] as const;
+const crashes = [
+  // The start is saved, and no provider has been asked.
+  { at: "before handover", plugin: false },
+  // The provider has the prompt, and T3 has no answer yet.
+  { at: "before the answer", plugin: false },
+  { at: "before the answer", plugin: true },
+  // The provider's turn is recorded.
+  { at: "after the answer", plugin: false },
+  { at: "before the answer, twice", plugin: false },
+  // The first recovery ended the run, and stopped before it told the parent.
+  { at: "before the answer, then before the wake", plugin: false },
+] as const;
+const cases = kinds.flatMap((kind) => crashes.map((crash) => ({ kind, ...crash })));
+
+it.live.each(cases)(
+  "runs an unattended prompt once or tells someone: $kind, crash $at, plugin context $plugin",
+  ({ kind, at, plugin }) =>
+    Effect.gen(function* () {
+      const filename = yield* temporaryDatabase;
+      const copies: Array<string> = [];
+      const wakes: Array<string> = [];
+      let started: Array<{ readonly runId: RunId; readonly to: ThreadId }> = [];
+      let hold = at.startsWith("before the answer");
+      let entered = yield* Deferred.make<void>();
+      const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: ({ runId, threadId: to, message }) =>
+          Effect.suspend(() => {
+            const isPrompt = message.text.endsWith(PROMPT);
+            if (isPrompt) copies.push(runId);
+            else if (to === threadId && message.messageId !== "parent:message")
+              wakes.push(message.text);
+            if (isPrompt && hold)
+              return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
+            started.push({ runId, to });
+            return Effect.void;
+          }),
+      });
+      const crash = (to: string) =>
+        SqlClient.SqlClient.use((sql) => sql`VACUUM INTO ${to}`).pipe(Effect.asVoid);
+      const host = (file: string) => layerHost(file, provider.layer, plugin);
+
+      const child = yield* Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        yield* createThread;
+        let target = targetId;
+        if (kind === "delegated") {
+          yield* api.dispatch(send("parent", "Delegate one task."));
+          yield* drain;
+          const parent = (yield* api.getThreadProjection(threadId)).runs[0]!;
+          yield* awaitProviderTurn(threadId, parent.id);
+          yield* api.dispatch({
+            type: "delegated_task.request",
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make("unattended:delegate"),
+            parentThreadId: threadId,
+            parentRunId: parent.id,
+            parentNodeId: parent.rootNodeId!,
+            task: PROMPT,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+          });
+          target = (yield* api.getThreadProjection(threadId)).subagents[0]!.childThreadId!;
+          yield* provider.finish(parent.id, "completed").pipe(Effect.orDie);
+          yield* awaitRunStatus(threadId, parent.id, "completed", 0);
+        } else {
+          yield* api.dispatch({
+            ...send("unattended", PROMPT),
+            threadId: targetId,
+            ...(kind === "agent-sent"
+              ? { createdBy: "agent", creationSource: "mcp", senderThreadId: threadId }
+              : { scheduledTaskId: ScheduledTaskId.make("unattended-schedule") }),
+          });
+        }
+        if (at !== "before handover") {
+          const working = yield* drain.pipe(Effect.forkChild);
+          if (hold) yield* Deferred.await(entered);
+          else {
+            const run = (yield* api.getThreadProjection(target)).runs[0]!;
+            yield* awaitProviderTurn(target, run.id);
+          }
+          yield* crash(`${filename}.1`);
+          yield* Fiber.interrupt(working);
+        } else yield* crash(`${filename}.1`);
+        return target;
+      }).pipe(Effect.provide(host(filename)), Effect.scoped);
+
+      const recover = Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        // The order in serverRuntimeStartup.ts runOrderedV2StartupPhases.
+        yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
+        yield* api.recoverDelegatedTasks;
+      });
+      let last = `${filename}.1`;
+      if (at === "before the answer, then before the wake") {
+        last = `${filename}.2`;
+        yield* Effect.gen(function* () {
+          yield* (yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService).recover;
+          yield* crash(last);
+        }).pipe(Effect.provide(host(`${filename}.1`)), Effect.scoped);
+      }
+      if (at === "before the answer, twice") {
+        entered = yield* Deferred.make<void>();
+        last = `${filename}.2`;
+        yield* Effect.gen(function* () {
+          yield* recover;
+          const working = yield* drain.pipe(Effect.forkChild);
+          yield* Deferred.await(entered).pipe(Effect.timeoutOption("3 seconds"));
+          yield* crash(last);
+          yield* Fiber.interrupt(working);
+        }).pipe(Effect.provide(host(`${filename}.1`)), Effect.scoped);
+      }
+      hold = false;
+      started = [];
+
+      const seen = yield* Effect.gen(function* () {
+        const api = yield* Orchestrator.OrchestratorV2;
+        yield* recover;
+        // Starts what is due, and lets each run that starts finish.
+        const finishAll = Effect.gen(function* () {
+          yield* drain;
+          for (let run = started.shift(); run !== undefined; run = started.shift()) {
+            yield* provider.finish(run.runId, "completed").pipe(Effect.orDie);
+            yield* awaitRunStatus(run.to, run.runId, "completed", 0);
+            yield* drain;
+          }
+        });
+        yield* finishAll;
+        if (kind === "delegated") {
+          // The child's end wakes the parent in a second run.
+          yield* (yield* EventSink.EventSinkV2)
+            .stream({ threadId, afterSequence: 0, eventType: "run.created" })
+            .pipe(Stream.drop(1), Stream.runHead);
+          yield* finishAll;
+        }
+        const view = yield* api.getThreadProjection(child);
+        const before = copies.length;
+        const told = {
+          runs: view.runs.map((run) => run.status),
+          notices: view.visibleTurnItems.flatMap(({ item }) =>
+            item.type === "system_notice" ? [item.title] : [],
+          ),
+          errors: view.visibleTurnItems.filter(({ item }) => item.type === "error").length,
+          wakes: wakes.length,
+          copies: before,
+        };
+        const cut = view.runs[0]!;
+        if (cut.status === "completed" || at === "after the answer")
+          return { ...told, resumed: [], copiesAfterResume: before, nextPlanned: undefined };
+        // The schedule's next planned run does not wait for anyone.
+        if (kind === "scheduled") {
+          yield* api.dispatch({
+            ...send("planned", "The next planned run."),
+            threadId: child,
+            scheduledTaskId: ScheduledTaskId.make("unattended-schedule"),
+          });
+          yield* finishAll;
+          const planned = (yield* api.getThreadProjection(child)).runs.at(-1);
+          return { ...told, resumed: [], copiesAfterResume: before, nextPlanned: planned?.status };
+        }
+        // Resume, pressed in two tabs.
+        const resumed: Array<string> = [];
+        for (const tab of ["one", "two"]) {
+          const pressed = yield* api
+            .dispatch({
+              ...send(`resume-${tab}`, ""),
+              threadId: child,
+              manualContinuationOfRunId: cut.id,
+            })
+            .pipe(Effect.result);
+          resumed.push(pressed._tag);
+        }
+        yield* finishAll;
+        return { ...told, resumed, copiesAfterResume: copies.length, nextPlanned: undefined };
+      }).pipe(Effect.provide(host(last)), Effect.scoped);
+
+      assert.equal(seen.copies, 1, "copies of the prompt the provider got");
+      if (kind === "delegated") assert.equal(seen.wakes, 1, "times the parent was woken");
+      if (seen.runs[0] === "completed" || at === "after the answer") return;
+      // The thread says why the run ended. A schedule's watch records the ended run itself.
+      assert.equal(seen.notices.length + seen.errors, 1, "reasons shown in the thread");
+      if (kind === "agent-sent") assert.equal(seen.wakes, 1, "times the sender was woken");
+      if (kind === "scheduled") assert.equal(seen.nextPlanned, "completed");
+      else {
+        assert.deepEqual(seen.resumed, ["Success", "Failure"]);
+        assert.equal(seen.copiesAfterResume, 2, "copies after someone pressed Resume twice");
+      }
+    }).pipe(Effect.scoped),
+);
