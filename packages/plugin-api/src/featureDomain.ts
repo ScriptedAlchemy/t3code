@@ -336,7 +336,7 @@ export class FeatureTaskContext extends Context.Service<
      * A data-only task can start one new read of its own thread after slow work.
      * On true, discard prior thread evidence and verify all inputs again before returning
      * a plan. Host intents and follow-up jobs are disallowed after a successful refresh.
-     * Domain, project, checkout, claim and source guards still apply at settlement.
+     * Domain, project, checkout, claim, source and related-thread guards still apply at settlement.
      */
     readonly beginThreadRevalidation?: Effect.Effect<boolean>;
   }
