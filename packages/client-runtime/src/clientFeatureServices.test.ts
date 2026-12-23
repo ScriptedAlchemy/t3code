@@ -8,10 +8,14 @@ import {
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   defineFeatureService,
+  FeatureServiceInvocation,
+  FeatureServices,
   implementFeatureService,
+  resolveFeatureService,
 } from "@t3tools/plugin-api/feature-services";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 import type * as Scope from "effect/Scope";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
@@ -28,21 +32,25 @@ const service = (pluginId: string) =>
     target: "native",
     input: Schema.String,
     output: Schema.String,
-    error: Schema.Never,
+    error: Schema.String,
   });
 const tokenOf = (pluginId: string) => {
   const { id, version, scope, target } = service(pluginId);
   return { id, version, scope, target };
 };
-/** One dependency is enough for every case here. */
-const uses = (pluginId: string) =>
-  [{ localId: pluginId, token: tokenOf(pluginId), providers: [pluginId] }] as const;
-const owner = {
+const use = (pluginId: string) => ({
+  localId: pluginId,
+  token: tokenOf(pluginId),
+  providers: [pluginId] as const,
+});
+const uses = (first: string, ...rest: ReadonlyArray<string>) =>
+  [use(first), ...rest.map(use)] as const;
+const ids = {
   environmentId: EnvironmentId.make("environment"),
   projectId: ProjectId.make("project"),
   threadId: ThreadId.make("thread"),
-  session: {},
 };
+const owner = { ...ids, session: {} };
 const unavailable = { ok: false, code: "unavailable", retryable: false };
 
 /** A start that finishes when the test opens it. */
@@ -51,13 +59,31 @@ function gate() {
   return { open: resolve, start: Effect.promise(() => promise) };
 }
 
+/** A start that calls another plugin's service, as that plugin `asking`, and records the result. */
+const ask = <A, E, R>(
+  results: unknown[],
+  request: Effect.Effect<A, E, R | FeatureServiceInvocation>,
+) =>
+  request.pipe(
+    Effect.provideService(FeatureServiceInvocation, {
+      scope: { type: "thread", ...ids },
+      principal: { sessionId: "test" },
+      pluginId: "asking",
+      consumerPluginId: "asking",
+    }),
+    Effect.result,
+    Effect.map((result) => void results.push(result)),
+  );
+
 interface Provider {
-  readonly start?: Effect.Effect<void, string, Scope.Scope>;
+  readonly start?: Effect.Effect<void, string, Scope.Scope | FeatureServices>;
   /** Runs in the finalizer, before it records `stop`. */
   readonly cleanup?: Effect.Effect<void>;
-  readonly reply?: Effect.Effect<void>;
-  readonly requires?: string;
+  readonly reply?: Effect.Effect<void, string>;
+  readonly requires?: string | readonly [string, ...string[]];
   readonly optional?: string;
+  /** The host cannot withdraw it, as on web. */
+  readonly permanent?: boolean;
 }
 
 /** Retains one owner. Every provider `x` also gets a consumer `x-user` that requires it. */
@@ -75,7 +101,9 @@ function compose(providers: Readonly<Record<string, Provider>>) {
     {
       pluginId,
       providedServices: [{ localId: "serve", token: tokenOf(pluginId) }] as const,
-      ...(requires && { requiredServices: uses(requires) }),
+      ...(requires && {
+        requiredServices: typeof requires === "string" ? uses(requires) : uses(...requires),
+      }),
       ...(optional && { optionalServices: uses(optional) }),
     },
     { pluginId: `${pluginId}-user`, requiredServices: uses(pluginId) },
@@ -89,7 +117,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
     plan.order.map((pluginId) => ({
       pluginId,
       releaseId: "1",
-      isActive: () => !withdrawn.has(pluginId),
+      ...(!providers[pluginId]?.permanent && { isActive: () => !withdrawn.has(pluginId) }),
       services: plan.plugins.find((entry) => entry.pluginId === pluginId)!.services,
       implementations:
         providers[pluginId] === undefined
@@ -128,13 +156,13 @@ function compose(providers: Readonly<Record<string, Provider>>) {
     withdrawn.add(pluginId);
     container.stopWithdrawn();
   };
-  const call = (pluginId: string) => {
+  const call = (pluginId: string, caller = `${pluginId}-user`) => {
     const state: { result: unknown } = { result: "pending" };
     void invokeClientService(
       container,
       {
         owner,
-        pluginId: `${pluginId}-user`,
+        pluginId: caller,
         principal: { sessionId: "test" },
         signal: new AbortController().signal,
       },
@@ -149,6 +177,8 @@ function compose(providers: Readonly<Record<string, Provider>>) {
   const answer = (pluginId: string) => ({ ok: true, value: `${pluginId}:hi` });
   return { container, events, exits, published, release, withdraw, call, answer, log };
 }
+const reports = (log: { readonly mock: { readonly calls: unknown[][] } }, text: string) =>
+  log.mock.calls.filter((entry) => JSON.stringify(entry).includes(text));
 const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 const stops = (events: readonly string[]) => events.filter((event) => event.startsWith("stop"));
 
@@ -189,11 +219,10 @@ describe("client service startup", () => {
     await advance(1);
     expect(events).toEqual(["start:stuck", "start:fallback", "ready:fallback", "stop:stuck"]);
     expect(container.withheld(owner)).toEqual(withheld);
-    const warnings = log.mock.calls.map((entry) => JSON.stringify(entry));
-    for (const text of ["is still starting", "did not start in time"])
-      expect(
-        warnings.filter((entry) => entry.includes(text) && entry.includes("stuck")),
-      ).toHaveLength(1);
+    for (const text of ["is still starting", "did not start in time"]) {
+      expect(reports(log, text)).toHaveLength(1);
+      expect(JSON.stringify(reports(log, text))).toContain("stuck");
+    }
   });
 
   it("starts a slow provider's dependents once it starts in the background", async () => {
@@ -203,7 +232,7 @@ describe("client service startup", () => {
       middle: { requires: "slow" },
       last: { requires: "middle" },
     });
-    const refused = ["slow", "middle", "last"].map(call);
+    const refused = ["slow", "middle", "last"].map((id) => call(id));
     await advance(WAIT);
     expect(refused.map(({ result }) => result)).toEqual([unavailable, unavailable, unavailable]);
     expect(container.withheld(owner)?.size).toBe(5);
@@ -222,7 +251,7 @@ describe("client service startup", () => {
     expect(container.withheld(owner)).toEqual(new Set());
     expect(container.blocked(owner)).toEqual(new Set());
     expect(published.at(-1)).toBe(0);
-    const again = ["slow", "middle", "last"].map(call);
+    const again = ["slow", "middle", "last"].map((id) => call(id));
     await advance(LIMIT);
     expect(again.map(({ result }) => result)).toEqual(["slow", "middle", "last"].map(answer));
     expect(stops(events)).toEqual([]);
@@ -466,8 +495,7 @@ describe("client service startup", () => {
       await advance();
       await expect(container.dispose()).resolves.toBeUndefined();
       expect(new Set(stops(events))).toEqual(new Set(["stop:dependency", "stop:unrelated"]));
-      const reports = log.mock.calls.filter((entry) => JSON.stringify(entry).includes("crashing"));
-      expect(reports).toHaveLength(1);
+      expect(reports(log, "crashing")).toHaveLength(1);
     },
   );
 
@@ -516,4 +544,245 @@ describe("client service startup", () => {
     expect(calls.map(({ result }) => result)).toEqual([answer("slow"), answer("slow")]);
     expect(events).toEqual(["start:slow", "ready:slow"]);
   });
+
+  it("never starts a dependent whose other provider was withdrawn meanwhile", async () => {
+    const slow = gate();
+    const { container, events, withdraw, call } = compose({
+      ready: {},
+      slow: { start: slow.start },
+      dependent: { requires: ["ready", "slow"] },
+    });
+    await advance(WAIT);
+    withdraw("ready");
+    slow.open();
+    await advance();
+    expect(events).toEqual(["start:ready", "ready:ready", "start:slow", "ready:slow"]);
+    expect(container.withheld(owner)).toContain("dependent");
+    // Its other provider works, but a withheld plugin gets none of its services.
+    const refused = call("slow", "dependent");
+    await advance();
+    expect(refused.result).toEqual(unavailable);
+  });
+
+  it.each(["before", "after"] as const)(
+    "answers callers at once when a waiting plugin is withdrawn %s its view opens",
+    async (when) => {
+      const unrelated = gate();
+      const { container, events, release, withdraw, call } = compose({
+        slow: { start: Effect.never },
+        waiting: { requires: "slow" },
+        unrelated: { permanent: true, start: unrelated.start },
+      });
+      if (when === "before") {
+        release();
+        withdraw("waiting");
+        container.retain(owner);
+        events.length = 0;
+      }
+      const pending = call("waiting");
+      if (when === "after") withdraw("waiting");
+      await advance();
+      expect(pending.result).toEqual(unavailable);
+      expect(container.withheld(owner)).toEqual(new Set(["waiting-user"]));
+      unrelated.open();
+      await advance(LIMIT);
+      expect(events).not.toContain("start:waiting");
+      // Withdrawing one plugin does not end the start of one that cannot be withdrawn.
+      expect(events).toContain("ready:unrelated");
+    },
+  );
+
+  it("closes a provider that is withdrawn by its own start", async () => {
+    let end = () => {};
+    const slow = gate();
+    const { events, exits, withdraw } = compose({
+      slow: { start: slow.start },
+      ending: { requires: "slow", start: Effect.sync(() => end()) },
+    });
+    end = () => withdraw("ending");
+    slow.open();
+    await advance();
+    expect(stops(events)).toEqual(["stop:ending"]);
+    expect(exits["ending"]).toBe("Failure");
+  });
+
+  it.each([
+    ["answers", Effect.void, "unavailable"],
+    ["fails", Effect.fail("broken"), "provider-error"],
+  ] as const)(
+    "refuses the reply of a provider that was withdrawn before it %s",
+    async (_, end, reason) => {
+      const reply = gate();
+      const results: unknown[] = [];
+      const { withdraw, call } = compose({
+        slow: { reply: Effect.andThen(reply.start, end) },
+        asking: {
+          requires: "slow",
+          // The bare binding, as a plugin built with an SDK that does not check again itself.
+          start: ask(
+            results,
+            Effect.flatMap(FeatureServices, (services) =>
+              services.resolve("slow", tokenOf("slow")),
+            ).pipe(
+              Effect.flatMap((binding) =>
+                binding.status === "bound" ? binding.invoke("hi") : Effect.succeed("absent"),
+              ),
+            ),
+          ),
+        },
+      });
+      const pending = call("slow");
+      await advance();
+      withdraw("slow");
+      reply.open();
+      await advance();
+      expect(pending.result).toEqual(unavailable);
+      expect(results).toMatchObject([{ failure: { reason } }]);
+    },
+  );
+
+  it("refuses an answer from another plugin that was withdrawn while it was decoded", async () => {
+    const decoding = gate();
+    const results: unknown[] = [];
+    const definition = defineFeatureService({
+      ...service("slow"),
+      output: Schema.String.pipe(
+        Schema.decodeTo(Schema.String, {
+          decode: SchemaGetter.checkEffect(() => Effect.as(decoding.start, undefined)),
+          encode: SchemaGetter.passthrough(),
+        }),
+      ),
+    });
+    const { withdraw } = compose({
+      slow: {},
+      asking: {
+        requires: "slow",
+        start: ask(
+          results,
+          resolveFeatureService("slow", definition).pipe(
+            Effect.flatMap((binding) =>
+              binding.status === "bound" ? binding.invoke("hi") : Effect.succeed("absent"),
+            ),
+          ),
+        ),
+      },
+    });
+    await advance();
+    expect(results).toEqual([]);
+    withdraw("slow");
+    decoding.open();
+    await advance();
+    expect(results).toMatchObject([{ failure: { reason: "unavailable" } }]);
+  });
+
+  it("answers at once and stays quiet when a view closes over a start that cannot stop", async () => {
+    const { release, call, log } = compose({
+      stubborn: { start: Effect.uninterruptible(Effect.never) },
+    });
+    const pending = call("stubborn");
+    await advance();
+    release();
+    await advance();
+    expect(pending.result).toEqual(unavailable);
+    await advance(LIMIT);
+    expect(reports(log, "stubborn")).toEqual([]);
+  });
+
+  it.each([
+    ["its clean-up crashes", "while its view closes", 0],
+    ["its clean-up crashes", "at the limit", LIMIT],
+    ["a resource that arrives late crashes", "at the limit", LIMIT],
+  ] as const)("logs it once when %s after a start is stopped %s", async (what, _, after) => {
+    const late = gate();
+    const { release, log } = compose({
+      crashing: {
+        start:
+          what === "its clean-up crashes"
+            ? Effect.never.pipe(Effect.ensuring(Effect.die("crashed")))
+            : Effect.acquireRelease(late.start, () => Effect.die("crashed")),
+      },
+    });
+    await advance(after);
+    if (after === 0) release();
+    late.open();
+    await advance();
+    expect(reports(log, "did not close cleanly")).toHaveLength(1);
+    expect(JSON.stringify(reports(log, "did not close cleanly"))).toContain("crashing");
+  });
+
+  it("logs a crashing finalizer even when the stopped start never ends", async () => {
+    const { log } = compose({
+      stubborn: {
+        start: Effect.uninterruptible(Effect.never),
+        cleanup: Effect.die("finalizer crashed"),
+      },
+    });
+    await advance(LIMIT);
+    expect(reports(log, "did not close cleanly")).toHaveLength(1);
+  });
+
+  it("does not report a start that crashed by itself as one that closed badly", async () => {
+    const { log } = compose({ broken: { start: Effect.die("factory crashed") } });
+    await advance(LIMIT);
+    expect(reports(log, "did not close cleanly")).toEqual([]);
+  });
+
+  it("closes a second view once and in order when a finalizer ends it during dispose", async () => {
+    const cleaning = gate();
+    let end = () => {};
+    const { container, events } = compose({
+      dependency: {},
+      dependent: {
+        requires: "dependency",
+        cleanup: Effect.suspend(() => {
+          const first = !events.includes("cleaning");
+          events.push("cleaning");
+          if (!first) return cleaning.start;
+          end();
+          return Effect.void;
+        }),
+      },
+    });
+    end = container.retain({ ...owner, session: {} });
+    await advance();
+    events.length = 0;
+    let disposed = false;
+    void container.dispose().then(() => (disposed = true));
+    await advance();
+    // The first view is closed. The second still cleans up its dependent.
+    expect(stops(events)).toEqual(["stop:dependent", "stop:dependency"]);
+    expect(disposed).toBe(false);
+    cleaning.open();
+    await advance();
+    expect(stops(events)).toEqual([
+      "stop:dependent",
+      "stop:dependency",
+      "stop:dependent",
+      "stop:dependency",
+    ]);
+    expect(disposed).toBe(true);
+  });
+
+  it.each(["before", "after"] as const)(
+    "closes a view once, and waits for it in dispose, when it is released %s",
+    async (when) => {
+      const cleaning = gate();
+      const { container, events, release } = compose({
+        dependency: {},
+        dependent: { requires: "dependency", cleanup: cleaning.start },
+      });
+      await advance();
+      if (when === "before") release();
+      let disposed = false;
+      void container.dispose().then(() => (disposed = true));
+      release();
+      await advance();
+      expect(stops(events)).toEqual([]);
+      expect(disposed).toBe(false);
+      cleaning.open();
+      await advance();
+      expect(stops(events)).toEqual(["stop:dependent", "stop:dependency"]);
+      expect(disposed).toBe(true);
+    },
+  );
 });

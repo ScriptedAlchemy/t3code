@@ -78,11 +78,6 @@ interface ScopedClientServices {
   withheld: ReadonlySet<string>;
 }
 
-type BoundClientServices = FeatureServices["Service"] & {
-  /** Whether the provider behind a declared service still serves this owner. */
-  readonly isCurrent: (localId: string) => boolean;
-};
-
 interface RetainedOwner {
   readonly scoped: ScopedClientServices;
   readonly controller: AbortController;
@@ -102,10 +97,10 @@ export interface ClientServiceContainer<Owner extends ClientServiceOwner = Clien
   readonly blocked: (owner: Owner) => ReadonlySet<string> | null;
   readonly subscribe: (listener: () => void) => () => void;
   /** Resolves a consumer's declared services. A resolution waits only for the provider it names. */
-  readonly bind: (owner: Owner, pluginId: string) => BoundClientServices;
+  readonly bind: (owner: Owner, pluginId: string) => FeatureServices["Service"];
   /** Ends the unfinished starts of plugins whose host has withdrawn them. */
   readonly stopWithdrawn: () => void;
-  /** Closes every owner. Unloading the composition calls this so no provider outlives it. */
+  /** Closes every owner, and settles once they are closed. Unloading the composition calls this. */
   readonly dispose: () => Promise<void>;
 }
 
@@ -134,10 +129,10 @@ const sanitize =
       Effect.mapError(() => new FeatureServiceError({ reason })),
     );
 
-/** A finalizer that crashes must not keep other plugins from closing, or fail whoever closed them. */
+/** A crash while a plugin stops must not keep others from closing, or fail whoever closed them. */
 const reportCrash =
   (pluginId: string) =>
-  <A>(cleanup: Effect.Effect<A>): Effect.Effect<void> =>
+  <A, E>(cleanup: Effect.Effect<A, E>): Effect.Effect<void> =>
     cleanup.pipe(
       Effect.asVoid,
       Effect.catchCause((cause) => {
@@ -148,6 +143,10 @@ const reportCrash =
         });
       }),
     );
+
+/** A start the host stopped fails as expected. One that crashed while it stopped did not. */
+const reportStopped = <A, E>(pluginId: string, start: Exit.Exit<A, E>) =>
+  Exit.hasDies(start) ? reportCrash(pluginId)(start) : Effect.void;
 
 function scopeFor(
   token: FeatureServiceToken,
@@ -219,6 +218,18 @@ export function createClientServiceContainer(
   let disposed = false;
   const isRetained = (scoped: ScopedClientServices) =>
     live.get(ownerKey(scoped.owner))?.scoped === scoped;
+  const isActive = (pluginId: string) => planned.get(pluginId)?.isActive?.() !== false;
+  /** Ends unfinished starts of withdrawn plugins, and answers those who wait for them. */
+  const settleWithdrawn = ({ starts }: ScopedClientServices) => {
+    for (const [pluginId, { settled, withdrawn }] of starts)
+      if (!isActive(pluginId))
+        Effect.runSync(
+          Effect.andThen(
+            Deferred.succeed(withdrawn, undefined),
+            Deferred.succeed(settled, undefined),
+          ),
+        );
+  };
   const awaitProvider = (scoped: ScopedClientServices, pluginId: string) => {
     const provider = scoped.starts.get(pluginId);
     return provider === undefined ? Effect.void : Deferred.await(provider.settled);
@@ -227,18 +238,17 @@ export function createClientServiceContainer(
   const bindingOf = (pluginId: string, localId: string) =>
     planned.get(pluginId)?.services.find((entry) => entry.localId === localId);
 
-  const bindScoped = (current: ScopedClientServices, pluginId: string): BoundClientServices => {
+  const bindScoped = (
+    current: ScopedClientServices,
+    pluginId: string,
+  ): FeatureServices["Service"] => {
     const serves = (localId: string) => {
       const provider = bindingOf(pluginId, localId)?.provider;
       return (
-        !disposed &&
-        isRetained(current) &&
-        provider !== undefined &&
-        planned.get(provider.pluginId)?.isActive?.() !== false
+        !disposed && isRetained(current) && provider !== undefined && isActive(provider.pluginId)
       );
     };
     return {
-      isCurrent: serves,
       resolve: Effect.fn("ClientServices.resolve")(function* (localId, token) {
         if (current.withheld.has(pluginId)) return yield* unavailable();
         const binding = bindingOf(pluginId, localId);
@@ -262,12 +272,12 @@ export function createClientServiceContainer(
         const encodeError = Schema.encodeEffect(service.definition.error);
         return Object.freeze({
           status: "bound" as const,
+          isCurrent,
           provider: Object.freeze({
             pluginId: identity.pluginId,
             releaseId: provider?.releaseId ?? "",
           }),
           invoke: Effect.fn("ClientServices.invoke")(function* (value: unknown) {
-            if (!isCurrent()) return yield* unavailable();
             const invocation = yield* FeatureServiceInvocation;
             const caller = invocation.scope;
             if (
@@ -336,13 +346,16 @@ export function createClientServiceContainer(
         { discard: true },
       );
     // Closing an owner settles its providers too. Nothing may start or publish after that.
-    const isWanted = () => isRetained(scoped) && plugin.isActive?.() !== false;
-    // Missing a required provider is transitive. Optional bindings stay absent.
+    const isWanted = () => isRetained(scoped) && isActive(pluginId);
+    // Missing a required provider is transitive. One that was withdrawn after it started is missing
+    // too. Optional bindings stay absent.
     const isMissingProvider = () =>
       plugin.services.some(
         ({ required, provider }) =>
           required &&
-          (!provider || !scoped.activations.get(provider.pluginId)?.has(provider.localId)),
+          (!provider ||
+            !isActive(provider.pluginId) ||
+            !scoped.activations.get(provider.pluginId)?.has(provider.localId)),
       );
     if (scoped.blocked.has(pluginId)) {
       yield* awaitProviders(true, ({ settled }) => Deferred.await(settled));
@@ -353,7 +366,7 @@ export function createClientServiceContainer(
         yield* Deferred.succeed(own.settled, undefined);
         // A provider can still start in the background. This plugin then follows it.
         yield* awaitProviders(true, ({ over }) => Deferred.await(over));
-        if (!isWanted() || isMissingProvider()) return;
+        if (isMissingProvider()) return;
         scoped.withheld = without(scoped.withheld, pluginId);
       }
       scoped.blocked = without(scoped.blocked, pluginId);
@@ -393,7 +406,10 @@ export function createClientServiceContainer(
           Effect.flatMap((fiber) => Effect.andThen(Fiber.interrupt(fiber), Fiber.await(fiber))),
           // Its owner ended first, so even a factory that finished never counted as started.
           Effect.flatMap((exit) =>
-            Scope.close(resources, Exit.isSuccess(exit) ? Exit.interrupt() : exit),
+            Effect.andThen(
+              reportStopped(pluginId, exit),
+              Scope.close(resources, Exit.isSuccess(exit) ? Exit.interrupt() : exit),
+            ),
           ),
           reportCrash(pluginId),
         );
@@ -440,9 +456,19 @@ export function createClientServiceContainer(
         // A late acquisition may never end, so its scope closes now and finalizes what still arrives.
         yield* Effect.forkDetach(
           Effect.all(
-            [Fiber.interrupt(fiber), Scope.close(resources, Exit.isSuccess(exit) ? failed : exit)],
+            [
+              Effect.andThen(Fiber.interrupt(fiber), Fiber.await(fiber)).pipe(
+                // One that ended by itself was not stopped, so its failure is not a crash to report.
+                Effect.flatMap((end) =>
+                  exit === failed ? reportStopped(pluginId, end) : Effect.void,
+                ),
+              ),
+              Scope.close(resources, Exit.isSuccess(exit) ? failed : exit).pipe(
+                reportCrash(pluginId),
+              ),
+            ],
             { concurrency: "unbounded", discard: true },
-          ).pipe(reportCrash(pluginId), Effect.ensuring(Deferred.succeed(rolledBack, undefined))),
+          ).pipe(Effect.ensuring(Deferred.succeed(rolledBack, undefined))),
           { startImmediately: true },
         );
       }),
@@ -488,6 +514,7 @@ export function createClientServiceContainer(
       running: Promise.resolve(),
       leases: 0,
     };
+    settleWithdrawn(scoped);
     // Registered first, because providers can start and publish before the next line returns.
     live.set(key, retained);
     retained.running = Effect.runPromiseExit(startAll, { signal: controller.signal });
@@ -514,13 +541,21 @@ export function createClientServiceContainer(
     );
   };
 
-  const close = async (key: string, { scoped, controller, running }: RetainedOwner) => {
+  const closing = new Set<Promise<void>>();
+  /** A finalizer can end another view, so this skips an owner that is already closing. */
+  const close = (key: string, retained: RetainedOwner) => {
+    if (live.get(key) !== retained) return;
     live.delete(key);
+    const { scoped, controller } = retained;
     controller.abort();
     // Views that never saw a consumer settle have nothing to update.
     if (scoped.blocked !== consumers || scoped.withheld.size > 0) publish();
-    await Effect.runPromise(stopAll(scoped));
-    await running;
+    const closed = Effect.runPromise(stopAll(scoped))
+      .then(() => retained.running)
+      .then(() => {
+        closing.delete(closed);
+      });
+    closing.add(closed);
   };
 
   return Object.freeze({
@@ -545,8 +580,8 @@ export function createClientServiceContainer(
       return () => {
         if (released) return;
         released = true;
-        if (live.get(key) !== held || --held.leases > 0) return;
-        void close(key, held);
+        if (--held.leases > 0) return;
+        close(key, held);
       };
     },
     whenAcquired: async (owner: ClientServiceOwner) => {
@@ -558,18 +593,16 @@ export function createClientServiceContainer(
     bind: (owner: ClientServiceOwner, pluginId: string) => {
       const scoped = live.get(ownerKey(owner))?.scoped;
       return scoped === undefined
-        ? { resolve: () => Effect.fail(unavailable()), isCurrent: () => false }
+        ? { resolve: () => Effect.fail(unavailable()) }
         : bindScoped(scoped, pluginId);
     },
     stopWithdrawn: () => {
-      for (const { scoped } of live.values())
-        for (const { pluginId, isActive } of plugins)
-          if (isActive?.() === false)
-            Effect.runSync(Deferred.succeed(scoped.starts.get(pluginId)!.withdrawn, undefined));
+      for (const { scoped } of live.values()) settleWithdrawn(scoped);
     },
     dispose: async () => {
       disposed = true;
-      await Promise.all([...live].map(([key, retained]) => close(key, retained)));
+      for (const [key, retained] of live) close(key, retained);
+      await Promise.all(closing);
       listeners.clear();
     },
   });
@@ -600,9 +633,8 @@ export async function invokeClientService<Owner extends ClientServiceOwner, Inpu
       : threadId === null
         ? { type: "project", environmentId, projectId }
         : { type: "thread", environmentId, projectId, threadId };
-  const services = container.bind(owner, pluginId);
   const request = resolveFeatureService(localId, definition).pipe(
-    Effect.provideService(FeatureServices, services),
+    Effect.provideService(FeatureServices, container.bind(owner, pluginId)),
     Effect.flatMap((binding) =>
       binding.status === "bound"
         ? binding.invoke(input).pipe(
@@ -622,10 +654,6 @@ export async function invokeClientService<Owner extends ClientServiceOwner, Inpu
   if (signal.aborted) return { ok: false, code: "cancelled", retryable: false };
   if (Exit.isFailure(exit)) return { ok: false, code: "internal", retryable: false };
   const result = exit.value;
-  // Decoding the answer can take time, and its provider can be withdrawn meanwhile.
-  const answered = Result.isSuccess(result) || !isFeatureServiceError(result.failure);
-  if (answered && !services.isCurrent(localId))
-    return { ok: false, code: "unavailable", retryable: false };
   if (Result.isSuccess(result)) return { ok: true, value: result.success };
   const error = result.failure;
   if (!isFeatureServiceError(error))
