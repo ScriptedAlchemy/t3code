@@ -329,6 +329,57 @@ it.live("a surrounding checkout grants remote reads only for a tracked subfolder
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.live("rechecks the thread grant when another project takes its worktree during resolution", () =>
+  Effect.gen(function* () {
+    const { at, root, fs } = yield* fixture;
+    const parent = at("other");
+    const worktree = at("other", "worktree");
+    yield* fs.makeDirectory(parent);
+    yield* git(root, "worktree", "add", "-b", "topic", worktree);
+    yield* makeProject(root);
+    const initial = yield* threadReads(primaryProjectId, root, worktree, true);
+    expect(initial.repositories).toEqual([worktree]);
+    const real = yield* CheckoutOwnership.CheckoutOwnership.pipe(
+      Effect.provide(CheckoutOwnership.layer),
+    );
+    const claim = makeProject(parent, [], otherProjectId).pipe(
+      Effect.provideService(ProjectStore.ProjectStoreV2, yield* ProjectStore.ProjectStoreV2),
+      Effect.orDie,
+    );
+    const service = yield* FeatureProjectRepositories.FeatureProjectRepositories.pipe(
+      Effect.provide(
+        Layer.fresh(FeatureProjectRepositories.layerFromOwnership).pipe(
+          Layer.provide(
+            Layer.succeed(CheckoutOwnership.CheckoutOwnership, {
+              ...real,
+              resolveCheckout: (folder) =>
+                real
+                  .resolveCheckout(folder)
+                  .pipe(
+                    Effect.tap(() =>
+                      folder === worktree ? claim.pipe(Effect.asVoid) : Effect.void,
+                    ),
+                  ),
+            }),
+          ),
+        ),
+      ),
+    );
+    const result = yield* service
+      .threadRepositories({
+        scope: {
+          environmentId,
+          projectId: primaryProjectId,
+          threadId: ThreadId.make("thread:reads:" + worktree),
+        },
+        threadCheckoutOnly: false,
+        projectFolder: true,
+      })
+      .pipe(Effect.result);
+    expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "unavailable" } });
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.live("proves the enclosing checkout for a subfolder and binds its Git directory", () =>
   Effect.gen(function* () {
     const { at, root, fs, repositories } = yield* fixture;

@@ -433,38 +433,54 @@ it.effect("a native provider failure never dispatches to a configured HTTP gener
   ),
 );
 
-it.effect("rechecks the folder after reserving a call and before sending workspace files", () =>
-  Effect.gen(function* () {
-    const harness = yield* GenerationIsolationHarness;
-    const port = yield* GenerationPort.GenerationPort;
-    const generation = yield* port.forTask({
-      claim,
-      isCurrent: () => true,
-      admitted: Effect.succeed(true),
-      workspaceAccess: () =>
-        Effect.succeed({
-          checkout: { root: "/claimed-worktree", gitDirectory: "/claimed-worktree/.git" },
-          verify: harness.dispatchCount.pipe(
-            Effect.flatMap((count) =>
-              count === 0
-                ? Effect.void
-                : Effect.fail(new FeatureProjectRepositoryError({ reason: "unavailable" })),
-            ),
-          ),
-        }),
-    });
-    const result = yield* generation
-      .generate({
-        ...request,
-        policy: workspace,
-        workspaceFiles: ["a.md"],
-      })
-      .pipe(Effect.result);
-    assert.strictEqual(yield* harness.dispatchCount, 1);
-    assert.deepEqual(yield* harness.generatorRuns, []);
-    assert(result._tag === "Failure");
-    assert.strictEqual(result.failure.code, "stale");
-  }).pipe(Effect.scoped, Effect.provide(layer({ source: readsWorkspace([]) }))),
+it.effect.each(["admission", "files", "dispatch", "delivery"] as const)(
+  "stops workspace generation on a stale grant at %s",
+  (phase) => {
+    const cwds: string[] = [];
+    return Effect.gen(function* () {
+      const harness = yield* GenerationIsolationHarness;
+      const port = yield* GenerationPort.GenerationPort;
+      let captured = false;
+      const stale = () => Effect.fail(new FeatureProjectRepositoryError({ reason: "unavailable" }));
+      const generation = yield* port.forTask({
+        claim,
+        isCurrent: () => true,
+        admitted: Effect.succeed(true),
+        workspaceAccess: (id, folder) =>
+          Effect.gen(function* () {
+            assert.deepEqual([id, folder], [claim.scope.projectId, "/claimed-worktree"]);
+            assert.isEmpty(cwds);
+            captured = true;
+            if (phase === "admission") return yield* stale();
+            return {
+              checkout: { root: "/claimed-worktree", gitDirectory: "/claimed-worktree/.git" },
+              verify: Effect.gen(function* () {
+                const sent = (yield* harness.generatorRuns).length;
+                const reserved = yield* harness.dispatchCount;
+                if (
+                  (phase === "files" && cwds.length > 0 && !reserved) ||
+                  (phase === "dispatch" && reserved && !sent) ||
+                  (phase === "delivery" && sent)
+                )
+                  return yield* stale();
+              }),
+            };
+          }),
+      });
+      const result = yield* generation
+        .generate({ ...request, policy: workspace, workspaceFiles: ["a.md"] })
+        .pipe(Effect.result);
+      assert.isTrue(captured);
+      assert.strictEqual(cwds.length > 0, phase !== "admission");
+      assert.strictEqual(
+        yield* harness.dispatchCount,
+        phase === "admission" || phase === "files" ? 0 : 1,
+      );
+      assert.lengthOf(yield* harness.generatorRuns, phase === "delivery" ? 1 : 0);
+      assert(result._tag === "Failure");
+      assert.strictEqual(result.failure.code, "stale");
+    }).pipe(Effect.scoped, Effect.provide(layer({ source: readsWorkspace(cwds) })));
+  },
 );
 
 it.effect("revocation after the durable claim blocks HTTP dispatch and retry", () =>

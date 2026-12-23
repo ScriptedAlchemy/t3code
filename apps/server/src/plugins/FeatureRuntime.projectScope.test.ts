@@ -215,6 +215,80 @@ const build = (
     return { invoke, projects };
   });
 
+it.effect("checks the project grant before and after a thread checkout operation", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(
+      FeatureProjectRepositories.layer.pipe(
+        Layer.provide(TaskFolderStore.layer),
+        Layer.provideMerge(Layer.mergeAll(layerRecords, layerIdentity)),
+        Layer.provide(VcsProcess.layer),
+        Layer.provide(NodeServices.layer),
+      ),
+    );
+    const repositories = Context.get(
+      context,
+      FeatureProjectRepositories.FeatureProjectRepositories,
+    );
+    const log: string[] = [];
+    const operation = implementFeatureOperation(
+      defineFeatureOperation({ ...threadDefinition, requiresCheckout: true }),
+      () =>
+        Effect.sync(() => {
+          log.push("run");
+          return { threadId };
+        }),
+    );
+    const scope = yield* Scope.fork(yield* Effect.scope);
+    const invoke = yield* makeFeatureInvoker(
+      new Map([
+        [
+          release.pluginId,
+          {
+            releaseId: release.releaseId,
+            generation,
+            scope,
+            projectFolder: true,
+            queryWorker: undefined,
+            operations: compileFeatureOperations([projectReader(Effect.void), operation], release),
+          },
+        ],
+      ]),
+      () => false,
+    ).pipe(
+      Effect.provideService(FeatureProjectRepositories.FeatureProjectRepositories, {
+        ...repositories,
+        workspaceAccess: (id, checkout) =>
+          Effect.sync(() => {
+            expect([id, checkout]).toEqual([projectId, null]);
+            log.push("admit");
+            return {
+              checkout: undefined,
+              verify: Effect.suspend(() => {
+                log.push("verify");
+                return Effect.fail(
+                  new FeatureProjectRepositories.FeatureProjectRepositoryError({
+                    reason: "unavailable",
+                  }),
+                );
+              }),
+            };
+          }),
+      }),
+      Effect.provide(context),
+    );
+    const reader = { ...principal, scopes: [...principal.scopes, AuthFilesystemReadScope] };
+    const result = yield* invoke(
+      request({
+        operationId: threadDefinition.localId,
+        scope: { environmentId, projectId, threadId },
+      }),
+      reader,
+    ).pipe(Effect.result);
+    expect(log).toEqual(["admit", "run", "verify"]);
+    expect(result).toMatchObject({ _tag: "Failure", failure: { code: "unavailable" } });
+  }).pipe(Effect.scoped),
+);
+
 const projectScope = { type: "project" as const, environmentId, projectId: zeroThreadProjectId };
 
 const updateProject = (

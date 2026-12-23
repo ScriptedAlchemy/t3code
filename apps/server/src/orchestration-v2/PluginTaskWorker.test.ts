@@ -438,10 +438,12 @@ it.effect.each(["general", "generation"] as const)(
       const taskId = "generation-admission";
       let current = true;
       let generationBindings = 0;
+      const readWorkspace = () => Effect.succeed({ checkout: undefined, verify: Effect.void });
       let latest: Effect.Effect<DomainCommit.TaskPreparation, DomainError> =
         Effect.succeed(preparation);
       let revalidate: ((phase: "dispatch" | "delivery") => Effect.Effect<boolean>) | undefined;
       const registration = yield* domains.register({
+        workspaceAccess: readWorkspace,
         pluginId,
         releaseId,
         generation,
@@ -505,8 +507,9 @@ it.effect.each(["general", "generation"] as const)(
         {
           admitFinalization: () => Effect.sync(() => (current ? "current" : "stale")),
           generation: {
-            forTask: ({ admitted, sourcesCurrent }) =>
+            forTask: ({ admitted, sourcesCurrent, workspaceAccess }) =>
               Effect.sync(() => {
+                assert.strictEqual(workspaceAccess, readWorkspace);
                 revalidate = sourcesCurrent;
                 generationBindings++;
                 const unsupported = () =>
