@@ -24,6 +24,9 @@ const MAIN_SEND_DROPS_SAVED_ENTRY: boolean = true;
 const ARRIVAL_KEEPS_EDITED: boolean = true;
 // settleSentSideMessage: a late arrival removes an unchanged question and keeps the note.
 const ARRIVAL_REMOVES_UNCHANGED: boolean = true;
+// use-composer-drafts.restoreCloudComposerDrafts: an unsent archived question whose settings
+// are unknown stays below the live question instead of being dropped.
+const KEEP_ARCHIVED_WITHOUT_SETTINGS: boolean = true;
 
 // What the composer shows outside the saved entry's question: `q` or its edited revision, with
 // the question line intact; `glued` has the marker moved into a line with the prompt still there;
@@ -33,6 +36,10 @@ let composer: "q" | "edited" | "glued" | "ordinary" | "none" = "q";
 let saved: "none" | "q" | "edited" = "none";
 // A send has run on the server and its reply has not come back yet.
 let awaitingReply = false;
+// Cloud drafts: A was typed and signed out; B was typed while signed out; then B is restored.
+let archivedTyped: "none" | "questionA" = "none";
+let liveTyped: "none" | "questionB" = "none";
+let restoredScreen: "none" | "questionB" | "questionBAndA" = "none";
 // The app behaved wrongly; each property below rules one of these out.
 let ranQ = 0;
 let ranEdited = 0;
@@ -45,6 +52,7 @@ let refusedOrdinary = false;
 let staleEntryKept = false;
 let editedLostOnArrival = false;
 let unchangedKeptOnArrival = false;
+let archivedTypedQuestionLost = false;
 
 // Pressing Send. A question line sends only the question; missing its reply returns it shown.
 export function sendQuestion() {
@@ -180,4 +188,34 @@ export function editedQuestionSurvivesArrival() {
 
 export function unchangedQuestionLeavesOnArrival() {
   return !unchangedKeptOnArrival;
+}
+
+// Signing out preserves a typed question that was never sent, without saved settings.
+export function typeUnsentQuestionA() {
+  if (archivedTyped !== "none" || liveTyped !== "none" || restoredScreen !== "none") return;
+  archivedTyped = "questionA";
+}
+
+// Typing another unsent question while signed out.
+export function typeQuestionWhileSignedOut() {
+  if (archivedTyped === "none" || liveTyped !== "none") return;
+  liveTyped = "questionB";
+}
+
+// Signing in restores both typed questions. With unknown settings, the archived question stays
+// below the live one: the first /side line keeps everything after it private.
+export function restoreTypedQuestions() {
+  if (archivedTyped === "none" || liveTyped === "none") return;
+  if (KEEP_ARCHIVED_WITHOUT_SETTINGS) {
+    restoredScreen = "questionBAndA";
+  } else {
+    restoredScreen = "questionB";
+    archivedTypedQuestionLost = true;
+  }
+  archivedTyped = "none";
+  liveTyped = "none";
+}
+
+export function typedQuestionsKeptOnce() {
+  return !archivedTypedQuestionLost;
 }

@@ -1111,6 +1111,110 @@ describe("a side question line in the phone composer", () => {
     ).not.toThrow();
   });
 
+  it("A keeps an unsent archived question below a live unsent question with its files and context", async () => {
+    const s = makeServer();
+    const env = EnvironmentId.make("secondary");
+    const record = {
+      version: 1 as const,
+      kind: "thread" as const,
+      contextId: ComposerContextId.make("a-ctx"),
+      label: "A thread",
+      environmentId: EnvironmentId.make("e"),
+      threadId: ThreadId.make("ta"),
+      title: "A thread",
+    };
+    const chip = formatComposerContextReference(record);
+    Drafts.setComposerDraftText(KEY, `/side question A ${chip}`);
+    Drafts.setComposerDraftContext(KEY, { version: 1, records: [record] });
+    attachAtCaret([file("a-file")], live().text.length);
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    Drafts.setComposerDraftText(KEY, "/side question B");
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().text).toContain("/side question B");
+    expect(live().text).toContain("/side question A");
+    expect(live().text.indexOf("/side question B")).toBeLessThan(
+      live().text.indexOf("/side question A"),
+    );
+    expect(messages()).toEqual([]);
+    expect(live().attachments.map((attachment) => attachment.id)).toContain("a-file");
+    expect(live().context?.records.map((entry) => entry.contextId)).toContain("a-ctx");
+    s.setNext("ok");
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side).toHaveLength(1);
+    expect(r.side[0]!.text).toContain("question B");
+    expect(r.side[0]!.text).toContain("question A");
+    expect(r.side[0]!.attachments).toContain("uploaded-a-file");
+    expect(r.side[0]!.context).toContain("a-ctx");
+  });
+
+  it("A joins both notes and keeps both unsent questions", async () => {
+    const s = makeServer();
+    const env = EnvironmentId.make("secondary");
+    Drafts.setComposerDraftText(KEY, "note A\n\n/side question A");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    Drafts.setComposerDraftText(KEY, "note B\n\n/side question B");
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().text).toBe("note B\n\nnote A\n\n/side question B\n\n/side question A");
+    expect(messages()).toEqual([]);
+    s.setNext("ok");
+    const r = await realSend(s);
+    expect(r.main).toEqual([]);
+    expect(r.side[0]!.text).toContain("question B");
+    expect(r.side[0]!.text).toContain("question A");
+  });
+
+  it("A keeps an equal note once when joining an unsent archived question", async () => {
+    const env = EnvironmentId.make("secondary");
+    Drafts.setComposerDraftText(KEY, "same note\n\n/side question A");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    Drafts.setComposerDraftText(KEY, "same note\n\n/side question B");
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().text).toBe("same note\n\n/side question B\n\n/side question A");
+    expect(live().text.match(/same note/g)).toHaveLength(1);
+  });
+
+  it("A does not borrow live settings for an archived question with settings unknown", async () => {
+    const s = makeServer();
+    const env = EnvironmentId.make("secondary");
+    Drafts.updateComposerDraftSettings(KEY, { runtimeMode: "approval-required" });
+    Drafts.setComposerDraftText(KEY, "/side question A");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    Drafts.updateComposerDraftSettings(KEY, {
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+    });
+    Drafts.setComposerDraftText(KEY, "/side question B");
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().text).toBe("/side question B\n\n/side question A");
+    expect(messages()).toEqual([]);
+    expect(displayed(s)).toMatchObject({
+      modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+    });
+  });
+
+  it("A keeps an archived approval-required choice when its question stays as text", async () => {
+    const s = makeServer();
+    const env = EnvironmentId.make("secondary");
+    Drafts.updateComposerDraftSettings(KEY, { runtimeMode: "approval-required" });
+    Drafts.setComposerDraftText(KEY, "/side question A");
+    await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+    Drafts.updateComposerDraftSettings(KEY, {
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+    });
+    Drafts.setComposerDraftText(KEY, "live note");
+    await Drafts.restoreCloudComposerDrafts("acct");
+    expect(live().text).toBe("live note\n\n/side question A");
+    expect(messages()).toEqual([]);
+    expect(live().sideQuestionSettings).toMatchObject({ runtimeMode: "approval-required" });
+    expect(displayed(s).runtimeMode).toBe("approval-required");
+  });
+
   it("A keeps an archived edited question on screen with new IDs and no duplicate", async () => {
     const s = makeServer();
     const cloud = await returned(s, "cloud note", "fail", undefined, "/side cloud q");
@@ -1269,6 +1373,14 @@ async function reloadDrafts() {
 
 const HISTORY_SEED = Number(process.env.SIDE_HISTORY_SEED ?? 1);
 const HISTORY_COUNT = Number(process.env.SIDE_HISTORY_COUNT ?? 250);
+
+function plainQuestionText(text: string): string {
+  return replaceComposerContextReferences(text, () => " ").replace(/\[[^\]\n]*\]\([^)\n]*\)/g, " ");
+}
+
+function questionTokens(text: string): ReadonlyArray<string> {
+  return [...plainQuestionText(text).matchAll(/Q\d+/g)].map((match) => match[0]!);
+}
 
 function referenceAttachmentIds(text: string, draft: Drafts.ComposerDraft): ReadonlySet<string> {
   const records = new Map(
@@ -1598,7 +1710,67 @@ describe("random side-question histories", () => {
           const roll = rnd();
           let kind = "";
 
-          if (roll < 0.14) {
+          if (roll < 0.06) {
+            kind = "unsentCloud";
+            const env = EnvironmentId.make("secondary");
+            Drafts.clearComposerDraft(KEY);
+            const archivedQuestion = nextToken("Q");
+            const sharedNote = rnd() < 0.3;
+            const archivedNote = nextToken("N");
+            const includeArchivedNote = sharedNote || rnd() < 0.7;
+            const noteA = includeArchivedNote ? `same note ${archivedNote}` : "";
+            const liveQuestion = nextToken("Q");
+            const liveNote = sharedNote ? archivedNote : nextToken("N");
+            const includeLiveNote = sharedNote ? includeArchivedNote : rnd() < 0.7;
+            const noteB = includeLiveNote ? `same note ${liveNote}` : "";
+            const questionA = `${pick(MARKERS)} ${archivedQuestion} archived`;
+            const questionB = `${pick(MARKERS)} ${liveQuestion} live`;
+            Drafts.setComposerDraftText(KEY, noteA ? `${noteA}\n\n${questionA}` : questionA);
+            await Drafts.archiveCloudComposerDrafts("acct", new Set([env]), [env]);
+            Drafts.setComposerDraftText(KEY, noteB ? `${noteB}\n\n${questionB}` : questionB);
+            await Drafts.restoreCloudComposerDrafts("acct");
+            const protectedTokens = [
+              archivedQuestion,
+              liveQuestion,
+              ...(includeArchivedNote ? [archivedNote] : []),
+              ...(!sharedNote && includeLiveNote ? [liveNote] : []),
+            ];
+            const countText = (token: string, text: string) => text.split(token).length - 1;
+            for (const token of protectedTokens) {
+              const inText = countText(token, live().text);
+              const inEntries = messages()
+                .filter((message) => message.status !== "shown")
+                .reduce((sum, message) => sum + countText(token, message.draft.text), 0);
+              if (inText + inEntries !== 1)
+                fail("unsent-typed-text-not-once", {
+                  token,
+                  text: live().text,
+                  entries: messages().map((message) => [message.status, message.draft.text]),
+                });
+            }
+            const unsentMainBefore = state.enqueue.mock.calls.length;
+            server.setNext("ok");
+            const sent = await realSend(server);
+            if (sent.main.length > 0 || state.enqueue.mock.calls.length !== unsentMainBefore)
+              for (const token of protectedTokens)
+                if (
+                  sent.main.some((message) => message.text.includes(token)) ||
+                  state.enqueue.mock.calls
+                    .slice(unsentMainBefore)
+                    .some((call) => (call[0] as { text: string }).text.includes(token))
+                )
+                  fail("unsent-typed-text-reached-main", {
+                    token,
+                    main: sent.main.map((message) => message.text),
+                  });
+            trace.push(
+              `unsentCloud archived=${JSON.stringify(
+                noteA ? `${noteA}\n\n${questionA}` : questionA,
+              )} live=${JSON.stringify(noteB ? `${noteB}\n\n${questionB}` : questionB)} after=${JSON.stringify(
+                live().text,
+              )}`,
+            );
+          } else if (roll < 0.14) {
             kind = "newQuestion";
             const token = nextToken("Q");
             const noteToken = rnd() < 0.75 ? nextToken("N") : null;
@@ -1625,7 +1797,7 @@ describe("random side-question histories", () => {
             textHistory.push(before.text);
             Drafts.setComposerDraftText(KEY, nextText);
             if (rnd() < 0.3) {
-              const id = `q${fileN++}`;
+              const id = `qf${fileN++}`;
               const at = !note || rnd() < 0.5 ? live().text.length : note.length;
               uiAttach([file(id)], Math.min(at, live().text.length));
             }
@@ -1849,8 +2021,7 @@ describe("random side-question histories", () => {
             const env = EnvironmentId.make("secondary");
             const archivedBefore = live();
             const archivedSplit = splitSideQuestion(archivedBefore.text);
-            const archivedQuestionText = archivedSplit?.question ?? "";
-            const archivedTokens = [...archivedQuestionText.matchAll(/Q\d+/g)].map((m) => m[0]!);
+            const archivedTokens = questionTokens(archivedSplit?.question ?? "");
             const archivedPrompt = archivedSplit
               ? (parseSideChatCommand(archivedSplit.question)?.prompt ?? "")
               : "";
@@ -1893,20 +2064,28 @@ describe("random side-question histories", () => {
                 "cloud-multiple-shown-entries",
                 shownEntries.map((e) => e.messageId),
               );
-            const screenQuestion = replaceComposerContextReferences(
+            const screenQuestionTokens = questionTokens(
               splitSideQuestion(live().text)?.question ?? "",
-              () => " ",
-            ).replace(/\[[^\]]*\]\([^)]*\)/g, " ");
-            const screenQuestionTokens = [...screenQuestion.matchAll(/Q\d+/g)].map((m) => m[0]!);
+            );
             if (new Set(screenQuestionTokens).size !== screenQuestionTokens.length)
               fail("cloud-doubled-question-text", { text: live().text });
             if (createdLive && archivedTokens.length > 0)
-              for (const token of archivedTokens)
-                if (live().text.includes(token))
-                  fail("cloud-archived-question-still-on-screen", {
+              for (const token of archivedTokens) {
+                const inText = plainQuestionText(live().text).split(token).length - 1;
+                const inEntries = messages()
+                  .filter((message) => message.status !== "shown")
+                  .reduce(
+                    (sum, message) =>
+                      sum + (plainQuestionText(message.draft.text).split(token).length - 1),
+                    0,
+                  );
+                if (inText + inEntries !== 1)
+                  fail("cloud-archived-question-not-once", {
                     token,
                     text: live().text,
+                    entries: messages().map((message) => [message.status, message.draft.text]),
                   });
+              }
             trace.push(
               `cloud archived=${JSON.stringify(archivedBefore.text)} live=${createdLive} after=${JSON.stringify(
                 live().text,
@@ -1926,7 +2105,13 @@ describe("random side-question histories", () => {
             verifySend(before, shownAtStart, sideBefore, mainBefore, outcome, beforeDispatch);
           }
 
-          if (kind !== "edit" && kind !== "paste" && kind !== "undo" && kind !== "newQuestion") {
+          if (
+            kind !== "edit" &&
+            kind !== "paste" &&
+            kind !== "undo" &&
+            kind !== "newQuestion" &&
+            kind !== "unsentCloud"
+          ) {
             for (const token of texts)
               if (!visible(token)) fail("lost-token", { token, kind, text: live().text });
             for (const id of filesBefore)

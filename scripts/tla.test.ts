@@ -124,6 +124,12 @@ const guards = [
     steps: ["sendQuestion", "lostReply", "arriveOriginal"],
   },
   {
+    model: "mobile-side-line-rule.tla.ts",
+    off: ["KEEP_ARCHIVED_WITHOUT_SETTINGS"],
+    property: "typedQuestionsKeptOnce",
+    steps: ["typeUnsentQuestionA", "typeQuestionWhileSignedOut", "restoreTypedQuestions"],
+  },
+  {
     model: "plugin-restart.tla.ts",
     off: ["REQUEST_RELAUNCHES_APP"],
     property: "restartAppliesChanges",

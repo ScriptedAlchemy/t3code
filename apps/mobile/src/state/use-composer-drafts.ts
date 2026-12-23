@@ -1476,69 +1476,102 @@ export async function getComposerCloudAccountId(): Promise<string | null> {
   return appAtomRegistry.get(composerCloudDraftsAtom).accountId;
 }
 
-const sameQ = sameSideQuestionContent;
-const mergeCtx = mergeReferencedComposerContext;
-const shownMsg = shownSideMessage;
-type SideContent = ComposerDraftContent;
-
-function norm(message: SentSideMessage, keepSending = false): SentSideMessage {
+function unconfirmedSideEntry(message: SentSideMessage, keepSending = false): SentSideMessage {
   if (keepSending && message.status === "sending") return message;
   const { before: _before, onDiscard: _onDiscard, ...entry } = message;
   return { ...entry, draft: returnDraft(entry.draft), status: "unconfirmed" };
 }
 
-const uniqueAttachments = (ls: ReadonlyArray<ReadonlyArray<DraftComposerAttachment>>) =>
-  ls.flat().filter((a, i, all) => all.findIndex((b) => b.id === a.id) === i);
+const uniqueAttachments = (lists: ReadonlyArray<ReadonlyArray<DraftComposerAttachment>>) =>
+  lists
+    .flat()
+    .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index);
 
-function newSideEntry(question: SideContent, ...ds: ReadonlyArray<ComposerDraft | undefined>) {
-  const sources = ds.flatMap((d) => (d ? [d.sideQuestionSettings, shownMsg(d)?.draft, d] : []));
-  const modelSelection = sources.find((s) => s?.modelSelection)?.modelSelection;
-  const runtimeMode = sources.find((s) => s?.runtimeMode)?.runtimeMode;
-  const interactionMode = sources.find((s) => s?.interactionMode)?.interactionMode;
-  if (!modelSelection || !runtimeMode || !interactionMode) return undefined;
+function knownSideSettings(draft: ComposerDraft): SideQuestionSettings {
+  const settingsCandidates = [draft.sideQuestionSettings, shownSideMessage(draft)?.draft, draft];
+  const modelSelection = settingsCandidates.find(
+    (candidate) => candidate?.modelSelection,
+  )?.modelSelection;
+  const runtimeMode = settingsCandidates.find((candidate) => candidate?.runtimeMode)?.runtimeMode;
+  const interactionMode = settingsCandidates.find(
+    (candidate) => candidate?.interactionMode,
+  )?.interactionMode;
+  return {
+    ...(modelSelection ? { modelSelection } : {}),
+    ...(runtimeMode ? { runtimeMode } : {}),
+    ...(interactionMode ? { interactionMode } : {}),
+  };
+}
+
+function newSideEntry(
+  question: ComposerDraftContent,
+  draft: ComposerDraft,
+): SentSideMessage | undefined {
+  const settings = knownSideSettings(draft);
+  if (!settings.modelSelection || !settings.runtimeMode || !settings.interactionMode)
+    return undefined;
   return {
     targetThreadId: ThreadIdSchema.make(newDraftId()),
     forkCommandId: CommandIdSchema.make(newDraftId()),
     commandId: CommandIdSchema.make(newDraftId()),
     messageId: MessageIdSchema.make(newDraftId()),
-    status: "unconfirmed" as const,
-    draft: { ...question, modelSelection, runtimeMode, interactionMode },
+    status: "unconfirmed",
+    draft: {
+      ...question,
+      modelSelection: settings.modelSelection,
+      runtimeMode: settings.runtimeMode,
+      interactionMode: settings.interactionMode,
+    },
   };
 }
 
-function takeSideDraftApart(d: ComposerDraft, keepSending = false) {
-  const ms = d.sentSideMessages ?? [];
-  const shown = shownMsg(d);
-  const entryIndex = ms.findLastIndex((m) => {
-    const p = splitSideQuestionDraft(d, m);
-    return p !== null && sameQ(p.question, m.draft);
+function takeSideDraftApart(draft: ComposerDraft, keepSending = false) {
+  const messages = draft.sentSideMessages ?? [];
+  const shown = shownSideMessage(draft);
+  const entryIndex = messages.findLastIndex((message) => {
+    const candidate = splitSideQuestionDraft(draft, message);
+    if (candidate === null) return false;
+    if (sameSideQuestionContent(candidate.question, message.draft)) return true;
+    // Undo can restore the same question text after its attachment was lost; keep its entry.
+    return (
+      candidate.question.text === message.draft.text &&
+      candidate.question.attachments.length === 0 &&
+      candidate.question.context === undefined
+    );
   });
-  const entry = ms[entryIndex];
-  const parts = splitSideQuestionDraft(d, entry ?? shown ?? ms.at(-1));
-  const entries = ms.filter((m) => m !== entry && m !== shown).map((m) => norm(m, keepSending));
+  const entry = messages[entryIndex];
+  const parts = splitSideQuestionDraft(draft, entry ?? shown ?? messages.at(-1));
+  const entries = messages
+    .filter((message) => message !== entry && message !== shown)
+    .map((message) => unconfirmedSideEntry(message, keepSending));
   const note = parts?.note ?? {
-    text: d.text,
-    ...(d.context ? { context: d.context } : {}),
-    attachments: d.attachments,
+    text: draft.text,
+    ...(draft.context ? { context: draft.context } : {}),
+    attachments: draft.attachments,
   };
   return { note, question: parts?.question, entry, entries };
 }
 
 type SideDraftBuild = {
   base: ComposerDraft;
-  note: SideContent;
-  question?: SideContent;
+  note: ComposerDraftContent;
+  question?: ComposerDraftContent;
   entries: ReadonlyArray<SentSideMessage>;
 };
 
 function buildSideDraft({ base, note, question, entries }: SideDraftBuild): ComposerDraft {
   const text = [note.text, question?.text].filter(Boolean).join("\n\n");
-  const context = mergeCtx(text, note.context, question?.context);
-  const at = entries.findIndex(
-    (e) => question !== undefined && e.status !== "sending" && sameQ(e.draft, question),
+  const context = mergeReferencedComposerContext(text, note.context, question?.context);
+  const shownIndex = entries.findIndex(
+    (entry) =>
+      question !== undefined &&
+      entry.status !== "sending" &&
+      sameSideQuestionContent(entry.draft, question),
   );
-  const messages = entries.map((e, i) =>
-    i === at ? { ...e, status: "shown" as const, before: note } : norm(e, true),
+  const messages = entries.map((entry, index) =>
+    index === shownIndex
+      ? { ...entry, status: "shown" as const, before: note }
+      : unconfirmedSideEntry(entry, true),
   );
   return {
     ...base,
@@ -1552,22 +1585,30 @@ function buildSideDraft({ base, note, question, entries }: SideDraftBuild): Comp
 function suspendSideMessages(draft: ComposerDraft): ComposerDraft {
   if (!draft.sentSideMessages?.length) return draft;
   const { note, question, entry, entries } = takeSideDraftApart(draft);
-  const shown = shownMsg(draft);
-  const strip = question !== undefined && entry !== undefined;
-  const settings = strip ? undefined : (draft.sideQuestionSettings ?? shown?.draft);
-  const keep =
+  const shown = shownSideMessage(draft);
+  const stripQuestion = question !== undefined && entry !== undefined;
+  const settings = stripQuestion ? undefined : (draft.sideQuestionSettings ?? shown?.draft);
+  const keepSettings =
     settings &&
     shown &&
     (question || (hasInlineSideMarker(draft.text) && savedQuestionStillInText(draft.text, shown)));
-  const { sideQuestionSettings: _settings, ...rest } = draft;
+  const { sideQuestionSettings: _settings, ...withoutSettings } = draft;
   const { modelSelection, runtimeMode, interactionMode } = settings ?? {};
-  const base = strip
-    ? rest
-    : keep
-      ? { ...draft, sideQuestionSettings: { modelSelection, runtimeMode, interactionMode } }
+  const base = stripQuestion
+    ? withoutSettings
+    : keepSettings
+      ? {
+          ...draft,
+          sideQuestionSettings: { modelSelection, runtimeMode, interactionMode },
+        }
       : draft;
-  const sent = entry ? [entry, ...entries] : entries;
-  return buildSideDraft({ base, note, question: strip ? undefined : question, entries: sent });
+  const sentEntries = entry ? [entry, ...entries] : entries;
+  return buildSideDraft({
+    base,
+    note,
+    question: stripQuestion ? undefined : question,
+    entries: sentEntries,
+  });
 }
 
 export async function archiveCloudComposerDrafts(
@@ -1722,19 +1763,81 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
     }
     updateComposerDrafts((current) => {
       const restored = { ...current };
-      for (const [key, sd] of Object.entries(saved.drafts)) {
-        const ld = current[key];
-        const a = takeSideDraftApart(sd, true);
-        const l = takeSideDraftApart(ld ?? EMPTY_DRAFT, true);
-        const shares = [...new Set([ld, sd].flatMap((d) => d?.importedShareIds ?? []))];
-        const question = l.question ?? a.question;
-        const ae = a.question ? (a.entry ?? newSideEntry(a.question, sd, ld)) : undefined;
-        const es = [...l.entries, ...(l.entry ? [l.entry] : []), ...(ae ? [ae] : []), ...a.entries];
+      for (const [key, savedDraft] of Object.entries(saved.drafts)) {
+        const liveDraft = current[key];
+        const archived = takeSideDraftApart(savedDraft, true);
+        const live = takeSideDraftApart(liveDraft ?? EMPTY_DRAFT, true);
+        const importedShareIds = [
+          ...new Set([liveDraft, savedDraft].flatMap((draft) => draft?.importedShareIds ?? [])),
+        ];
+        const archivedEntry = archived.question
+          ? (archived.entry ?? newSideEntry(archived.question, savedDraft))
+          : undefined;
+        const joinArchivedQuestion =
+          live.question !== undefined &&
+          archived.question !== undefined &&
+          !archivedEntry &&
+          !sameSideQuestionContent(live.question, archived.question);
+        const entries = [
+          ...live.entries,
+          ...(live.entry && !joinArchivedQuestion ? [live.entry] : []),
+          ...(archivedEntry ? [archivedEntry] : []),
+          ...archived.entries,
+        ];
+        let question = live.question ?? archived.question;
+        if (joinArchivedQuestion && live.question && archived.question) {
+          const text =
+            live.question.text === archived.question.text
+              ? live.question.text
+              : `${live.question.text}\n\n${archived.question.text}`;
+          const context = mergeReferencedComposerContext(
+            text,
+            live.question.context,
+            archived.question.context,
+          );
+          question = {
+            text,
+            ...(context ? { context } : {}),
+            attachments: uniqueAttachments([
+              live.question.attachments,
+              archived.question.attachments,
+            ]),
+          };
+        }
+        const archivedQuestionStaysText =
+          live.question === undefined &&
+          archived.question !== undefined &&
+          archivedEntry === undefined;
+        const archivedSettings = archivedQuestionStaysText
+          ? knownSideSettings(savedDraft)
+          : undefined;
+        const baseDraft = archivedQuestionStaysText
+          ? (({ sideQuestionSettings: _settings, ...withoutSettings }) => withoutSettings)(
+              liveDraft ?? savedDraft,
+            )
+          : (liveDraft ?? savedDraft);
+        const noteText = mergeComposerDraftText(live.note.text, archived.note.text);
+        const noteContext = mergeReferencedComposerContext(
+          noteText,
+          live.note.context,
+          archived.note.context,
+        );
+        const note: ComposerDraftContent = {
+          text: noteText,
+          ...(noteContext ? { context: noteContext } : {}),
+          attachments: uniqueAttachments([live.note.attachments, archived.note.attachments]),
+        };
         restored[key] = buildSideDraft({
-          base: { ...(ld ?? sd), ...(shares.length ? { importedShareIds: shares } : {}) },
-          note: appendSideContent(l.note, a.note),
+          base: {
+            ...baseDraft,
+            ...(importedShareIds.length ? { importedShareIds } : {}),
+            ...(archivedSettings && Object.keys(archivedSettings).length > 0
+              ? { sideQuestionSettings: archivedSettings }
+              : {}),
+          },
+          note,
           question,
-          entries: [...new Map(es.map((e) => [e.messageId, e])).values()],
+          entries: [...new Map(entries.map((entry) => [entry.messageId, entry])).values()],
         });
       }
       return restored;
@@ -2531,7 +2634,7 @@ export async function saveSideMessage(
         },
       };
     }
-    const shown = shownMsg(draft);
+    const shown = shownSideMessage(draft);
     const parts = splitSideQuestionDraft(draft, shown);
     const note = parts?.note ?? { text: "", attachments: [] };
     const sent = (draft.sentSideMessages ?? []).filter(
