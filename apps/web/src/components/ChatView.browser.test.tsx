@@ -1338,10 +1338,14 @@ it("a desktop relaunch keeps the page, its pop-outs and text typed just before i
       useThreadPopoutStore.getState().popouts.map((popout) => popout.threadRef),
     ),
   };
+  const firstPopoutHidden = Promise.withResolvers<void>();
   {
     await using _app = await open();
     await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
     expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+    const firstPopout = threadPopoutWindow(threadRef);
+    expect(firstPopout).toBeDefined();
+    firstPopout!.addEventListener("pagehide", () => firstPopoutHidden.resolve(), { once: true });
     window.history.replaceState(null, "", "#/settings/plugins");
     useComposerDraftStore.getState().setPrompt(threadRef, "typed just before");
     window.dispatchEvent(new Event(DESKTOP_RELAUNCH_EVENT));
@@ -1352,6 +1356,8 @@ it("a desktop relaunch keeps the page, its pop-outs and text typed just before i
     expect(drafts).toMatchObject([{ content: { prompt: "typed just before" } }]);
   }
   expect(threadPopoutWindow(threadRef)).toBeUndefined();
+  // The real relaunch exits the old window before reopening a pop-out for the same thread.
+  await firstPopoutHidden.promise;
 
   window.history.replaceState(null, "", address.split("#")[0]);
   restoreRelaunchState();

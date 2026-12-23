@@ -79,9 +79,6 @@ import * as actualComponentsFilesReadOnlySourcePreview from "~/components/files/
 import * as actualComponentsWorkflowsWorkflowThreadPane from "~/components/workflows/WorkflowThreadPane" with {
   rstest: "importActual",
 };
-import * as actualComponentsChatThreadRelationshipIcon from "~/components/chat/ThreadRelationshipIcon" with {
-  rstest: "importActual",
-};
 import { pressKeys, accessibleName } from "./browserActions";
 import { within } from "@testing-library/dom";
 
@@ -125,7 +122,9 @@ rs.mock("~/components/workflows/WorkflowThreadPane", () => {
 });
 // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- holds the side pane's first render at its header icon, as a slow one does.
 rs.mock("~/components/chat/ThreadRelationshipIcon", () => {
-  const module = actualComponentsChatThreadRelationshipIcon;
+  const module = rs.requireActual<typeof import("~/components/chat/ThreadRelationshipIcon")>(
+    "~/components/chat/ThreadRelationshipIcon",
+  );
   return {
     ...module,
     ThreadRelationshipIcon: (props: Parameters<typeof module.ThreadRelationshipIcon>[0]) => {
