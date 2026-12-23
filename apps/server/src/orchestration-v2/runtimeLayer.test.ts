@@ -4248,14 +4248,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["startup"] as const)(
-    "sends a delegated task's prompt again after a %s cut it before the provider accepted it",
-    (trigger) =>
+  it.effect.each(["starting", "running"] as const)(
+    "sends a delegated task's prompt again only if a restart cut it while %s, before any handover",
+    (cutWhile) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const parentThreadId = ThreadId.make(`delegate-resend-${trigger}`);
+        const parentThreadId = ThreadId.make(`delegate-resend-${cutWhile}`);
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
@@ -4303,64 +4303,76 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const run = before.runs[0]!;
         const attempt = before.attempts.find((row) => row.id === run.activeAttemptId)!;
         const rootNode = before.nodes.find((row) => row.id === run.rootNodeId)!;
-        // What a provider turn start commits before the provider accepts the prompt.
+        // What a provider turn start commits just before it hands the prompt over.
         const startedAt = yield* DateTime.now;
-        yield* (yield* EventSink.EventSinkV2).write({
-          events: [
-            {
-              id: EventId.make(`${threadId}:running:run`),
-              type: "run.updated",
-              threadId,
-              runId: run.id,
-              occurredAt: startedAt,
-              payload: { ...run, status: "running", startedAt },
-            },
-            {
-              id: EventId.make(`${threadId}:running:attempt`),
-              type: "run-attempt.updated",
-              threadId,
-              runId: run.id,
-              nodeId: rootNode.id,
-              occurredAt: startedAt,
-              payload: { ...attempt, status: "running", startedAt },
-            },
-            {
-              id: EventId.make(`${threadId}:running:node`),
-              type: "node.updated",
-              threadId,
-              runId: run.id,
-              nodeId: rootNode.id,
-              occurredAt: startedAt,
-              payload: { ...rootNode, status: "running", startedAt },
-            },
-          ],
-        });
-        const expectResent = Effect.gen(function* () {
+        if (cutWhile === "running")
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:running:run`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: startedAt,
+                payload: { ...run, status: "running", startedAt },
+              },
+              {
+                id: EventId.make(`${threadId}:running:attempt`),
+                type: "run-attempt.updated",
+                threadId,
+                runId: run.id,
+                nodeId: rootNode.id,
+                occurredAt: startedAt,
+                payload: { ...attempt, status: "running", startedAt },
+              },
+              {
+                id: EventId.make(`${threadId}:running:node`),
+                type: "node.updated",
+                threadId,
+                runId: run.id,
+                nodeId: rootNode.id,
+                occurredAt: startedAt,
+                payload: { ...rootNode, status: "running", startedAt },
+              },
+            ],
+          });
+        const expectRecovered = Effect.gen(function* () {
           const child = yield* orchestrator.getThreadProjection(threadId);
           assert.deepEqual(
             child.runs.map((row) => [row.id, row.status, row.startedAt]),
-            [[run.id, "starting", null]],
+            [
+              cutWhile === "starting"
+                ? [run.id, "starting", null]
+                : [run.id, "interrupted", startedAt],
+            ],
           );
-          assert.deepEqual(child.messages, before.messages);
+          assert.deepEqual(
+            child.messages,
+            cutWhile === "starting"
+              ? before.messages
+              : before.messages.map((message) => ({ ...message, restartCut: true })),
+          );
           const starts = yield* outbox.listByCommandId(
             CommandId.make(`command:restart-resend:${run.id}`),
           );
           assert.deepEqual(
             starts.filter((effect) => effect.status === "pending").map((effect) => effect.request),
-            [{ type: "provider-turn.start", runId: run.id }],
+            cutWhile === "starting" ? [{ type: "provider-turn.start", runId: run.id }] : [],
           );
         });
-        yield* recovery.reconcile(trigger);
-        yield* expectResent;
+        yield* recovery.reconcile("startup");
+        yield* expectRecovered;
         // The server stops again before the worker sent the prompt.
         yield* TestClock.adjust("1 second");
         yield* recovery.reconcile("startup");
         yield* orchestrator.recoverDelegatedTasks;
-        yield* expectResent;
-        assert.deepInclude((yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0], {
-          status: "running",
-          result: null,
-        });
+        yield* expectRecovered;
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+        if (cutWhile === "starting") assert.deepInclude(task, { status: "running", result: null });
+        else {
+          assert.equal(task.status, "interrupted");
+          assert.include(task.result, "It was not sent again.");
+        }
       }),
   );
 });
