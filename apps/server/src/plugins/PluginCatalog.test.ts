@@ -274,14 +274,18 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const { site, publish, publishFiles, installed, change } = yield* setup;
+      const { site, publish, publishFiles, installed, list, change } = yield* setup;
       const broken = yield* writeCompanion(path.join(site, "a"), { hosted: true });
       const other = yield* writeCompanion(path.join(site, "b"), {
         hosted: true,
         pluginId: "example/other",
       });
       yield* publishFiles;
-      publish(official, [listing(broken, "a"), listing(other, "b")]);
+      // One entry that T3 Code cannot read must not hide the others.
+      const { effectVersion: _, ...unreadable } = { ...listing(other, "b"), pluginId: "example/x" };
+      publish(official, [unreadable, listing(broken, "a"), listing(other, "b")]);
+      const { registries } = yield* list(true);
+      expect(registries[0]?.problem).toContain("cannot read 1 of the 3 plugins");
       yield* change({ action: "install", registryId: "official", pluginId: broken.pluginId });
       yield* fs.remove(path.join(installed, broken.inventorySha256), { recursive: true });
       const { plugins } = yield* change({
