@@ -57,7 +57,9 @@ const inputSchema = Schema.Struct({
   targetEnvironment: id,
   revision: Schema.Int.check(Schema.isGreaterThan(0)),
 }).check(Schema.makeFilter((input) => input.sourceEnvironment !== input.targetEnvironment));
-const maxBytes = 262_144;
+// A capture is one reviewed artifact. Individual rows still have to fit the converter.
+const maxRowBytes = 262_144;
+const maxBytes = 64 * 1024 * 1024;
 
 class ForkExportError extends Schema.TaggedError<ForkExportError>()("ForkExportError", {
   reason: Schema.Literals([
@@ -164,7 +166,9 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
         "invalid-record",
       );
       redact?.(row);
-      bytes += Buffer.byteLength(JSON.stringify(row));
+      const size = Buffer.byteLength(JSON.stringify(row));
+      check(size <= maxRowBytes, "oversized");
+      bytes += size;
       check(bytes <= maxBytes, "oversized");
       result.push(row);
     }
@@ -189,6 +193,7 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
   }
   const history = rows("project_knowledge_fact_history", "sequence");
   const revisions = new Map<string, number>();
+  const curated = new Set<string>();
   for (const row of [...facts, ...history]) {
     const fact = factFor(row.fact_id ?? row.id);
     const actor = parse(origin, row.actor_json ?? row.origin_json, false);
@@ -207,8 +212,6 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
     }
     if (row.supersedes_id != null)
       check(factFor(row.supersedes_id).supersededBy === fact.id, "reference-mismatch");
-    if (row.superseded_by_id != null)
-      check(factFor(row.superseded_by_id).supersedes === fact.id, "reference-mismatch");
     if (row.related_fact_id != null) factFor(row.related_fact_id);
     if (row.sequence === undefined) continue;
     const previous = revisions.get(fact.id);
@@ -227,15 +230,38 @@ function readSnapshot(db: NodeSqlite.DatabaseSync, input: typeof inputSchema.Typ
     if (row.event === "forgotten")
       check(fact.status === "forgotten" && row.revision === fact.revision, "forgotten-content");
     revisions.set(fact.id, row.revision);
-    for (const key of parse(reviewed, row.reviewed_fact_ids_json)) {
+    const reviewedIds = parse(reviewed, row.reviewed_fact_ids_json);
+    if (row.event === "curated" && fact.status === "forgotten" && row.revision === fact.revision) {
+      check(
+        actor.kind === "curator" &&
+          row.related_fact_id === fact.supersededBy &&
+          reviewedIds.includes(fact.id) &&
+          (row.related_fact_id === null ||
+            (row.related_fact_id !== fact.id &&
+              reviewedIds.includes(factFor(row.related_fact_id).id))),
+        "reference-mismatch",
+      );
+      curated.add(fact.id);
+    } else {
+      curated.delete(fact.id);
+    }
+    for (const key of reviewedIds) {
       check(factFor(key).status !== "forgotten" || row.reason === null, "forgotten-content");
     }
   }
-  for (const fact of facts)
+  for (const fact of facts) {
     check(
       typeof fact.id === "string" && revisions.get(fact.id) === fact.revision,
       "incomplete-history",
     );
+
+    // Curation can retire multiple facts in favor of one existing fact. Only a
+    // matching final curator event can stand in for a reciprocal replacement.
+    if (fact.superseded_by_id != null) {
+      const replacement = factFor(fact.superseded_by_id);
+      check(replacement.supersedes === fact.id || curated.has(fact.id), "reference-mismatch");
+    }
+  }
 
   const commands = rows("project_knowledge_commands", "command_id");
   const commandIds = new Set(commands.map((row) => row.command_id));

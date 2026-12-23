@@ -493,6 +493,14 @@ Run `t3_project_code_query` with a project ID and a symbols query for a known fu
 
 The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use the plugin. A provider session can query its own thread or the root of its own active project. An archived project or thread, a missing plugin, a timeout after 18 seconds, or a reply over 64 KB fails the query. T3 rejects a mismatched checkout or operation and never retries against its built-in index. Unset both variables, turn off the switch and restart to restore built-in queries. Switching readers does not migrate or delete data.
 
+To exercise a local TraceDecay distribution before deployment, run the following command in a T3 checkout.
+
+```sh
+node apps/server/scripts/check-installed-intelligence.ts --distribution "$COMPANION" --pin "$MANIFEST_SHA256"
+```
+
+The check installs the pinned companion in a temporary profile, saves all three choices, and starts fresh processes for each phase. It checks the server RPC handlers against a project and its separate worktree, memory and summary planning, unreadable settings, disabling individual capabilities, and rollback. The RPC client runs in process. Keep the actual client and network checks above separate.
+
 ### Open a request from a project page
 
 On web and desktop, a `navigation.page` opened for a project can take the user to a pending approval or question in any thread of that project. Call `actions.openRuntimeRequest({ kind: "runtime-request", environmentId, threadId, requestId })` with the request's canonical owning thread. The thread does not have to be loaded or appear in Activity. [Page contract](../../packages/plugin-api/src/ui.ts)

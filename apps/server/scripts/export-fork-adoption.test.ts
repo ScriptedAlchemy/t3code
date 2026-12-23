@@ -16,6 +16,7 @@ import { exportForkAdoption } from "./export-fork-adoption.ts";
 
 const services = Layer.merge(NodeServices.layer, Digest.layerWebCrypto);
 const reviewedCaptureSha256 = "ce4e25237adeb3554341b3ce0926892764cf3d87015fa07378be58d0ebd65910";
+const largeCaptureSha256 = "5e981c787933e569124797164aae681a041bc48f05b1c241c42ac381d1eb5875";
 const requestDigest = "1f58b9145b24d108d7ac38887338b3ea3229833b9c1e418250343f907bfd1047";
 const timestamp = "2026-12-10T11:00:00.000Z";
 const message = {
@@ -154,6 +155,67 @@ it.effect(
       assert.deepEqual(yield* fs.readFile(input.database), original);
       assert.isFalse(yield* fs.exists(input.database + "-wal"));
     }).pipe(Effect.provide(services)),
+);
+
+it.effect("exports a valid project above the old 256 KiB capture limit with a stable receipt", () =>
+  Effect.gen(function* () {
+    const { input, fs, layer } = yield* fixture();
+    const change = (statement: string) =>
+      SqlClient.SqlClient.use((sql) => sql.unsafe(statement)).pipe(Effect.provide(layer));
+    const bulkContent = "Valid retained adoption evidence for the offline project export. ".repeat(
+      2,
+    );
+    yield* change(`WITH RECURSIVE numbers(value) AS (
+        SELECT 1 UNION ALL SELECT value + 1 FROM numbers WHERE value < 1500
+      )
+      INSERT INTO project_knowledge_facts
+        (id, project_id, status, revision, content, entities_json, tags_json, kind, trust,
+         created_at, updated_at, sources_json, origin_json)
+      SELECT 'bulk-' || value, 'project', 'saved', 1, '${bulkContent}', '[]', '[]', 'note', 1,
+             'now', 'now', '[]', '{"kind":"user"}'
+      FROM numbers`);
+    yield* change(`WITH RECURSIVE numbers(value) AS (
+        SELECT 1 UNION ALL SELECT value + 1 FROM numbers WHERE value < 1500
+      )
+      INSERT INTO project_knowledge_fact_history
+        (project_id, fact_id, revision, event, actor_json, content, sources_json, trust_after,
+         created_at)
+      SELECT 'project', 'bulk-' || value, 1, 'baseline', '{"kind":"user"}',
+             '${bulkContent}', '[]', 1, 'now'
+      FROM numbers`);
+
+    const receipt = yield* exportForkAdoption(input);
+    const json = yield* fs.readFileString(input.output);
+    assert.isAbove(Buffer.byteLength(json), 262_144);
+    assert.isAtMost(Buffer.byteLength(json), 67_108_864);
+    assert.equal(receipt.sha256, largeCaptureSha256);
+    assert.equal(
+      receipt.sha256,
+      yield* (yield* Digest.Digest).digestHex(Digest.sha256, new TextEncoder().encode(json)),
+    );
+    assert.deepEqual(receipt, {
+      source: { environmentId: "fork", projectId: "project" },
+      target: { environmentId: "clean", projectId: "project" },
+      revision: 7,
+      sha256: largeCaptureSha256,
+      counts: { facts: 1502, history: 1502, commands: 1, deliveries: 1, views: 1, summaries: 1 },
+    });
+
+    const snapshot = JSON.parse(json);
+    assert.equal(snapshot.format, "t3-project-adoption-v1");
+    assert.equal(snapshot.projectId, "project");
+    assert.notInclude(json, '"project_id":"other"');
+    assert.notInclude(json, '"projectId":"other"');
+    assert.notMatch(json, /Private|summary prose/i);
+    assert.deepEqual(JSON.parse(snapshot.summaries[0].payload_json).statements, [{ citations }]);
+    assert.deepEqual(JSON.parse(snapshot.deliveries[0].items_json)[0].context.selections, [
+      message,
+    ]);
+
+    const retry = { ...input, output: input.output + ".retry.json" };
+    assert.deepEqual(yield* exportForkAdoption(retry), receipt);
+    assert.equal(yield* fs.readFileString(retry.output), json);
+  }).pipe(Effect.provide(services)),
 );
 
 it.effect(
@@ -334,5 +396,41 @@ it.effect("keeps references to a deleted thread after the fork purges its conten
     yield* change("DELETE FROM orchestration_v2_projection_turn_items");
     yield* exportForkAdoption(input);
     assert.include(yield* fs.readFileString(input.output), '\\"itemId\\":\\"tool\\"');
+  }).pipe(Effect.provide(services)),
+);
+
+it.effect("requires the final curator review for a retirement without a reciprocal link", () =>
+  Effect.gen(function* () {
+    const { input, fs, layer } = yield* fixture();
+    const change = (statement: string) =>
+      SqlClient.SqlClient.use((sql) => sql.unsafe(statement)).pipe(Effect.provide(layer));
+    const refuse = Effect.fnUntraced(function* () {
+      const error = yield* Effect.flip(exportForkAdoption(input));
+      assert.equal(error._tag === "ForkExportError" && error.reason, "reference-mismatch");
+      assert.isFalse(yield* fs.exists(input.output));
+    });
+    yield* change(
+      "UPDATE project_knowledge_facts SET superseded_by_id='fact', revision=3 WHERE id='gone'",
+    );
+    yield* change(`INSERT INTO project_knowledge_fact_history
+        (project_id, fact_id, revision, event, actor_json, content, sources_json, trust_after,
+         created_at, related_fact_id, reviewed_fact_ids_json)
+        VALUES ('project','gone',3,'curated','{"kind":"curator"}',NULL,'[]',0,'now','fact','["gone"]')`);
+    yield* refuse();
+    const update = "UPDATE project_knowledge_fact_history SET ";
+    const where = " WHERE fact_id='gone' AND revision=3";
+    yield* change(
+      update + `reviewed_fact_ids_json='["gone","fact"]', actor_json='{"kind":"user"}'` + where,
+    );
+    yield* refuse();
+    yield* change(update + `actor_json='{"kind":"curator"}', related_fact_id=NULL` + where);
+    yield* refuse();
+    yield* change(update + "related_fact_id='fact'" + where);
+    const receipt = yield* exportForkAdoption(input);
+    assert.equal(receipt.counts.history, 3);
+    const snapshot = JSON.parse(yield* fs.readFileString(input.output));
+    assert.equal(snapshot.facts[0].supersedes_id, null);
+    assert.equal(snapshot.facts[1].superseded_by_id, "fact");
+    assert.equal(snapshot.facts[1].content, null);
   }).pipe(Effect.provide(services)),
 );
