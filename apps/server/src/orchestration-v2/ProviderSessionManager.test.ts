@@ -51,8 +51,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { InstalledFeatures } from "../plugins/FeatureRuntime.ts";
-import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import { release as peekaboo } from "../../../../packages/plugin-peekaboo/src/release.ts";
+import { peekabooRelease } from "../../testkit/FeatureTools.ts";
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
@@ -3490,7 +3489,7 @@ it.effect("reuses Peekaboo credentials only while the selected skill is allowed"
     const installed = {
       selection: {
         format: 1,
-        plugins: [{ enabled: true, release: { ...featureHostCompatibility, ...peekaboo } }],
+        plugins: [{ enabled: true, release: peekabooRelease }],
       },
       unavailable: [],
       nodeFiles: new Map(),

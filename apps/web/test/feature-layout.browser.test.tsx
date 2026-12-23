@@ -1,7 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -14,6 +12,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { ENVIRONMENT_ID, installFakeEnvironment, threadWithHistory } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
+import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { render } from "./render";
 
 // A separate module gives this unavailable-server scenario its own connection runtime/session.
@@ -29,8 +28,8 @@ it("keeps all federated composer controls separate when the feature backend is u
       format: 1,
       selectedReplacement: "t3/composer-layout/compact",
       plugins: [
-        { enabled: true, release: composerLayoutRelease() },
-        { enabled: true, release: draftActionRelease() },
+        { enabled: true, release: composerLayoutRelease },
+        { enabled: true, release: draftActionRelease },
       ],
     },
     {

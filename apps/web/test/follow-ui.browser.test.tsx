@@ -23,7 +23,6 @@ import {
 } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
-import { followRelease } from "@t3tools/plugin-follow/release";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import { StrictMode, useEffect, useState, useSyncExternalStore } from "react";
@@ -46,6 +45,7 @@ import {
   installFakeEnvironment,
   threadWithHistory,
 } from "./fakeEnvironment";
+import { followRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
 import { createTestFederationHost } from "./federationHost";
 
@@ -83,7 +83,7 @@ interface FollowModule {
 }
 
 async function loadFollow(index: number) {
-  const release = followRelease();
+  const release = followRelease;
   const name = `follow_fixture_${index}`;
   const runtime = createTestFederationHost();
   runtime.registerRemotes([

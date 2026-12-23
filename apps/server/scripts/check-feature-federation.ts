@@ -26,7 +26,6 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import { readFeatureInstallation } from "@t3tools/plugin-api/installation";
-import { FEATURE_COMPANION_MANIFEST } from "@t3tools/plugin-api/feature-installation";
 import { FeatureState, type FeatureStateJson } from "@t3tools/plugin-api/feature-state";
 import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
 import { FeatureServices } from "@t3tools/plugin-api/feature-services";
@@ -50,12 +49,14 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as Digest from "effect/crypto/Digest";
 import type * as Scope from "effect/Scope";
 import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../src/config.ts";
+import { tlaRelease } from "../testkit/FeatureTools.ts";
 import { acquireThreadContextArtifacts } from "../../../examples/plugin-thread-context/scripts/artifacts.ts";
 import { serveFixtureArtifacts } from "../../../examples/provider-fixture/scripts/artifacts.ts";
 import { packFeaturePlugin } from "../../../scripts/pack-feature-plugin.ts";
@@ -395,77 +396,94 @@ const verifyProjectEvidence = Effect.fn("FeatureFederationCheck.verifyProjectEvi
   yield* Console.log("Verified emitted project evidence, chunked records, and cursor catch-up.");
 });
 
-const verifyTla = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const digest = yield* Digest.Digest;
-  const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-  const dist = yield* path.fromFileUrl(
-    new URL("../../../packages/plugin-tla-ts/dist", import.meta.url),
-  );
-  const manifest = yield* fs.readFile(path.join(dist, FEATURE_COMPANION_MANIFEST));
-  const installer = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
-    Effect.provide(FeaturePluginInstaller.layer(root)),
-  );
-  yield* installer.enable(dist, yield* digest.digestHex(Digest.sha256, manifest));
-  const { installed, release } = yield* installedFeature(root);
-  const { plugin } = yield* loadArtifact(release);
-  const worker = plugin.projectWorkers?.[0]?.declaration;
-  const resources = installed.resourceRoots.get(release.pluginId);
-  if (!worker || !resources) {
-    return yield* new FeatureFederationCheckError({
-      stage: "artifacts",
-      cause: "Missing TLA-ts worker.",
+const verifyTla = Effect.fn("FeatureFederationCheck.verifyTla")(
+  function* (cli: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const code = yield* spawner.exitCode(
+      ChildProcess.make(
+        process.execPath,
+        [
+          cli,
+          "plugins",
+          "feature",
+          "enable",
+          "https://scriptedalchemy.github.io/t3-plugins/tla-ts/tla-ts-v1/5358fe10e69a/",
+          "--manifest-sha256",
+          "5358fe10e69a2e9cff106848a24fa18a207bb20da5c2c3f194075ed9138ca399",
+          "--base-dir",
+          root,
+        ],
+        { env: { HOME: root, T3CODE_HOME: root }, stdout: "inherit", stderr: "inherit" },
+      ),
+    );
+    yield* assert("artifacts", () => NodeAssert.equal(code, 0));
+    const { stateDir } = yield* ServerConfig.deriveServerPaths(root, undefined);
+    const { installed, release } = yield* installedFeature(stateDir);
+    const { plugin } = yield* loadArtifact(release);
+    const worker = plugin.projectWorkers?.[0]?.declaration;
+    const resources = installed.resourceRoots.get(release.pluginId);
+    if (!worker || !resources) {
+      return yield* new FeatureFederationCheckError({
+        stage: "artifacts",
+        cause: "Missing TLA-ts worker.",
+      });
+    }
+    yield* assert("identity", () => {
+      NodeAssert.equal(release.pluginId, "t3/tla-ts");
+      NodeAssert.deepStrictEqual(release.tools, tlaRelease.tools);
+      NodeAssert.equal(installed.webFiles.size, 0);
+      NodeAssert.equal(plugin.contexts?.[0]?.declaration.localId, "tla-feedback");
     });
-  }
-  yield* assert("identity", () => {
-    NodeAssert.equal(release.pluginId, "t3/tla-ts");
-    NodeAssert.equal(installed.webFiles.size, 0);
-    NodeAssert.equal(plugin.contexts?.[0]?.declaration.localId, "tla-feedback");
-  });
-  const service = yield* FeatureWorkerResources.FeatureWorkerResources;
-  const prepared = yield* service.prepare(release, worker, resources);
-  const bound = prepared.bind(
-    {
-      project: {
-        environmentId: EnvironmentId.make("feature-proof-environment"),
-        projectId: ProjectId.make("feature-proof-project"),
-        title: "TLA-ts",
-        workspaceRoot: root,
-        archived: false,
-        repositories: [],
+    const service = yield* FeatureWorkerResources.FeatureWorkerResources;
+    const prepared = yield* service.prepare(release, worker, resources);
+    const bound = prepared.bind(
+      {
+        project: {
+          environmentId: EnvironmentId.make("feature-proof-environment"),
+          projectId: ProjectId.make("feature-proof-project"),
+          title: "TLA-ts",
+          workspaceRoot: root,
+          archived: false,
+          repositories: [],
+        },
+        workerId: worker.localId,
+        generation: "proof",
+        cache: { directory: root, revision: "proof", retention: "derived" },
+        worktrees: () => Effect.succeed({ complete: true, items: [] }),
       },
-      workerId: worker.localId,
-      generation: "proof",
-      cache: { directory: root, revision: "proof", retention: "derived" },
-      worktrees: () => Effect.succeed({ complete: true, items: [] }),
-    },
-    () => true,
-    yield* Effect.scope,
-  );
-  yield* fs.makeDirectory(path.join(root, "tla"));
-  yield* fs.writeFileString(
-    path.join(root, "tla", "toggle.tla.ts"),
-    "let on = false; export function toggle() { on = !on; } export function off() { return !on; }",
-  );
-  const check = '{"id":1,"worktreePath":null,"input":{"action":"check"}}\n';
-  // Each reply waits briefly for the check, which first loads the checker.
-  const reply = yield* bound.openQuery("worker", Stream.forever(Stream.make(check))).pipe(
-    Stream.dropWhile((frame) => JSON.stringify(frame).includes('"status":"pending"')),
-    Stream.runHead,
-    Effect.timeout("30 seconds"),
-  );
-  yield* assert("invocation", () =>
-    NodeAssert.partialDeepStrictEqual(Option.getOrUndefined(reply), {
-      id: 1,
-      value: { models: [{ status: "violation", property: "off", steps: ["toggle"] }] },
-    }),
-  );
-  yield* Console.log("Verified the installed Node-only TLA-ts feature and its counterexample.");
-}).pipe(Effect.provide(FeatureWorkerResources.layer), Effect.scoped);
+      () => true,
+      yield* Effect.scope,
+    );
+    yield* fs.makeDirectory(path.join(root, "tla"));
+    yield* fs.writeFileString(
+      path.join(root, "tla", "toggle.tla.ts"),
+      "let on = false; export function toggle() { on = !on; } export function off() { return !on; }",
+    );
+    const check = '{"id":1,"worktreePath":null,"input":{"action":"check"}}\n';
+    // Each reply waits briefly for the check, which first loads the checker.
+    const reply = yield* bound.openQuery("worker", Stream.forever(Stream.make(check))).pipe(
+      Stream.dropWhile((frame) => JSON.stringify(frame).includes('"status":"pending"')),
+      Stream.runHead,
+      Effect.timeout("30 seconds"),
+    );
+    yield* assert("invocation", () =>
+      NodeAssert.partialDeepStrictEqual(Option.getOrUndefined(reply), {
+        id: 1,
+        value: { models: [{ status: "violation", property: "off", steps: ["toggle"] }] },
+      }),
+    );
+    yield* Console.log("Verified the installed Node-only TLA-ts feature and its counterexample.");
+  },
+  Effect.provide(FeatureWorkerResources.layer),
+  Effect.scoped,
+);
 
 const checkFeatureFederation = Effect.gen(function* () {
-  yield* verifyTla;
+  const paths = yield* Path.Path;
+  yield* verifyTla(yield* paths.fromFileUrl(new URL("../src/bin.ts", import.meta.url)));
   const providerArtifact = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => serveFixtureArtifacts(),
@@ -604,7 +622,17 @@ const checkFeatureFederation = Effect.gen(function* () {
   );
 });
 
-const command = Command.make("check-feature-federation", {}, () => checkFeatureFederation).pipe(
+const command = Command.make(
+  "check-feature-federation",
+  {
+    releaseCli: Flag.String("release-cli").pipe(
+      Flag.withDescription("Only check the published companion against this release CLI."),
+      Flag.optional,
+    ),
+  },
+  ({ releaseCli }) =>
+    Option.isSome(releaseCli) ? verifyTla(releaseCli.value) : checkFeatureFederation,
+).pipe(
   Command.withDescription(
     "Verify emitted feature identity, project evidence, state migrations, and activation lifetime.",
   ),

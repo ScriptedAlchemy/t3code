@@ -1,0 +1,148 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { check, compile } from "tla";
+
+// Each rule this repository's models guard, with the shortest trace once its switches are off.
+const guards = [
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["CLEANUP_ACTS_PAST_LATER_WORK"],
+    property: "stopReachesSource",
+    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["CLEANUP_INTERRUPTS_SOURCE"],
+    property: "stopReachesSource",
+    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["CLEANUP_MARKS_SETTLED_SOURCE"],
+    property: "stoppedSourceCannotDelegate",
+    steps: [
+      "commitStop",
+      "sendLaterWork",
+      "completeSource",
+      "reportBackgroundWork",
+      "holdLaterWork",
+      "runCleanup",
+      "delegateLocally",
+    ],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["STOP_MARKS_REMOTE_SOURCE", "CLEANUP_MARKS_SETTLED_SOURCE"],
+    property: "stoppedSourceCannotDelegate",
+    steps: ["commitStop", "sendLaterWork", "completeSource", "runCleanup", "followUpRemotely"],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["CLEANUP_REQUIRES_SCOPE"],
+    property: "laterWorkIsUntouched",
+    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["RETRY_LIFTS_LIMIT"],
+    property: "retriedRunCanDelegate",
+    steps: ["stopThread", "retryPreparation", "startPreparedRun"],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["RETRY_CANCELS_MARKER"],
+    property: "retriedRunCanDelegate",
+    steps: ["stopThread", "retryPreparation", "startPreparedRun"],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["RETRY_SPARES_LATER_RUNS"],
+    property: "stoppedWorkNeverStarts",
+    steps: [
+      "stopThread",
+      "sendLaterMessage",
+      "delegate",
+      "completeRun",
+      "retryPreparation",
+      "stopThread",
+      "retryPreparation",
+      "startWork",
+    ],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["RETRY_NEEDS_ENDED_RUN"],
+    property: "onlyAnEndedPreparationIsRetried",
+    steps: ["retryPreparation"],
+  },
+  {
+    model: "stop-retry.tla.ts",
+    off: ["STOP_RAISES_LIMIT"],
+    property: "stoppedWorkNeverStarts",
+    steps: [
+      "stopThread",
+      "sendLaterMessage",
+      "delegate",
+      "completeRun",
+      "retryPreparation",
+      "stopThread",
+      "startWork",
+    ],
+  },
+  {
+    model: "summary-opt-out.tla.ts",
+    off: ["CHECKS_BEFORE_CALL"],
+    property: "callsOnlyWhileOn",
+    steps: ["startPass", "setSummaries", "callModel"],
+  },
+  {
+    model: "summary-opt-out.tla.ts",
+    off: ["CHECKS_BEFORE_SAVE"],
+    property: "savesOnlyWhileOn",
+    steps: ["startPass", "callModel", "setSummaries", "receiveReply", "saveSummary"],
+  },
+];
+
+async function verify(fileName: string, source: string) {
+  const compiled = await compile({ source, fileName, files: new Map() });
+  return check({
+    ...compiled,
+    workers: 1,
+    maxSetSize: 5000,
+    maxStoredValues: 100_000,
+    maxHeapObjects: 10_000,
+    onPrint: () => {},
+  });
+}
+
+it.effect("this repository's models all pass, and each fails once a guarded rule is off", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* path.fromFileUrl(new URL("../tla/", import.meta.url));
+    const files = yield* fs.readDirectory(root);
+    expect(files.toSorted()).toEqual([...new Set(guards.map(({ model }) => model))]);
+    for (const file of files) {
+      const source = yield* fs.readFileString(path.join(root, file));
+      const result = yield* Effect.promise(() => verify(file, source));
+      expect(result.status, file).toBe("success");
+      expect(result.distinctStates).toBeGreaterThan(0);
+      for (const { off, property, steps } of guards.filter(({ model }) => model === file)) {
+        const mutant = off.reduce((text, rule) => {
+          const on = `const ${rule}: boolean = true;`;
+          expect(text).toContain(on);
+          return text.replace(on, `const ${rule}: boolean = false;`);
+        }, source);
+        const { violation } = yield* Effect.promise(() => verify(file, mutant));
+        expect(violation?.name, off.join()).toBe(property);
+        expect(
+          violation?.trace.slice(1).map((step) => step.action),
+          off.join(),
+        ).toEqual(steps);
+      }
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
