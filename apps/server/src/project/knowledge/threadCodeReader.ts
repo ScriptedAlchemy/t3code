@@ -30,7 +30,7 @@ const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailu
     case "timed-out":
       return `${plugin} did not answer within ${THREAD_CODE_DEADLINE_MS / 1000} seconds. Retry with a narrower query.`;
     case "too-large":
-      return `${plugin} found more than fits in one answer (${PLUGIN_OPERATION_MAX_BYTES / 1024} KB). Retry with a lower limit.`;
+      return `${plugin} found more than fits in one answer (at most ${PLUGIN_OPERATION_MAX_BYTES / 1024} KB). Retry with a lower limit.`;
     case "not-installed":
       return `${plugin} is not installed. ${setting}`;
     case "not-running":

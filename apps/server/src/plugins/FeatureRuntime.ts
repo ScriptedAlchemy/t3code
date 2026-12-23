@@ -1416,40 +1416,50 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
       return yield* failure("invalid-scope");
     const mapHandlerError =
       (verify: Effect.Effect<void, PluginOperationError>) => (error: FeatureHandlerError) =>
-        isFeatureDomainReadError(error.cause)
-          ? Effect.fail(failure(error.cause.reason))
-          : isEvidenceError(error.cause)
-            ? Effect.fail(
-                failure(error.cause.reason === "invalid-scope" ? "invalid-scope" : "unavailable"),
-              )
-            : isPluginPreviewError(error.cause)
+        // A worker's output cap is at most the operation limit, so the caller's advice is the same.
+        isResourceError(error.cause) && error.cause.code === "output-limit"
+          ? Effect.fail(
+              new PluginOperationError({
+                requestId,
+                code: "internal",
+                retryable: false,
+                resultTooLarge: true,
+              }),
+            )
+          : isFeatureDomainReadError(error.cause)
+            ? Effect.fail(failure(error.cause.reason))
+            : isEvidenceError(error.cause)
               ? Effect.fail(
-                  failure(
-                    error.cause.code === "ended"
-                      ? "cancelled"
-                      : error.cause.code === "capture" ||
-                          error.cause.code === "limit" ||
-                          error.cause.code === "input-uncertain"
-                        ? "unavailable"
-                        : error.cause.code,
-                    error.cause.code === "capture",
-                  ),
+                  failure(error.cause.reason === "invalid-scope" ? "invalid-scope" : "unavailable"),
                 )
-              : operation.encodeError(error.cause).pipe(
-                  Effect.flatMap(decodeJson),
-                  Effect.mapError(() => failure("internal")),
-                  Effect.tap(() => verify),
-                  Effect.flatMap((pluginError) =>
-                    Effect.fail(
-                      new PluginOperationError({
-                        requestId: request.requestId,
-                        code: "plugin-error",
-                        retryable: false,
-                        pluginError,
-                      }),
+              : isPluginPreviewError(error.cause)
+                ? Effect.fail(
+                    failure(
+                      error.cause.code === "ended"
+                        ? "cancelled"
+                        : error.cause.code === "capture" ||
+                            error.cause.code === "limit" ||
+                            error.cause.code === "input-uncertain"
+                          ? "unavailable"
+                          : error.cause.code,
+                      error.cause.code === "capture",
                     ),
-                  ),
-                );
+                  )
+                : operation.encodeError(error.cause).pipe(
+                    Effect.flatMap(decodeJson),
+                    Effect.mapError(() => failure("internal")),
+                    Effect.tap(() => verify),
+                    Effect.flatMap((pluginError) =>
+                      Effect.fail(
+                        new PluginOperationError({
+                          requestId: request.requestId,
+                          code: "plugin-error",
+                          retryable: false,
+                          pluginError,
+                        }),
+                      ),
+                    ),
+                  );
     const encodeResult = (value: unknown) =>
       operation.encode(value).pipe(
         Effect.flatMap(decodeUnboundedJson),

@@ -19,6 +19,7 @@ import {
   FEATURE_PLUGIN_API_VERSION,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import { implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -137,6 +138,10 @@ const fakePlugin = Effect.fnUntraced(function* (
         }
         case "broken":
           return yield* Effect.fail({ code: "index-corrupt" });
+        case "worker-large":
+          return yield* new FeatureResourceError({ code: "output-limit" });
+        case "worker-broken":
+          return yield* new FeatureResourceError({ code: "process" });
         default:
           return answer(200);
       }
@@ -386,11 +391,13 @@ describe("saved-thread code queries through a plugin", () => {
 
   it.effect.each([
     ["too-large", "large", {}, "Retry with a lower limit"],
+    ["too-large", "worker-large", {}, "Retry with a lower limit"],
     ["plugin-error", "broken", {}, `'${pluginId}' failed to answer`],
+    ["plugin-error", "worker-broken", {}, `'${pluginId}' failed to answer`],
     ["not-installed", "any", { configured: "example/typo" }, "'example/typo' is not installed"],
     ["not-running", "any", { enabled: false }, `'${pluginId}' is installed but not running`],
     ["no-code-query", "any", { tool: false }, `'${pluginId}' has no compatible 'code-query' tool`],
-  ] as const)("says a query failed as %s", ([failure, text, selected, message]) =>
+  ] as const)("says a query failed as %s (%s)", ([failure, text, selected, message]) =>
     Effect.gen(function* () {
       const code = yield* setup(selected);
       const configured = "configured" in selected ? selected.configured : pluginId;
