@@ -3,6 +3,7 @@ import type { ProviderInstallationError } from "@t3tools/plugin-api/installation
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import { Argument, Command, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
@@ -14,7 +15,7 @@ import {
 import * as FeaturePluginInstaller from "../plugins/FeaturePluginInstaller.ts";
 import { packPluginBuild } from "../plugins/packPlugin.ts";
 import * as ProviderPluginInstaller from "../plugins/ProviderPluginInstaller.ts";
-import { pluginCatalogCommands, resolveStateDir } from "./pluginCatalog.ts";
+import { pluginCatalogCommands, withCatalog } from "./pluginCatalog.ts";
 import { baseDirFlag } from "./serverFlags.ts";
 
 const description = "Package, install and manage locally trusted plugins.";
@@ -51,11 +52,12 @@ function formatStatus(status: Status | undefined) {
 const run = Effect.fn("plugins.run")(function* (
   configuredBaseDir: Option.Option<string>,
   use: (installer: Installer) => Effect.Effect<Status | undefined, ProviderInstallationError>,
+  access: "change" | "read" = "change",
 ) {
-  const stateDir = yield* resolveStateDir(configuredBaseDir);
-  const result = yield* Effect.flatMap(ProviderPluginInstaller.ProviderPluginInstaller, use).pipe(
-    Effect.provide(ProviderPluginInstaller.layer(stateDir)),
-    Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
+  const result = yield* withCatalog(configuredBaseDir, ({ exclusive }) =>
+    Effect.flatMap(ProviderPluginInstaller.ProviderPluginInstaller, use).pipe(
+      access === "change" ? exclusive : identity,
+    ),
   );
   yield* Console.log(formatStatus(result));
 });
@@ -95,7 +97,7 @@ const install = Command.make("install", {
 
 const status = Command.make("status", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Show the installed provider selection."),
-  Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.status())),
+  Command.withHandler(({ baseDir }) => run(baseDir, (installer) => installer.status(), "read")),
 );
 
 const enable = Command.make("enable", {
@@ -155,11 +157,12 @@ const runFeature = Effect.fn("plugins.feature.run")(function* <R>(
   use: (
     installer: FeatureInstaller,
   ) => Effect.Effect<FeatureStatus | string | undefined, ProviderInstallationError, R>,
+  access: "change" | "read" = "change",
 ) {
-  const stateDir = yield* resolveStateDir(configuredBaseDir);
-  const result = yield* Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
-    Effect.provide(FeaturePluginInstaller.layer(stateDir)),
-    Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
+  const result = yield* withCatalog(configuredBaseDir, ({ exclusive }) =>
+    Effect.flatMap(FeaturePluginInstaller.FeaturePluginInstaller, use).pipe(
+      access === "change" ? exclusive : identity,
+    ),
   );
   yield* Console.log(typeof result === "string" ? result : formatFeatureStatus(result));
 });
@@ -279,7 +282,9 @@ const featureInstall = Command.make("install", featureDistributionOptions).pipe(
 
 const featureStatus = Command.make("status", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Show the installed feature selection."),
-  Command.withHandler(({ baseDir }) => runFeature(baseDir, (installer) => installer.status())),
+  Command.withHandler(({ baseDir }) =>
+    runFeature(baseDir, (installer) => installer.status(), "read"),
+  ),
 );
 
 const featureDisable = Command.make("disable", {
@@ -302,7 +307,7 @@ const featureUninstall = Command.make("uninstall", {
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
-    "Remove a feature plugin and its files. Rollback cannot restore it. Its saved data stays. Restart T3 Code to apply.",
+    "Remove a feature plugin, its files and its permissions. Rollback cannot restore it. Its saved data stays. Restart T3 Code to apply.",
   ),
   Command.withHandler(({ pluginId, baseDir }) =>
     runFeature(baseDir, (installer) => installer.uninstall(pluginId)),

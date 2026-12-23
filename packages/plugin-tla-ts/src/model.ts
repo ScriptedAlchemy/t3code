@@ -8,6 +8,8 @@ export const MODEL_FILE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.tla\.ts$/;
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Label = Schema.String.check(Schema.isPattern(/^[A-Za-z_$][\w$.]{0,63}$/));
+/** An action, with its arguments when they are short plain values. */
+export const STEP = /^[A-Za-z_$][\w$.]{0,63}(\([\w", -]{1,64}\))?$/;
 const Explored = { states: Count, depth: Count };
 const Model = {
   name: Schema.String.check(Schema.isPattern(MODEL_FILE)),
@@ -29,14 +31,16 @@ export const ModelResult = Schema.Union([
     status: Schema.Literal("violation"),
     kind: Schema.String.check(Schema.isPattern(/^[a-z-]{1,32}$/)),
     property: Label,
-    steps: Schema.Array(Label).check(Schema.isMaxLength(MAX_STEPS)),
+    steps: Schema.Array(Schema.String.check(Schema.isPattern(STEP))).check(
+      Schema.isMaxLength(MAX_STEPS),
+    ),
     omittedSteps: Count,
     ...Explored,
   }),
   Schema.Struct({
     ...Model,
     status: Schema.Literal("invalid"),
-    reason: Schema.Literals(["compile", "too-large"]),
+    reason: Schema.Literals(["compile", "too-large", "unreadable"]),
     line: Schema.optionalKey(Count),
   }),
   Schema.Struct({
@@ -95,9 +99,11 @@ export function describe(result: ModelResult) {
       return `${name} violates \`${result.property}\` ${path} (${result.kind}, ${explored(result)}).`;
     }
     case "invalid":
-      return result.reason === "compile"
-        ? `${name} does not compile${result.line === undefined ? "" : ` (line ${result.line})`}.`
-        : `${name} exceeds ${MAX_MODEL_BYTES} bytes and was skipped.`;
+      return {
+        compile: `${name} does not compile${result.line === undefined ? "" : ` (line ${result.line})`}.`,
+        "too-large": `${name} exceeds ${MAX_MODEL_BYTES} bytes and was skipped.`,
+        unreadable: `${name} is a symlink or cannot be read, so it has no verdict. This is not a pass.`,
+      }[result.reason];
     case "inconclusive":
       return {
         "no-states": `${name} is inconclusive because the checker explored no states.`,

@@ -26,7 +26,11 @@ import {
   codexMcpListLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
-import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/CodexProvider.ts";
+import {
+  codexAppServerEnvironment,
+  probeCodexCliVersion,
+  withCodexAppServerClient,
+} from "../provider/CodexProvider.ts";
 import type { FeatureGenerationInput } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
@@ -43,6 +47,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
+const CODEX_ROUTING_READ_TIMEOUT_MS = 10_000;
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
 // Codex also reads the legacy connectors key for apps.
 const CODEX_NO_PLUGIN_ARGS = [
@@ -133,6 +138,70 @@ const withoutProviderRetries = (providers: TomlTable): TomlTable =>
         : { ...provider, request_max_retries: 0, stream_max_retries: 0 },
     ]),
   );
+
+const CodexEffectiveRouting = Schema.Struct({
+  config: Schema.Struct({
+    model_provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    openai_base_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    model_providers: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({ model_catalog_url: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+        ),
+      ),
+    ),
+  }),
+});
+const decodeCodexEffectiveRouting = Schema.decodeUnknownEffect(CodexEffectiveRouting);
+const decodeCodexProviderPolicy = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    requirements: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          allowedModelProviders: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+        }),
+      ),
+    ),
+  }),
+);
+
+/** Routes to a copy of Codex's openai provider that never resends, or null when it is not in use. */
+const withoutBuiltInRetries = (
+  routing: TomlTable,
+  { config }: typeof CodexEffectiveRouting.Type,
+  version: string,
+): TomlTable | null => {
+  // Before 0.115 the built-in provider took its endpoint from OPENAI_BASE_URL.
+  if (parseSemver(version) === null || compareSemverVersions(version, "0.115.0") < 0) return null;
+  if ((config.model_provider ?? "openai") !== "openai") return null;
+  const providers = config.model_providers ?? {};
+  let id = "t3-openai";
+  while (Object.hasOwn(providers, id)) id += "-copy";
+  const catalogUrl = providers.openai?.model_catalog_url;
+  return {
+    ...routing,
+    model_provider: id,
+    model_providers: {
+      ...(isTomlTable(routing.model_providers) ? routing.model_providers : {}),
+      // No supports_websockets: Codex resends over HTTP when a socket fails, whatever the limits.
+      [id]: {
+        name: "OpenAI",
+        ...(config.openai_base_url ? { base_url: config.openai_base_url } : {}),
+        ...(catalogUrl ? { model_catalog_url: catalogUrl } : {}),
+        wire_api: "responses",
+        requires_openai_auth: true,
+        http_headers: { version },
+        env_http_headers: {
+          "OpenAI-Organization": "OPENAI_ORGANIZATION",
+          "OpenAI-Project": "OPENAI_PROJECT",
+        },
+        request_max_retries: 0,
+        stream_max_retries: 0,
+      },
+    },
+  };
+};
 
 const decodeCodexTurn = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -448,7 +517,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       )
         return { source: null, args: CODEX_JUDGE_ARGS };
       const source = yield* Effect.try({ try: () => stringify(routing), catch: invalid });
-      return { source, args: [...switches, ...CODEX_JUDGE_ARGS] };
+      return { source, args: [...switches, ...CODEX_JUDGE_ARGS], routing };
     },
   );
 
@@ -504,6 +573,58 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     );
     return evaluationHome;
   });
+
+  // Codex merges system, MDM and cloud config that T3 cannot read, so ask it which provider this
+  // home uses. A managed allowlist rejects any other provider name, even an identical one.
+  const stopBuiltInRetries = Effect.fn("CodexTextGeneration.stopBuiltInRetries")(
+    function* (input: {
+      readonly binaryPath: string;
+      readonly cwd: string;
+      readonly home: string;
+      readonly environment: NodeJS.ProcessEnv;
+      readonly routing: TomlTable;
+    }) {
+      const { client, initialize } = yield* withCodexAppServerClient({
+        binaryPath: input.binaryPath,
+        cwd: input.cwd,
+        environment: input.environment,
+        launchArgs: CODEX_NO_PLUGIN_ARGS.join(" "),
+      });
+      const [effective, policy] = yield* Effect.all(
+        [
+          client.raw
+            .request("config/read", { cwd: input.cwd, includeLayers: false })
+            .pipe(Effect.flatMap(decodeCodexEffectiveRouting)),
+          client.raw
+            .request("configRequirements/read", {})
+            .pipe(Effect.flatMap(decodeCodexProviderPolicy)),
+        ],
+        { concurrency: "unbounded" },
+      );
+      if (policy.requirements?.allowedModelProviders) return;
+      // Signed out, only the built-in provider stops before sending and says to log in. Codex's own
+      // account/read needs the network for a ChatGPT login.
+      if (
+        !(yield* fileSystem.exists(path.join(input.home, "auth.json"))) &&
+        !effective.config.openai_base_url &&
+        !input.environment.CODEX_API_KEY &&
+        !input.environment.CODEX_ACCESS_TOKEN
+      )
+        return;
+      const version = /\/([^\s]+)/.exec(initialize.userAgent)?.[1] ?? "";
+      const routing = withoutBuiltInRetries(input.routing, effective, version);
+      if (routing === null) return;
+      yield* fileSystem.writeFileString(path.join(input.home, "config.toml"), stringify(routing));
+    },
+    Effect.scoped,
+    Effect.timeout(CODEX_ROUTING_READ_TIMEOUT_MS),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, commandSpawner),
+    Effect.catch((cause) =>
+      Effect.logWarning("Codex routing could not be read; Codex may resend this request", {
+        cause,
+      }),
+    ),
+  );
 
   const runCodexJson = Effect.fn("runCodexJson")(function* <S extends Schema.Top>({
     operation,
@@ -658,12 +779,22 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           compareSemverVersions(strictConfigVersion, "0.161.0") >= 0);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
-      if (isolatedConfiguration && isolatedConfiguration.source !== null)
+      if (isolatedConfiguration && isolatedConfiguration.source !== null) {
         env.CODEX_HOME = yield* createIsolatedHome(
           originalHome,
           operation,
           isolatedConfiguration.source,
         );
+        const { model_provider: configuredProvider = "openai" } = isolatedConfiguration.routing;
+        if (feature && configuredProvider === "openai" && !execLaunchArgs.includes("--oss"))
+          yield* stopBuiltInRetries({
+            binaryPath: binary,
+            cwd,
+            home: env.CODEX_HOME,
+            environment: env,
+            routing: isolatedConfiguration.routing,
+          });
+      }
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
         [
@@ -787,7 +918,14 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       if (exitCode !== 0) {
         const stderrDetail = stderr.trim();
         const stdoutDetail = stdout.trim();
-        const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
+        // Codex also warns on stderr, so a feature's reported error says more.
+        const reported = feature
+          ? stdoutDetail
+              .split("\n")
+              .map((line) => Option.getOrUndefined(decodeCodexTurn(line)))
+              .findLast((turn) => turn?.type === "error" && turn.message)?.message
+          : undefined;
+        const detail = reported ?? (stderrDetail.length > 0 ? stderrDetail : stdoutDetail);
         return yield* new TextGenerationError({
           operation,
           detail:

@@ -4,7 +4,6 @@ import {
   PeekabooAccessError,
   PeekabooAccessLevel,
   PeekabooExecutionHostId,
-  type FeatureCompanionManagementInput,
   type PeekabooAccessInput,
   type PeekabooAccessStatus,
 } from "@t3tools/contracts";
@@ -77,6 +76,10 @@ export class PeekabooAccess extends Context.Service<
       retire: Effect.Effect<void>,
     ) => Effect.Effect<PeekabooGrant, PeekabooAccessError>;
     readonly revoke: (retire: Effect.Effect<void>) => Effect.Effect<void, PeekabooAccessError>;
+    /** Follows an uninstall from the command line, which only reaches the saved grant. */
+    readonly revokeIfForgotten: (
+      retire: Effect.Effect<void>,
+    ) => Effect.Effect<void, PeekabooAccessError>;
   }
 >()("t3/plugins/PeekabooAccess") {}
 
@@ -322,6 +325,10 @@ const make = Effect.gen(function* () {
     enable,
     setLevel,
     revoke,
+    revokeIfForgotten: Effect.fn("PeekabooAccess.revokeIfForgotten")(function* (retire) {
+      if (grant && !(yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))))
+        yield* revoke(retire);
+    }),
   });
 });
 
@@ -368,6 +375,7 @@ export const layerTest = (level: PeekabooAccessLevel | undefined) =>
       ) {
         return yield* set(input.level, retire);
       }),
+      revokeIfForgotten: Effect.fn("PeekabooAccess.revokeIfForgotten")(() => Effect.void),
       revoke: Effect.fn("PeekabooAccess.revoke")(function* (retire) {
         if (!grant) return;
         grant = undefined;
@@ -438,7 +446,7 @@ export const beforePluginChange =
 
 /** Selection changes take effect on restart, but the old native runtime must stop now. */
 export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(function* (
-  input: FeatureCompanionManagementInput,
+  input: FeaturePluginInstaller.FeatureSelectionInput,
   services: {
     readonly installer: Pick<
       FeaturePluginInstaller.FeaturePluginInstaller["Service"],

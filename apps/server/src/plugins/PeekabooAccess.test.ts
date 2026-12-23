@@ -10,7 +10,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
-import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as ServerConfig from "../config.ts";
+import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PeekabooAccess from "./PeekabooAccess.ts";
 import { boot } from "./PeekabooAccess.testkit.ts";
 
@@ -302,6 +303,24 @@ it.layer(layer)("Peekaboo access", (it) => {
             );
         expect((yield* boot(baseDir)).current()).toBeUndefined();
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops access the command line removed before the plugin starts again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const access = yield* boot(baseDir);
+      const { stateDir } = yield* ServerConfig.ServerConfig.pipe(
+        Effect.provide(ServerConfig.layerTest(baseDir, baseDir)),
+      );
+      yield* access.enable((yield* access.executionHost)!, Effect.void);
+      yield* access.revokeIfForgotten(Effect.void);
+      expect(access.current()?.level).toBe("full");
+      yield* fs.remove(stateDir + "/" + PEEKABOO_ACCESS_FILE);
+      yield* access.revokeIfForgotten(Effect.void);
+      expect(access.current()).toBeUndefined();
+      expect((yield* boot(baseDir)).current()).toBeUndefined();
+    }).pipe(Effect.scoped),
   );
 
   it.effect("keeps Disable effective through a failed save, installer error and retry", () =>
