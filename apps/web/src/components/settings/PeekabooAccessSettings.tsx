@@ -373,24 +373,23 @@ export function PeekabooAccessDetails({
             </div>
             {!running && plugin === "enabled" ? (
               <p className="text-muted-foreground">
-                <T>Restart this environment to use the Peekaboo plugin.</T>
+                <T>Restart T3 Code to use the Peekaboo plugin.</T>
               </p>
             ) : plugin === "disabled" ||
               (status.companion === "disabled" && plugin !== "absent") ? (
               <p className="text-muted-foreground">
-                <T>Enable the Peekaboo plugin and restart this environment to use it again.</T>
+                <T>Enable the Peekaboo plugin and restart T3 Code to use it again.</T>
               </p>
             ) : !running || plugin === "absent" ? (
               <p className="text-muted-foreground">
-                <T>Install and enable the Peekaboo plugin, then restart this environment.</T>
+                <T>Install and enable the Peekaboo plugin, then restart T3 Code.</T>
               </p>
             ) : status.companion === "unavailable" ||
               (status.os.state === "unknown" &&
                 status.os.reason === "peekaboo-companion-unavailable") ? (
               <p className="text-muted-foreground">
                 <T>
-                  The Peekaboo plugin could not load. Check its installation and restart this
-                  environment.
+                  The Peekaboo plugin could not load. Check its installation and restart T3 Code.
                 </T>
               </p>
             ) : status.os.state === "ready" ? (

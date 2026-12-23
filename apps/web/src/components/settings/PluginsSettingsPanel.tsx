@@ -265,7 +265,7 @@ function PluginList({
                   <>
                     <PluginStateBadge plugin={plugin} />
                     {getsNoUpdates(plugin) ? (
-                      <Badge variant="outline">{gt`No updates`}</Badge>
+                      <Badge variant="outline">{gt`Gets no updates`}</Badge>
                     ) : null}
                   </>
                 }
@@ -298,8 +298,8 @@ function PluginList({
         description={
           failing.length > 0 ? (
             <T>
-              Some plugins may be missing because{" "}
-              <Var>{failing.map(({ name }) => name).join(", ")}</Var> couldn't be read.
+              Some plugins may be missing because T3 Code couldn't read all of{" "}
+              <Var>{failing.map(({ name }) => name).join(", ")}</Var>.
             </T>
           ) : undefined
         }
@@ -317,7 +317,7 @@ function PluginList({
             ) : api.canChange ? (
               <T>Turn on a source below to see plugins you can install.</T>
             ) : (
-              <T>No sources are enabled.</T>
+              <T>No sources are turned on.</T>
             )}
           </p>
         ) : (
@@ -487,12 +487,17 @@ function SourceRow({
           {registry.official ? <OfficialBadge /> : null}
         </span>
       }
-      description={url ? <span className="break-all">{url}</span> : gt`Set where T3 Code starts`}
+      description={url ? <span className="break-all">{url}</span> : gt`Set outside T3 Code`}
       status={
         registry.enabled && registry.problem ? (
           <span role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
             {registry.problem}
-            <Button size="micro" variant="ghost-muted" {...waitWhile(busy, onRetry)}>
+            <Button
+              size="micro"
+              variant="ghost-muted"
+              aria-label={checking ? gt`Checking ${{ source }}…` : gt`Try again: ${{ source }}`}
+              {...waitWhile(busy, onRetry)}
+            >
               {checking ? gt`Checking…` : gt`Try again`}
             </Button>
           </span>

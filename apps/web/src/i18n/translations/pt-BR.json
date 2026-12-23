@@ -15913,7 +15913,21 @@
   "e62cedcbcdbafc75": "Chave de gerenciamento",
   "f1b3d0634ec035cb": "Rótulo (opcional)",
   "b35256ca61016104": "Adicionar fonte",
-  "166240ed155efa18": "Cole o endereço de um registro. Neste servidor, os plugins de provedores são configurados fora do T3 Code.",
+  "d1d8407452f518e1": "Cole o endereço de uma fonte. Os plugins de provedor são definidos fora do T3 Code, então não é possível instalar um pelo endereço.",
+  "49ceb4a91258d657": [
+    "Cole o endereço de uma fonte para listar os plugins dela em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ou um endereço ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    " para instalar um único plugin."
+  ],
   "52814dd6f7d0a15c": "Adicionar hub",
   "27b770d3402abfa2": "Avançado",
   "2f0c483a5aea8b35": "Arte",
@@ -17367,6 +17381,8 @@
     ]
   ],
   "fef2638aa5e797f4": "Mostrar erro completo",
+  "8d86bf7e3a5a6ff7": ["Recarregar para usar ", ["plugin"]],
+  "5a169f3764261c22": ["Tentar novamente: ", ["plugin"]],
   "c69383bdc09b36ab": "Não foi possível iniciar o plugin.",
   "73c2ae7a56f0cb77": "Complementos de recursos",
   "a4969565290fdef2": "Ainda iniciando. Ele ficará disponível aqui quando estiver pronto.",
@@ -18228,6 +18244,10 @@
     }
   ],
   "076351dc26d6c490": "Permissões do macOS",
+  "08091c72a1347fbb": "Reinicie o T3 Code para usar o plugin Peekaboo.",
+  "f3b66568cfa10452": "Ative o plugin Peekaboo e reinicie o T3 Code para usá-lo de novo.",
+  "8fbb874d4f87fe83": "Instale e ative o plugin Peekaboo e depois reinicie o T3 Code.",
+  "51e008de20e6f9d0": "Não foi possível carregar o plugin Peekaboo. Verifique a instalação e reinicie o T3 Code.",
   "4f0b69908bd4d2a5": "Verificar novamente",
   "02241e8f7740186a": "A restrição está ativa, mas não foi possível salvá-la. Tente de novo antes de reiniciar o T3 Code.",
   "17b0142941b6fd5d": "Tentar salvar de novo",
@@ -21517,7 +21537,7 @@
   "6cd876a197a18762": "Flash de captura",
   "5984818f07f6decd": "Animações de captura",
   "7d8c4fc69eb08bd8": "agentes cli codex claude cursor grok fx kiro opencode antigravity google entrar sair instalar assinatura instâncias autenticação chave de api modelos configuração caminho do binário diretório de configuração codex_home shadow home endpoint argumentos variáveis de ambiente nome de exibição cor de destaque personalizado favorito oculto compactação automática sessões nativas importar retomar",
-  "000e6726bcc5cd18": "Plugins de provedores",
+  "000e6726bcc5cd18": "Plugins de provedor",
   "c7d523a8080278d1": "Provedores de uso",
   "5adabd515ad931c3": "fontes de uso CLIProxyAPI proxy de CLI hub cota assinatura limites chave de gerenciamento adicionar remover",
   "9064800223f7e641": "Geradores de texto",
@@ -25187,20 +25207,6 @@
   "5e1c46705e90a3fb": "Instalar este plugin?",
   "025d5fcc1a524acf": "Adicionar fonte",
   "e31fe3b76c386aef": "Instalar plugin",
-  "82359967577f11ae": [
-    "Cole o endereço de um registro para listar os plugins dele em ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ", ou um endereço ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "provider.json"
-    },
-    " para instalar um único plugin."
-  ],
   "468548206ba16551": "O T3 Code não revisa plugins desta fonte. Adicioná-la não instala nada.",
   "379bf097bb0966f0": [
     "O T3 Code não revisa este plugin. Ele é executado com acesso total a ",
@@ -25225,23 +25231,6 @@
     " foi removida ou desativada, então este plugin não recebe atualizações."
   ],
   "1d38bde35353a290": "Este plugin foi instalado de arquivos locais, então não recebe atualizações.",
-  "4e79605e6da81c32": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " usa a versão ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " e este app tem a ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    ". As contas ficam indisponíveis até que ambos usem a mesma versão."
-  ],
   "d85842dbbf668fa3": "Se este plugin tiver mais opções, elas aparecerão aqui após a reinicialização.",
   "469c326076f5d2f8": "Ative este plugin para alterar as opções. Suas opções salvas são mantidas.",
   "a53a20a9cef0b2a7": "Este plugin não tem opções.",
@@ -25255,11 +25244,11 @@
   "693ea2b78c273b2a": "Instalados",
   "92ef720987bc2a06": "Buscar plugins",
   "723c67a0a8769dbd": "Mais ações de plugins",
+  "7478b0aa1e5152c0": "Não recebe atualizações",
   "a8a52e8692f662d1": "Disponíveis",
   "6bd702c37c508c45": "Carregando plugins",
   "4d6cbd429ae088e7": ["Instalar ", ["plugin"]],
   "00046d6747744c6e": ["Remover ", ["source"], "?"],
-  "015fca913f1c4d0f": "Definido na inicialização do T3 Code",
   "016da9b44d07dce0": ["Usar ", ["source"]],
   "bd35feb8c5dd0c8a": [
     "Atualize o T3 Code em ",
@@ -25274,8 +25263,8 @@
   "75e83ec1bf2d15a1": "Reverter plugins do app",
   "547f8d12b12244c7": "Nenhum plugin ainda. Instale um da lista abaixo.",
   "38323dafff7d21f9": "Nenhum plugin instalado.",
-  "13ac2fbb458c0977": [
-    "Alguns plugins podem estar faltando porque não foi possível ler ",
+  "e770bcae40165ac9": [
+    "Alguns plugins podem estar faltando porque o T3 Code não conseguiu ler todo o conteúdo de ",
     {
       "i": 1,
       "v": "v"
@@ -25286,7 +25275,7 @@
   "24cada65426a0921": "Nenhum plugin corresponde à sua busca.",
   "f1a065bd59e1b9d1": "Não há mais nada para instalar das suas fontes.",
   "d1e66e25f20838ea": "Ative uma fonte abaixo para ver os plugins que você pode instalar.",
-  "2c89e66a52ff2d70": "Nenhuma fonte ativada.",
+  "89c9631212713bdf": "Nenhuma fonte ativada.",
   "d8ad38c1c8f74552": [
     "Onde ",
     {
@@ -25297,14 +25286,11 @@
   ],
   "c411d2fa39641c38": "Os plugins instalados a partir dela continuam funcionando, mas param de receber atualizações.",
   "d4e62c555651441d": "Os plugins dela não aparecerão mais aqui. Você pode adicioná-la de novo depois.",
-  "b4a0724e9a030e84": "Ative o plugin Peekaboo e reinicie este ambiente para usá-lo de novo.",
-  "13e01c8d54e75d7b": "Instale e ative o plugin Peekaboo e depois reinicie este ambiente.",
-  "a7e5f31e404dd988": "Não foi possível carregar o plugin Peekaboo. Verifique a instalação e reinicie este ambiente.",
   "93dd9519ec94137d": ["Por ", ["publisher"]],
   "13ed190b65e4c339": "Instalar",
   "483a1a026a1b2a6f": "Este plugin não conseguiu iniciar",
   "5cb3013a87c6a4be": ["Este plugin não pode ser executado em ", ["environment"]],
-  "a9c3d5c1fe99dbdf": "Os arquivos desta versão mudaram",
+  "cd72331942b134e1": "Os arquivos desta versão mudaram",
   "02e1dc929e434bfc": ["A versão ", ["version"], " está disponível"],
   "80eea8bf570080ab": "Revisar",
   "f73336636d3a20d8": ["Configurações do plugin ", ["plugin"]],
@@ -25352,6 +25338,8 @@
   "ecea0195303bda42": "Testando…",
   "b019f1079e9ff531": "Manter o valor salvo",
   "5eaa72a3526a18c0": "Remover o valor salvo",
+  "9f8b5fb5ba56ac5b": "Esta conexão não pode gerenciar provedores, então não pode ver as opções deste plugin.",
+  "18c7294fe037be38": "Este plugin não está em execução. Esta conexão não pode gerenciar provedores, então não pode ver as opções deste plugin.",
   "b25d6fd3d9160ea9": "Carregando opções…",
   "8021e4b9e176560d": "Você poderá definir estas opções após a reinicialização.",
   "31c3ba3d269bf243": "Remover o valor salvo",
@@ -25433,7 +25421,7 @@
     },
     "."
   ],
-  "3076edaf9f24fedf": [
+  "63828a98df249f92": [
     {
       "i": 1,
       "v": "v"
@@ -25480,6 +25468,23 @@
     },
     " executa este plugin, mas este app não o carregou. Se recarregar não resolver, instale o plugin na máquina que serve o app."
   ],
+  "5ab0a44809aa35b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " usa a versão ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " e este app tem a ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". As contas ficam indisponíveis até que ambos usem a mesma versão."
+  ],
   "0eaff39ddd09585f": "Carregando plugin…",
   "6aab57afadf6f153": "Antes de instalar",
   "ecd547300ae54f58": "Reinicialização necessária",
@@ -25500,12 +25505,11 @@
     },
     ". Se ele tiver opções, você as define nesta página."
   ],
-  "97f2e1a8a95c7c51": "Reinicie este ambiente para usar o plugin Peekaboo.",
   "bc74a5a861b9f496": "Desativar o Peekaboo também desativou o acesso dele. Depois de ativar o plugin e reiniciar, ative o acesso de novo.",
   "345dd7e8462fbf7a": "Não iniciou. Se precisar de configuração neste ambiente, conclua-a e reinicie o T3 Code. O log do servidor mostra qual etapa falhou.",
   "1b94344a40d3b431": "Este ambiente não pode executá-lo. O log do servidor mostra o motivo.",
   "399045ffedf327fd": "Uso de modelos",
-  "1528be0563b08f97": "As execuções de agentes que ele inicia em threads não são limitadas nem contadas aqui.",
+  "abf0a37c0bdc49e3": "As execuções de agentes que o plugin inicia em threads não são limitadas nem contadas aqui.",
   "1cebc07daa63a1ba": "Chamadas de modelo em segundo plano",
   "d8aa7e66e97ef5d5": "Pausado para todos os plugins.",
   "4470088f510e74ee": "Limites para todos os plugins",
@@ -25574,6 +25578,7 @@
     },
     ". Depois execute o mesmo comando de antes."
   ],
+  "adcf49dcfadd13be": "Esta conexão não pode gerenciar provedores, então você vê apenas os nomes. O T3 Code não os testou.",
   "04aca7cb400f1bbd": ["O T3 Code foi reiniciado em ", ["environment"]],
   "dc6df0a5478ff928": ["Não foi possível reiniciar o T3 Code em ", ["environment"]],
   "6c9a987f07be0cf2": [
@@ -25601,15 +25606,14 @@
   "d6c173b02ef74917": ["Atualizando ", ["plugin"], "…"],
   "9a62e82de1c4bf6a": ["Atualizar ", ["plugin"]],
   "c309a300704f2923": ["Instalando ", ["plugin"], "…"],
-  "e1a37fa731a327ec": [["source"], " removido"],
+  "e1a37fa731a327ec": ["Fonte ", ["source"], " removida"],
+  "bcb5ac4b898ec2c4": "Definida fora do T3 Code",
+  "20c0c20893884858": ["Verificando ", ["source"], "…"],
+  "86ba1d21ae6fd881": ["Tentar novamente: ", ["source"]],
   "9b66d546e7aa8454": ["Testar ", ["name"]],
   "4fea3739a53a651a": [["plugin"], " ativado"],
   "34c56b92a49c5e80": [["plugin"], " desativado"],
   "40a5e32cb34e21b2": [["plugin"], " desinstalado"],
   "d33fa58188bac5cb": "Plugins revertidos",
-  "cd395a40b01fe83d": "Sem atualizações",
-  "457536d4b56a2a60": "Não há nomes para mostrar. Esta conexão não pode gerenciar provedores, então não pode ver as outras opções deste plugin.",
-  "2608feb1fe0e3a39": "Este plugin não está em execução, então não há nomes para mostrar. Esta conexão não pode gerenciar provedores, então não pode ver as outras opções deste plugin.",
-  "0979159bc169ead8": "Esta conexão não pode gerenciar provedores, então vê apenas os nomes. O T3 Code não verificou se eles respondem.",
   "fb2acb50633df0cd": "Disponível para as contas"
 }

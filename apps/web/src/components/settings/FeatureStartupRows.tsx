@@ -58,6 +58,7 @@ export function FeatureStartupRows({
   readonly onRetry: ((pluginId: string) => void) | undefined;
   readonly onReload: () => void;
 }) {
+  const gt = useGT();
   return plugins.map((plugin) => {
     const { pluginId, title, startup, available, homepage } = plugin;
     if (!startup && available && !unloaded.has(featureKey(plugin))) return null;
@@ -77,7 +78,12 @@ export function FeatureStartupRows({
         }
         control={
           available ? (
-            <Button size="xs" variant="outline" onClick={onReload}>
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={gt`Reload to use ${{ plugin: title ?? pluginId }}`}
+              onClick={onReload}
+            >
               <T>Reload</T>
             </Button>
           ) : !startup || startup.status === "failed" ? (
@@ -93,7 +99,12 @@ export function FeatureStartupRows({
                 </Button>
               ) : null}
               {startup?.canRetry && onRetry ? (
-                <Button size="xs" variant="outline" {...waitWhile(busy, () => onRetry(pluginId))}>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  aria-label={gt`Try again: ${{ plugin: title ?? pluginId }}`}
+                  {...waitWhile(busy, () => onRetry(pluginId))}
+                >
                   <T>Try again</T>
                 </Button>
               ) : null}

@@ -82,21 +82,18 @@ export function PluginOptionNames({
       title={gt`Options`}
       description={
         names.size > 0
-          ? gt`This connection can't manage providers, so it sees names only. T3 Code hasn't checked whether they respond.`
+          ? gt`This connection can't manage providers, so you see only names. T3 Code hasn't tested them.`
           : undefined
       }
     >
       {names.size === 0 ? (
         <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
           {plugin?.available ? (
-            <T>
-              There are no names to show. This connection can't manage providers, so it can't see
-              this plugin's other options.
-            </T>
+            <T>This connection can't manage providers, so it can't see this plugin's options.</T>
           ) : (
             <T>
-              This plugin isn't running, so there are no names to show. This connection can't manage
-              providers, so it can't see this plugin's other options.
+              This plugin isn't running. This connection can't manage providers, so it can't see
+              this plugin's options.
             </T>
           )}
         </p>

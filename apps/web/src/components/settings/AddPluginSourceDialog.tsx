@@ -104,11 +104,12 @@ export function AddPluginSourceDialog({
               <DialogDescription>
                 {registryOnly && step.kind !== "registry" ? (
                   <T>
-                    Paste a registry address. This server sets provider plugins outside T3 Code.
+                    Paste the address of a source. Provider plugins are set outside T3 Code, so you
+                    can't install one by its address.
                   </T>
                 ) : step.kind === "url" ? (
                   <T>
-                    Paste the address of a registry to list its plugins on{" "}
+                    Paste the address of a source to list its plugins on{" "}
                     <Var>{environmentLabel}</Var>, or a <code>provider.json</code> address to
                     install one plugin.
                   </T>
