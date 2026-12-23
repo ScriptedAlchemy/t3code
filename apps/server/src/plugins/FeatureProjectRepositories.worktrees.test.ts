@@ -4,12 +4,14 @@ import { assert, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  IssueTrackerKind,
   ProjectId,
   SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -23,13 +25,18 @@ import * as TestClock from "effect/testing/TestClock";
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as FeatureCheckoutIdentity from "./FeatureCheckoutIdentity.ts";
+import { readOpenIssues } from "./FeatureOpenIssues.ts";
 import { readOpenPullRequests } from "./FeatureOpenPullRequests.ts";
 import * as FeatureProjectRepositories from "./FeatureProjectRepositories.ts";
 
@@ -1158,6 +1165,137 @@ it.live("calls a folder unproven only when its check finished and said no", () =
     expect(yield* repositories.refusedFolders(otherProjectId)).toEqual([at("misnamed")]);
     expect([yield* reason(separate), yield* reason(at("moved"))]).toEqual(["proven", "proven"]);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("lists only issues of the repository the project's folder leads to now", () =>
+  Effect.gen(function* () {
+    const { at, fs, root, repositories } = yield* fixture;
+    const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+    const other = at("other");
+    yield* init(other);
+    yield* git(root, "remote", "add", "origin", "https://github.com/acme/web.git");
+    yield* git(other, "remote", "add", "origin", "https://github.com/acme/secret.git");
+    const project = yield* makeProject(root);
+    const { projectService, awaitProjectEnrichment } = yield* makePullRequestServiceHarness({
+      projects: [
+        {
+          id: primaryProjectId,
+          title: project.title,
+          workspaceRoot: root,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt,
+          updatedAt: createdAt,
+        },
+      ],
+      providers: [],
+      resolveRepositoryIdentity: resolver.resolve,
+    });
+    let duringList: Effect.Effect<void> = Effect.void;
+    const service = yield* Layer.build(
+      IssueService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, resolver),
+            IssueTrackerBindings.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+            Layer.succeed(ProjectService.ProjectService, projectService),
+            Layer.succeed(
+              IssueTrackerRegistry.IssueTrackerRegistry,
+              IssueTrackerRegistry.fromTrackers([
+                {
+                  kind: IssueTrackerKind.make("github"),
+                  capabilities: {
+                    create: false,
+                    edit: false,
+                    comment: false,
+                    labels: false,
+                    assignees: false,
+                    reactions: false,
+                    templates: false,
+                    linkedPullRequests: false,
+                    events: false,
+                    search: false,
+                  },
+                  getViewer: () => Effect.succeed("octocat"),
+                  listIssues: () =>
+                    Effect.suspend(() => duringList).pipe(
+                      Effect.as({
+                        items: [
+                          {
+                            key: "1",
+                            displayKey: "#1",
+                            title: "Synthetic issue",
+                            url: "https://github.com/acme/web/issues/1",
+                            author: null,
+                            state: { category: "open" as const, name: "Open" },
+                            createdAt,
+                            updatedAt: createdAt,
+                            closedAt: null,
+                            assignees: [],
+                            labels: [],
+                            commentCount: 0,
+                          },
+                        ],
+                        nextCursor: null,
+                      }),
+                    ),
+                  getIssue: () => Effect.die("unused"),
+                  getComments: () => Effect.die("unused"),
+                  comment: () => Effect.die("unused"),
+                  update: () => Effect.die("unused"),
+                  setState: () => Effect.die("unused"),
+                },
+              ]),
+            ),
+          ),
+        ),
+      ),
+    ).pipe(Effect.map(Context.get(IssueService.IssueService)));
+    const link = root + "/.git";
+    const saved = at("saved");
+    const repoint = Effect.gen(function* () {
+      yield* fs.rename(link, saved);
+      yield* fs.writeFileString(link, `gitdir: ${other}/.git\n`);
+    }).pipe(Effect.orDie);
+    const repair = Effect.gen(function* () {
+      yield* fs.remove(link);
+      yield* fs.rename(saved, link);
+    }).pipe(Effect.orDie);
+    const read = (issues: Pick<IssueService.IssueService["Service"], "list"> = service) =>
+      readOpenIssues(
+        project,
+        { get: () => Effect.succeedSome(project) },
+        issues,
+        repositories,
+        Effect.succeed(true),
+      ).pipe(
+        Effect.map((page) => page.issues.map(({ scope }) => scope)),
+        Effect.catch(({ reason }) => Effect.succeed(reason)),
+      );
+
+    // Broken when T3 first looks at it.
+    yield* repoint;
+    expect(yield* read()).toEqual("unavailable");
+    yield* awaitProjectEnrichment(root);
+    yield* repair;
+    // Repaired, while T3 still remembers the other repository.
+    expect(yield* read()).toEqual(["acme/web"]);
+    // Repointed for just the time between the proof and the list, then while the tracker answers.
+    const between = {
+      list: (...input: Parameters<typeof service.list>) =>
+        Effect.andThen(repoint, service.list(...input)).pipe(Effect.ensuring(repair)),
+    };
+    expect(yield* read(between)).toEqual("unavailable");
+    duringList = repoint;
+    expect(yield* read()).toEqual("unavailable");
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        testLayer,
+        RepositoryIdentityResolver.layer.pipe(Layer.provide(NodeServices.layer)),
+      ),
+    ),
+  ),
 );
 
 it.live("calls a worktree deleted during its check unavailable, not unproven", () =>

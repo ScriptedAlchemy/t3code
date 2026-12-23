@@ -408,7 +408,8 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       ]);
       expect((yield* read)?.canonicalKey).toBe("github.com/acme/new");
       // A pointer in the directory's own place is not followed either.
-      expect(yield* resolver.resolve(cwd, { gitDirectory: `${cwd}/.git` })).toBeNull();
+      const pointer = resolver.resolve(cwd, { gitDirectory: `${cwd}/.git` });
+      expect((yield* Effect.flip(pointer))._tag).toBe("RepositoryIdentityUnavailableError");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 

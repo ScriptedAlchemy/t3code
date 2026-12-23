@@ -93,11 +93,14 @@ export class FeatureProjectRepositories extends Context.Service<
     /** Folders this project works in that plugins are refused until someone repairs them. */
     readonly refusedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<string>>;
     /**
-     * The project's folders without those that are gone, have a repository Git cannot read, or
+     * The project's folders, or those among `folders`, without those that are gone, have a repository Git cannot read, or
      * have one that does not name them back. Each comes with the checkout that was proven, whose
      * key is empty for a folder without its own. `complete` when none was left out.
      */
-    readonly readableFolders: (project: ProjectStore.ProjectRow) => Effect.Effect<{
+    readonly readableFolders: (
+      project: ProjectStore.ProjectRow,
+      folders?: ReadonlyArray<string>,
+    ) => Effect.Effect<{
       readonly folders: ReadonlyMap<
         string,
         { readonly key: string; readonly gitDirectory: string | undefined }
@@ -384,8 +387,14 @@ const make = Effect.gen(function* () {
       { concurrency: 8, discard: true },
     );
 
-    const located = (worktree: string) =>
-      canonical(worktree).pipe(Effect.map(Option.getOrElse(() => path.resolve(worktree))));
+    const locations = new Map<string, string>();
+    const located = Effect.fnUntraced(function* (worktree: string) {
+      const known = locations.get(worktree);
+      if (known !== undefined) return known;
+      const found = Option.getOrElse(yield* canonical(worktree), () => path.resolve(worktree));
+      locations.set(worktree, found);
+      return found;
+    });
     /** Whether another project has the folder. */
     const contains = Effect.fnUntraced(function* (worktree: string) {
       const start = yield* located(worktree);
@@ -566,10 +575,13 @@ const make = Effect.gen(function* () {
 
   const readableFolders = Effect.fn("FeatureProjectRepositories.readableFolders")(function* (
     project: ProjectStore.ProjectRow,
+    only?: ReadonlyArray<string>,
   ) {
-    const sources = yield* repositorySources(project);
+    const sources = (yield* repositorySources(project))
+      .map(({ original }) => original)
+      .filter((original) => only?.includes(original) !== false);
     const checked = yield* Effect.forEach(
-      sources.map(({ original }) => original),
+      sources,
       (folder) =>
         worktreeGit.withPermit(resolveOwnCheckout(folder)).pipe(
           Effect.map((source) => ({
@@ -693,6 +705,7 @@ const make = Effect.gen(function* () {
                 if (yield* others.contains(candidate.path)) return false;
                 return own !== undefined || (yield* others.usesWorktree(candidate.path));
               }),
+              { concurrency: 8 },
             );
             return yield* Effect.forEach(shown, (candidate) =>
               others

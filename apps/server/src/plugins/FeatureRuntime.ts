@@ -1194,7 +1194,13 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
         ...(activation.openIssues &&
           peer?.mode !== "incoming" &&
           issues && {
-            readOpenIssues: readOpenIssues(project, projects, issues, invocationCurrent),
+            readOpenIssues: readOpenIssues(
+              project,
+              projects,
+              issues,
+              Option.getOrUndefined(repositories),
+              invocationCurrent,
+            ),
           }),
         ...(activation.openPullRequests &&
           peer?.mode !== "incoming" &&

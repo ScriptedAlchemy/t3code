@@ -442,6 +442,10 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     { concurrency: "unbounded" },
   );
   if (remoteResult.code !== 0) {
+    // A caller that names the directory has seen it, so this is a failed read, not a miss.
+    if (cacheKey.gitDirectory !== undefined) {
+      return yield* new RepositoryIdentityUnavailableError({ cwd: cacheKey.rootPath });
+    }
     return new Unresolved({ stamp: undefined });
   }
 
