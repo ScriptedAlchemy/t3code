@@ -4509,7 +4509,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       providerThreadId: steerInput.providerThread.id,
                       providerTurnId: steerInput.providerTurnId,
                       // Attachment preparation precedes the write. Any RPC failure can race delivery.
-                      deliveryUnknown: cause._tag === "PiRpcError",
+                      deliveryUnknown: cause._tag !== "PlatformError",
                       cause,
                     }),
               ),

@@ -1502,6 +1502,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     { codex: "drops it on Stop", recorded: false, rejected: false, end: "interrupted" as const },
     { codex: "rejects it", recorded: false, rejected: true, end: "completed" as const },
     {
+      codex: "reports an internal error after dispatch",
+      recorded: false,
+      rejected: true,
+      failure: codexRpcError("turn/steer", -32603, "Internal error"),
+      unknown: true,
+      end: "completed" as const,
+    },
+    {
       codex: "never answers",
       recorded: false,
       rejected: true,

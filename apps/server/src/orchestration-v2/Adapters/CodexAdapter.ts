@@ -2419,12 +2419,12 @@ export interface CodexAdapterOptions {
   readonly watchCommandStops?: PortScanner.PortDiscovery["Service"]["watchAgentCommandStops"];
 }
 
-/**
- * Only an error reply proves Codex did not take a request. A success reply that does not decode
- * fails with the same tag.
- */
+// Invalid request, method or parameters fail before dispatch. An internal error or an
+// undecodable success reply can follow a committed send.
 const isCodexRefusal = (cause: CodexErrors.CodexAppServerError) =>
-  cause._tag === "CodexAppServerRequestError" && cause.operation !== "decode-payload";
+  cause._tag === "CodexAppServerRequestError" &&
+  cause.operation !== "decode-payload" &&
+  (cause.code === -32600 || cause.code === -32601 || cause.code === -32602);
 
 export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   adapterOptions: CodexAdapterOptions,

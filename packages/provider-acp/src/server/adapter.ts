@@ -13163,6 +13163,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return yield* runtimeTransitionPermit.withPermit(startTurnUnlocked(turnInput));
         });
 
+        const steerPreparationFailed =
+          (input: ProviderAdapter.ProviderAdapterSteerInput) => (cause: unknown) =>
+            new ProviderAdapter.ProviderAdapterSteerRunError({
+              driver,
+              providerThreadId: input.providerThread.id,
+              providerTurnId: input.providerTurnId,
+              deliveryUnknown: false,
+              cause,
+            });
+
         const steerWithPrompt = Effect.fn("AcpAdapter.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterSteerInput,
           trackSteer = true,
@@ -13177,7 +13187,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const attachmentBlocks = yield* promptAttachmentBlocks(
             text,
             turnInput.message.attachments,
-          );
+          ).pipe(Effect.mapError(steerPreparationFailed(turnInput)));
           const dispatch = yield* runtimeTransitionPermit.withPermit(
             Effect.gen(function* () {
               const context = yield* Ref.get(activeTurn);
@@ -13830,7 +13840,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 resolveAttachmentPath: host.resolveAttachmentPath,
                 resolveExtractedTextPath: host.resolveExtractedTextPath,
               });
-              const images = yield* imageAttachmentBlocks(turnInput.message.attachments);
+              const images = yield* imageAttachmentBlocks(turnInput.message.attachments).pipe(
+                Effect.mapError(steerPreparationFailed(turnInput)),
+              );
               const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
               const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                 context.nativeThreadId,

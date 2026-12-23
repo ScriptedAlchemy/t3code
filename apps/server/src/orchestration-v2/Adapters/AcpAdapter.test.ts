@@ -5049,6 +5049,7 @@ describe("AcpAdapter", () => {
     "refuses it",
     "never answers",
     "fails the extension",
+    "cannot prepare an image",
     "returns an internal error",
   ] as const)("says whether a native steer can be sent again when the agent %s", (outcome) =>
     Effect.gen(function* () {
@@ -5057,7 +5058,11 @@ describe("AcpAdapter", () => {
         flavor: {
           capabilities: {
             ...AcpProviderCapabilities,
-            turns: { ...AcpProviderCapabilities.turns, supportsActiveSteering: true },
+            turns: {
+              ...AcpProviderCapabilities.turns,
+              supportsActiveSteering: true,
+              activeSteeringAcceptsAttachments: true,
+            },
           },
           steering: {
             send: () =>
@@ -5090,8 +5095,28 @@ describe("AcpAdapter", () => {
       });
       const turn = yield* acp.thread.startTurn("Work");
       yield* Deferred.await(started);
-      const error = yield* turn.steer("Change course").pipe(Effect.flip);
-      if (outcome === "refuses it") assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
+      const error = yield* turn
+        .steer(
+          "Change course",
+          outcome === "cannot prepare an image"
+            ? {
+                attachments: [
+                  {
+                    type: "image",
+                    id: "missing",
+                    name: "missing.png",
+                    mimeType: "image/png",
+                    sizeBytes: 10,
+                  },
+                ],
+              }
+            : {},
+        )
+        .pipe(Effect.flip);
+      if (outcome === "cannot prepare an image")
+        assert.deepInclude(error, { _tag: "ProviderAdapterSteerRunError", deliveryUnknown: false });
+      else if (outcome === "refuses it")
+        assert.equal(error._tag, "ProviderAdapterSteerDeclinedError");
       else
         assert.deepInclude(error, {
           _tag: "ProviderAdapterSteerRunError",

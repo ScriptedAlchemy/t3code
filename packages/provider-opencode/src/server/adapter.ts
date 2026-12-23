@@ -5185,6 +5185,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                         driver: OPENCODE_PROVIDER,
                         providerThreadId: steerInput.providerThread.id,
                         providerTurnId: steerInput.providerTurnId,
+                        // submit errors have already been classified above.
+                        deliveryUnknown: false,
                         cause,
                       }),
                 ),
