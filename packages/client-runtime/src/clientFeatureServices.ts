@@ -1,4 +1,5 @@
 import {
+  FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   type EnvironmentId,
   type ProjectId,
@@ -57,13 +58,21 @@ interface ActivatedService {
   readonly handle: Effect.Success<FeatureServiceImplementation["acquire"]>;
 }
 
+/** How far one plugin's start has come for one owner. */
+interface PluginStart {
+  /** The host waits no longer: the plugin started, never will, or takes too long. */
+  readonly settled: Deferred.Deferred<void>;
+  /** The attempt is over, which can be after it settled. Only then is it certain whether it started. */
+  readonly over: Deferred.Deferred<void>;
+  readonly withdrawn: Deferred.Deferred<void>;
+  /** Stops the plugin, and finishes once everything it opened is closed. */
+  cleanup: Effect.Effect<void>;
+}
+
 interface ScopedClientServices {
   readonly owner: ClientServiceOwner;
-  /** Completes when a plugin started, failed to start, timed out or lost its owner. */
-  readonly settled: ReadonlyMap<string, Deferred.Deferred<void>>;
+  readonly starts: ReadonlyMap<string, PluginStart>;
   readonly activations: Map<string, ReadonlyMap<string, ActivatedService>>;
-  /** Stops a plugin that began starting, and finishes once everything it opened is closed. */
-  readonly cleanups: Map<string, Effect.Effect<void>>;
   // Snapshots for `useSyncExternalStore`: replaced on change, never mutated.
   blocked: ReadonlySet<string>;
   withheld: ReadonlySet<string>;
@@ -77,7 +86,7 @@ type BoundClientServices = FeatureServices["Service"] & {
 interface RetainedOwner {
   readonly scoped: ScopedClientServices;
   readonly controller: AbortController;
-  acquired: Promise<unknown>;
+  running: Promise<unknown>;
   leases: number;
 }
 
@@ -85,7 +94,7 @@ export interface ClientServiceContainer<Owner extends ClientServiceOwner = Clien
   readonly hasServiceValidators: boolean;
   /** Holds the owner's providers until the returned release. The last release closes them. */
   readonly retain: (owner: Owner) => () => void;
-  /** Settles once every provider of a retained owner has started, failed or timed out. */
+  /** Settles once the host waits for none of a retained owner's providers. Slow ones may still start. */
   readonly whenAcquired: (owner: Owner) => Promise<void>;
   /** Null unless the owner is retained. Only required consumers of unavailable providers are withheld. */
   readonly withheld: (owner: Owner) => ReadonlySet<string> | null;
@@ -94,6 +103,8 @@ export interface ClientServiceContainer<Owner extends ClientServiceOwner = Clien
   readonly subscribe: (listener: () => void) => () => void;
   /** Resolves a consumer's declared services. A resolution waits only for the provider it names. */
   readonly bind: (owner: Owner, pluginId: string) => BoundClientServices;
+  /** Ends the unfinished starts of plugins whose host has withdrawn them. */
+  readonly stopWithdrawn: () => void;
   /** Closes every owner. Unloading the composition calls this so no provider outlives it. */
   readonly dispose: () => Promise<void>;
 }
@@ -209,8 +220,8 @@ export function createClientServiceContainer(
   const isRetained = (scoped: ScopedClientServices) =>
     live.get(ownerKey(scoped.owner))?.scoped === scoped;
   const awaitProvider = (scoped: ScopedClientServices, pluginId: string) => {
-    const settled = scoped.settled.get(pluginId);
-    return settled === undefined ? Effect.void : Deferred.await(settled);
+    const provider = scoped.starts.get(pluginId);
+    return provider === undefined ? Effect.void : Deferred.await(provider.settled);
   };
 
   const bindingOf = (pluginId: string, localId: string) =>
@@ -310,33 +321,47 @@ export function createClientServiceContainer(
     scoped: ScopedClientServices,
     plugin: ClientServicePlugin,
   ) {
-    const settled = (required: boolean) =>
+    const { pluginId } = plugin;
+    const own = scoped.starts.get(pluginId)!;
+    const awaitProviders = (
+      required: boolean,
+      wait: (start: PluginStart) => Effect.Effect<unknown>,
+    ) =>
       Effect.forEach(
         plugin.services,
-        (binding) =>
-          binding.required === required && binding.provider
-            ? awaitProvider(scoped, binding.provider.pluginId)
-            : Effect.void,
+        (binding) => {
+          const provider = binding.provider && scoped.starts.get(binding.provider.pluginId);
+          return binding.required === required && provider ? wait(provider) : Effect.void;
+        },
         { discard: true },
       );
-    if (scoped.blocked.has(plugin.pluginId)) {
-      yield* settled(true);
-      // Closing an owner settles its providers too. Nothing may start or publish after that.
-      if (!isRetained(scoped)) return;
-      // A missing required dependency is transitive. Optional bindings stay absent.
-      const missing = plugin.services.some(
+    // Closing an owner settles its providers too. Nothing may start or publish after that.
+    const isWanted = () => isRetained(scoped) && plugin.isActive?.() !== false;
+    // Missing a required provider is transitive. Optional bindings stay absent.
+    const isMissingProvider = () =>
+      plugin.services.some(
         ({ required, provider }) =>
           required &&
           (!provider || !scoped.activations.get(provider.pluginId)?.has(provider.localId)),
       );
-      if (missing) scoped.withheld = new Set([...scoped.withheld, plugin.pluginId]);
-      else scoped.blocked = without(scoped.blocked, plugin.pluginId);
+    if (scoped.blocked.has(pluginId)) {
+      yield* awaitProviders(true, ({ settled }) => Deferred.await(settled));
+      if (!isRetained(scoped)) return;
+      if (isMissingProvider()) {
+        scoped.withheld = new Set([...scoped.withheld, pluginId]);
+        publish();
+        yield* Deferred.succeed(own.settled, undefined);
+        // A provider can still start in the background. This plugin then follows it.
+        yield* awaitProviders(true, ({ over }) => Deferred.await(over));
+        if (!isWanted() || isMissingProvider()) return;
+        scoped.withheld = without(scoped.withheld, pluginId);
+      }
+      scoped.blocked = without(scoped.blocked, pluginId);
       publish();
-      if (missing) return;
     }
     if (plugin.implementations.length === 0) return;
-    yield* settled(false);
-    if (!isRetained(scoped)) return;
+    yield* awaitProviders(false, ({ settled }) => Deferred.await(settled));
+    if (!isWanted()) return;
     const resources = Scope.makeUnsafe();
     const services = new Map<string, ActivatedService>();
     const activate = Effect.forEach(
@@ -344,7 +369,7 @@ export function createClientServiceContainer(
       (implementation) =>
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Remote acquisition errors stay inside the owner.
         implementation.acquire.pipe(
-          Effect.provideService(FeatureServices, bindScoped(scoped, plugin.pluginId)),
+          Effect.provideService(FeatureServices, bindScoped(scoped, pluginId)),
           clientCapabilities,
           sanitize("unavailable"),
           Effect.flatMap((handle) =>
@@ -364,52 +389,60 @@ export function createClientServiceContainer(
       Effect.gen(function* () {
         // On record before the factory runs, because the factory itself can end its owner.
         const begun = Deferred.makeUnsafe<Fiber.Fiber<void, FeatureServiceError>>();
-        scoped.cleanups.set(
-          plugin.pluginId,
-          Deferred.await(begun).pipe(
-            Effect.flatMap((fiber) => Effect.andThen(Fiber.interrupt(fiber), Fiber.await(fiber))),
-            // Its owner ended first, so even a factory that finished never counted as started.
-            Effect.flatMap((exit) =>
-              Scope.close(resources, Exit.isSuccess(exit) ? Exit.interrupt() : exit),
-            ),
-            reportCrash(plugin.pluginId),
+        own.cleanup = Deferred.await(begun).pipe(
+          Effect.flatMap((fiber) => Effect.andThen(Fiber.interrupt(fiber), Fiber.await(fiber))),
+          // Its owner ended first, so even a factory that finished never counted as started.
+          Effect.flatMap((exit) =>
+            Scope.close(resources, Exit.isSuccess(exit) ? Exit.interrupt() : exit),
           ),
+          reportCrash(pluginId),
         );
         // Detached, so an acquisition that ignores interruption cannot hold up its dependents.
         const fiber = yield* Effect.forkDetach(activate, { startImmediately: true });
         yield* Deferred.succeed(begun, fiber);
-        const acquired = yield* restore(
-          Fiber.await(fiber).pipe(Effect.timeoutOption(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS)),
+        const failed = Exit.fail(unavailable());
+        const outcome = Effect.raceFirst(
+          Fiber.await(fiber),
+          Effect.as(Deferred.await(own.withdrawn), failed),
         );
-        // Publish a plugin's handlers together. A failed factory rolls back just that plugin.
-        if (Option.isSome(acquired) && Exit.isSuccess(acquired.value)) {
-          scoped.activations.set(plugin.pluginId, services);
-          scoped.cleanups.set(
-            plugin.pluginId,
-            Scope.close(resources, Exit.void).pipe(reportCrash(plugin.pluginId)),
+        let ended = yield* restore(
+          outcome.pipe(Effect.timeoutOption(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS)),
+        );
+        if (Option.isNone(ended)) {
+          yield* Effect.logWarning("Client service provider is still starting", {
+            pluginId,
+            elapsedMs: FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
+          });
+          yield* Deferred.succeed(own.settled, undefined);
+          ended = yield* restore(
+            outcome.pipe(
+              Effect.timeoutOption(
+                FEATURE_PLUGIN_START_LIMIT_MS - FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
+              ),
+            ),
           );
+          if (Option.isNone(ended))
+            yield* Effect.logWarning("Client service provider did not start in time", {
+              pluginId,
+              timeoutMs: FEATURE_PLUGIN_START_LIMIT_MS,
+            });
+        }
+        const exit = Option.getOrElse(ended, () => failed);
+        // Publish a plugin's handlers together. A failed factory rolls back just that plugin.
+        if (Exit.isSuccess(exit) && isWanted()) {
+          scoped.activations.set(pluginId, services);
+          own.cleanup = Scope.close(resources, Exit.void).pipe(reportCrash(pluginId));
           return;
         }
-        if (Option.isNone(acquired))
-          yield* Effect.logWarning("Client service provider did not start in time", {
-            pluginId: plugin.pluginId,
-            timeoutMs: FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
-          });
         // On record first here too, because a finalizer can end the owner as well.
         const rolledBack = Deferred.makeUnsafe<void>();
-        scoped.cleanups.set(plugin.pluginId, Deferred.await(rolledBack));
+        own.cleanup = Deferred.await(rolledBack);
         // A late acquisition may never end, so its scope closes now and finalizes what still arrives.
         yield* Effect.forkDetach(
-          (Option.isSome(acquired)
-            ? Scope.close(resources, acquired.value)
-            : Effect.all(
-                [Fiber.interrupt(fiber), Scope.close(resources, Exit.fail(unavailable()))],
-                { concurrency: "unbounded", discard: true },
-              )
-          ).pipe(
-            reportCrash(plugin.pluginId),
-            Effect.ensuring(Deferred.succeed(rolledBack, undefined)),
-          ),
+          Effect.all(
+            [Fiber.interrupt(fiber), Scope.close(resources, Exit.isSuccess(exit) ? failed : exit)],
+            { concurrency: "unbounded", discard: true },
+          ).pipe(reportCrash(pluginId), Effect.ensuring(Deferred.succeed(rolledBack, undefined))),
           { startImmediately: true },
         );
       }),
@@ -419,39 +452,50 @@ export function createClientServiceContainer(
   /** Starts every provider at once. Each waits only for the providers it declares. */
   const open = (owner: ClientServiceOwner, key: string) => {
     const controller = new AbortController();
-    const settled = new Map(
-      plugins.map(({ pluginId }) => [pluginId, Deferred.makeUnsafe<void>()] as const),
+    const starts = new Map(
+      plugins.map(({ pluginId }): [string, PluginStart] => [
+        pluginId,
+        {
+          settled: Deferred.makeUnsafe(),
+          over: Deferred.makeUnsafe(),
+          withdrawn: Deferred.makeUnsafe(),
+          cleanup: Effect.void,
+        },
+      ]),
     );
     const scoped: ScopedClientServices = {
       owner,
-      settled,
+      starts,
       activations: new Map(),
-      cleanups: new Map(),
       blocked: consumers,
       withheld: new Set(),
     };
     const startAll = Effect.forEach(
       plugins,
-      (plugin) =>
-        start(scoped, plugin).pipe(
-          Effect.ensuring(Deferred.succeed(settled.get(plugin.pluginId)!, undefined)),
-        ),
+      (plugin) => {
+        const { settled, over } = starts.get(plugin.pluginId)!;
+        return start(scoped, plugin).pipe(
+          Effect.ensuring(
+            Effect.andThen(Deferred.succeed(settled, undefined), Deferred.succeed(over, undefined)),
+          ),
+        );
+      },
       { concurrency: "unbounded", discard: true },
     );
     const retained: RetainedOwner = {
       scoped,
       controller,
-      acquired: Promise.resolve(),
+      running: Promise.resolve(),
       leases: 0,
     };
     // Registered first, because providers can start and publish before the next line returns.
     live.set(key, retained);
-    retained.acquired = Effect.runPromiseExit(startAll, { signal: controller.signal });
+    retained.running = Effect.runPromiseExit(startAll, { signal: controller.signal });
     return retained;
   };
 
   /** Stops each provider after its dependents. One that never stops holds up only its dependencies. */
-  const stopAll = ({ cleanups }: ScopedClientServices) => {
+  const stopAll = ({ starts }: ScopedClientServices) => {
     const stopped = new Map(
       plugins.map(({ pluginId }) => [pluginId, Deferred.makeUnsafe<void>()] as const),
     );
@@ -463,20 +507,20 @@ export function createClientServiceContainer(
           (dependent) => Deferred.await(stopped.get(dependent.pluginId)!),
           { discard: true },
         ).pipe(
-          Effect.andThen(Effect.suspend(() => cleanups.get(pluginId) ?? Effect.void)),
+          Effect.andThen(Effect.suspend(() => starts.get(pluginId)!.cleanup)),
           Effect.andThen(Deferred.succeed(stopped.get(pluginId)!, undefined)),
         ),
       { concurrency: "unbounded", discard: true },
     );
   };
 
-  const close = async (key: string, { scoped, controller, acquired }: RetainedOwner) => {
+  const close = async (key: string, { scoped, controller, running }: RetainedOwner) => {
     live.delete(key);
     controller.abort();
     // Views that never saw a consumer settle have nothing to update.
     if (scoped.blocked !== consumers || scoped.withheld.size > 0) publish();
     await Effect.runPromise(stopAll(scoped));
-    await acquired;
+    await running;
   };
 
   return Object.freeze({
@@ -506,13 +550,22 @@ export function createClientServiceContainer(
       };
     },
     whenAcquired: async (owner: ClientServiceOwner) => {
-      await live.get(ownerKey(owner))?.acquired;
+      const starts = live.get(ownerKey(owner))?.scoped.starts.values() ?? [];
+      await Effect.runPromise(
+        Effect.forEach(starts, ({ settled }) => Deferred.await(settled), { discard: true }),
+      );
     },
     bind: (owner: ClientServiceOwner, pluginId: string) => {
       const scoped = live.get(ownerKey(owner))?.scoped;
       return scoped === undefined
         ? { resolve: () => Effect.fail(unavailable()), isCurrent: () => false }
         : bindScoped(scoped, pluginId);
+    },
+    stopWithdrawn: () => {
+      for (const { scoped } of live.values())
+        for (const { pluginId, isActive } of plugins)
+          if (isActive?.() === false)
+            Effect.runSync(Deferred.succeed(scoped.starts.get(pluginId)!.withdrawn, undefined));
     },
     dispose: async () => {
       disposed = true;

@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   ProjectId,
   ThreadId,
@@ -16,7 +17,9 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { createClientServiceContainer, invokeClientService } from "./clientFeatureServices.ts";
 
-const LIMIT = FEATURE_PLUGIN_STARTUP_TIMEOUT_MS;
+/** When the host stops waiting for a start, and when it stops the start itself. */
+const WAIT = FEATURE_PLUGIN_STARTUP_TIMEOUT_MS;
+const LIMIT = FEATURE_PLUGIN_START_LIMIT_MS;
 const service = (pluginId: string) =>
   defineFeatureService({
     id: `service/${pluginId}`,
@@ -67,6 +70,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
   });
   const events: string[] = [];
   const exits: Record<string, string> = {};
+  const withdrawn = new Set<string>();
   const definitions = Object.entries(providers).flatMap(([pluginId, { requires, optional }]) => [
     {
       pluginId,
@@ -85,6 +89,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
     plan.order.map((pluginId) => ({
       pluginId,
       releaseId: "1",
+      isActive: () => !withdrawn.has(pluginId),
       services: plan.plugins.find((entry) => entry.pluginId === pluginId)!.services,
       implementations:
         providers[pluginId] === undefined
@@ -119,6 +124,10 @@ function compose(providers: Readonly<Record<string, Provider>>) {
   const published: number[] = [];
   container.subscribe(() => published.push(container.blocked(owner)?.size ?? -1));
   const release = container.retain(owner);
+  const withdraw = (pluginId: string) => {
+    withdrawn.add(pluginId);
+    container.stopWithdrawn();
+  };
   const call = (pluginId: string) => {
     const state: { result: unknown } = { result: "pending" };
     void invokeClientService(
@@ -138,7 +147,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
     return state;
   };
   const answer = (pluginId: string) => ({ ok: true, value: `${pluginId}:hi` });
-  return { container, events, exits, published, release, call, answer, log };
+  return { container, events, exits, published, release, withdraw, call, answer, log };
 }
 const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 const stops = (events: readonly string[]) => events.filter((event) => event.startsWith("stop"));
@@ -158,7 +167,7 @@ describe("client service startup", () => {
     },
   );
 
-  it("fails a provider and its dependents at the limit, and cleans up", async () => {
+  it("goes on without a slow provider and its dependents, and stops it at the limit", async () => {
     const { container, events, call, answer, log } = compose({
       stuck: { start: Effect.never },
       middle: { requires: "stuck" },
@@ -166,7 +175,7 @@ describe("client service startup", () => {
     });
     const calls = [call("stuck"), call("middle")];
     const fallback = call("fallback");
-    await advance(LIMIT - 1);
+    await advance(WAIT - 1);
     expect([...calls, fallback].map(({ result }) => result)).toEqual(Array(3).fill("pending"));
     expect(container.withheld(owner)).toEqual(new Set());
     await advance(1);
@@ -175,10 +184,81 @@ describe("client service startup", () => {
     const withheld = new Set(["stuck-user", "middle", "middle-user"]);
     expect(container.withheld(owner)).toEqual(withheld);
     expect(container.blocked(owner)).toEqual(withheld);
-    expect(events).toEqual(["start:stuck", "stop:stuck", "start:fallback", "ready:fallback"]);
-    const warnings = log.mock.calls.map((entry) => entry.map(String).join(" "));
-    expect(warnings.filter((entry) => entry.includes("did not start in time"))).toHaveLength(1);
-    expect(JSON.stringify(log.mock.calls)).toContain("stuck");
+    await advance(LIMIT - WAIT - 1);
+    expect(events).toEqual(["start:stuck", "start:fallback", "ready:fallback"]);
+    await advance(1);
+    expect(events).toEqual(["start:stuck", "start:fallback", "ready:fallback", "stop:stuck"]);
+    expect(container.withheld(owner)).toEqual(withheld);
+    const warnings = log.mock.calls.map((entry) => JSON.stringify(entry));
+    for (const text of ["is still starting", "did not start in time"])
+      expect(
+        warnings.filter((entry) => entry.includes(text) && entry.includes("stuck")),
+      ).toHaveLength(1);
+  });
+
+  it("starts a slow provider's dependents once it starts in the background", async () => {
+    const slow = gate();
+    const { container, events, published, call, answer } = compose({
+      slow: { start: slow.start },
+      middle: { requires: "slow" },
+      last: { requires: "middle" },
+    });
+    const refused = ["slow", "middle", "last"].map(call);
+    await advance(WAIT);
+    expect(refused.map(({ result }) => result)).toEqual([unavailable, unavailable, unavailable]);
+    expect(container.withheld(owner)?.size).toBe(5);
+    slow.open();
+    await advance();
+    // One start each, in order. A call that was already refused keeps its answer.
+    expect(events).toEqual([
+      "start:slow",
+      "ready:slow",
+      "start:middle",
+      "ready:middle",
+      "start:last",
+      "ready:last",
+    ]);
+    expect(refused.map(({ result }) => result)).toEqual([unavailable, unavailable, unavailable]);
+    expect(container.withheld(owner)).toEqual(new Set());
+    expect(container.blocked(owner)).toEqual(new Set());
+    expect(published.at(-1)).toBe(0);
+    const again = ["slow", "middle", "last"].map(call);
+    await advance(LIMIT);
+    expect(again.map(({ result }) => result)).toEqual(["slow", "middle", "last"].map(answer));
+    expect(stops(events)).toEqual([]);
+  });
+
+  it.each([
+    ["while the host still waits for it", 0],
+    ["while it starts in the background", WAIT],
+  ] as const)("ends a start whose plugin is withdrawn %s", async (_, after) => {
+    const slow = gate();
+    const { events, exits, withdraw, call } = compose({
+      slow: { start: slow.start },
+      dependent: { requires: "slow" },
+    });
+    const pending = call("slow");
+    await advance(after);
+    withdraw("slow");
+    await advance();
+    expect(pending.result).toEqual(unavailable);
+    expect(exits).toEqual({ slow: "Failure" });
+    slow.open();
+    await advance(LIMIT);
+    expect(events).toEqual(["start:slow", "stop:slow"]);
+  });
+
+  it("never starts a dependent that was withdrawn while its provider was still starting", async () => {
+    const slow = gate();
+    const { events, withdraw } = compose({
+      slow: { start: slow.start },
+      dependent: { requires: "slow" },
+    });
+    await advance(WAIT);
+    withdraw("dependent");
+    slow.open();
+    await advance();
+    expect(events).toEqual(["start:slow", "ready:slow"]);
   });
 
   it("starts a dependent after its dependency and does not count that wait", async () => {
@@ -189,18 +269,18 @@ describe("client service startup", () => {
       slow: { start: slow.start },
     });
     const pending = call("dependent");
-    await advance(LIMIT - 1);
+    await advance(WAIT - 1);
     expect(events).toEqual(["start:slow"]);
     slow.open();
     await advance();
     expect(events).toEqual(["start:slow", "ready:slow", "start:dependent"]);
-    await advance(LIMIT - 1);
+    await advance(WAIT - 1);
     dependent.open();
     await advance();
     expect(pending.result).toEqual(answer("dependent"));
   });
 
-  it("keeps a provider that finishes after the limit unavailable and releases what it opened", async () => {
+  it("releases what a provider opens after its start was stopped, and never uses it", async () => {
     const opened: string[] = [];
     const late = gate();
     const { events, call } = compose({
@@ -212,45 +292,54 @@ describe("client service startup", () => {
         ),
       },
     });
-    const first = call("late");
     await advance(LIMIT);
-    expect(first.result).toEqual(unavailable);
     expect(events).toEqual(["start:late", "stop:late"]);
     late.open();
     await advance();
     expect(opened).toEqual(["open", "close"]);
     expect(events).not.toContain("ready:late");
-    const second = call("late");
+    const afterwards = call("late");
     await advance();
-    expect(second.result).toEqual(unavailable);
+    expect(afterwards.result).toEqual(unavailable);
   });
 
-  it("closes an owner during startup without starting or announcing anything more", async () => {
-    const slow = gate();
-    const { container, events, published, release, call, answer } = compose({
-      slow: { start: slow.start },
-      required: { requires: "slow" },
-      optional: { optional: "slow" },
-    });
-    const pending = call("slow");
-    await advance();
-    release();
-    await advance();
-    expect(pending.result).toEqual(unavailable);
-    expect(events).toEqual(["start:slow", "stop:slow"]);
-    expect(container.blocked(owner)).toBeNull();
-    await advance(LIMIT);
-    expect(events).toEqual(["start:slow", "stop:slow"]);
-    expect(published).toEqual([]);
-    events.length = 0;
-    container.retain(owner);
-    const again = call("slow");
-    slow.open();
-    await advance();
-    expect(again.result).toEqual(answer("slow"));
-    // The first start was stopped, so only the second one gets this far.
-    expect(events.filter((event) => event.endsWith(":slow"))).toEqual(["start:slow", "ready:slow"]);
-  });
+  it.each([
+    ["during startup", 0],
+    ["while a provider starts in the background", WAIT],
+  ] as const)(
+    "closes an owner %s without starting or announcing anything more",
+    async (_, after) => {
+      const slow = gate();
+      const { container, events, published, release, call, answer } = compose({
+        slow: { start: slow.start },
+        required: { requires: "slow" },
+        // Later than this it has started without the slow one.
+        ...(after === 0 && { optional: { optional: "slow" } }),
+      });
+      const pending = call("slow");
+      await advance(after);
+      published.length = 0;
+      release();
+      await advance();
+      expect(pending.result).toEqual(unavailable);
+      expect(events).toEqual(["start:slow", "stop:slow"]);
+      expect(container.blocked(owner)).toBeNull();
+      await advance(LIMIT);
+      expect(events).toEqual(["start:slow", "stop:slow"]);
+      expect(published).toEqual(after === 0 ? [] : [-1]);
+      events.length = 0;
+      container.retain(owner);
+      const again = call("slow");
+      slow.open();
+      await advance();
+      expect(again.result).toEqual(answer("slow"));
+      // The first start was stopped, so only the second one gets this far.
+      expect(events.filter((event) => event.endsWith(":slow"))).toEqual([
+        "start:slow",
+        "ready:slow",
+      ]);
+    },
+  );
 
   it("tells a finalizer whether its provider's start failed, timed out, was cancelled or worked", async () => {
     const { exits, release } = compose({
@@ -275,13 +364,14 @@ describe("client service startup", () => {
     expect(timed.exits).toEqual({ stuck: "Failure" });
   });
 
-  it.each(["failed", "cancelled", "opening", "timed out"] as const)(
+  it.each(["failed", "cancelled", "late", "opening", "timed out"] as const)(
     "closes a dependency only after its %s dependent finished cleaning up",
     async (state) => {
       const cleaning = gate();
       const start = {
         failed: Effect.fail("broken"),
         cancelled: Effect.never.pipe(Effect.onInterrupt(() => cleaning.start)),
+        late: Effect.never.pipe(Effect.onInterrupt(() => cleaning.start)),
         // Opening a resource cannot be interrupted, so closing has to wait for it.
         opening: Effect.acquireRelease(cleaning.start, () => Effect.void),
         "timed out": Effect.never,
@@ -295,7 +385,7 @@ describe("client service startup", () => {
         },
         unrelated: {},
       });
-      await advance(state === "timed out" ? LIMIT : 0);
+      await advance(state === "timed out" ? LIMIT : state === "late" ? WAIT : 0);
       release();
       await advance();
       // The unfinished cleanup holds up nothing but its own dependency.

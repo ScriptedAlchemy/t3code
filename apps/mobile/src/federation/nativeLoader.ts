@@ -110,6 +110,7 @@ export function initializeNativePluginRuntime(
       });
     }
     services = createClientServiceContainer([...activated.values()]);
+    registry.subscribe(services.stopWithdrawn);
   };
   const enabled = selection.plugins.flatMap((entry) => (entry.enabled ? [entry.release] : []));
   const ready = Promise.all([

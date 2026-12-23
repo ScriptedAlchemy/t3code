@@ -1,3 +1,4 @@
+import { FEATURE_PLUGIN_STARTUP_TIMEOUT_MS } from "@t3tools/contracts";
 import { defineNativePlugin } from "@t3tools/plugin-api/native";
 import {
   NATIVE_PLUGIN_CAPABILITIES,
@@ -327,6 +328,44 @@ describe("native page services", () => {
     await settled(started.promise);
     session.dispose();
     expect(await settled(pending)).toEqual(cancelled);
+    await settled(closed.promise);
+    expect(events).toEqual(["start:1", "stop:1"]);
+    runtime.dispose();
+  });
+
+  it("adds a provider that starts late to a page that is already open", async () => {
+    const slow = Promise.withResolvers<void>();
+    const { runtime, events, open } = compose({ start: Effect.promise(() => slow.promise) });
+    await runtime.ready;
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const { session, call } = open();
+    const early = call("notes", notes, 41);
+    await vi.advanceTimersByTimeAsync(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+    expect(await early).toEqual(unavailable);
+    slow.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await call("notes", notes, 41)).toMatchObject({ ok: true, value: { next: 42 } });
+    expect(events).toEqual(["start:1"]);
+    session.dispose();
+    runtime.dispose();
+  });
+
+  it("ends the start of a provider that is withdrawn meanwhile", async () => {
+    const started = Promise.withResolvers<void>();
+    const { runtime, events, closed, open } = compose({
+      start: Effect.suspend(() => {
+        started.resolve();
+        return Effect.never;
+      }),
+    });
+    await runtime.ready;
+    const pending = open().call("notes", notes, 41);
+    await settled(started.promise);
+    runtime.registry.markUnavailable(provider.pluginId);
+    expect(await settled(pending)).toEqual(unavailable);
     await settled(closed.promise);
     expect(events).toEqual(["start:1", "stop:1"]);
     runtime.dispose();
