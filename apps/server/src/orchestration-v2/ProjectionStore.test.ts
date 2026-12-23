@@ -17221,3 +17221,64 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 });
+
+it.effect("keeps provider thread nativeHistory when an update omits it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:native-history-projection");
+    const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+    const thread = makeThread(threadId, now);
+    const created = {
+      id: EventId.make("native-history:created"),
+      type: "thread.created" as const,
+      threadId,
+      occurredAt: now,
+      payload: thread,
+    };
+    yield* store.apply(created);
+    const providerThreadId = ProviderThreadId.make("provider-thread:native-history");
+    const base = makeProviderThread(threadId, providerThreadId, now, {
+      contextUsage: null,
+      nativeMetadata: null,
+      goal: null,
+      pendingBackgroundTasks: [],
+    });
+    let rebuilt = ProjectionStore.emptyProjection(created);
+    const events: Array<ReturnType<typeof providerThreadUpdatedEvent>> = [];
+    const update = (name: string, overrides: Partial<OrchestrationV2ProviderThread>) => {
+      const updatedAt = DateTime.add(now, { seconds: events.length + 1 });
+      const event = providerThreadUpdatedEvent(`native-history:${name}`, {
+        ...base,
+        updatedAt,
+        ...overrides,
+      });
+      events.push(event);
+      return event;
+    };
+    update("set", { nativeHistory: { origin: "old", replacing: "old" } });
+    update("keep", {});
+    update("clear", { nativeHistory: null });
+    update("set-again", { nativeHistory: { origin: "new" } });
+    const expected = [
+      { origin: "old", replacing: "old" },
+      { origin: "old", replacing: "old" },
+      null,
+      { origin: "new" },
+    ];
+    for (const [index, event] of events.entries()) {
+      yield* store.apply(event);
+      rebuilt = ProjectionStore.applyToProjection(rebuilt, event);
+      const stored = (yield* store.getThreadProjection(threadId)).providerThreads.find(
+        (row) => row.id === providerThreadId,
+      );
+      assert.deepEqual(stored?.nativeHistory, expected[index], event.id);
+      assert.deepEqual(
+        rebuilt.providerThreads.find((row) => row.id === providerThreadId)?.nativeHistory,
+        expected[index],
+        event.id,
+      );
+    }
+    const stored = yield* store.getThreadProjection(threadId);
+    assert.deepEqual(rebuilt.providerThreads, stored.providerThreads);
+  }).pipe(Effect.provide(layerTest)),
+);

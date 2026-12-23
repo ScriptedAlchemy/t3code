@@ -117,11 +117,19 @@ export function nativeContextHistory(
   > & { thread: Pick<OrchestrationV2ThreadProjection["thread"], "lineage" | "delegatedFrom"> },
   providerThread: OrchestrationV2ProviderThread,
 ) {
+  // Startup retries and rollback forks retain settled history. An early
+  // replacement snapshot still carries the old origin until start commits.
+  const origin =
+    providerThread.nativeHistory?.replacing === undefined
+      ? providerThread.nativeHistory?.origin
+      : null;
   const settledHandoffs = projection.contextHandoffs.filter(
     (handoff) =>
       handoff.toProviderThreadId === providerThread.id &&
-      handoff.delivery?.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
-      handoff.delivery?.status !== "pending",
+      handoff.delivery !== undefined &&
+      handoff.delivery.status !== "pending" &&
+      (handoff.delivery.nativeThreadId === providerThread.nativeThreadRef?.nativeId ||
+        handoff.delivery.nativeThreadId === origin),
   );
   const deliveredItemIds = new Set(
     settledHandoffs.flatMap((handoff) => handoff.delivery?.itemIds ?? []),

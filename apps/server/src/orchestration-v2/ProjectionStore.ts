@@ -1679,32 +1679,40 @@ export function applyToProjection(
           (session) => session.id !== event.payload.providerSessionId,
         ),
       };
-    case "provider-thread.updated":
+    case "provider-thread.updated": {
+      const previous = base.providerThreads.find((thread) => thread.id === event.payload.id);
+      // Only the server sets `nativeHistory`; an event without it keeps the stored marker.
+      const payload =
+        event.payload.nativeHistory === undefined && previous !== undefined
+          ? {
+              ...event.payload,
+              ...(previous.nativeHistory === undefined
+                ? {}
+                : { nativeHistory: previous.nativeHistory }),
+            }
+          : event.payload;
       return {
         ...base,
         thread:
-          event.payload.appThreadId === base.thread.id &&
+          payload.appThreadId === base.thread.id &&
           canActivateProviderThread(
-            event.payload,
+            payload,
             base.thread.activeProviderThreadId,
             base.providerThreads.find((thread) => thread.id === base.thread.activeProviderThreadId)
               ?.lastRunOrdinal,
-            base.providerThreads.find((thread) => thread.id === event.payload.id),
+            previous,
           )
             ? {
                 ...base.thread,
-                activeProviderThreadId: event.payload.id,
+                activeProviderThreadId: payload.id,
               }
             : base.thread,
         providerThreads: upsertById(
           base.providerThreads,
-          attributePendingBackgroundTasks(
-            event.payload,
-            base.providerThreads.find((thread) => thread.id === event.payload.id),
-            event,
-          ),
+          attributePendingBackgroundTasks(payload, previous, event),
         ),
       };
+    }
     case "provider-turn.updated":
       return {
         ...base,
@@ -4074,7 +4082,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 first_run_ordinal = excluded.first_run_ordinal,
                 last_run_ordinal = excluded.last_run_ordinal,
                 updated_at = excluded.updated_at,
-                payload_json = excluded.payload_json
+                payload_json = CASE
+                  WHEN json_type(excluded.payload_json, '$.nativeHistory') IS NULL
+                    AND json_type(orchestration_v2_projection_provider_threads.payload_json, '$.nativeHistory') IS NOT NULL
+                  THEN json_set(
+                    excluded.payload_json,
+                    '$.nativeHistory',
+                    json(orchestration_v2_projection_provider_threads.payload_json -> '$.nativeHistory')
+                  )
+                  ELSE excluded.payload_json
+                END
             `);
               const threadRow = threadRows[0];
               if (threadRow !== undefined) {
