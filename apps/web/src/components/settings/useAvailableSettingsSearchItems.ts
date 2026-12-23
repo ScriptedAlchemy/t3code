@@ -13,6 +13,7 @@ import { usePeerLinkHosts } from "~/state/peerLinks";
 import { mcpFailuresByEnvironmentAtom } from "~/state/presentation";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
+import { useSettingsPages } from "../plugins/pluginPageSettings";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
 import {
@@ -68,6 +69,12 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const hasPluginSettings = useSettingsPages().length > 0;
+  const hasPlugins =
+    hasPluginSettings ||
+    environments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.pluginCatalog === true,
+    ) === true;
   const tools = useToolsSettingsEnvironments();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
@@ -104,6 +111,7 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    hasPlugins,
     tools,
   });
 }

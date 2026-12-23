@@ -426,6 +426,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const { url, sha256 } = entry;
     const expected = {
       ...entry,
+      keepDisabled: current?.enabled === false,
       changesSource:
         PluginRegistries.releaseSource(record) !==
         PluginRegistries.releaseSource({ ...entry, registryUrl: status.url }),

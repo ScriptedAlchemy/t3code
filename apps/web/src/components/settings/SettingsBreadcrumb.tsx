@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
 
 import {
@@ -5,7 +6,6 @@ import {
   WorkspaceBreadcrumbItem,
   WorkspaceBreadcrumbSeparator,
 } from "../WorkspaceBreadcrumb";
-import { pluginSettingsPagePath, useSettingsPages } from "../plugins/pluginPageSettings";
 import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
 const SETTINGS_LABEL = msg("Settings");
@@ -25,20 +25,27 @@ export function SettingsBreadcrumb({ pathname }: { pathname: string }) {
   const gt = useGT();
   const m = useMessages();
   const sectionLabel = settingsBreadcrumbLabel(pathname);
-  const pluginTitle = useSettingsPages().find(
-    (page) => pathname === pluginSettingsPagePath(page),
-  )?.title;
+  const pluginDetails = pathname.startsWith("/settings/plugins/");
 
   return (
     <WorkspaceBreadcrumb ariaLabel={gt`Settings breadcrumb`}>
-      {sectionLabel || pluginTitle ? (
+      {sectionLabel || pluginDetails ? (
         <>
           <WorkspaceBreadcrumbItem>{m(SETTINGS_LABEL)}</WorkspaceBreadcrumbItem>
           <WorkspaceBreadcrumbSeparator />
         </>
       ) : null}
-      <WorkspaceBreadcrumbItem current className="truncate">
-        {pluginTitle ?? m(sectionLabel ?? SETTINGS_LABEL)}
+      <WorkspaceBreadcrumbItem current={!pluginDetails} className="truncate">
+        {pluginDetails ? (
+          <Link
+            to="/settings/plugins"
+            className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {m(SETTINGS_SECTION_LABELS["/settings/plugins"])}
+          </Link>
+        ) : (
+          m(sectionLabel ?? SETTINGS_LABEL)
+        )}
       </WorkspaceBreadcrumbItem>
     </WorkspaceBreadcrumb>
   );
