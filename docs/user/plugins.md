@@ -29,7 +29,8 @@ their options too.
   plugin saved are kept, but T3 Code forgets what you allowed an app plugin to do. You decide again
   if you reinstall it.
 - **Needs attention** lists app plugins that did not start, or that started after this page loaded.
-  **Try again** starts one without restarting T3 Code.
+  Some need setup on the machine that runs T3 Code. Select **Website** to see what a plugin needs,
+  then restart T3 Code. **Try again** starts one without a restart.
 - **Update** appears when a newer version is available. Updates never install by themselves, and
   a disabled plugin stays disabled.
 - **Files changed** means the source replaced the files of the version you installed. Your copy is
