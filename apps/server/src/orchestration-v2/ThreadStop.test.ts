@@ -4045,3 +4045,140 @@ it.effect("cancelling a task removes its queued follow-ups but not one a person 
     assert.equal(statusOf(newest.delegatedTaskId), "cancelled");
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("cancelling a task leaves another task's message a person owns with that task", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentThreadId = ThreadId.make("thread:other-task-follow-up");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "child");
+    yield* endRun((yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!, "completed");
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("event:other-task-follow-up:original"),
+      type: "subagent.updated",
+      threadId: parentThreadId,
+      occurredAt: now,
+      payload: {
+        ...(yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!,
+        status: "completed",
+        result: "Original result",
+        completedAt: now,
+      },
+    });
+    yield* send(childThreadId, "a person's turn", "start_immediately");
+    const followUp = (text: string) =>
+      orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`follow-up:${text}`),
+          threadId: childThreadId,
+          messageId: MessageId.make(`message:follow-up:${text}`),
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: parentThreadId,
+        })
+        .pipe(
+          Effect.andThen(orchestrator.getThreadProjection(childThreadId)),
+          Effect.map(({ runs }) => runs.at(-1)!),
+        );
+    const cancelled = yield* followUp("disk");
+    const other = yield* followUp("network");
+    assert.isDefined(cancelled.delegatedTaskId);
+    assert.isDefined(other.delegatedTaskId);
+    assert.notEqual(other.delegatedTaskId, cancelled.delegatedTaskId);
+    // A person edits the other task's follow-up, then the parent agent edits it with t3_queue.
+    yield* orchestrator.dispatch({
+      type: "queued-run.edit",
+      commandId: CommandId.make("edit:person"),
+      threadId: childThreadId,
+      runId: other.id,
+      text: "Check only the network",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "queued-run.edit",
+      commandId: CommandId.make("edit:agent"),
+      threadId: childThreadId,
+      runId: other.id,
+      text: "Check only the network, briefly",
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: parentThreadId,
+    });
+
+    yield* orchestrator.cancelDelegatedTask({
+      parentThreadId,
+      taskId: cancelled.delegatedTaskId!,
+      childRunId: cancelled.id,
+      command: {
+        type: "thread.stop",
+        commandId: CommandId.make("cancel:disk"),
+        threadId: childThreadId,
+        stopDelegatedTasks: false,
+      },
+      stopDescendants: () => Effect.void,
+    });
+
+    const { runs } = yield* orchestrator.getThreadProjection(childThreadId);
+    const kept = runs.find(({ id }) => id === other.id);
+    assert.equal(kept?.status, "queued");
+    const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+    const otherTask = subagents.find(({ id }) => id === other.delegatedTaskId);
+    // The other task was not cancelled, so its follow-up must still report to it.
+    assert.equal(kept?.delegatedTaskId, other.delegatedTaskId, `other task: ${otherTask?.status}`);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("cancelling a running task does not end it as never started", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentThreadId = ThreadId.make("thread:running-task-cancel");
+    yield* createWatchingThread(parentThreadId, 1);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const childThreadId = yield* delegate(parentThreadId, "child");
+    const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+    yield* startTurn(childRun);
+    const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+    yield* send(childThreadId, "a person's message", "queue_after_active");
+    const persons = (yield* orchestrator.getThreadProjection(childThreadId)).runs.at(-1)!;
+    assert.equal(persons.status, "queued");
+    assert.isUndefined(persons.delegatedTaskId);
+    yield* orchestrator.dispatch({
+      type: "queued-run.edit",
+      commandId: CommandId.make("edit:agent:persons"),
+      threadId: childThreadId,
+      runId: persons.id,
+      text: "A person's message, reworded by the parent agent",
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: parentThreadId,
+    });
+
+    yield* orchestrator.cancelDelegatedTask({
+      parentThreadId,
+      taskId: task.id,
+      childRunId: childRun.id,
+      command: {
+        type: "thread.stop",
+        commandId: CommandId.make("cancel:running-task"),
+        threadId: childThreadId,
+        stopDelegatedTasks: false,
+      },
+      stopDescendants: () => Effect.void,
+    });
+
+    const cancelled = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+      ({ id }) => id === task.id,
+    );
+    // The task was running; the person's own queued message was never part of it.
+    assert.notEqual(cancelled?.cancelledRunId, persons.id);
+    assert.notMatch(cancelled?.result ?? "", /before it started/);
+  }).pipe(Effect.provide(layerTest)),
+);
