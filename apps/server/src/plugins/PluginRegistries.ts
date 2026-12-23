@@ -350,7 +350,10 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
     readCached(
       url,
       refresh,
-      Effect.map(fetchRegistry(url), (registry) => ({ registry })),
+      Effect.map(fetchRegistry(url), (registry) => ({
+        registry,
+        ...(registry.problem === undefined ? {} : { problem: registry.problem }),
+      })),
     );
 
   const listed = (registry: PluginRegistry | undefined): ReadonlyArray<ListedPlugin> =>
@@ -415,7 +418,9 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   const readNow = Effect.fn("PluginRegistries.readNow")(function* (url: string) {
     const href = yield* normalizeUrl(url);
     const { registry, problem } = yield* readUrl(href, true);
-    if (!registry || problem !== undefined) return yield* fail(problem ?? "Cannot read registry.");
+    if (!registry || problem !== registry.problem) {
+      return yield* fail(problem ?? "Cannot read registry.");
+    }
     return { href, registry };
   });
 
