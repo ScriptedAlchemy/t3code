@@ -617,6 +617,19 @@ It covers approvals, a missing plugin and its return, in both plugin orders. It 
 
 A killed process is not a power loss. Provider workers stay off and the check ends runs itself, so it proves nothing about live delivery. The check sets the host clock to reach a lease's expiry, so it does not measure real waiting.
 
+### Wait for every project's worker
+
+A worker sees only its own project. When one has to hear from the others first, for example before it takes something they share, wait for `projectsStarted` in its `run`:
+
+```ts
+const { projectsStarted } = yield * FeatureProjectWorker;
+if (projectsStarted) yield * projectsStarted;
+```
+
+It succeeds once this plugin's workers have begun for every project T3 had at start-up. Archived projects count for a worker that declares `includeArchived`. Projects T3 will not start are not waited for, and projects added later do not reopen the wait. "Begun" means the worker's `run` is under way, not that it has finished reading its data. A worker that began and then failed counts as begun. Let each worker report its own readiness after that.
+
+It fails with `unavailable` when a worker could not begin after all its attempts, or when start-up failed or ended. Then not everyone is there, and T3 does not say who is missing. An older host has no such member, so keep a fallback.
+
 ### Project worker evidence
 
 Workers that declare canonical project evidence can read inactive threads without a client opening them. T3 owns the transcripts, thread relationships and linked pull requests. Keep source references in derived indexes and hydrate through scoped host reads. A move or deletion invalidates evidence selected through the old project. Use the query page’s whole-thread revision when reading all chunks of a record.
