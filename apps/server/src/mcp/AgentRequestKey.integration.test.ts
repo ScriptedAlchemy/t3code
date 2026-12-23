@@ -189,7 +189,9 @@ const setup = Effect.fn("setup")(function* () {
         arguments: {
           ...(tool === "t3_thread_launch"
             ? { projectId, title: "Launched", modelSelection }
-            : { threadId }),
+            : tool.startsWith("t3_thread_")
+              ? { threadId }
+              : {}),
           clientRequestId: "key",
           ...args,
         },
@@ -217,7 +219,7 @@ const setup = Effect.fn("setup")(function* () {
       .pipe(Effect.map(({ messages }) => messages.map((message) => message.text)));
   /** Leaves what `ProjectionMaintenance` keeps of a thread: its creation and its newest event. */
   const forget = (id: ThreadId = threadId) =>
-    uiRename("unrelated", id).pipe(
+    uiRename(`unrelated:${id}`, id).pipe(
       Effect.andThen(
         sql`DELETE FROM orchestration_events
           WHERE stream_id = ${id} AND event_type <> 'thread.created' AND sequence < (
@@ -458,6 +460,78 @@ describe("an agent's request key", () => {
       assert.equal((yield* state).runs.at(-1)!.status, "starting");
       // Another thread's agent, or a client, never shares these keys.
       accepted(yield* call("t3_thread_send", { message: "From a client" }, client));
+    }).pipe(Effect.provide(makeLayer())),
+  );
+});
+
+describe("a request key for delegated work, secrets and links", () => {
+  const session1 = threadAgent("session-1");
+  const session2 = threadAgent("session-2");
+
+  it.effect("delegate_task starts one task per key, across a restart and forgotten events", () =>
+    Effect.gen(function* () {
+      const { orchestrator, call, forget } = yield* setup();
+      const delegate = (task: string, scope = session1) => call("delegate_task", { task }, scope);
+      const first = yield* delegate("First");
+      accepted(first);
+      refused(yield* delegate("Second"), different);
+      assert.equal((yield* delegate("First")).value.taskId, first.value.taskId);
+      assert.equal((yield* delegate("First", session2)).value.taskId, first.value.taskId);
+      refused(yield* delegate("Second", session2), different);
+      yield* forget(callerId);
+      const late = yield* delegate("First");
+      accepted(late);
+      assert.equal(late.value.taskId, first.value.taskId);
+      const { subagents } = yield* orchestrator.getThreadProjection(callerId);
+      assert.deepEqual(
+        subagents.map((task) => task.prompt),
+        ["First"],
+      );
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("create_threads starts one thread per key and position", () =>
+    Effect.gen(function* () {
+      const { orchestrator, call, forget, textsOf } = yield* setup();
+      const create = (prompts: ReadonlyArray<string>, scope = session1) =>
+        call("create_threads", { threads: prompts.map((prompt) => ({ prompt })) }, scope);
+      const ids = (outcome: { readonly value: Record<string, unknown> }) =>
+        (outcome.value.threads as ReadonlyArray<{ readonly threadId: ThreadId }>).map(
+          (thread) => thread.threadId,
+        );
+      const first = yield* create(["One", "Two"]);
+      accepted(first);
+      refused(yield* create(["Other", "Two"]), different);
+      refused(yield* create(["One", "Other", "Three"]), different);
+      refused(yield* call("create_threads", { threads: [{}] }, session1), different);
+      assert.deepEqual(ids(yield* create(["One", "Two"])), ids(first));
+      assert.deepEqual(ids(yield* create(["One", "Two"], session2)), ids(first));
+      for (const id of ids(first)) yield* forget(id);
+      const late = yield* create(["One", "Two"]);
+      accepted(late);
+      assert.deepEqual(ids(late), ids(first));
+      assert.deepEqual(yield* textsOf(ids(first)[0]!), ["One"]);
+      assert.deepEqual(yield* textsOf(ids(first)[1]!), ["Two"]);
+      const threads = yield* orchestrator.getShellSnapshot();
+      assert.lengthOf(threads.threads, 4);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("task_cancel never says a task was cancelled when its key stopped another", () =>
+    Effect.gen(function* () {
+      const { orchestrator, call } = yield* setup();
+      const start = (task: string) =>
+        call("delegate_task", { task, clientRequestId: task }, session1);
+      const one = (yield* start("One")).value.taskId;
+      const two = (yield* start("Two")).value.taskId;
+      const cancel = (taskId: unknown) => call("task_cancel", { taskId }, session1);
+      accepted(yield* cancel(one));
+      const other = yield* cancel(two);
+      const task = (yield* orchestrator.getThreadProjection(callerId)).subagents.find(
+        ({ id }) => id === two,
+      )!;
+      const run = (yield* orchestrator.getThreadProjection(task.childThreadId!)).runs[0]!;
+      assert.isTrue(other.failed || run.status === "interrupted", other.text);
     }).pipe(Effect.provide(makeLayer())),
   );
 });

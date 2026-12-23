@@ -83,6 +83,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
   type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import * as ModelEvaluations from "../modelEvaluations/ModelEvaluations.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -350,6 +351,20 @@ function agentStopReason(reason: string | undefined): string {
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** Refuses a key whose first request is not known to have asked for this one. */
+const requestKeyReused = (
+  commandId = CommandId.make("request-key"),
+  firstRequest: ThreadManagementService.ThreadManagementRequestKeyReusedError["firstRequest"] = "different",
+) =>
+  Effect.fail(
+    threadManagementFailure(
+      new ThreadManagementService.ThreadManagementRequestKeyReusedError({
+        commandId,
+        firstRequest,
+      }),
+    ),
+  );
 
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
   return {
@@ -3448,7 +3463,7 @@ const make = Effect.gen(function* () {
       const providers = yield* loadProviders;
       const key = yield* requestKey(input.clientRequestId);
       const commandId = stableCommandId({
-        scope,
+        scope: retryOwner(scope),
         requestKey: key,
         operation: "delegate-task",
       });
@@ -3602,14 +3617,28 @@ const make = Effect.gen(function* () {
               stored.event.type === "subagent.updated" &&
               stored.event.payload.origin === "app_owned",
           );
-          if (taskEvent?.event.type !== "subagent.updated") {
+          const started =
+            taskEvent?.event.type === "subagent.updated" ? taskEvent.event.payload : undefined;
+          if (result.replayed === true) {
+            // Maintenance can drop the first call's events. The task itself keeps what it was asked.
+            const taskId = started?.id ?? IdAllocator.derive.delegatedTaskNode({ commandId });
+            const task =
+              started ??
+              (yield* loadTasks(scope.thread.threadId, [taskId])).find(({ id }) => id === taskId);
+            if (task?.prompt !== taskPrompt(input)) return yield* requestKeyReused(commandId);
+            if (started === undefined)
+              return yield* input.mode === "wait"
+                ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
+                : restore(readTask(scope, taskId, false, true));
+          }
+          if (started === undefined) {
             return yield* failure(
               "orchestration_error",
               "Delegated task command did not produce a task projection.",
             );
           }
-          const taskId = taskEvent.event.payload.id;
-          const childThreadId = taskEvent.event.payload.childThreadId;
+          const taskId = started.id;
+          const childThreadId = started.childThreadId;
           const childRunEvent = result.storedEvents.find(
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
@@ -3873,23 +3902,24 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
+        const owner = retryOwner(scope);
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
             Effect.gen(function* () {
               const commandId = stableCommandId({
-                scope,
+                scope: owner,
                 requestKey: key,
                 operation: "create-thread",
                 index,
               });
               const threadId = stableThreadId({
-                scope,
+                scope: owner,
                 requestKey: key,
                 index,
               });
               const messageCommandId = stableCommandId({
-                scope,
+                scope: owner,
                 requestKey: key,
                 operation: "dispatch-thread",
                 index,
@@ -3940,7 +3970,7 @@ const make = Effect.gen(function* () {
                   : {
                       senderThreadId: scope.thread.threadId,
                       messageId: stableMessageId({
-                        scope,
+                        scope: owner,
                         requestKey: key,
                         index,
                       }),
@@ -3982,14 +4012,37 @@ const make = Effect.gen(function* () {
               const resolvedModelSelection = (yield* threadManagement
                 .getThreadRecords(threadId, [])
                 .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
-              // A replayed creation that carried no prompt has no run yet.
+              const createdRun = created.storedEvents.some(
+                ({ event }) => event.type === "run.created",
+              );
+              const first = ThreadManagementService.acceptedMessage(created.storedEvents);
+              // Maintenance can drop the events of a thread whose prompt was sent long ago.
+              const sent =
+                created.replayed === true && !createdRun && initialMessage !== undefined
+                  ? (yield* threadManagement
+                      .getThreadRecords(threadId, ["messages"], {
+                        messageIds: [initialMessage.messageId],
+                      })
+                      .pipe(Effect.mapError(threadManagementFailure))).messages.find(
+                      ({ id }) => id === initialMessage.messageId,
+                    )
+                  : undefined;
+              const original = first ?? sent;
               if (
-                initialMessage !== undefined &&
-                !created.storedEvents.some(({ event }) => event.type === "run.created")
-              ) {
+                created.replayed === true &&
+                original !== undefined &&
+                (initialMessage === undefined ||
+                  !ThreadManagementService.sameSend(original, initialMessage))
+              )
+                return yield* requestKeyReused(
+                  commandId,
+                  first === undefined ? "unknown" : "different",
+                );
+              // A replayed creation that carried no prompt has no run yet.
+              if (initialMessage !== undefined && !createdRun && sent === undefined) {
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-                yield* threadManagement
+                const dispatched = yield* threadManagement
                   .dispatch({
                     ...initialMessage,
                     type: "message.dispatch",
@@ -4029,6 +4082,13 @@ const make = Effect.gen(function* () {
                       ),
                     ),
                   );
+                const accepted = ThreadManagementService.acceptedMessage(dispatched.storedEvents);
+                if (
+                  dispatched.replayed === true &&
+                  (accepted === undefined ||
+                    !ThreadManagementService.sameSend(accepted, initialMessage))
+                )
+                  return yield* requestKeyReused(messageCommandId);
               }
               const projection = yield* loadThreadRecords(threadId, ["runs"]);
               const run = projection.runs.at(-1);
@@ -4036,7 +4096,7 @@ const make = Effect.gen(function* () {
                 .dispatch({
                   type: "thread.created.record",
                   commandId: stableCommandId({
-                    scope,
+                    scope: owner,
                     requestKey: key,
                     operation: "record-created-thread",
                     index,
