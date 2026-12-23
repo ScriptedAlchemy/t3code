@@ -57,6 +57,7 @@ const { values } = NodeUtil.parseArgs({
   allowNegative: true,
   options: {
     executable: { type: "string" },
+    // The packaging workflow knows when the mounted Intel app runs on Apple silicon.
     rosetta: { type: "boolean", default: false },
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
@@ -85,7 +86,7 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--rosetta] [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
       "--isolated gives the app a mock keychain and a temporary home. This is the default on macOS and outside CI. A test build using the login keychain can block on a macOS password prompt. --no-isolated tests the real keychain. The installed and remote provider fixtures are always isolated.",
   );
 const installedFixture = values["installed-provider-fixture"];
