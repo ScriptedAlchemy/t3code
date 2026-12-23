@@ -92,6 +92,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
@@ -643,7 +644,10 @@ it.effect("advertises legacy code methods according to each connection's permiss
         }),
       ),
       Layer.merge(
-        overrideService(FeatureRuntime.FeatureRuntime, { distributionThreadPolicyDefault }),
+        overrideService(FeatureRuntime.FeatureRuntime, {
+          distributionThreadPolicyDefault,
+          distributionThreadPolicyDefaultAvailable: Effect.succeed(false),
+        }),
       ),
     );
     const read = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
@@ -661,6 +665,7 @@ it.effect("advertises legacy code methods according to each connection's permiss
     const full = yield* read([AuthOrchestrationReadScope, AuthFilesystemReadScope]);
     assert.include(full.environment.capabilities, { ...legacy, projectCodeFileHistory: true });
     assert.deepEqual(full.distributionThreadPolicyDefault, distributionThreadPolicyDefault);
+    assert.isFalse(full.distributionThreadPolicyDefaultAvailable);
     assert.include((yield* read([AuthOrchestrationReadScope])).environment.capabilities, {
       projectCode: false,
       projectCodeFreshness: false,
@@ -671,6 +676,72 @@ it.effect("advertises legacy code methods according to each connection's permiss
       projectCodeFileHistory: true,
     });
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect(
+  "tells a connected client when the distribution's default starts, fails or recovers",
+  () =>
+    Effect.gen(function* () {
+      const plugin = {
+        pluginId: "example/review",
+        releaseId: "review-v1",
+        hostApiVersion: "1",
+        operations: [],
+        available: false,
+      };
+      const catalog = yield* SubscriptionRef.make<
+        FeatureRuntime.FeatureRuntime["Service"]["catalog"]
+      >([plugin]);
+      const available = yield* Ref.make<boolean | undefined>(undefined);
+      const stale = yield* Ref.make(true);
+      const reread = yield* Deferred.make<void>();
+      const services = Layer.merge(
+        layerServerConfigRpcServices("late-default"),
+        overrideService(FeatureRuntime.FeatureRuntime, {
+          catalog: yield* SubscriptionRef.get(catalog),
+          catalogChanges: SubscriptionRef.changes(catalog),
+          // The snapshot reads an answer that goes stale before it reads the catalog.
+          distributionThreadPolicyDefaultAvailable: Ref.getAndSet(stale, false).pipe(
+            Effect.flatMap((first) =>
+              first
+                ? Effect.succeed(false)
+                : Ref.get(available).pipe(Effect.tap(() => Deferred.succeed(reread, undefined))),
+            ),
+          ),
+        }),
+      );
+      const scopes = [AuthOrchestrationReadScope];
+      const client = yield* RpcTest.makeClient(pickWsRpcs([WS_METHODS.subscribeServerConfig])).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("late-default", scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+      const seen = yield* Queue.unbounded<{ readonly sent: boolean; readonly value?: boolean }>();
+      yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
+        Stream.runForEach((event) => {
+          if (event.type !== "snapshot") return Effect.void;
+          const value = event.config.distributionThreadPolicyDefaultAvailable;
+          return Queue.offer(seen, value === undefined ? { sent: false } : { sent: true, value });
+        }),
+        Effect.forkScoped,
+      );
+      const change = (value: boolean | undefined) =>
+        Ref.set(available, value).pipe(
+          Effect.andThen(SubscriptionRef.set(catalog, [{ ...plugin, available: value === true }])),
+        );
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
+      yield* Deferred.await(reread);
+      yield* change(false);
+      assert.deepEqual(yield* Queue.take(seen), { sent: false });
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: false });
+      yield* change(undefined);
+      assert.deepEqual(yield* Queue.take(seen), { sent: false });
+      yield* change(true);
+      assert.deepEqual(yield* Queue.take(seen), { sent: true, value: true });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
 it.effect("only a session that can run tasks changes the policy new threads inherit", () =>

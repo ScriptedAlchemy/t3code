@@ -3658,7 +3658,21 @@
   "0a4087a49999bc9d": "Integrierter Chat",
   "a7cf1b9a8ae7570b": "Startet neue Threads als normale Chats.",
   "e924b08b4c9577cc": "Standard der Distribution",
-  "d491007c7a99a079": "Standard der Distribution (von diesem Server nicht deklariert)",
+  "245d86d821ce389b": [
+    "Der Standard der Distribution kann hier nicht ausgeführt werden: ",
+    ["environments"],
+    ". Neue Threads, die ihn verwenden, werden dort abgelehnt."
+  ],
+  "f4e0ab0625ab5237": [
+    "Hier ist kein Standard der Distribution deklariert: ",
+    ["environments"],
+    ". Neue Threads, die ihn verwenden, werden dort abgelehnt."
+  ],
+  "c16414475330f80b": [
+    "Es ist nicht bekannt, ob hier ein Standard der Distribution deklariert ist: ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Startet",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " in ", ["elapsed"]],

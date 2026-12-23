@@ -3587,7 +3587,21 @@
   "0a4087a49999bc9d": "Inbyggd chatt",
   "a7cf1b9a8ae7570b": "Startar nya trådar som vanliga chattar.",
   "e924b08b4c9577cc": "Distributionens standard",
-  "d491007c7a99a079": "Distributionens standard (inte deklarerad av den här servern)",
+  "245d86d821ce389b": [
+    "Distributionens standard kan inte köras på ",
+    ["environments"],
+    ". Nya trådar som använder den nekas där."
+  ],
+  "f4e0ab0625ab5237": [
+    "Ingen standard från distributionen är deklarerad på ",
+    ["environments"],
+    ". Nya trådar som använder den nekas där."
+  ],
+  "c16414475330f80b": [
+    "Det är inte känt om någon standard från distributionen är deklarerad på ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Startar",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " på ", ["elapsed"]],

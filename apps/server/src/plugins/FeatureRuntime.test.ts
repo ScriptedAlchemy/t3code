@@ -325,6 +325,7 @@ describe("feature activation and operations", () => {
           [release.pluginId, true],
         ]);
         expect(runtime.distributionThreadPolicyDefault).toEqual(kind);
+        expect(yield* runtime.distributionThreadPolicyDefaultAvailable).toBe(false);
         const inherited = yield* registry.resolveDistributionDefault.pipe(Effect.flip);
         expect(inherited.reason).toBe("unavailable");
         const chat = yield* registry.resolve(BUILTIN_CHAT_POLICY_BINDING);
@@ -1370,6 +1371,153 @@ describe("feature activation and operations", () => {
       ]);
     }).pipe(Effect.scoped),
   );
+
+  describe("whether the distribution's default thread type can run", () => {
+    const builtin = { type: "builtin", localId: "chat", contractVersion: "1" } as const;
+    const declaration = {
+      localId: "review",
+      contractVersion: "1",
+      configVersion: 1,
+      routing: builtin,
+      continuation: builtin,
+    };
+    const kindRelease = {
+      ...release,
+      format: 29,
+      operations: [],
+      contributions: [],
+      artifacts: { node: release.artifacts.node },
+      threadKinds: [declaration],
+    } satisfies FeaturePluginRelease;
+    const defaultThreadPolicySelection = {
+      kind: { pluginId: release.pluginId, localId: declaration.localId, contractVersion: "1" },
+      configVersion: 1,
+      config: {},
+    };
+    const loadKind = (activate: Effect.Effect<ReadonlyArray<FeatureOperationHandler>>) => ({
+      featurePlugin: {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "node",
+        activate,
+        threadKinds: [{ declaration, config: Schema.Struct({}) }],
+      },
+    });
+    const start = (
+      load: FeatureRemoteLoader,
+      plugins: ReadonlyArray<FeaturePluginRelease> = [kindRelease],
+    ) =>
+      Layer.build(
+        fixture({
+          load,
+          selected: {
+            format: 2,
+            plugins: plugins.map((entry) => ({ enabled: true, release: entry })),
+            defaultThreadPolicySelection,
+          },
+        }).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer)),
+      ).pipe(
+        Effect.map((context) => ({
+          runtime: Context.get(context, FeatureRuntime),
+          /** What a new thread that uses the default gets. */
+          newThread: Context.get(
+            context,
+            ThreadPolicyRegistry.ThreadPolicyRegistry,
+          ).resolveDistributionDefault.pipe(
+            Effect.match({ onSuccess: () => "created", onFailure: ({ reason }) => reason }),
+          ),
+        })),
+      );
+
+    it.effect("is unknown during a slow start, then true without a restart", () =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const activation = Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(resume)),
+          Effect.as([]),
+        );
+        const fiber = yield* Effect.forkChild(start(() => Promise.resolve(loadKind(activation))));
+        yield* Deferred.await(started);
+        yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+        const { runtime, newThread } = yield* Fiber.join(fiber);
+        expect(yield* runtime.distributionThreadPolicyDefaultAvailable).toBeUndefined();
+        expect(yield* newThread).toBe("unavailable");
+        yield* Deferred.succeed(resume, undefined);
+        yield* catalogWhere(runtime, ({ available }) => available);
+        expect(yield* runtime.distributionThreadPolicyDefaultAvailable).toBe(true);
+        expect(yield* newThread).toBe("created");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("is false after a failure, unknown during a retry, then true", () =>
+      Effect.gen(function* () {
+        const resume = yield* Deferred.make<void>();
+        let attempts = 0;
+        const activation = Effect.suspend(() =>
+          ++attempts === 1
+            ? Effect.die("Fixture failure")
+            : Deferred.await(resume).pipe(Effect.as([])),
+        );
+        const { runtime, newThread } = yield* start(() => Promise.resolve(loadKind(activation)));
+        yield* catalogWhere(runtime, ({ startup }) => startup?.canRetry === true);
+        expect(yield* runtime.distributionThreadPolicyDefaultAvailable).toBe(false);
+        expect(yield* newThread).toBe("unavailable");
+        expect(yield* runtime.retry(release.pluginId)).toBe("started");
+        expect(yield* runtime.distributionThreadPolicyDefaultAvailable).toBeUndefined();
+        yield* Deferred.succeed(resume, undefined);
+        yield* catalogWhere(runtime, ({ available }) => available);
+        expect(yield* runtime.distributionThreadPolicyDefaultAvailable).toBe(true);
+        expect(yield* newThread).toBe("created");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("is unknown while a needed plugin starts, and false once that one fails", () =>
+      Effect.gen(function* () {
+        const token = {
+          id: "test/counter",
+          version: "1",
+          scope: "project",
+          target: "node",
+        } as const;
+        const { threadKinds: _threadKinds, ...plain } = kindRelease;
+        const provider = {
+          ...plain,
+          pluginId: "example/provider",
+          providedServices: [{ localId: "counter", token }],
+        } satisfies FeaturePluginRelease;
+        const consumer = {
+          ...kindRelease,
+          requiredServices: [{ localId: "counter", token, providers: [provider.pluginId] }],
+        } satisfies FeaturePluginRelease;
+        const loading = yield* Deferred.make<void>();
+        const held = Promise.withResolvers<never>();
+        const fiber = yield* Effect.forkChild(
+          start(
+            ({ pluginId }) => {
+              if (pluginId === release.pluginId)
+                return Promise.resolve(loadKind(Effect.succeed([])));
+              Deferred.doneUnsafe(loading, Effect.void);
+              return held.promise;
+            },
+            [provider, consumer],
+          ),
+        );
+        yield* Deferred.await(loading);
+        yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+        const { runtime } = yield* Fiber.join(fiber);
+        expect(runtime.catalog.map(({ startup }) => startup?.status)).toEqual([
+          "starting",
+          "waiting",
+        ]);
+        expect(yield* runtime.distributionThreadPolicyDefaultAvailable).toBeUndefined();
+        held.reject(new Error("Fixture offline"));
+        yield* catalogWhere(runtime, ({ startup }) => startup?.status === "failed");
+        expect(yield* runtime.distributionThreadPolicyDefaultAvailable).toBe(false);
+      }).pipe(Effect.scoped),
+    );
+  });
 
   it.effect("stops a stuck plugin at the limit and starts it again only when asked", () =>
     Effect.gen(function* () {

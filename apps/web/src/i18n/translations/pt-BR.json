@@ -3618,7 +3618,21 @@
   "0a4087a49999bc9d": "Chat integrado",
   "a7cf1b9a8ae7570b": "Inicia novas threads como chats comuns.",
   "e924b08b4c9577cc": "Padrão da distribuição",
-  "d491007c7a99a079": "Padrão da distribuição (não declarado por este servidor)",
+  "245d86d821ce389b": [
+    "O padrão da distribuição não pode ser executado em ",
+    ["environments"],
+    ". Novas threads que o usam são recusadas lá."
+  ],
+  "f4e0ab0625ab5237": [
+    "Nenhum padrão da distribuição está declarado em ",
+    ["environments"],
+    ". Novas threads que o usam são recusadas lá."
+  ],
+  "c16414475330f80b": [
+    "Não se sabe se há um padrão da distribuição declarado em ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Iniciando",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " em ", ["elapsed"]],
