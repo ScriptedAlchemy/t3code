@@ -227,15 +227,11 @@ function PluginSummary({
                   {installed.enabled ? gt`Disable` : gt`Enable`}
                 </Button>
               </>
-            ) : (
-              <Button
-                size="sm"
-                disabled={locked || !available || available.problem !== undefined}
-                onClick={() => actions.install(plugin)}
-              >
+            ) : available && available.problem === undefined ? (
+              <Button size="sm" disabled={locked} onClick={() => actions.install(plugin)}>
                 {installing ? gt`Installing…` : gt({ context: "verb, installs a plugin" })`Install`}
               </Button>
-            )}
+            ) : null}
           </div>
         ) : null}
       </div>
