@@ -75,8 +75,10 @@ export interface FeatureProjectWorktree {
   readonly repositoryId: string;
   /** The checkout's folder name, for display. */
   readonly name: string;
-  /** Null when HEAD is detached. */
+  /** Null when HEAD is detached, or branchUnknown is set. */
   readonly branch: string | null;
+  /** Git could not determine the branch. The worktree list is partial. */
+  readonly branchUnknown?: true;
   /** Null before the first commit. */
   readonly head: string | null;
 }

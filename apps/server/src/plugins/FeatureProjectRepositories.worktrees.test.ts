@@ -8,6 +8,7 @@ import {
   ProjectId,
   SourceControlProviderKind,
   ThreadId,
+  VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -527,6 +528,86 @@ const replaceListing = (
     ),
     Layer.provideMerge(dependencies),
   );
+
+it.live.each(["separate", "linked", "submodule"] as const)(
+  "finds the used worktree of a hidden %s repository without listing siblings",
+  (mode) =>
+    Effect.gen(function* () {
+      const { at, root, fs, names } = yield* fixture;
+      const hidden = at("primary", "theirs");
+      const source = at("other");
+      yield* init(source);
+      if (mode === "linked") {
+        yield* git(source, "worktree", "add", "-b", "linked", hidden);
+      } else if (mode === "submodule") {
+        yield* git(root, "-c", "protocol.file.allow=always", "submodule", "add", source, "theirs");
+      } else {
+        yield* fs.makeDirectory(hidden);
+        yield* git(hidden, "init", "--template=", "--separate-git-dir", at("store"));
+        yield* git(hidden, "config", "core.worktree", hidden);
+        yield* commit(hidden);
+      }
+      for (const name of ["mine", "unused"])
+        yield* git(hidden, "worktree", "add", "-b", name, at(name));
+      const project = yield* makeProject(
+        root,
+        [],
+        primaryProjectId,
+        mode === "linked" ? [] : [hidden],
+      );
+      yield* makeProject(hidden, [], otherProjectId);
+      yield* threadReads(primaryProjectId, root, at("mine"));
+      expect(yield* names(project)).toMatchObject({ names: ["mine"], partial: false });
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.live.each(["branch", "checkout"] as const)("marks a timeout resolving a used %s", (mode) =>
+  Effect.gen(function* () {
+    const vcs = yield* VcsProcess.VcsProcess;
+    const { at, root } = yield* fixture;
+    const hidden = at("primary", "theirs");
+    yield* init(hidden);
+    yield* git(hidden, "worktree", "add", "-b", "topic", at("mine"));
+    const project = yield* makeProject(root, [], primaryProjectId, [hidden]);
+    yield* makeProject(hidden, [], otherProjectId);
+    yield* threadReads(primaryProjectId, root, at("mine"));
+    const scoped = yield* FeatureProjectRepositories.FeatureProjectRepositories.pipe(
+      Effect.provide(
+        Layer.fresh(FeatureProjectRepositories.layer).pipe(
+          Layer.provide(
+            Layer.succeed(
+              VcsProcess.VcsProcess,
+              VcsProcess.VcsProcess.of({
+                run: (input) => {
+                  if (input.cwd !== at("mine")) return vcs.run(input);
+                  if (
+                    mode === "checkout" &&
+                    input.operation === "CheckoutOwnership.resolveCheckout"
+                  )
+                    return Effect.never;
+                  if (mode === "branch" && input.args.includes("symbolic-ref"))
+                    return Effect.fail(
+                      new VcsProcessTimeoutError({
+                        cwd: input.cwd,
+                        operation: input.operation,
+                        command: "git",
+                        timeoutMs: 500,
+                      }),
+                    );
+                  return vcs.run(input);
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    const result = yield* scoped.projectWorktrees(project);
+    expect(result.partial).toBe(true);
+    if (mode === "branch")
+      expect(result.worktrees).toMatchObject([{ name: "mine", branch: null, branchUnknown: true }]);
+  }).pipe(Effect.provide(testLayer)),
+);
 
 it.live("never asks Git to list an unrelated hidden repository", () =>
   Effect.gen(function* () {

@@ -290,12 +290,12 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
             }
           }
         }
-        return linked;
+        return { linked, partial: remaining <= 0 };
       },
       catch: asUnavailable,
     }).pipe(
       Effect.timeout("250 millis"),
-      Effect.orElseSucceed(() => []),
+      Effect.orElseSucceed(() => ({ linked: [], partial: true })),
     );
 
   return { capture, verify, list, enclosingRepository, taskCheckouts };

@@ -132,6 +132,23 @@ const make = Effect.gen(function* () {
     return path.resolve(path.dirname(file), content.slice(prefix.length));
   });
 
+  // This locates a candidate only. Before using a match, prove the checkout in both directions.
+  const locateCheckout = Effect.fn("CheckoutOwnership.locateCheckout")(function* (folder: string) {
+    const root = yield* directory(folder);
+    const dotGit = path.join(root.path, ".git");
+    const stat = yield* fs.lstat(dotGit).pipe(Effect.mapError(asUnavailable));
+    if (stat.type === "Directory") {
+      const common = yield* directory(dotGit);
+      return { root, common, gitDirectory: common };
+    }
+    const gitDirectory = yield* directory(yield* readLink(dotGit, "gitdir: "));
+    const link = path.join(gitDirectory.path, "commondir");
+    const common = (yield* fs.exists(link).pipe(Effect.mapError(asUnavailable)))
+      ? yield* directory(yield* readLink(link))
+      : gitDirectory;
+    return { root, common, gitDirectory };
+  });
+
   /**
    * Resolves a listed worktree only when both sides agree: the checkout names an admin folder of
    * this repository, and that folder names the checkout back. Files are read directly because a
@@ -288,6 +305,7 @@ const make = Effect.gen(function* () {
 
   return {
     directory,
+    locateCheckout,
     resolveCheckout,
     resolveLinkedWorktree,
     requireOwnRepository,

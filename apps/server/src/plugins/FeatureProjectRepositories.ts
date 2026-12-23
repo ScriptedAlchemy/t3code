@@ -49,6 +49,7 @@ interface ThreadRepository extends Repository {
 interface ProjectWorktree extends Repository {
   readonly repositoryId: string;
   readonly branch: string | null;
+  readonly branchUnknown?: true;
   readonly head: string | null;
 }
 
@@ -177,6 +178,7 @@ const hash = (value: ReadonlyArray<string>) =>
 interface WorktreeCandidate {
   readonly path: string;
   readonly branch: string | null;
+  readonly branchUnknown?: true;
   readonly head: string | null;
 }
 
@@ -240,6 +242,7 @@ const make = Effect.gen(function* () {
 
   const {
     directory,
+    locateCheckout,
     resolveCheckout,
     resolveLinkedWorktree,
     requireOwnRepository,
@@ -523,7 +526,14 @@ const make = Effect.gen(function* () {
     const withheldCount = [...new Set([...owners.keys(), ...followers.keys()])].filter(
       startsAt,
     ).length;
-    return { contains, usesWorktree, identityOf, startsAt, withheldCount };
+    const nestedClaims = [...roots, ...tracked].flatMap(({ projectId, root }) =>
+      projectId !== project.projectId &&
+      reachable(root) &&
+      spelling(root).startsWith(workspace + path.sep)
+        ? [root]
+        : [],
+    );
+    return { contains, usesWorktree, identityOf, startsAt, withheldCount, nestedClaims };
   });
 
   const repositorySources = Effect.fn("FeatureProjectRepositories.repositorySources")(function* (
@@ -717,6 +727,7 @@ const make = Effect.gen(function* () {
       readonly primaryOnly?: boolean;
       readonly enclosing?: boolean;
       readonly select?: string;
+      readonly worktrees?: boolean;
     } = {},
   ) {
     if (!path.isAbsolute(project.workspaceRoot) || project.deletedAt !== null)
@@ -729,6 +740,17 @@ const make = Effect.gen(function* () {
           sources.map(({ original }) => original),
         )
       : undefined;
+    // Discovery excludes Git files (links, separate stores and submodules). Their owners
+    // can still supply the source of a worktree this project uses, never a repository grant.
+    if (options.worktrees && others) {
+      const listed = new Set(sources.map(({ original }) => original));
+      for (const original of new Set(others.nestedClaims)) {
+        if (listed.has(original)) continue;
+        const stat = yield* fs.lstat(path.join(original, ".git")).pipe(Effect.option);
+        if (Option.isSome(stat) && stat.value.type === "File")
+          sources.push({ original, name: "", primary: false, discovered: true, stale: true });
+      }
+    }
     // Decide every candidate before starting Git. A hidden repository must never occupy a Git
     // permit, set an error flag, or displace a visible discovery from the bounded list.
     const candidates = yield* Effect.forEach(
@@ -750,7 +772,11 @@ const make = Effect.gen(function* () {
       project.trackedFolders.filter((folder) => !folder.discovered).length;
     const selected = candidates
       .filter(({ entry, identity, foreign }) =>
-        entry.stale ? !identity && !foreign : !entry.discovered || foreign || remaining-- > 0,
+        entry.stale
+          ? foreign
+            ? options.worktrees
+            : !identity
+          : !entry.discovered || foreign || remaining-- > 0,
       )
       .filter(
         ({ entry }) =>
@@ -940,7 +966,8 @@ const make = Effect.gen(function* () {
     const restricted = access.visible.flatMap(({ key, source, restricted }) =>
       source && restricted ? [{ key, source }] : [],
     );
-    if (!restricted.length && !access.hidden.length) return [];
+    const empty = { rows: [], partial: false };
+    if (!restricted.length && !access.hidden.length) return empty;
     const tasks = yield* taskFolders
       .forProject(project.projectId)
       .pipe(Effect.mapError(asUnavailable));
@@ -956,26 +983,22 @@ const make = Effect.gen(function* () {
       ),
     );
     const paths = new Set([
-      ...nested,
+      ...nested.linked,
       ...tasks.flatMap((task) => [
         task.projectPath,
         ...task.repositories.map(({ worktreePath }) => worktreePath),
       ]),
       ...threads.map(({ worktreePath }) => worktreePath),
     ]);
-    if (!paths.size) return [];
+    let partial = nested.partial;
+    if (!paths.size) return { rows: [], partial };
     const hidden = yield* Effect.forEach(
       access.hidden,
       Effect.fnUntraced(
         function* ({ entry, identity }) {
-          const root = yield* directory(entry.original);
-          if (root.identity !== identity) return undefined;
-          const common = yield* directory(path.join(root.path, ".git"));
-          if (common.path !== path.join(root.path, ".git")) return undefined;
-          return {
-            key: projectRepositoryKey(project, entry.original),
-            source: { root, common, gitDirectory: common },
-          };
+          const source = yield* locateCheckout(entry.original);
+          if (source.root.identity !== identity) return undefined;
+          return { key: projectRepositoryKey(project, entry.original), source };
         },
         Effect.orElseSucceed(() => undefined),
       ),
@@ -996,13 +1019,24 @@ const make = Effect.gen(function* () {
           if (!root || (yield* fs.lstat(path.join(root, ".git"))).type !== "File") return undefined;
           if (yield* owners.contains(root)) return undefined;
           const decided = yield* owners.identityOf(root);
-          const checkout = yield* resolveOwnCheckout(root);
-          if (checkout.root.identity !== decided) return undefined;
-          const match = sources.find(
-            ({ source }) => source.common.identity === checkout.common.identity,
-          );
-          if (!match || checkout.gitDirectory.identity === checkout.common.identity)
+          const located = yield* locateCheckout(root);
+          if (
+            located.root.identity !== decided ||
+            located.common.identity === located.gitDirectory.identity
+          )
             return undefined;
+          const match = sources.find(
+            ({ source }) => source.common.identity === located.common.identity,
+          );
+          if (!match || !(yield* resolveLinkedWorktree(match.source, root))) return undefined;
+          const checkout = yield* resolveOwnCheckout(root);
+          if (
+            checkout.root.identity !== decided ||
+            checkout.gitDirectory.identity !== located.gitDirectory.identity ||
+            checkout.common.identity !== match.source.common.identity
+          )
+            return undefined;
+          yield* requireOwnRepository(match.source);
           const read = (args: ReadonlyArray<string>) =>
             git
               .run({
@@ -1024,24 +1058,41 @@ const make = Effect.gen(function* () {
               })
               .pipe(
                 Effect.map(({ stdout }) => stdout.trim()),
-                Effect.orElseSucceed(() => null),
+                Effect.catch((error) =>
+                  Effect.sync(() => {
+                    // symbolic-ref -q and rev-parse -q use exit 1 for detached or unborn HEAD.
+                    if (error._tag === "VcsProcessExitError" && error.exitCode === 1) return null;
+                    partial = true;
+                    return undefined;
+                  }),
+                ),
               );
           const branch = yield* read(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-          const head = yield* read(["rev-parse", "--verify", "HEAD"]);
+          const head = yield* read(["rev-parse", "--verify", "--quiet", "HEAD"]);
           return {
             ...match,
             restricted: true,
             candidates: [
-              { path: root, branch, head: head && gitObjectIdPattern.test(head) ? head : null },
+              {
+                path: root,
+                branch: branch ?? null,
+                ...(branch === undefined && { branchUnknown: true as const }),
+                head: head && gitObjectIdPattern.test(head) ? head : null,
+              } satisfies WorktreeCandidate,
             ],
           };
         },
         Effect.timeout("750 millis"),
-        Effect.orElseSucceed(() => undefined),
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            if (error._tag === "TimeoutError") partial = true;
+            return undefined;
+          }),
+        ),
       ),
       { concurrency: 2 },
     );
-    return used.filter((row) => row !== undefined);
+    return { rows: used.filter((row) => row !== undefined), partial };
   });
 
   const projectWorktrees: FeatureProjectRepositories["Service"]["projectWorktrees"] = Effect.fn(
@@ -1069,7 +1120,7 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
-      const options = worktreeId ? { select: worktreeId } : {};
+      const options = { worktrees: true, ...(worktreeId && { select: worktreeId }) };
       const access = yield* projectAccess(project, true, options);
       partial = access.visible.some(({ missed }) => missed);
       const sources = access.visible.flatMap(({ source, key, restricted }) =>
@@ -1093,9 +1144,10 @@ const make = Effect.gen(function* () {
       // Start from the project's own checkouts. Never enumerate an unrelated repository,
       // even when its main checkout happens to be inside this project's folder.
       const limited = yield* usedWorktrees(project, access);
+      if (limited.partial) partial = true;
       const all = [
         ...repositories,
-        ...limited.filter(
+        ...limited.rows.filter(
           ({ source }) =>
             !full.some((entry) => entry.source.common.identity === source.common.identity),
         ),
@@ -1170,6 +1222,7 @@ const make = Effect.gen(function* () {
             repositoryId: restricted ? hash([id]) : checkoutId(key, source, source),
             name: path.basename(target.root.path),
             branch: candidate.branch,
+            ...(candidate.branchUnknown && { branchUnknown: true as const }),
             head: candidate.head,
             root: target.root.path,
           };

@@ -277,8 +277,15 @@ export const makeProjectWorktreeQueries = (
     const { worktrees, truncated, partial } = yield* readWorktrees();
     return Object.freeze({
       worktrees: Object.freeze(
-        worktrees.map(({ id, repositoryId, name, branch, head }) =>
-          Object.freeze({ id, repositoryId, name, branch, head }),
+        worktrees.map(({ id, repositoryId, name, branch, head, branchUnknown }) =>
+          Object.freeze({
+            id,
+            repositoryId,
+            name,
+            branch,
+            head,
+            ...(branchUnknown && { branchUnknown }),
+          }),
         ),
       ),
       truncated,
