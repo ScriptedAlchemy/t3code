@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ModelSelection,
+  type RuntimeMode,
   type ServerConfig,
 } from "@t3tools/contracts";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
@@ -713,6 +714,12 @@ describe("a side question line in the phone composer", () => {
       interactionMode: "plan",
     });
     expect(live().text).toBe(`${NOTE}\n\n${Q}`);
+    await reloadDrafts();
+    expect(displayed(s)).toEqual({
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+    });
 
     Drafts.setComposerDraftText(KEY, "plain text");
     const shown = displayed(s);
@@ -840,6 +847,77 @@ describe("a side question line in the phone composer", () => {
     const r = await realSend(s);
     expect(r.side[0]!.settings).toEqual(afterArrival);
     expect(r.side[0]!.ids.messageId).not.toBe(original.ids.messageId);
+  });
+
+  it("notifies settings subscribers only when the chosen settings change", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "approval-required";
+    state.thread.interactionMode = "plan";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.4" };
+    await returned(s, NOTE, "fail");
+    state.thread.runtimeMode = "full-access";
+    state.thread.interactionMode = "default";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.5" };
+    Drafts.setComposerDraftText(KEY, "note only");
+    const notifications: unknown[] = [];
+    const stop = appAtomRegistry.subscribe(
+      Drafts.composerDraftSettingsAtom({
+        draftKey: KEY,
+        threadMode: state.thread.runtimeMode as RuntimeMode,
+      }),
+      (value) => notifications.push(value),
+    );
+    try {
+      for (let index = 0; index < 10; index += 1)
+        Drafts.setComposerDraftText(KEY, `${live().text}x`);
+      expect(notifications).toHaveLength(0);
+      Drafts.setComposerDraftText(KEY, `${live().text}\n\n/side secret question`);
+      expect(notifications).toHaveLength(1);
+      for (let index = 0; index < 10; index += 1)
+        Drafts.setComposerDraftText(KEY, `${live().text}y`);
+      expect(notifications).toHaveLength(1);
+      Drafts.setComposerDraftText(KEY, "note only again");
+      expect(notifications).toHaveLength(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("lets a pick widen a returned question in a narrower thread", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "approval-required";
+    state.thread.interactionMode = "plan";
+    await returned(s, NOTE, "fail");
+    Drafts.updateComposerDraftSettings(KEY, { runtimeMode: "full-access" });
+    expect(displayed(s)).toMatchObject({ runtimeMode: "full-access" });
+    const r = await realSend(s);
+    expect(r.side[0]!.settings).toMatchObject({ runtimeMode: "full-access" });
+  });
+
+  it("forgets an arrived edited question's settings once its marker is gone", async () => {
+    const s = makeServer();
+    state.thread.runtimeMode = "full-access";
+    state.thread.interactionMode = "plan";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.4" };
+    const original = await returned(s, NOTE, "lostAck");
+    state.thread.runtimeMode = "approval-required";
+    state.thread.interactionMode = "default";
+    state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.5" };
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n${Q} edited`);
+    Drafts.settleSentSideMessage(KEY, original.ids.messageId as never, true);
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\napps/side secret question edited`);
+    expect(live().sideQuestionSettings).toBeDefined();
+    Drafts.setComposerDraftText(KEY, NOTE);
+    expect(live().sideQuestionSettings).toBeUndefined();
+    Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/side new question`);
+    const shown = displayed(s);
+    expect(shown).toEqual({
+      modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+    });
+    const r = await realSend(s);
+    expect(r.side[0]!.settings).toEqual(shown);
   });
 
   it("keeps the safety stop and the edited text across a reload", async () => {

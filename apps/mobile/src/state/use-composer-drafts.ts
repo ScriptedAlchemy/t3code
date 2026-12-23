@@ -930,7 +930,7 @@ export function migrateLegacyNewTaskDraft(
   draft: ComposerDraft,
   now: string,
 ): readonly [key: string, draft: ComposerDraft] {
-  const restored = restoreMissingComposerFileReferences(draft);
+  const restored = withoutStaleSideQuestionSettings(restoreMissingComposerFileReferences(draft));
   const legacy = draft.project === undefined ? parseLegacyNewTaskDraftKey(key) : null;
   if (legacy === null) {
     return [key, restored];
@@ -1717,11 +1717,34 @@ export async function restoreCloudComposerDrafts(accountId: string): Promise<voi
   await flushComposerDrafts();
 }
 
+function keepsSideQuestionSettings(text: string): boolean {
+  return splitSideQuestion(text) !== null || hasInlineSideMarker(text);
+}
+
+function withoutStaleSideQuestionSettings(draft: ComposerDraft): ComposerDraft {
+  if (!draft.sideQuestionSettings || keepsSideQuestionSettings(draft.text)) return draft;
+  const { sideQuestionSettings: _sideQuestionSettings, ...rest } = draft;
+  return rest;
+}
+
+function pruneStaleSideQuestionSettings(
+  drafts: Record<string, ComposerDraft>,
+): Record<string, ComposerDraft> {
+  let next = drafts;
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (!draft.sideQuestionSettings || keepsSideQuestionSettings(draft.text)) continue;
+    if (next === drafts) next = { ...drafts };
+    const { sideQuestionSettings: _sideQuestionSettings, ...rest } = draft;
+    next[key] = rest;
+  }
+  return next;
+}
+
 function updateComposerDrafts(
   update: (current: Record<string, ComposerDraft>) => Record<string, ComposerDraft>,
 ): void {
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = update(current);
+  const next = pruneStaleSideQuestionSettings(update(current));
   if (next === current) {
     return;
   }
@@ -2292,7 +2315,9 @@ export async function mergeComposerDraftContent(
     persistTimer = null;
   }
   const current = appAtomRegistry.get(composerDraftsAtom);
-  const next = mergeComposerDraftContentState(current, draftKey, content);
+  const next = pruneStaleSideQuestionSettings(
+    mergeComposerDraftContentState(current, draftKey, content),
+  );
   const currentAttachmentIds = new Set(
     normalizeDraft(current[draftKey]).attachments.map((attachment) => attachment.id),
   );
@@ -2394,11 +2419,13 @@ export async function undoComposerDraftMerge(
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  const next = undoComposerDraftMergeState(
-    appAtomRegistry.get(composerDraftsAtom),
-    draftKey,
-    snapshot,
-    merged,
+  const next = pruneStaleSideQuestionSettings(
+    undoComposerDraftMergeState(
+      appAtomRegistry.get(composerDraftsAtom),
+      draftKey,
+      snapshot,
+      merged,
+    ),
   );
   appAtomRegistry.set(composerDraftsAtom, next);
   await persistenceQueue.run(() =>
@@ -2850,21 +2877,13 @@ export function sideMessageRuntimeMode(
   return saved && isRuntimeModeAbove(saved, current) ? current : saved;
 }
 
-function stricterRuntimeMode(
-  left: RuntimeMode | undefined,
-  right: RuntimeMode | undefined,
-): RuntimeMode | undefined {
-  if (left === undefined) return right;
-  if (right === undefined) return left;
-  return isRuntimeModeAbove(left, right) ? right : left;
-}
-
 export interface ComposerDraftSettingsChoice extends ComposerDraftSettings {
   readonly questionLine: boolean;
 }
 
 /** What the composer shows and Send uses for this text: the saved question's settings on a
- * question line (limited by the current permission), or the draft's own settings otherwise. */
+ * question line (limited by the composer's pick or the thread mode), or the draft's own
+ * settings otherwise. */
 export function resolveComposerDraftSettings(
   draft: ComposerDraft,
   threadMode?: RuntimeMode,
@@ -2876,10 +2895,7 @@ export function resolveComposerDraftSettings(
     return {
       modelSelection: saved.modelSelection ?? draft.modelSelection,
       interactionMode: saved.interactionMode ?? draft.interactionMode,
-      runtimeMode: sideMessageRuntimeMode(
-        saved.runtimeMode,
-        stricterRuntimeMode(draft.runtimeMode, threadMode),
-      ),
+      runtimeMode: sideMessageRuntimeMode(saved.runtimeMode, draft.runtimeMode ?? threadMode),
       freshContext: draft.freshContext,
       questionLine,
     };
@@ -2893,6 +2909,28 @@ export function resolveComposerDraftSettings(
   };
 }
 
+function sameComposerDraftSettings(
+  left: ComposerDraftSettingsChoice,
+  right: ComposerDraftSettingsChoice,
+): boolean {
+  return (
+    left.modelSelection === right.modelSelection &&
+    left.interactionMode === right.interactionMode &&
+    left.runtimeMode === right.runtimeMode &&
+    left.freshContext === right.freshContext
+  );
+}
+
+export const composerDraftSettingsAtom = Atom.family(
+  (input: { readonly draftKey: string; readonly threadMode?: RuntimeMode }) =>
+    Atom.make((get) =>
+      resolveComposerDraftSettings(get(composerDraftAtom(input.draftKey)), input.threadMode),
+    ).pipe(Atom.withEquality(sameComposerDraftSettings)),
+);
+const EMPTY_DRAFT_SETTINGS_CHOICE_ATOM = Atom.make<ComposerDraftSettingsChoice>({
+  questionLine: false,
+});
+
 // Permission readers must supply the live thread ceiling, including the sheet and managed notice.
 export function useComposerDraftSettings(
   draftKey: string | null,
@@ -2905,13 +2943,16 @@ export function useComposerDraftSettings(
   draftKey: string | null,
   threadMode?: RuntimeMode,
 ): ComposerDraftSettings {
-  const draft = useAtomValue(draftKey ? composerDraftAtom(draftKey) : EMPTY_DRAFT_ATOM);
+  const settings = useAtomValue(
+    draftKey
+      ? composerDraftSettingsAtom({ draftKey, threadMode })
+      : EMPTY_DRAFT_SETTINGS_CHOICE_ATOM,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts loading persisted composer drafts from native storage on first use
   useEffect(() => {
     ensureComposerDraftsLoaded();
   }, []);
-  const { modelSelection, interactionMode, runtimeMode, freshContext } =
-    resolveComposerDraftSettings(draft, threadMode);
+  const { modelSelection, interactionMode, runtimeMode, freshContext } = settings;
   return { modelSelection, interactionMode, runtimeMode, freshContext };
 }
 
