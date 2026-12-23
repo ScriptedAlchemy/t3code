@@ -25,14 +25,17 @@ import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { FeatureFinalizationInput } from "@t3tools/plugin-api/feature-finalization";
 import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -148,7 +151,7 @@ const request = {
   text: "test",
 } as const;
 const prepare = Effect.fn("test.prepareFinalization")(function* (
-  generating?: "revoked" | "handles-refusal" | "maps-refusal",
+  generating?: "revoked" | "handles-refusal" | "maps-refusal" | "hangs-after-refusal",
   duringRevalidation = Effect.void,
   taskIntents: FeatureDomainPlan["intents"] = [],
 ) {
@@ -159,6 +162,7 @@ const prepare = Effect.fn("test.prepareFinalization")(function* (
   const sink = yield* EventSink.EventSinkV2;
   const revoke = contributions.reconcile({ format: 1, plugins: [] }).pipe(Effect.orDie);
   const calls: string[] = [];
+  const refused = yield* Deferred.make<void>();
   yield* domains.claimSelection;
   const contexts = yield* ContextRegistry;
   yield* contexts.configure({ format: 1, plugins: [{ enabled: true, release: selected }] });
@@ -242,6 +246,9 @@ const prepare = Effect.fn("test.prepareFinalization")(function* (
                       })
                       .pipe(Effect.flip, Effect.orDie);
                     calls.push(error.code);
+                    yield* Deferred.succeed(refused, undefined);
+                    if (generating === "hangs-after-refusal" && calls.length === 2)
+                      return yield* Effect.never;
                     if (generating === "maps-refusal") return yield* Effect.fail("plugin-error");
                   }
                   return {
@@ -268,7 +275,7 @@ const prepare = Effect.fn("test.prepareFinalization")(function* (
   yield* sink.write({ events: [runEvent("started", run(), "run.created")] });
   yield* sink.write({ events: [runEvent("completed", run("run:finalization", "completed"))] });
   assert.equal((yield* receipts)[0]?.status, "pending");
-  return { revoke, calls, scope, domains, tasks, contexts };
+  return { revoke, calls, refused, scope, domains, tasks, contexts };
 });
 
 it.effect("pins context history and domain reads to an enabled registration until unload", () =>
@@ -389,11 +396,15 @@ it.effect("denies generation and domain settlement when revoked inside a claimed
 it.effect.each([
   { generating: "maps-refusal", status: "failed" },
   { generating: "handles-refusal", status: "succeeded" },
+  { generating: "hangs-after-refusal", status: "failed" },
 ] as const)("a task that $generating of its model call runs once and is $status", (scenario) =>
   Effect.gen(function* () {
-    const { calls } = yield* prepare(scenario.generating);
+    const { calls, refused } = yield* prepare(scenario.generating);
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    yield* worker.drain();
+    const drained = yield* Effect.forkChild(worker.drain());
+    yield* Deferred.await(refused);
+    yield* TestClock.adjust(task.timeoutMs);
+    yield* Fiber.join(drained);
     assert.deepEqual(calls, ["terminal", "background-off"]);
     assert.equal((yield* receipts)[0]?.status, scenario.status);
   }).pipe(Effect.scoped, Effect.provide(layer)),

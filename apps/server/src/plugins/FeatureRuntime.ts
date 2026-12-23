@@ -37,6 +37,8 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import {
+  FeatureCompanion,
+  type FeatureCompanionFiles,
   FeatureDomainReadError,
   FeatureInvocation,
   validateFeatureOperationHandlers,
@@ -51,7 +53,10 @@ import {
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
 import {
+  featureInstallationRoot,
+  readFeatureCompanionPins,
   readFeatureInstallation,
+  resolveFeatureCompanion,
   readFeaturePin,
   type FeatureInstallation,
 } from "@t3tools/plugin-api/installation";
@@ -78,6 +83,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import * as ServerConfig from "../config.ts";
+import { companionProblem } from "./FeaturePluginInstaller.ts";
 import * as FeatureTaskResources from "./FeatureTaskResources.ts";
 import { serveInstalledNode } from "./installedNodeArtifacts.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -298,6 +304,20 @@ export class FeatureResourceRoots extends Context.Reference<ReadonlyMap<string, 
   { defaultValue: () => new Map() },
 ) {}
 
+/** What an activating plugin gets, and what to tell the operator when it cannot start. */
+export interface FeatureCompanionLookup {
+  readonly files?: FeatureCompanionFiles;
+  /** Why there is no companion to give. */
+  readonly problem?: string | undefined;
+  /** What to say if the plugin finds the companion's files damaged. */
+  readonly repair?: string | undefined;
+}
+export class FeatureCompanions extends Context.Reference<
+  (pluginId: string) => Effect.Effect<FeatureCompanionLookup>
+>("t3/plugins/FeatureRuntime/FeatureCompanions", {
+  defaultValue: () => () => Effect.succeed({}),
+}) {}
+
 /**
  * Installed plugins selected on whose verified code is unavailable. Their persisted, unchanged
  * finalizations keep scheduling. Their tasks wait for a live registration.
@@ -340,6 +360,8 @@ interface PluginStart {
    * failed one, so only a restart can load the code again.
    */
   needsRestart?: boolean;
+  /** Written by the host for the operator, unlike the plugin's own error. */
+  problem?: string | undefined;
   definition?: {
     readonly plugin: ReturnType<typeof validateServerFeaturePluginIdentity>;
     readonly resources: FeatureTaskResources.BoundTaskResources | undefined;
@@ -375,6 +397,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     yield* Effect.serviceOption(FeatureTaskResources.FeatureTaskResources),
   );
   const codeUnavailable = yield* CodeUnavailableFeatures;
+  const findCompanion = yield* FeatureCompanions;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const unavailableCapability = (release: FeaturePluginRelease) => {
@@ -607,6 +630,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               pluginId,
               phase,
               reason: Exit.isFailure(exit) ? unavailableReason(exit.cause) : "activation-failed",
+              ...(start.problem && { problem: start.problem }),
               durationMs,
             });
       }
@@ -841,15 +865,25 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             Effect.mapError((cause) => new FeatureActivationError({ cause })),
           );
       }
+      const companion = yield* findCompanion(release.pluginId);
+      start.problem = companion.problem;
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote failure is unknown until the host wraps it at this boundary.
       const handlers = yield* plugin.activate.pipe(
         Effect.provideService(FeatureState, state),
         Effect.provideService(FeatureProjectStorage, projectStorage.reader),
         Effect.provideService(FeatureServices, bindings),
+        Effect.provideService(FeatureCompanion, companion.files),
         Scope.provide(scope),
         Effect.updateContext<never, never>(hostTracingContext),
         Effect.mapError((cause) => new FeatureActivationError({ cause })),
+        Effect.tapError(({ cause }) =>
+          Effect.sync(() => {
+            if (isResourceError(cause) && cause.code === "integrity")
+              start.problem ??= companion.repair;
+          }),
+        ),
       );
+      start.problem = undefined;
       const operations = yield* Effect.try({
         try: () => compileFeatureOperations(handlers, release),
         catch: (cause) => new FeatureActivationError({ cause }),
@@ -2065,7 +2099,7 @@ export class InstalledFeatures extends Context.Reference<FeatureInstallation | u
   { defaultValue: () => undefined },
 ) {}
 
-export const layerInstalled = Layer.effect(
+const layerInstalledSelection = Layer.effect(
   InstalledFeatures,
   Effect.gen(function* () {
     if ((yield* HostProcess.Environment).T3CODE_FEATURE_PLUGINS !== undefined) return undefined;
@@ -2088,6 +2122,62 @@ export const layerInstalled = Layer.effect(
     return installed;
   }),
 );
+
+const layerCompanions = Layer.effect(
+  FeatureCompanions,
+  Effect.gen(function* () {
+    const uses = (yield* InstalledFeatures)?.companionUses ?? new Map<string, never>();
+    const root = yield* featureInstallationRoot((yield* ServerConfig.ServerConfig).stateDir);
+    const environment = yield* HostProcess.Environment;
+    const services =
+      yield* Effect.context<
+        Effect.Services<
+          ReturnType<typeof readFeatureCompanionPins | typeof resolveFeatureCompanion>
+        >
+      >();
+    return Effect.fn("FeatureRuntime.findCompanion")(function* (pluginId: string) {
+      const use = uses.get(pluginId);
+      if (!use) return {};
+      const { companionPluginId, environment: names } = use;
+      const identity = { pluginId, companionPluginId };
+      const set = names.filter((name) => environment[name]);
+      if (set.length > 0) {
+        return set.length === names.length
+          ? { repair: `The companion set by ${names.join(", ")} is damaged or has another digest.` }
+          : {
+              problem: companionProblem({
+                ...identity,
+                state: "partial-override",
+                environment: names,
+              }),
+            };
+      }
+      // Read on every attempt, so a companion set up since the last one is found without a restart.
+      return yield* readFeatureCompanionPins(root).pipe(
+        Effect.flatMap((pins) => resolveFeatureCompanion(root, use, pins.get(pluginId))),
+        Effect.match({
+          onSuccess: (files) =>
+            files
+              ? {
+                  files,
+                  repair: companionProblem({
+                    ...identity,
+                    state: "invalid",
+                    reason: "Its files are damaged or missing.",
+                  }),
+                }
+              : { problem: companionProblem({ ...identity, state: "missing" }) },
+          onFailure: ({ problem }) => ({
+            problem: companionProblem({ ...identity, state: "invalid", reason: problem }),
+          }),
+        }),
+        Effect.provide(services),
+      );
+    });
+  }),
+);
+
+export const layerInstalled = layerCompanions.pipe(Layer.provideMerge(layerInstalledSelection));
 
 const makeSelectionCheck = Effect.fn("FeatureRuntime.makeSelectionCheck")(function* (
   installation: FeatureInstallation,

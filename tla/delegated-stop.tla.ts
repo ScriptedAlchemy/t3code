@@ -1,6 +1,7 @@
-// A parent Stop commits, the user sends a child later work, and only then does the outbox run
-// cleanup. One child, one captured run (`source`) and one later run. This checks the protocol, not
-// the server. Each switch is one rule of it; false is a race the rule closes.
+// A parent Stop could not settle a child in its commit (stop-commit.tla.ts), so only the outbox's
+// cleanup stops it, and the user can send the child later work first. One child, one captured run
+// (`source`) and one later run. This checks the protocol, not the server. Each switch is one rule of
+// it; false is a race the rule closes.
 
 // Orchestrator.stopCapturedDelegatedThread: later work does not make cleanup skip the source run.
 const CLEANUP_ACTS_PAST_LATER_WORK: boolean = true;
@@ -8,6 +9,8 @@ const CLEANUP_ACTS_PAST_LATER_WORK: boolean = true;
 const CLEANUP_INTERRUPTS_SOURCE: boolean = true;
 // Same function: a finished source run is marked too, even before it owns background work.
 const CLEANUP_MARKS_SETTLED_SOURCE: boolean = true;
+// EffectOutbox.cancelUnsettled: interrupting the source keeps a steer parked for the later run.
+const INTERRUPT_SPARES_LATER_STEERS: boolean = true;
 // EventSink.captureDelegatedStopScope: a source run with a remote task is marked at commit. Here the
 // rule above closes the same race, so the check fails only with both off.
 const STOP_MARKS_REMOTE_SOURCE: boolean = true;
@@ -24,6 +27,7 @@ let stop: "none" | "pending" | "done" = "none";
 let scoped = false;
 let sourceMarked = false;
 let interruptPending = false;
+let laterSteer: "none" | "parked" | "dropped" = "none";
 let delegatedAfterStop = false;
 
 export function commitStop(withScope: boolean, withRemoteTask: boolean) {
@@ -41,6 +45,10 @@ export function sendLaterWork() {
 
 export function startLaterWork() {
   if (later === "queued" && source !== "running") later = "running";
+}
+
+export function parkSteerForLaterWork() {
+  if (later === "running" && laterSteer === "none") laterSteer = "parked";
 }
 
 export function completeSource() {
@@ -88,6 +96,7 @@ export function runCleanup() {
   if (!CLEANUP_ACTS_PAST_LATER_WORK) return;
   if (source === "running") interruptPending = CLEANUP_INTERRUPTS_SOURCE;
   else if (!CLEANUP_MARKS_SETTLED_SOURCE) return;
+  if (laterSteer === "parked" && !INTERRUPT_SPARES_LATER_STEERS) laterSteer = "dropped";
   sourceMarked = true;
 }
 
@@ -119,4 +128,8 @@ export function stopReachesSource() {
 // Background work may hold later work; Stop may not.
 export function laterWorkIsUntouched() {
   return later !== "heldByStop" && later !== "interrupted";
+}
+
+export function laterSteerIsKept() {
+  return laterSteer !== "dropped";
 }

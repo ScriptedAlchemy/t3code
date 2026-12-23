@@ -283,6 +283,7 @@ import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
+import * as ServerRestart from "./cloud/serverRestart.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -460,6 +461,26 @@ interface FeaturePluginsUpdated {
   readonly featurePlugins: NonNullable<ClientServerConfig["featurePlugins"]>;
 }
 
+interface ProviderPluginsUpdated {
+  readonly type: "providerPluginsUpdated";
+}
+
+/** Signals each saved plugin option, which can add or remove a choice accounts have. */
+const subscribeProviderPluginChanges = Effect.gen(function* () {
+  const { preparedInputs } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const changes = yield* Queue.sliding<void>(1);
+  const notify = () => {
+    Queue.offerUnsafe(changes, undefined);
+  };
+  for (const { onChange } of preparedInputs?.pluginSettings?.values() ?? []) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => onChange.add(notify)),
+      () => Effect.sync(() => onChange.delete(notify)),
+    );
+  }
+  return changes;
+});
+
 const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<
@@ -470,7 +491,8 @@ const withLateConfigDiscovery = <E, R>(
         readonly issues?: ReadonlyArray<SettingsRejectedIssue>;
         readonly pstackSkills: ClientServerConfig["pstackSkills"];
       }
-    | FeaturePluginsUpdated,
+    | FeaturePluginsUpdated
+    | ProviderPluginsUpdated,
     E,
     R
   >,
@@ -496,6 +518,7 @@ const withLateConfigDiscovery = <E, R>(
             readonly pstackSkills: ClientServerConfig["pstackSkills"];
           }
         | FeaturePluginsUpdated
+        | ProviderPluginsUpdated
         | {
             readonly type: "settingsUpdatedWithLabel";
             readonly event: Extract<ServerConfigStreamEvent, { type: "settingsUpdated" }>;
@@ -597,6 +620,9 @@ const withLateConfigDiscovery = <E, R>(
             const next = { ...current, featurePlugins: event.featurePlugins };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
+          // The catalog edits its presets in place, so the current config already has them.
+          case "providerPluginsUpdated":
+            return [current, [{ version: 1, type: "snapshot", config: current }]];
           case "snapshot":
             return [event.config, [event]];
           case "remoteOpenTargetsResolved": {
@@ -2988,6 +3014,7 @@ export const layerServerConfigWsRpc = (options: {
                 ? Stream.empty
                 : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              const providerPluginChanges = yield* subscribeProviderPluginChanges;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -3149,8 +3176,15 @@ export const layerServerConfigWsRpc = (options: {
                   )
                 : Stream.empty;
 
+              const providerPluginUpdates = Stream.fromQueue(providerPluginChanges).pipe(
+                Stream.map(() => ({ type: "providerPluginsUpdated" as const })),
+              );
+
               const liveUpdates = Stream.merge(
-                Stream.merge(keybindingsUpdates, featurePluginUpdates),
+                Stream.merge(
+                  keybindingsUpdates,
+                  Stream.merge(featurePluginUpdates, providerPluginUpdates),
+                ),
                 Stream.merge(
                   providerStatuses,
                   Stream.merge(
@@ -3847,6 +3881,7 @@ const layerWsRpc = (
         const config = yield* ServerConfig.ServerConfig;
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
+        const serverRestart = yield* ServerRestart.ServerRestart;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
         const peerLinks = yield* PeerLinks.PeerLinks;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -4782,6 +4817,7 @@ const layerWsRpc = (
           [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
           [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
           [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
+          [WS_METHODS.serverRestart]: () => serverRestart.request,
           [WS_METHODS.peerLinksList]: (_input) =>
             peerLinks.list.pipe(Effect.map((links) => ({ links }))),
           [WS_METHODS.peerLinksNames]: (_input) =>
@@ -5757,6 +5793,7 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
+    const serverRestart = yield* ServerRestart.ServerRestart;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
     const pullRequests = yield* PullRequestService.PullRequestService;
@@ -5799,7 +5836,12 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
-              Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate),
+                  Layer.succeed(ServerRestart.ServerRestart, serverRestart),
+                ),
+              ),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),

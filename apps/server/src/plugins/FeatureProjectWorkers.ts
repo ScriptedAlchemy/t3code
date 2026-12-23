@@ -190,6 +190,22 @@ const make = Effect.gen(function* () {
     let live = true;
     const isLive = () => live && owner.state._tag !== "Closed" && parent.state._tag !== "Closed";
     const initialProjects = yield* Deferred.make<void>();
+    // What plugins are told. Unlike `initialProjects`, it waits for each worker's run to begin.
+    const projectsStarted = yield* Deferred.make<void, FeatureProjectWorkerError>();
+    const endStartup = Deferred.fail(
+      projectsStarted,
+      new FeatureProjectWorkerError({ reason: "unavailable" }),
+    );
+    /** Workers of the startup snapshot that have not begun, been refused or been given up. */
+    const awaited = new Set<string>();
+    let gaveUp = false;
+    const settleStartup = (key?: string, outcome: "settled" | "gave-up" = "settled") =>
+      Effect.suspend(() => {
+        if (key !== undefined && !awaited.delete(key)) return Effect.void;
+        if (outcome === "gave-up") gaveUp = true;
+        if (awaited.size > 0) return Effect.void;
+        return gaveUp ? endStartup : Deferred.succeed(projectsStarted, undefined);
+      });
     type Entry = {
       project: ProjectStore.ProjectRow;
       readonly scope: Scope.Closeable;
@@ -295,7 +311,8 @@ const make = Effect.gen(function* () {
             entry.status = { ...entry.status, status: "stopped", reason: "unloaded" };
         }).pipe(Effect.andThen(Deferred.succeed(entry.bound, undefined))),
       );
-      entries.set(yield* encodeIdentity([project.projectId, declaration.localId]), entry);
+      const key = yield* encodeIdentity([project.projectId, declaration.localId]);
+      entries.set(key, entry);
 
       const execute = Effect.gen(function* () {
         const attempts = declaration.restart?.attempts ?? 2;
@@ -349,6 +366,7 @@ const make = Effect.gen(function* () {
             workerId,
             generation,
             cache: Object.freeze({ ...cache }),
+            projectsStarted: Deferred.await(projectsStarted),
             worktrees: Effect.fn("FeatureProjectWorker.worktrees")(
               function* (query) {
                 if (!(yield* current))
@@ -406,6 +424,9 @@ const make = Effect.gen(function* () {
             // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote worker's failure ABI is normalized at its host lifetime boundary.
             worker.run.pipe(
               Effect.mapError((cause) => new WorkerCallbackError({ cause })),
+              // From a fiber of its own, so the others hear of this worker once its run is under way.
+              (run) => Effect.andThen(Effect.forkChild(settleStartup(key)), run),
+              Effect.ensuring(settleStartup(key)),
               Effect.provideService(FeatureProjectWorker, context),
               Effect.provideService(
                 FeatureProjectEvidence,
@@ -532,6 +553,10 @@ const make = Effect.gen(function* () {
       });
       yield* execute.pipe(
         Effect.ensuring(Deferred.succeed(entry.bound, undefined)),
+        // One the host stopped is settled by whatever stopped it, or replaced by a new entry.
+        Effect.ensuring(
+          Effect.suspend(() => (entry.active ? settleStartup(key, "gave-up") : Effect.void)),
+        ),
         Effect.forkIn(scope),
       );
     });
@@ -571,7 +596,10 @@ const make = Effect.gen(function* () {
           if (workspaceChanged)
             yield* removeWorkerCache(cacheRoot, entry.cache).pipe(Effect.provide(files));
         }
-        if (removed || archived) continue;
+        if (removed || archived) {
+          yield* settleStartup(key);
+          continue;
+        }
         const existing = entries.get(key);
         if (existing === undefined) yield* start(project, worker);
         else existing.project = project;
@@ -595,6 +623,10 @@ const make = Effect.gen(function* () {
           }),
         )
         .pipe(NodeSqliteClient.readOnly);
+      for (const project of snapshot.projects)
+        for (const worker of input.workers)
+          awaited.add(yield* encodeIdentity([project.projectId, worker.declaration.localId]));
+      yield* settleStartup();
       for (const project of snapshot.projects) yield* reconcile(project.projectId);
       yield* Deferred.succeed(initialProjects, undefined);
       yield* events
@@ -616,6 +648,8 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) =>
         Effect.gen(function* () {
           live = false;
+          // First, because closing waits for workers that may be waiting for this.
+          yield* endStartup;
           for (const entry of entries.values()) yield* closeEntry(entry, "failure");
           yield* Effect.logWarning("Feature project lifecycle stream failed", {
             pluginId: input.pluginId,
@@ -626,6 +660,8 @@ const make = Effect.gen(function* () {
       Effect.ensuring(Deferred.succeed(initialProjects, undefined)),
       Effect.forkIn(parent),
     );
+    // Added last so that it runs first: closing the workers waits for any that wait for this.
+    yield* Scope.addFinalizer(parent, endStartup);
 
     const query: QueryProjectWorker = Effect.fn("FeatureProjectWorkers.query")(function* (
       projectId,

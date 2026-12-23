@@ -332,6 +332,7 @@ const access = {
     readLinkedPullRequest: "thread history",
   },
   worker: {
+    projectsStarted: "invocation",
     workerId: "invocation",
     generation: "invocation",
     cache: "projectInventory",

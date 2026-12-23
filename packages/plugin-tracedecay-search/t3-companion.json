@@ -1,0 +1,5 @@
+{
+  "format": 1,
+  "pluginId": "tracedecay/workspace",
+  "environment": ["T3_TRACEDECAY_PACKAGE_DIR", "T3_TRACEDECAY_PACKAGE_SHA256"]
+}
