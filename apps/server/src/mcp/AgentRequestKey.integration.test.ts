@@ -539,8 +539,54 @@ describe("an agent's request key", () => {
           }),
           Effect.flip,
         );
-      assert.notProperty(failed as unknown as Record<string, unknown>, "nothingWritten");
-      assert.equal((failed as unknown as { code: string }).code, "invalid_request");
+      const failure = failed as unknown as Record<string, unknown>;
+      assert.property(failure, "nothingWritten");
+      assert.strictEqual(failure.nothingWritten, false);
+      assert.equal(failure.code, "invalid_request");
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a linked call that wrote before thread_not_found says nothingWritten is false", () =>
+    Effect.gen(function* () {
+      const requests = yield* AgentRequests.AgentRequests;
+      const failed = yield* requests
+        .run(
+          "t3_thread_launch",
+          { clientRequestId: "wrote-thread-not-found" },
+          AgentRequest.Current.pipe(
+            Effect.flatMap((current) =>
+              current === undefined
+                ? Effect.die("missing current request")
+                : current.commit({ pending: true }),
+            ),
+            Effect.andThen(
+              Effect.fail(
+                new OrchestratorMcpFailure({
+                  code: "thread_not_found",
+                  message: "Missing.",
+                }),
+              ),
+            ),
+          ),
+        )
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...scopeBase,
+            requestNamespace: "link",
+            thread: undefined,
+            client: {
+              sessionId: "link-session",
+              label: "Peer",
+              access: "full-access",
+              linked: true,
+            },
+          }),
+          Effect.flip,
+        );
+      const failure = failed as unknown as Record<string, unknown>;
+      assert.equal(failure.code, "thread_not_found");
+      assert.property(failure, "nothingWritten");
+      assert.strictEqual(failure.nothingWritten, false);
     }).pipe(Effect.provide(makeLayer())),
   );
 

@@ -698,6 +698,16 @@ it.effect.each([
     calls: ["reserve", "release"],
   },
   {
+    name: "a refusal after a write keeps the reservation",
+    failure: {
+      _tag: "OrchestratorMcpFailure",
+      code: "thread_not_found",
+      message: "Missing.",
+      nothingWritten: false,
+    },
+    calls: ["reserve"],
+  },
+  {
     name: "an older peer's admission refusal releases the reservation",
     failure: {
       _tag: "OrchestratorMcpFailure",

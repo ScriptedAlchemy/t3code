@@ -259,8 +259,8 @@ const make = Effect.gen(function* () {
                   (tool === "run_scheduled_task_now" && error.code === "invalid_request"))
               )
                 replay.onlyIds = true;
-              if (!row && !wrote.value && scope.client?.linked === true && isFailure(error))
-                nothingWritten = true;
+              if (!row && scope.client?.linked === true && isFailure(error))
+                nothingWritten = !wrote.value;
             }),
           ),
           Effect.provideService(Request.Current, {
@@ -313,11 +313,11 @@ const make = Effect.gen(function* () {
     );
     return yield* result.pipe(
       Effect.mapError((error) =>
-        nothingWritten === true && isFailure(error)
+        nothingWritten !== undefined && isFailure(error)
           ? new OrchestratorMcpFailure({
               code: error.code,
               message: error.message,
-              nothingWritten: true,
+              nothingWritten,
             })
           : error,
       ),

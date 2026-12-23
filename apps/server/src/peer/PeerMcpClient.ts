@@ -428,24 +428,26 @@ const make = Effect.gen(function* () {
         const refused = decodeFailure(text);
         // A peer that tracks its writes says so. Older peers prove nothing was
         // written only by these typed admission failures.
-        if (
-          input.write &&
-          Option.isSome(refused) &&
-          (refused.value.nothingWritten === true ||
-            [
-              "capability_denied",
-              "model_unavailable",
-              "provider_unavailable",
-              "thread_not_found",
-              "runtime_mode_escalation_denied",
-              "interaction_mode_escalation_denied",
-              "delegation_denied",
-              "thread_not_sendable",
-              "parent_not_active",
-              "thread_credential_required",
-            ].includes(refused.value.code))
-        )
-          yield* input.write.release;
+        if (input.write && Option.isSome(refused)) {
+          const { nothingWritten, code } = refused.value;
+          if (
+            nothingWritten === true ||
+            (nothingWritten === undefined &&
+              [
+                "capability_denied",
+                "model_unavailable",
+                "provider_unavailable",
+                "thread_not_found",
+                "runtime_mode_escalation_denied",
+                "interaction_mode_escalation_denied",
+                "delegation_denied",
+                "thread_not_sendable",
+                "parent_not_active",
+                "thread_credential_required",
+              ].includes(code))
+          )
+            yield* input.write.release;
+        }
         return Result.fail(
           refused._tag === "Some"
             ? new OrchestratorMcpFailure({
