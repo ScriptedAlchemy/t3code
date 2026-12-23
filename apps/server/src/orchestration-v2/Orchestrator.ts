@@ -12844,16 +12844,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const remoteChild =
-      command.stoppedThere === undefined
-        ? task.remoteChild
-        : { ...task.remoteChild!, stoppedThere: true };
+      command.stoppedThere !== undefined
+        ? { ...task.remoteChild!, stoppedThere: true }
+        : command.cancelStop === undefined
+          ? task.remoteChild
+          : {
+              ...task.remoteChild!,
+              cancelStop: {
+                ...command.cancelStop,
+                stopCount: task.remoteChild?.stopCount ?? 0,
+              },
+            };
     // The first result stands; a repeated follower report records nothing, which
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
     if (task.result !== null) {
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
-        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild!);
+        return yield* emitRemoteStopOwed(
+          events,
+          command,
+          task,
+          task.remoteChild!,
+          // An unsent Stop already owed there is newer than this cancel and keeps its own key.
+          task.remoteChild?.stoppedThere === true ? command.cancelStop : undefined,
+        );
       }
       const owesStop =
         task.status === "cancelled" ||
@@ -13074,8 +13089,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     task: OrchestrationV2Subagent,
     remoteChild: OrchestrationV2RemoteTaskChild,
+    cancelStop?: { readonly key: string; readonly runOnly: boolean },
   ) {
     const now = yield* DateTime.now;
+    const stopCount = (remoteChild.stopCount ?? 0) + 1;
     yield* emit(
       events,
       command,
@@ -13091,7 +13108,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         remoteChild: {
           ...remoteChild,
           stoppedThere: false,
-          stopCount: (remoteChild.stopCount ?? 0) + 1,
+          stopCount,
+          ...(cancelStop === undefined ? {} : { cancelStop: { ...cancelStop, stopCount } }),
         },
         updatedAt: now,
       },

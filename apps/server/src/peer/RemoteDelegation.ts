@@ -557,27 +557,39 @@ const make = Effect.gen(function* () {
     stoppedThere: "ran-out" | "stopped" | undefined,
     stopCount?: number,
     executedModel?: string,
+    cancel?: { readonly key: string; readonly runOnly: boolean },
   ) {
     const attempt = yield* random.uuidV4();
-    yield* threads
-      .dispatch({
-        type: "delegated_task.remote.complete",
-        commandId: CommandId.make(`command:remote-task-complete:${taskId}:${attempt}`),
-        parentThreadId,
-        taskId,
-        status,
-        result,
-        ...(stoppedThere === undefined ? {} : { stoppedThere }),
-        ...(stopCount === undefined ? {} : { stopCount }),
-        ...(executedModel === undefined ? {} : { executedModel }),
-      })
-      .pipe(
-        Effect.catch((error) =>
-          readTask(parentThreadId, taskId).pipe(
-            Effect.flatMap(({ task }) => (task?.result != null ? Effect.void : Effect.fail(error))),
-          ),
+    const commandId = CommandId.make(`command:remote-task-complete:${taskId}:${attempt}`);
+    const dispatch = threads.dispatch({
+      type: "delegated_task.remote.complete",
+      commandId,
+      parentThreadId,
+      taskId,
+      status,
+      result,
+      ...(stoppedThere === undefined ? {} : { stoppedThere }),
+      ...(stopCount === undefined ? {} : { stopCount }),
+      ...(executedModel === undefined ? {} : { executedModel }),
+      ...(cancel === undefined ? {} : { cancelStop: cancel }),
+    });
+    // The cancel's own record commits with the task's end, so a retry never sees one without the other.
+    yield* (
+      cancel !== undefined
+        ? dispatch.pipe(
+            Effect.provideService(AgentRequest.CancelTarget, {
+              commandId,
+              status: "cancel_requested",
+            }),
+          )
+        : dispatch
+    ).pipe(
+      Effect.catch((error) =>
+        readTask(parentThreadId, taskId).pipe(
+          Effect.flatMap(({ task }) => (task?.result != null ? Effect.void : Effect.fail(error))),
         ),
-      );
+      ),
+    );
   });
 
   /**
@@ -625,19 +637,14 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Stops the task there. A follow-up whose run there is still queued shares the thread with
-   * other runs, so only that run is cancelled, as is one too old to be listed that is not the
-   * thread's active run; anything else is stopped as `stopThere` does.
+   * Whether a stop names only the task's run there. A follow-up whose run is still queued shares
+   * the thread with other runs, so only that run is cancelled, as is one already cancelled or one
+   * too old to be listed that is not the thread's active run. Anything else stops the thread.
    * A run whose status cannot be read fails the stop rather than stopping the whole thread.
    */
-  const stopTaskThere = (
-    scope: ThreadScope,
-    remote: OrchestrationV2RemoteTaskChild,
-    key: string,
-    reason?: string,
-  ) => {
+  const stopsRunOnly = (scope: ThreadScope, remote: OrchestrationV2RemoteTaskChild) => {
     const runId = remote.runId;
-    if (runId === undefined) return stopThere(scope, remote, key, reason);
+    if (runId === undefined) return Effect.succeed(false);
     return forwarding
       .readThread(scope, remote.environmentId, {
         threadId: remote.threadId,
@@ -645,26 +652,33 @@ const make = Effect.gen(function* () {
         runLimit: 50,
       })
       .pipe(
-        Effect.map(
-          (read) =>
-            read.recentRuns.find((run) => run.runId === runId)?.status === "queued" ||
-            (read.thread.activeRunId !== runId &&
-              !read.recentRuns.some((run) => run.runId === runId)),
-        ),
-        Effect.flatMap((runScoped) =>
-          runScoped
-            ? forwarding
-                .interruptThread(scope, remote.environmentId, {
-                  threadId: remote.threadId,
-                  runId,
-                  ...(reason === undefined ? {} : { reason }),
-                  clientRequestId: `${key}:${remote.threadId}`,
-                })
-                .pipe(Effect.asVoid)
-            : stopThere(scope, remote, key, reason),
-        ),
+        Effect.map((read) => {
+          const found = read.recentRuns.find((run) => run.runId === runId);
+          return found === undefined
+            ? read.thread.activeRunId !== runId
+            : found.status === "queued" || found.status === "cancelled";
+        }),
       );
   };
+
+  /** Stops the task there: only its run, or its whole thread as `stopThere` does. */
+  const stopTaskThere = (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    key: string,
+    runOnly: boolean,
+    reason?: string,
+  ) =>
+    runOnly && remote.runId !== undefined
+      ? forwarding
+          .interruptThread(scope, remote.environmentId, {
+            threadId: remote.threadId,
+            runId: remote.runId,
+            ...(reason === undefined ? {} : { reason }),
+            clientRequestId: `${key}:${remote.threadId}`,
+          })
+          .pipe(Effect.asVoid)
+      : stopThere(scope, remote, key, reason);
 
   /**
    * The last reply `runId` gave on the task's thread there, which is its
@@ -923,8 +937,14 @@ const make = Effect.gen(function* () {
         ((task.status === "cancelled" || task.status === "interrupted") &&
           remote.stoppedThere !== true)
       ) {
-        const key = `${task.id}:${remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`}`;
-        yield* stopTaskThere(scope, remote, key).pipe(
+        // The stop a cancel here still owes repeats that cancel's request; any other has its own key.
+        const saved =
+          remote.cancelStop?.stopCount === (remote.stopCount ?? 0) ? remote.cancelStop : undefined;
+        const key =
+          saved?.key ??
+          `${task.id}:${remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`}`;
+        yield* (saved?.runOnly === true ? Effect.succeed(true) : stopsRunOnly(scope, remote)).pipe(
+          Effect.flatMap((runOnly) => stopTaskThere(scope, remote, key, runOnly)),
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
           Effect.catchIf(isModeRefusal, (error) =>
@@ -1141,9 +1161,18 @@ const make = Effect.gen(function* () {
         `remote-cancel:${task.id}`,
         requestId,
       ).pipe(Effect.provideService(Digest.Digest, crypto))}`;
+      let sentRunOnly = false;
+      const stop = stopsRunOnly(there, remote).pipe(
+        Effect.tap((runOnly) =>
+          Effect.sync(() => {
+            sentRunOnly = runOnly;
+          }),
+        ),
+        Effect.flatMap((runOnly) => stopTaskThere(there, remote, key, runOnly, reason)),
+      );
       if (task.result !== null) {
         // A replayed cancel cannot acknowledge a later parent Stop; its follower owns that receipt.
-        yield* stopThere(there, remote, key, reason).pipe(Effect.ignoreCause({ log: true }));
+        yield* stop.pipe(Effect.ignoreCause({ log: true }));
         return {
           taskId: task.id,
           status:
@@ -1154,7 +1183,7 @@ const make = Effect.gen(function* () {
       }
       // A link that is gone or a machine that is down still cancels the task
       // here; its follower keeps trying to stop it there, across restarts.
-      const unstopped = yield* stopTaskThere(there, remote, key, reason).pipe(
+      const unstopped = yield* stop.pipe(
         Effect.as(undefined),
         Effect.catch((error) => Effect.succeed(error.message)),
       );
@@ -1168,6 +1197,8 @@ const make = Effect.gen(function* () {
           : `${cancelled} It could not be stopped in ${remote.label} and may still run there: ${unstopped}`,
         unstopped === undefined ? "stopped" : undefined,
         remote.stopCount,
+        undefined,
+        { key, runOnly: sentRunOnly },
       ).pipe(
         Effect.tapError((cause) =>
           Effect.logWarning("remote-delegation.cancel-record-failed", { taskId: task.id, cause }),

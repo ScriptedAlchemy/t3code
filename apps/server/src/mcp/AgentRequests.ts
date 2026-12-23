@@ -114,7 +114,10 @@ function canonical(tool: string, input: Record<string, unknown>, environment: st
     params.freshSession ??= false;
     params.sendMode ??= "queue";
   }
-  if (tool === "t3_thread_interrupt") params.stop ??= false;
+  if (tool === "t3_thread_interrupt") {
+    params.stop ??= false;
+    delete params.reason;
+  }
   if (tool === "t3_thread_launch" && Predicate.isObject(params.delegatedFrom)) {
     const { title: _title, ...delegatedFrom } = params.delegatedFrom;
     params.delegatedFrom = delegatedFrom;

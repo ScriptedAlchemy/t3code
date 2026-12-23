@@ -1222,6 +1222,8 @@ const setupDelegation = (options?: {
   readonly access?: AuthMcpClientAccess;
   readonly parentModelSelection?: ModelSelection;
   readonly startRemote?: boolean;
+  readonly linking?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>;
+  readonly beforeFollow?: Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
 }) =>
   Effect.gen(function* () {
     const thread = yield* makeBoxThread;
@@ -1230,12 +1232,76 @@ const setupDelegation = (options?: {
       ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
     >([]);
     const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-    const a = yield* makeLaptop(database, offers);
+    const a = yield* makeLaptop(database, offers, options?.linking, options?.beforeFollow);
     if (options?.startRemote) yield* a.remote.start();
     yield* linkTo(a.links, b, options?.access ?? "full-access");
     yield* seedParent(a, options?.parentModelSelection);
     return { thread, b, offers, database, a };
   });
+
+/** A laptop linking environment whose first stop reaches the box, then reports its answer lost. */
+const linkingWithLostStop = Effect.gen(function* () {
+  const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+  const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
+  const lose = yield* Ref.make(true);
+  return Context.add(linking, PeerMcpClient.PeerMcpClient, {
+    call: (input) =>
+      client.call(input).pipe(
+        Effect.flatMap((result) =>
+          Effect.gen(function* () {
+            if (input.tool === "t3_thread_interrupt" && (yield* Ref.getAndSet(lose, false)))
+              return yield* new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "The stop response was lost.",
+              });
+            return result;
+          }),
+        ),
+      ),
+  });
+});
+
+/** A laptop linking environment whose first stop reaches the box and then hangs before replying. */
+const linkingWithHeldStop = Effect.gen(function* () {
+  const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+  const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
+  const hold = yield* Ref.make(true);
+  const arrived = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  const modified = Context.add(linking, PeerMcpClient.PeerMcpClient, {
+    call: (input) =>
+      client.call(input).pipe(
+        Effect.flatMap((result) =>
+          Effect.gen(function* () {
+            if (input.tool === "t3_thread_interrupt" && (yield* Ref.getAndSet(hold, false))) {
+              yield* Deferred.succeed(arrived, undefined);
+              yield* Deferred.await(release);
+            }
+            return result;
+          }),
+        ),
+      ),
+  });
+  return { linking: modified, arrived, release };
+});
+
+/** Holds every follower's next loop until released, so a test can start new work first. */
+const holdFollowers = Effect.gen(function* () {
+  const hold = yield* Ref.make(false);
+  const release = yield* Deferred.make<void>();
+  const beforeFollow = Ref.get(hold).pipe(
+    Effect.flatMap((held) => (held ? Deferred.await(release) : Effect.void)),
+  );
+  return { hold, release, beforeFollow };
+});
+
+const runStatuses = (
+  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  threadId: ThreadId,
+) =>
+  laptopEnv.orchestrator
+    .getThreadProjection(threadId)
+    .pipe(Effect.map(({ runs }) => new Map(runs.map((run) => [run.id, run.status] as const))));
 
 it.effect("a task delegated to the box wakes the laptop's parent when it ends there", () =>
   Effect.scoped(
@@ -2607,6 +2673,289 @@ it.effect("new work in the thread survives a retry of the old linked cancel", ()
 );
 
 it.effect.each([
+  { name: "without a reason", reason: undefined },
+  { name: "with a reason", reason: "Not needed" },
+] as const)("a lost whole-thread stop answer leaves new work alone $name", ({ reason }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const linking = yield* linkingWithLostStop;
+      const gate = yield* holdFollowers;
+      const { thread, a } = yield* setupDelegation({
+        startRemote: true,
+        linking,
+        beforeFollow: gate.beforeFollow,
+      });
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(gate.hold, true);
+      const cancelled = yield* a.call("task_cancel", {
+        taskId: delegated.taskId,
+        clientRequestId: "cancel-lost-thread",
+        ...(reason === undefined ? {} : { reason }),
+      });
+      expect(cancelled.isError, JSON.stringify(cancelled.content)).toBe(false);
+      expect(cancelled.structuredContent).toMatchObject({
+        taskId: delegated.taskId,
+        status: "cancel_requested",
+      });
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      const sent = yield* a.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "New work",
+        clientRequestId: "new-work",
+      });
+      expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+      yield* Deferred.succeed(gate.release, undefined);
+      const stopped = yield* stoppedThere(a, delegated.taskId, null);
+      expect(stopped?.remoteChild).toMatchObject({ stoppedThere: true });
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
+      expect(yield* Ref.get(thread.sent)).toContain("New work");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  { name: "without a reason", reason: undefined },
+  { name: "with a reason", reason: "Not needed" },
+] as const)("a lost queued-run stop answer leaves new work alone $name", ({ reason }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const linking = yield* linkingWithLostStop;
+      const gate = yield* holdFollowers;
+      const { a, started, queued, remoteThreadId } = yield* followUpsBehindEachOther(true, true, {
+        linking,
+        beforeFollow: gate.beforeFollow,
+      });
+      const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      const startedRunId = parent.subagents.find((task) => task.id === started)!.remoteChild!
+        .runId!;
+      const queuedRunId = parent.subagents.find((task) => task.id === queued)!.remoteChild!.runId!;
+      expect((yield* runStatuses(a, remoteThreadId)).get(queuedRunId)).toBe("queued");
+      yield* Ref.set(gate.hold, true);
+      const cancel = () =>
+        a.call("task_cancel", {
+          taskId: queued,
+          clientRequestId: "cancel-lost-queued",
+          ...(reason === undefined ? {} : { reason }),
+        });
+      const cancelled = yield* cancel();
+      expect(cancelled.isError, JSON.stringify(cancelled.content)).toBe(false);
+      expect(cancelled.structuredContent).toMatchObject({
+        taskId: queued,
+        status: "cancel_requested",
+      });
+      const afterCancel = yield* runStatuses(a, remoteThreadId);
+      expect(afterCancel.get(queuedRunId)).toBe("cancelled");
+      expect(afterCancel.get(startedRunId)).toBe("starting");
+      const sent = yield* a.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: remoteThreadId,
+        message: "New work",
+        clientRequestId: "new-work",
+      });
+      expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+      const newRunId = (sent.structuredContent as { runId: RunId }).runId;
+      const before = yield* runStatuses(a, remoteThreadId);
+      expect(before.get(startedRunId)).toBe("starting");
+      expect(before.get(newRunId)).not.toBe("cancelled");
+      yield* Deferred.succeed(gate.release, undefined);
+      const stopped = yield* stoppedThere(a, queued!, null);
+      expect(stopped?.remoteChild).toMatchObject({ stoppedThere: true });
+      const after = yield* runStatuses(a, remoteThreadId);
+      expect(after.get(startedRunId)).toBe(before.get(startedRunId));
+      expect(after.get(newRunId)).toBe(before.get(newRunId));
+      expect(after.get(queuedRunId)).toBe("cancelled");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "an aborted linked cancel of a queued follow-up leaves the first task and new work alone",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const held = yield* linkingWithHeldStop;
+        const gate = yield* holdFollowers;
+        const { a, started, queued, remoteThreadId } = yield* followUpsBehindEachOther(
+          true,
+          true,
+          { linking: held.linking, beforeFollow: gate.beforeFollow },
+          Ref.set(gate.hold, true),
+        );
+        const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        const startedRunId = parent.subagents.find((task) => task.id === started)!.remoteChild!
+          .runId!;
+        const queuedRunId = parent.subagents.find((task) => task.id === queued)!.remoteChild!
+          .runId!;
+        const cancel = () =>
+          a.call("task_cancel", {
+            taskId: queued,
+            clientRequestId: "cancel-abort-queued",
+          });
+        const pending = yield* cancel().pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(held.arrived);
+        expect((yield* runStatuses(a, remoteThreadId)).get(queuedRunId)).toBe("cancelled");
+        yield* Fiber.interrupt(pending);
+        yield* Deferred.succeed(held.release, undefined);
+        const sent = yield* a.call("t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: remoteThreadId,
+          message: "New work",
+          clientRequestId: "new-work",
+        });
+        expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+        const newRunId = (sent.structuredContent as { runId: RunId }).runId;
+        const before = yield* runStatuses(a, remoteThreadId);
+        expect(before.get(startedRunId)).toBe("starting");
+        expect(before.get(newRunId)).not.toBe("cancelled");
+        const retry = yield* cancel();
+        expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+        expect(retry.structuredContent).toMatchObject({
+          taskId: queued,
+          status: "cancel_requested",
+        });
+        const after = yield* runStatuses(a, remoteThreadId);
+        expect(after.get(startedRunId)).toBe(before.get(startedRunId));
+        expect(after.get(newRunId)).toBe(before.get(newRunId));
+        expect(after.get(queuedRunId)).toBe("cancelled");
+        expect(yield* taskResult(a, queued!)).toMatchObject({
+          status: "cancelled",
+          remoteChild: { stoppedThere: true },
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked cancel of a queued follow-up survives a server restart after it arrived", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const held = yield* linkingWithHeldStop;
+      const gate = yield* holdFollowers;
+      const before = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const a = yield* makeLaptop(database, offers, held.linking, gate.beforeFollow);
+          yield* linkTo(a.links, b, "full-access");
+          yield* seedParent(a);
+          const seeded = yield* seedFollowUps(a, thread, true, true, Ref.set(gate.hold, true));
+          const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+          const startedRunId = parent.subagents.find((task) => task.id === seeded.started)!
+            .remoteChild!.runId!;
+          const queuedRunId = parent.subagents.find((task) => task.id === seeded.queued)!
+            .remoteChild!.runId!;
+          const pending = yield* a
+            .call("task_cancel", {
+              taskId: seeded.queued,
+              clientRequestId: "cancel-restart-queued",
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(held.arrived);
+          expect((yield* runStatuses(a, seeded.remoteThreadId)).get(queuedRunId)).toBe("cancelled");
+          yield* Fiber.interrupt(pending);
+          yield* Deferred.succeed(held.release, undefined);
+          return {
+            taskId: seeded.queued,
+            remoteThreadId: seeded.remoteThreadId,
+            startedRunId,
+            queuedRunId,
+          };
+        }),
+      );
+      const after = yield* makeLaptop(database, offers, held.linking, gate.beforeFollow);
+      yield* Ref.set(thread.real, after.threads);
+      const sent = yield* after.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: before.remoteThreadId,
+        message: "New work",
+        clientRequestId: "new-work",
+      });
+      expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+      const newRunId = (sent.structuredContent as { runId: RunId }).runId;
+      const statusesBefore = yield* runStatuses(after, before.remoteThreadId);
+      expect(statusesBefore.get(before.startedRunId)).toBe("starting");
+      expect(statusesBefore.get(newRunId)).not.toBe("cancelled");
+      const retry = yield* after.call("task_cancel", {
+        taskId: before.taskId,
+        clientRequestId: "cancel-restart-queued",
+      });
+      expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+      expect(retry.structuredContent).toMatchObject({
+        taskId: before.taskId,
+        status: "cancel_requested",
+      });
+      const statusesAfter = yield* runStatuses(after, before.remoteThreadId);
+      expect(statusesAfter.get(before.startedRunId)).toBe(statusesBefore.get(before.startedRunId));
+      expect(statusesAfter.get(newRunId)).toBe(statusesBefore.get(newRunId));
+      expect(statusesAfter.get(before.queuedRunId)).toBe("cancelled");
+      expect(yield* taskResult(after, before.taskId!)).toMatchObject({
+        status: "cancelled",
+        remoteChild: { stoppedThere: true },
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "the cancel record commits with the task's end so a retry after a crash stops nothing new",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, database, started, queued, remoteThreadId } = yield* followUpsBehindEachOther(
+          true,
+          true,
+        );
+        const sql = Context.get(database, SqlClient.SqlClient);
+        const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        const startedRunId = parent.subagents.find((task) => task.id === started)!.remoteChild!
+          .runId!;
+        const queuedRunId = parent.subagents.find((task) => task.id === queued)!.remoteChild!
+          .runId!;
+        yield* sql`CREATE TEMP TRIGGER fail_final_cancel BEFORE INSERT ON mcp_agent_requests
+        WHEN json_extract(NEW.outcome,'$.taskId') IS NOT NULL
+          AND json_extract(NEW.outcome,'$.commandId') IS NULL
+        BEGIN SELECT RAISE(ABORT,'final record failed'); END`;
+        const cancel = () =>
+          a.call("task_cancel", {
+            taskId: queued,
+            clientRequestId: "cancel-crash-queued",
+          });
+        const first = yield* cancel();
+        expect(first.isError).toBe(true);
+        yield* sql`DROP TRIGGER fail_final_cancel`;
+        expect((yield* runStatuses(a, remoteThreadId)).get(queuedRunId)).toBe("cancelled");
+        const sent = yield* a.call("t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: remoteThreadId,
+          message: "New work",
+          clientRequestId: "new-work",
+        });
+        expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+        const newRunId = (sent.structuredContent as { runId: RunId }).runId;
+        const before = yield* runStatuses(a, remoteThreadId);
+        expect(before.get(startedRunId)).toBe("starting");
+        expect(before.get(newRunId)).not.toBe("cancelled");
+        const retry = yield* cancel();
+        expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+        expect(retry.structuredContent).toMatchObject({
+          taskId: queued,
+          status: "cancel_requested",
+          replay: expect.stringContaining("Earlier result"),
+        });
+        const after = yield* runStatuses(a, remoteThreadId);
+        expect(after.get(startedRunId)).toBe(before.get(startedRunId));
+        expect(after.get(newRunId)).toBe(before.get(newRunId));
+        expect(after.get(queuedRunId)).toBe("cancelled");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
   "active task",
   "in-flight follow-up",
   "in-flight follow-up cancelled during cleanup",
@@ -3168,12 +3517,13 @@ it.effect("replaying an old cancel leaves a later parent Stop owed", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-/** A finished task there, then one follow-up that starts its run and, unless told not to, one queued behind it. */
-const followUpsBehindEachOther = Effect.fnUntraced(function* (
+const seedFollowUps = Effect.fnUntraced(function* (
+  a: Effect.Success<ReturnType<typeof makeLaptop>>,
+  thread: Effect.Success<typeof makeBoxThread>,
   queueBehind = true,
-  realRuns = false,
+  realRuns = true,
+  beforeSends: Effect.Effect<void> = Effect.void,
 ) {
-  const { thread, b, a } = yield* setupDelegation({ startRemote: true });
   const delegated = yield* delegateToBox(a);
   yield* Ref.set(thread.reply, "All green.");
   yield* Ref.set(thread.status, "completed");
@@ -3197,6 +3547,7 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
     });
     yield* Ref.set(thread.real, a.threads);
   }
+  yield* beforeSends;
   const send = (message: string, mode?: "queue") =>
     a
       .call("t3_thread_send", {
@@ -3213,7 +3564,22 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
       );
   const started = yield* send("Now run the slow suite too.");
   const queued = queueBehind ? yield* send("Then the e2e suite.", "queue") : undefined;
-  return { thread, a, b, started, queued, remoteThreadId, send };
+  return { delegated, started, queued, remoteThreadId, send };
+});
+
+/** A finished task there, then one follow-up that starts its run and, unless told not to, one queued behind it. */
+const followUpsBehindEachOther = Effect.fnUntraced(function* (
+  queueBehind = true,
+  realRuns = false,
+  options?: Parameters<typeof setupDelegation>[0],
+  beforeSends: Effect.Effect<void> = Effect.void,
+) {
+  const { thread, b, a, database, offers } = yield* setupDelegation({
+    ...options,
+    startRemote: true,
+  });
+  const seeded = yield* seedFollowUps(a, thread, queueBehind, realRuns, beforeSends);
+  return { thread, a, b, database, offers, ...seeded };
 });
 
 it.effect("a linked question wakes its parent once and an answer withdraws the queued wake", () =>
@@ -3621,6 +3987,313 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       expect(yield* Ref.get(thread.stops)).toEqual(["thread.stop", "delegated-tasks"]);
       // The result here is still the cancel's.
       expect(yield* taskResult(after, delegated.taskId)).toMatchObject({ status: "cancelled" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "a retried whole-thread cancel leaves new work alone once its follower ended the task",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { thread, a } = yield* setupDelegation({ startRemote: true });
+        const delegated = yield* delegateToBox(a);
+        const cancel = () =>
+          a.call("task_cancel", { taskId: delegated.taskId, clientRequestId: "cancel-followed" });
+        yield* Ref.set(thread.holdFirstStop, true);
+        const pending = yield* cancel().pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(thread.stopStarted);
+        yield* Fiber.interrupt(pending);
+        yield* Deferred.succeed(thread.releaseStop, undefined);
+        // The run there ends from that stop, and the follower records it here before the retry.
+        yield* Ref.set(thread.status, "interrupted");
+        yield* Deferred.succeed(thread.finished, undefined);
+        expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "interrupted" });
+        const sent = yield* a.call("t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: delegated.remoteChild.threadId,
+          message: "New work",
+          clientRequestId: "new-work",
+        });
+        expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+        const retry = yield* cancel();
+        expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+        expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "a retried queued-run cancel leaves other work alone once its follower ended the task",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const held = yield* linkingWithHeldStop;
+        const { a, started, queued, remoteThreadId } = yield* followUpsBehindEachOther(true, true, {
+          linking: held.linking,
+        });
+        const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        const startedRunId = parent.subagents.find((task) => task.id === started)!.remoteChild!
+          .runId!;
+        const cancel = () =>
+          a.call("task_cancel", { taskId: queued, clientRequestId: "cancel-followed-queued" });
+        const pending = yield* cancel().pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(held.arrived);
+        yield* Fiber.interrupt(pending);
+        yield* Deferred.succeed(held.release, undefined);
+        expect(yield* taskResult(a, queued!)).toMatchObject({ status: "cancelled" });
+        const before = yield* runStatuses(a, remoteThreadId);
+        expect(before.get(startedRunId)).toBe("starting");
+        const retry = yield* cancel();
+        expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+        expect((yield* runStatuses(a, remoteThreadId)).get(startedRunId)).toBe("starting");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+/** Drops every later request to the box until `online` is set, as a link that is down does. */
+const linkingWithOutage = (dropFirstStopAnswer: boolean) =>
+  Effect.gen(function* () {
+    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
+    const online = yield* Ref.make(true);
+    const answerLost = yield* Ref.make(!dropFirstStopAnswer);
+    const down = new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: "The link is down.",
+    });
+    const modified = Context.add(linking, PeerMcpClient.PeerMcpClient, {
+      call: (input) =>
+        Effect.gen(function* () {
+          if (!(yield* Ref.get(online))) return yield* down;
+          const result = yield* client.call(input);
+          if (input.tool === "t3_thread_interrupt" && !(yield* Ref.getAndSet(answerLost, true)))
+            return yield* down;
+          return result;
+        }),
+    });
+    return { linking: modified, online };
+  });
+
+it.effect("a parent Stop after a cancel whose answer was lost stops the newer work", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { linking } = yield* linkingWithOutage(true);
+      const gate = yield* holdFollowers;
+      const { thread, a } = yield* setupDelegation({
+        startRemote: true,
+        linking,
+        beforeFollow: gate.beforeFollow,
+      });
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(gate.hold, true);
+      yield* a.call("task_cancel", {
+        taskId: delegated.taskId,
+        clientRequestId: "cancel-then-stop",
+      });
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      const owed = yield* taskResult(a, delegated.taskId);
+      expect(owed?.remoteChild?.cancelStop).toMatchObject({ stopCount: 0, runOnly: false });
+      yield* a.threads.stopDelegatedTasks({
+        threadId: parentThreadId,
+        commandId: CommandId.make("command:stop:after-lost-cancel"),
+      });
+      yield* Deferred.succeed(gate.release, undefined);
+      yield* stoppedThere(a, delegated.taskId, 1);
+      expect(yield* Ref.get(thread.interrupted)).toBe(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("two parent Stops in a row each stop the thread there once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation({ startRemote: true });
+      const delegated = yield* delegateToBox(a);
+      const stop = (name: string) =>
+        a.threads.stopDelegatedTasks({
+          threadId: parentThreadId,
+          commandId: CommandId.make(`command:stop:${name}`),
+        });
+      yield* stop("first");
+      const first = yield* stoppedThere(a, delegated.taskId, null);
+      expect(first?.remoteChild?.cancelStop).toBeUndefined();
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      yield* stop("second");
+      const second = yield* stoppedThere(a, delegated.taskId, 1);
+      expect(second?.remoteChild?.cancelStop).toBeUndefined();
+      expect(yield* Ref.get(thread.interrupted)).toBe(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a queued follow-up whose cancel never arrived is stopped alone by its follower", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { linking, online } = yield* linkingWithOutage(false);
+      const gate = yield* holdFollowers;
+      const { a, started, queued, remoteThreadId } = yield* followUpsBehindEachOther(true, true, {
+        linking,
+        beforeFollow: gate.beforeFollow,
+      });
+      const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+      const runOf = (taskId: NodeId | undefined) =>
+        parent.subagents.find((task) => task.id === taskId)!.remoteChild!.runId!;
+      yield* Ref.set(gate.hold, true);
+      yield* Ref.set(online, false);
+      yield* a.call("task_cancel", { taskId: queued, clientRequestId: "cancel-never-arrived" });
+      expect((yield* runStatuses(a, remoteThreadId)).get(runOf(queued))).toBe("queued");
+      yield* Ref.set(online, true);
+      yield* Deferred.succeed(gate.release, undefined);
+      yield* stoppedThere(a, queued!, null);
+      const after = yield* runStatuses(a, remoteThreadId);
+      expect(after.get(runOf(queued))).toBe("cancelled");
+      expect(after.get(runOf(started))).toBe("starting");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a follower repeats a cancel sent with a reason without being refused", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const linking = yield* linkingWithLostStop;
+      const retries = yield* steppedRetries;
+      const { thread, a } = yield* setupDelegation({ startRemote: true, linking }).pipe(
+        Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule),
+      );
+      const delegated = yield* delegateToBox(a);
+      yield* a.call("task_cancel", {
+        taskId: delegated.taskId,
+        clientRequestId: "cancel-reason-once",
+        reason: "Not needed",
+      });
+      // A refused stop fails the follower's first attempt, which ends this wait.
+      const stopped = yield* stoppedThere(a, delegated.taskId, null).pipe(
+        Effect.raceFirst(Queue.take(retries.failed).pipe(Effect.as(undefined))),
+      );
+      expect(stopped?.remoteChild).toMatchObject({ stoppedThere: true });
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a cancel that loses the race to the task's end still owes its own request", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const held = yield* linkingWithHeldStop;
+      const lost = Context.get(held.linking, PeerMcpClient.PeerMcpClient);
+      const lose = yield* Ref.make(true);
+      const linking = Context.add(held.linking, PeerMcpClient.PeerMcpClient, {
+        call: (input) =>
+          lost.call(input).pipe(
+            Effect.flatMap((result) =>
+              Effect.gen(function* () {
+                if (input.tool === "t3_thread_interrupt" && (yield* Ref.getAndSet(lose, false)))
+                  return yield* new OrchestratorMcpFailure({
+                    code: "orchestration_error",
+                    message: "The stop response was lost.",
+                  });
+                return result;
+              }),
+            ),
+          ),
+      });
+      const { thread, a } = yield* setupDelegation({ startRemote: true, linking });
+      const delegated = yield* delegateToBox(a);
+      const pending = yield* a
+        .call("task_cancel", { taskId: delegated.taskId, clientRequestId: "cancel-raced" })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(held.arrived);
+      yield* Ref.set(thread.status, "interrupted");
+      yield* Deferred.succeed(thread.finished, undefined);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "interrupted" });
+      yield* Deferred.succeed(held.release, undefined);
+      yield* Fiber.join(pending);
+      const stopped = yield* stoppedThere(a, delegated.taskId, 1);
+      expect(stopped?.remoteChild?.cancelStop).toMatchObject({ stopCount: 1 });
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  {
+    name: "its saved run-only request",
+    cancelStop: { key: "cancel:run-only", runOnly: true },
+    stops: ["interrupt"],
+  },
+  {
+    name: "no saved request",
+    cancelStop: undefined,
+    stops: ["thread.stop", "delegated-tasks"],
+  },
+] as const)("a follower stops a recorded cancel with $name", ({ cancelStop, stops }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation();
+      const delegated = yield* delegateToBox(a);
+      yield* a.threads.dispatch({
+        type: "delegated_task.remote.complete",
+        commandId: CommandId.make("command:recorded-cancel"),
+        parentThreadId,
+        taskId: delegated.taskId,
+        status: "cancelled",
+        result: "Cancelled.",
+        ...(cancelStop === undefined ? {} : { cancelStop }),
+      });
+      yield* a.remote.start();
+      yield* stoppedThere(a, delegated.taskId, null);
+      expect(yield* Ref.get(thread.stops)).toEqual(stops);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("an acknowledged cancel saves no key", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupDelegation();
+      const delegated = yield* delegateToBox(a);
+      yield* a.call("task_cancel", { taskId: delegated.taskId, clientRequestId: "cancel-acked" });
+      const task = yield* taskResult(a, delegated.taskId);
+      expect(task?.remoteChild?.stoppedThere).toBe(true);
+      expect(task?.remoteChild?.cancelStop).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a late cancel does not take over a parent Stop still owed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupDelegation();
+      const delegated = yield* delegateToBox(a);
+      const complete = {
+        type: "delegated_task.remote.complete" as const,
+        parentThreadId,
+        taskId: delegated.taskId,
+      };
+      yield* a.threads.dispatch({
+        ...complete,
+        commandId: CommandId.make("command:late-cancel:end"),
+        status: "completed",
+        result: "Done.",
+        stoppedThere: "ran-out",
+      });
+      yield* a.threads.stopDelegatedTasks({
+        threadId: parentThreadId,
+        commandId: CommandId.make("command:late-cancel:stop"),
+      });
+      yield* a.threads.dispatch({
+        ...complete,
+        commandId: CommandId.make("command:late-cancel:cancel"),
+        status: "cancelled",
+        result: "Cancelled.",
+        cancelStop: { key: "cancel:late", runOnly: false },
+      });
+      const task = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+        (candidate) => candidate.id === delegated.taskId,
+      );
+      expect(task?.remoteChild).toMatchObject({ stopCount: 2, stoppedThere: false });
+      expect(task?.remoteChild?.cancelStop).toBeUndefined();
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
