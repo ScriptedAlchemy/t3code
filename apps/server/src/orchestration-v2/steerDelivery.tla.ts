@@ -24,6 +24,13 @@ const MIGRATE_LEGACY: boolean = true;
 const KEEP_REPLACEMENT: boolean = true;
 const REQUEUE_DROPPED: boolean = true;
 const CURRENT_ATTEMPT_ACK: boolean = true;
+// A typed prompt that started a run on an older server. That server's orderly quit
+// stored an unacknowledged handover as a held queue entry, so only the run's event
+// history still shows that it was running. Off mirrors 1d0d816543.
+const READ_RUN_HISTORY: boolean = true;
+// The older server's orderly quit cancels an unclaimed steer effect, so no pending outbox
+// row is left to prove it unsent. Off mirrors 1d0d816543, which reads pending rows only.
+const MIGRATE_CANCELLED_LEGACY: boolean = true;
 
 let run: "starting" | "stoppedBeforeStart" | "running" | "stopped" | "archived" | "ended" =
   "starting";
@@ -49,6 +56,11 @@ let attempts: [number, number] = [0, 0];
 let notices: [number, number] = [0, 0];
 let stopped = [false, false];
 let duplicate = false;
+let typed: {
+  stage: "none" | "running" | "queuedByOldQuit" | "held" | "reported" | "ran";
+  history: "before" | "running" | "missing";
+  sends: number;
+} = { stage: "none", history: "before", sends: 0 };
 
 function pending(i: 0 | 1) {
   return (
@@ -72,7 +84,7 @@ function finish(i: 0 | 1) {
 }
 
 export function begin() {
-  if (run === "starting") run = "running";
+  if (run === "starting" && typed.stage === "none") run = "running";
 }
 
 export function send(i: 0 | 1) {
@@ -89,6 +101,13 @@ export function oldServerAccepts(i: 0 | 1, handedOver: boolean) {
     item[i] = handedOver ? "accepted" : "waiting";
     if (handedOver) attempts[i] = 1;
   } else item[i] = "legacy";
+}
+
+// The older server accepted the steer, then quit before sending it and cancelled its effect.
+export function oldServerAcceptsThenQuits(i: 0 | 1) {
+  if (item[i] !== "new" || run !== "running") return;
+  item[i] = MIGRATE_CANCELLED_LEGACY ? "waiting" : "legacy";
+  restartOrQuit(false);
 }
 
 // The restart prompt carries a proven-unsent steer. A worker from the superseded
@@ -276,4 +295,45 @@ export function noNoticeAfterReportedRead() {
     (copy[0] !== "reportedRead" || notices[0] === 0) &&
     (copy[1] !== "reportedRead" || notices[1] === 0)
   );
+}
+
+// The older server starts the typed prompt. It may hand it over before it stops.
+// Typed recovery shares no transitions with the two steers. Explore it as a separate
+// starting case so independent steps do not multiply the search space.
+export function oldServerStartsTyped(handedOver: boolean) {
+  if (run !== "starting" || typed.stage !== "none") return;
+  typed = {
+    stage: "running",
+    history: handedOver ? "running" : "before",
+    sends: handedOver ? 1 : 0,
+  };
+}
+
+// Its orderly quit rewinds a running prompt without a provider turn to the held queue.
+export function oldServerQuits() {
+  if (typed.stage === "running") typed = { ...typed, stage: "queuedByOldQuit" };
+}
+
+export function loseHistory() {
+  if (typed.stage === "queuedByOldQuit") typed = { ...typed, history: "missing" };
+}
+
+export function upgradeRecovers() {
+  if (typed.stage !== "running" && typed.stage !== "queuedByOldQuit") return;
+  const checkHistory = typed.stage === "running" || READ_RUN_HISTORY;
+  typed = { ...typed, stage: checkHistory && typed.history !== "before" ? "reported" : "held" };
+}
+
+export function releaseHeldQueue() {
+  if (typed.stage === "held") typed = { ...typed, stage: "ran", sends: typed.sends + 1 };
+}
+
+export function typedSentOnce() {
+  return typed.sends <= 1;
+}
+
+export function typedRecoveryEvidence() {
+  if (typed.stage === "reported") return typed.history !== "before";
+  if (typed.stage === "held" || typed.stage === "ran") return typed.history === "before";
+  return true;
 }
