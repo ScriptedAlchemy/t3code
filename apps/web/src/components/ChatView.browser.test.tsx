@@ -2172,6 +2172,7 @@ it("a failed message is offered beside a new draft only once the server was aske
   draft.store.setPrompt(draft.threadRef, "Next draft");
   await rejectPendingCommand("Not now.");
   await expect.element(page.getByText("Message not sent")).toBeVisible();
+  await expect.element(page.getByText(/will be offered above the composer/)).toBeVisible();
   // It may have arrived. Offered now, the user would send it a second time.
   expect(savedSends(draft.threadRef)).toMatchObject([{ status: "unconfirmed" }]);
   await expect.element(otherVersion).not.toBeInTheDocument();
@@ -2182,6 +2183,40 @@ it("a failed message is offered beside a new draft only once the server was aske
     { deliveries: [{ messageId: sentMessages()[0]!.messageId }], status: "returned" },
   ]);
 });
+
+it.each([
+  { how: "without room to save it", notice: /Copy the failed message to send it again/ },
+  { how: "without an answer", notice: /^Your new draft was kept\.$/ },
+])(
+  "the notice does not promise the card for a message that failed $how",
+  async ({ how, notice }) => {
+    using _runs = answerRuns(() => []);
+    await using draft = await renderSideChatDraft(
+      `notice-${how.replaceAll(" ", "-")}`,
+      "full-access",
+      { acceptCommands: true, holdCommand: (command) => command.type === "message.dispatch" },
+      undefined,
+      () => {
+        if (how === "without an answer") return;
+        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new DOMException("full", "QuotaExceededError");
+        });
+      },
+      { prompt: "Ordinary message", image: false },
+    );
+    try {
+      await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+      draft.store.setPrompt(draft.threadRef, "Next draft");
+      await (how === "without an answer"
+        ? abandonPendingCommand()
+        : rejectPendingCommand("Not now."));
+      await expect.element(page.getByText(notice)).toBeVisible();
+      await expect.element(page.getByText(/will be offered/)).not.toBeInTheDocument();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  },
+);
 
 it("a message on the card is shown with a permission that was narrowed meanwhile", async () => {
   using _runs = answerRuns(() => []);

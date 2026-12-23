@@ -508,6 +508,14 @@ export function createDraftSync(host: {
       setNothingShown(key);
     },
     saveSent,
+    /** Whether the browser has the message, so that the card can offer it. */
+    hasSent: (id: MessageId) => {
+      try {
+        return versionsOf(id).length > 0;
+      } catch {
+        return false;
+      }
+    },
     /** A message that did not arrive goes back to its composer, or on the card beside other text. */
     returnSent: (id: MessageId, isNow: boolean) => {
       returning.set(id, isNow);

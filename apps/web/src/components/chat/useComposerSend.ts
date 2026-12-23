@@ -25,6 +25,7 @@ import {
   withMessageContext,
   makeThreadErrorSetter,
 } from "../ChatView.logic";
+import { isTransportConnectionErrorMessage } from "@t3tools/client-runtime/errors";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
@@ -96,6 +97,7 @@ import {
   restoreFailedDraftThread,
   checkoutPullRequestUrlToLink,
   composerDraftHasUserContent,
+  draftSync,
   hasSavedSend,
   redirectSavedSend,
   savedSendId,
@@ -2337,20 +2339,34 @@ export function useComposerSend(input: ComposerSendInput) {
                 source: { environmentId, threadId: threadIdForSend },
                 records: failedRecords,
               });
+        const isInterrupted = isAtomCommandInterrupted(failure);
+        // Without an answer it may have arrived, and then it is not offered.
+        const isUnanswered =
+          isInterrupted ||
+          Cause.isTimeoutError(failureError) ||
+          (failureError instanceof Error &&
+            isTransportConnectionErrorMessage(failureError.message));
         // An image-only message has nothing to copy, but its failure still needs a notice.
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: isAtomCommandInterrupted(failure)
+            title: isInterrupted
               ? m(msg("Message may not have been sent"))
               : m(msg("Message not sent")),
             ...(!draftOwnerChanged &&
               !draftRemoved && {
-                description: hasText
-                  ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
-                  : m(msg("Your new draft was kept.")),
+                description:
+                  !isUnanswered && draftSync.hasSent(messageIdForSend)
+                    ? m(
+                        msg(
+                          "Your new draft was kept. The failed message will be offered above the composer.",
+                        ),
+                      )
+                    : hasText && !isUnanswered
+                      ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
+                      : m(msg("Your new draft was kept.")),
               }),
-            // The toast holds the only trace of the failed message, so it stays until dismissed.
+            // It can hold the only trace of the failed message, so it stays until dismissed.
             timeout: 0,
             data: { hideCopyButton: true },
             ...(hasText
