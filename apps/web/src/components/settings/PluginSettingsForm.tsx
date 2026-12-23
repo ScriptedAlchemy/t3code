@@ -596,10 +596,11 @@ function RowForm({
     >
       <DialogHeader>
         <DialogTitle>{row ? gt`Edit ${{ name: rowName(field, row) }}` : gt`New entry`}</DialogTitle>
-        {field.description ? <DialogDescription>{field.description}</DialogDescription> : null}
       </DialogHeader>
       <DialogPanel>
         <div className="grid gap-4 wrap-anywhere">
+          {/* Scrolls with the fields: beside an on-screen keyboard there is no room to pin it. */}
+          {field.description ? <DialogDescription>{field.description}</DialogDescription> : null}
           {field.fields.map((entry, index) => {
             const id = `${formId}-${entry.key}`;
             const descriptionId = entry.description ? `${id}-description` : undefined;
