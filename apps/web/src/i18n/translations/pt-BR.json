@@ -3468,7 +3468,8 @@
   "d4c2ae84e841347e": ["Isto remove ", ["count"], " entradas de projeto agrupadas."],
   "883dcb0264d65bf1": "Essas threads e as threads arquivadas são excluídas do T3 Code. As sessões do provedor são mantidas.",
   "f8991a490732b907": "As threads arquivadas são excluídas do T3 Code. As sessões do provedor são mantidas.",
-  "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
+  "f0f93e6377406b2d": "Os dados que plugins salvaram para este projeto também são excluídos. Os arquivos no disco são mantidos.",
+  "4fa595c89e45eb46": "Os dados que plugins salvaram para este checkout também são excluídos. Os arquivos no disco são mantidos.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
   "fc2ffe5f298d89fa": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o T3 Code.",
@@ -18201,22 +18202,22 @@
   "49acdb7e15af8e7b": "Zona de perigo",
   "a7e28cc09bb85621": "Remover checkout",
   "728196a992e71c49": "Remover este projeto de todos os lugares",
-  "d58cd2a76b084587": "Exclui as entradas de checkout da máquina selecionada e as threads delas. Outras máquinas e os arquivos no disco não são afetados.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Exclui as entradas de checkout da máquina selecionada, as threads delas e os dados salvos por plugins. Outras máquinas e os arquivos no disco não são afetados.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
       {
-        "one": "Exclui a entrada de checkout e as threads dela em todas as máquinas. Os arquivos no disco não são afetados.",
+        "one": "Exclui a entrada de checkout, as threads dela e os dados salvos por plugins em todas as máquinas. Os arquivos no disco não são afetados.",
         "other": [
           "Exclui todas as ",
           ["count"],
-          " entradas de checkout e as threads delas em todas as máquinas. Os arquivos no disco não são afetados."
+          " entradas de checkout, as threads delas e os dados salvos por plugins em todas as máquinas. Os arquivos no disco não são afetados."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Exclui a entrada do projeto e as threads dela. Os arquivos no disco não são afetados.",
+  "e02c97ba72a92cc5": "Exclui a entrada do projeto, as threads dela e os dados salvos por plugins. Os arquivos no disco não são afetados.",
   "c10045b02d70533f": "Remover todas as entradas",
   "49336f518559291d": "Usar o padrão global",
   "fc1af5f5b59bca35": "Este checkout não está mais disponível no projeto e no ambiente selecionados.",

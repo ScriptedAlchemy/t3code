@@ -197,3 +197,45 @@ it.effect("a call lost in a crash still counts and is never reported as unsent",
     }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open));
   }).pipe(Effect.scoped, Effect.provide(layerSettings(1))),
 );
+
+it.effect("a project deleted after the preflight gets no dispatch", () =>
+  Effect.gen(function* () {
+    const db = yield* makeScratchLedgerDatabase;
+    const fake = yield* makeFakeProvider;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* Dispatches.make;
+      const deleteProject = sql`INSERT INTO projection_projects
+        VALUES (${claim.scope.projectId}, '2026-12-01T00:00:00.000Z')
+        ON CONFLICT DO NOTHING`.pipe(Effect.orDie, Effect.asVoid);
+      const refused = yield* Effect.flip(
+        ledger.run(claim, route, deleteProject, () => fake.returns("reply")),
+      );
+      assert.strictEqual(refused.code, "stale");
+      assert.lengthOf(yield* ledger.listForTask(claim.taskId, claim.commandId), 0);
+      assert.strictEqual(yield* fake.calls, 0);
+    }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open), Effect.scoped);
+  }).pipe(Effect.scoped, Effect.provide(layerSettings())),
+);
+
+it.effect("a call whose reservation went with its project is not sent", () =>
+  Effect.gen(function* () {
+    const db = yield* makeScratchLedgerDatabase;
+    const fake = yield* makeFakeProvider;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ledger = yield* Dispatches.make;
+      const purge = sql`DELETE FROM t3_feature_provider_dispatches`.pipe(
+        Effect.orDie,
+        Effect.asVoid,
+      );
+      const refused = yield* Effect.flip(
+        ledger.run(claim, route, Effect.void, (gate) =>
+          gate(purge, Effect.void).pipe(Effect.andThen(fake.returns("reply"))),
+        ),
+      );
+      assert.strictEqual(refused.code, "stale");
+      assert.strictEqual(yield* fake.calls, 0);
+    }).pipe(Effect.provideServiceEffect(SqlClient.SqlClient, db.open), Effect.scoped);
+  }).pipe(Effect.scoped, Effect.provide(layerSettings())),
+);

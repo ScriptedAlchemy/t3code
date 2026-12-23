@@ -4137,7 +4137,8 @@
   "d4c2ae84e841347e": ["To usuwa ", ["count"], " zgrupowanych wpisów projektów."],
   "883dcb0264d65bf1": "Te wątki i wszystkie zarchiwizowane wątki zostaną usunięte z T3 Code. Sesje dostawców są zachowywane.",
   "f8991a490732b907": "Wszystkie zarchiwizowane wątki zostaną usunięte z T3 Code. Sesje dostawców są zachowywane.",
-  "bebcd316dae945d9": "To usuwa tylko wpisy projektów, nie pliki na dysku.",
+  "f0f93e6377406b2d": "Dane zapisane przez wtyczki dla tego projektu również zostaną usunięte. Pliki na dysku pozostaną.",
+  "4fa595c89e45eb46": "Dane zapisane przez wtyczki dla tego checkoutu również zostaną usunięte. Pliki na dysku pozostaną.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają nietknięte.",
   "0e54bead1984a4c7": "Tego działania nie można cofnąć.",
   "fc2ffe5f298d89fa": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę lub zamknij i otwórz ponownie T3 Code.",
@@ -19634,8 +19635,8 @@
   "49acdb7e15af8e7b": "Niebezpieczeństwo",
   "a7e28cc09bb85621": "Usuń checkout",
   "728196a992e71c49": "Usuń ten projekt wszędzie",
-  "d58cd2a76b084587": "Usuwa wpisy checkoutu wybranego komputera wraz z ich wątkami. Inne komputery i pliki na dysku pozostają nienaruszone.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Usuwa wpisy checkoutu wybranego komputera wraz z ich wątkami i zapisanymi danymi wtyczek. Inne komputery i pliki na dysku pozostają nienaruszone.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
@@ -19643,12 +19644,12 @@
         "other": [
           "Usuwa wszystkie wpisy checkoutu (",
           ["count"],
-          ") i ich wątki na każdym komputerze. Pliki na dysku pozostają nienaruszone."
+          "), ich wątki i zapisane dane wtyczek na każdym komputerze. Pliki na dysku pozostają nienaruszone."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Usuwa wpis projektu i jego wątki. Pliki na dysku pozostają nienaruszone.",
+  "e02c97ba72a92cc5": "Usuwa wpis projektu, jego wątki i zapisane dane wtyczek. Pliki na dysku pozostają nienaruszone.",
   "c10045b02d70533f": "Usuń wszystkie wpisy",
   "49336f518559291d": "Użyj globalnej wartości domyślnej",
   "fc1af5f5b59bca35": "Ten checkout nie jest już dostępny w wybranym projekcie i środowisku.",

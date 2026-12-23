@@ -16,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as ServerSettings from "../serverSettings.ts";
+import { mayHaveBeenSent, startOfToday } from "./dailyCallCount.ts";
 
 export interface DispatchClaim {
   readonly taskId: string;
@@ -71,16 +72,12 @@ const dispatchKey = (taskId: string, commandId: string, step: DispatchStep | und
   );
 
 const internal = () => new FeatureGenerationError({ code: "internal", retryable: false });
+const stale = () => new FeatureGenerationError({ code: "stale", retryable: false });
 const alreadyClaimed = () =>
   new FeatureGenerationError({ code: "dispatch-already-claimed", retryable: false });
 
 const refused = (code: "background-off" | "daily-limit") =>
   new FeatureGenerationError({ code, retryable: false });
-
-/** A finished row with an unknown outcome is a call T3 refused before sending. Older builds decode
- * it and count it, which only spends less. A crash leaves `finished_at` empty and still counts. */
-const mayHaveBeenSent = (sql: SqlClient.SqlClient) =>
-  sql`NOT (outcome = 'unknown' AND finished_at IS NOT NULL)`;
 
 /**
  * Wraps every check made before sending. `recheck` runs after the ledger confirms the call, because
@@ -90,12 +87,6 @@ export type DispatchGate = <E>(
   checks: Effect.Effect<void, E>,
   recheck: Effect.Effect<void, E>,
 ) => Effect.Effect<void, E | FeatureGenerationError>;
-
-const startOfToday = DateTime.now.pipe(
-  Effect.map((now) =>
-    DateTime.formatIso(DateTime.startOf(DateTime.setZone(now, DateTime.zoneMakeLocal()), "day")),
-  ),
-);
 
 export const usageToday = Effect.fn("FeatureProviderDispatches.usageToday")(
   function* (sql: SqlClient.SqlClient) {
@@ -159,6 +150,9 @@ export const make = Effect.gen(function* () {
     const today = yield* startOfToday;
     const started = DateTime.formatIso(yield* DateTime.now);
     const idList = yield* encodeIds(ids).pipe(Effect.mapError(internal));
+    // Checked with the insert: the project's data may be purged right after the preflight.
+    const deletedProject = sql`SELECT 1 FROM projection_projects
+      WHERE project_id = ${scope.projectId} AND deleted_at IS NOT NULL`;
     // Counting inside the insert keeps concurrent calls from sharing the last one allowed.
     const inserted = yield* sql`INSERT INTO t3_feature_provider_dispatches (
         dispatch_id, task_id, command_id, attempt_count, plugin_id, domain_id,
@@ -167,13 +161,16 @@ export const make = Effect.gen(function* () {
         ${scope.environmentId}, ${scope.projectId}, ${scope.threadId}, ${route.instanceId},
         ${route.model}, ${route.revision}, ${started}, 'unknown'
       FROM json_each(${idList}) AS ids
-      WHERE NOT EXISTS (SELECT 1 FROM t3_feature_provider_dispatches
+      WHERE NOT EXISTS (${deletedProject})
+        AND NOT EXISTS (SELECT 1 FROM t3_feature_provider_dispatches
           WHERE dispatch_id IN ${sql.in(ids)})
         AND (SELECT COUNT(*) FROM t3_feature_provider_dispatches
           WHERE plugin_id = ${pluginId} AND started_at >= ${today}
             AND ${mayHaveBeenSent(sql)}) + ${ids.length} <= ${dailyCallLimit}
       RETURNING dispatch_id`.pipe(Effect.mapError(internal));
     if (inserted.length > 0) return;
+    const deleted = yield* deletedProject.pipe(Effect.mapError(internal));
+    if (deleted.length > 0) return yield* stale();
     const claimed = yield* sql`SELECT 1 FROM t3_feature_provider_dispatches
       WHERE dispatch_id IN ${sql.in(ids)}`.pipe(Effect.mapError(internal));
     return yield* claimed.length > 0 ? alreadyClaimed() : refused("daily-limit");
@@ -196,8 +193,11 @@ export const make = Effect.gen(function* () {
             AND ${mayHaveBeenSent(sql)}
             AND dispatch_id NOT IN ${sql.in(ids)}) + ${ids.length} <= ${dailyCallLimit}
       RETURNING dispatch_id`.pipe(Effect.mapError(internal));
-    if (counted.length === 0) return yield* refused("daily-limit");
-    return today;
+    if (counted.length > 0) return today;
+    const reserved = yield* sql`SELECT 1 FROM t3_feature_provider_dispatches
+      WHERE dispatch_id IN ${sql.in(ids)}`.pipe(Effect.mapError(internal));
+    // Its reservation went with its project.
+    return yield* reserved.length === 0 ? stale() : refused("daily-limit");
   });
 
   const settle = Effect.fn("FeatureProviderDispatches.settle")(

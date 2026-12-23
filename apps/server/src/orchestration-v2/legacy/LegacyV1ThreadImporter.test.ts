@@ -756,3 +756,34 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
     }),
   );
 });
+
+it.effect("keeps a file that only history waiting to be imported still names", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* seedLegacyThreads;
+    for (const threadId of ["thread:first", "thread:later"])
+      yield* sql`UPDATE projection_thread_messages
+        SET attachments_json = ${JSON.stringify([{ id: `file:${threadId}` }])}
+        WHERE message_id = ${`${threadId}:old`}`;
+    yield* importer.reconcileShells;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-03T00:00:00.000Z'
+      WHERE thread_id = 'thread:later'`;
+    assert.deepStrictEqual(
+      yield* projections.claimUnusedFiles(["file:thread:first", "file:thread:later"]),
+      ["file:thread:later"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("imports old threads whose project was already deleted", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    yield* seedLegacyThreads;
+    yield* sql`UPDATE projection_projects SET deleted_at = '2026-01-03T00:00:00.000Z'`;
+    const { importedThreadCount } = yield* importer.reconcileShells;
+    assert.equal(importedThreadCount, 2);
+  }).pipe(Effect.provide(layerTest)),
+);

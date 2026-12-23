@@ -3385,7 +3385,8 @@
   "d4c2ae84e841347e": ["This removes ", ["count"], " grouped project entries."],
   "883dcb0264d65bf1": "Those threads and any archived threads are deleted from T3 Code. Provider sessions are kept.",
   "f8991a490732b907": "Any archived threads are deleted from T3 Code. Provider sessions are kept.",
-  "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
+  "f0f93e6377406b2d": "Any data plugins saved for this project is deleted too. Files on disk are kept.",
+  "4fa595c89e45eb46": "Any data plugins saved for this checkout is deleted too. Files on disk are kept.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
   "0e54bead1984a4c7": "This action cannot be undone.",
   "fc2ffe5f298d89fa": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T3 Code.",
@@ -17955,8 +17956,8 @@
   "49acdb7e15af8e7b": "Danger",
   "a7e28cc09bb85621": "Remove checkout",
   "728196a992e71c49": "Remove this project everywhere",
-  "d58cd2a76b084587": "Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Deletes the selected machine's checkout entries, their threads and any data plugins saved for them. Other machines and files on disk are not touched.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
@@ -17964,12 +17965,12 @@
         "other": [
           "Deletes all ",
           ["count"],
-          " checkout entries and their threads on every machine. Files on disk are not touched."
+          " checkout entries, their threads and any data plugins saved for them on every machine. Files on disk are not touched."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Deletes the project entry and its threads. Files on disk are not touched.",
+  "e02c97ba72a92cc5": "Deletes the project entry, its threads and any data plugins saved for it. Files on disk are not touched.",
   "c10045b02d70533f": "Remove all entries",
   "49336f518559291d": "Use global default",
   "fc1af5f5b59bca35": "This checkout is no longer available in the selected project and environment.",

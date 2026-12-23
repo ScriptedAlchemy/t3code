@@ -1,4 +1,12 @@
 import * as WorktreeBranches from "./WorktreeBranches.ts";
+import { persistChatAttachments } from "../assets/PersistChatAttachments.ts";
+import {
+  makeDynamicToolItem,
+  makeMessage,
+  makeThread,
+  messageUpdatedEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import { layerTestIntelligence } from "../../testkit/ProviderReplayHarness.ts";
 import { disabledLayer } from "../pstack/PstackPack.testkit.ts";
 import { FetchHttpClient } from "effect/http";
@@ -32,6 +40,8 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
+  BUILTIN_CHAT_POLICY_BINDING,
+  ChatAttachmentId,
   CheckpointId,
   CheckpointRef,
   CommandId,
@@ -550,7 +560,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   // Exposed so tests can reach the attachments directory that resource cleanup removes from.
   Layer.provideMerge(layerServerConfig),
@@ -705,6 +715,533 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           remainingIds,
         );
       }),
+  );
+
+  it.effect(
+    "deleting a project removes what a plugin stored for it through the effect worker",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const projects = yield* ProjectService.ProjectService;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const [gone, kept] = [
+          ProjectId.make("plugin-data-gone"),
+          ProjectId.make("plugin-data-kept"),
+        ] as const;
+        for (const projectId of [gone, kept]) {
+          yield* projects.create({
+            commandId: CommandId.make(`plugin-data-create:${projectId}`),
+            projectId,
+            title: "Plugin data",
+            workspaceRoot: `/work/plugin-data/${projectId}`,
+          });
+          yield* sql`INSERT INTO plugin_project_collections
+          VALUES ('test/not-installed', 'map', ${projectId}, 1, 1, 1, '[]')`;
+          yield* sql`INSERT INTO plugin_project_records
+          VALUES ('test/not-installed', 'map', ${projectId}, 'home', 1, '{}')`;
+        }
+
+        yield* projects.delete({
+          commandId: CommandId.make("plugin-data-delete"),
+          projectId: gone,
+          force: true,
+        });
+        yield* worker.drain();
+
+        assert.deepEqual(yield* sql`SELECT project_id FROM plugin_project_records`, [
+          { project_id: kept },
+        ]);
+        assert.deepEqual(yield* sql`SELECT project_id FROM plugin_project_collections`, [
+          { project_id: kept },
+        ]);
+      }),
+  );
+
+  /** A project with one thread, written as the server writes them. */
+  const seedThread = Effect.fnUntraced(function* (
+    name: string,
+    overrides: Partial<Parameters<typeof makeThread>[2]> = {},
+  ) {
+    const projects = yield* ProjectService.ProjectService;
+    const sink = yield* EventSink.EventSinkV2;
+    const projectId = overrides.projectId ?? ProjectId.make(`project:${name}`);
+    const threadId = ThreadId.make(`thread:${name}`);
+    if (overrides.projectId === undefined)
+      yield* projects.create({
+        commandId: CommandId.make(`create:${name}`),
+        projectId,
+        title: name,
+        workspaceRoot: `/work/removal/${name}`,
+      });
+    const thread = makeThread(threadId, yield* DateTime.now, { ...overrides, projectId });
+    yield* sink.write({ events: [threadCreatedEvent(`created:${name}`, thread)] });
+    return { projectId, threadId, thread };
+  });
+  const storeFile = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const id = createAttachmentId(threadId, "txt")!;
+    const file = path.join(attachmentsDir, `${id}.txt`);
+    yield* fileSystem.writeFileString(file, "kept?");
+    const attachment = {
+      type: "file" as const,
+      id: ChatAttachmentId.make(id),
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    };
+    return { id, attachment, exists: fileSystem.exists(file) };
+  });
+  type StoredFile = Effect.Success<ReturnType<typeof storeFile>>["attachment"];
+  const sendFile = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    attachment: StoredFile,
+    runId: RunId | null = null,
+  ) {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const id = `message:${threadId}:${attachment.id}`;
+    yield* sink.write({
+      events: [
+        messageUpdatedEvent(
+          `event:${id}`,
+          makeMessage(threadId, MessageId.make(id), now, {
+            role: "user",
+            runId,
+            attachments: [attachment],
+          }),
+        ),
+      ],
+    });
+  });
+  const deleteThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    yield* orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make(`delete:${threadId}`),
+      threadId,
+    });
+    yield* worker.drain();
+  });
+
+  it.effect.each(["message", "answer", "held message", "guest message"] as const)(
+    "deleting a thread keeps a file that a live thread's %s uses, until that thread goes too",
+    (use) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const name = `shared-${use.replaceAll(" ", "-")}`;
+        const gone = yield* seedThread(`${name}-gone`);
+        const live = yield* seedThread(`${name}-live`);
+        const file = yield* storeFile(gone.threadId);
+        yield* sendFile(gone.threadId, file.attachment);
+        if (use === "message") yield* sendFile(live.threadId, file.attachment);
+        else if (use === "answer")
+          yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+            (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+            VALUES (${`answer:${name}`}, ${live.threadId}, 1, 'user_input_request', 'completed', 'a',
+              ${JSON.stringify({ questionAnswer: { attachmentsByQuestionId: { q: [file.attachment] } } })})`;
+        else if (use === "held message")
+          yield* sql`INSERT INTO plugin_thread_policy_approvals VALUES (${`held:${name}`}, 'e',
+            ${live.projectId}, ${live.threadId}, ${`held:${name}`}, 'd', ${JSON.stringify({
+              payload: { command: { type: "message.dispatch", attachments: [file.attachment] } },
+            })}, 'pending', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z', NULL, NULL)`;
+        else
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.guestShare', json(${JSON.stringify({
+              messages: [{ id: "m", status: "pending", attachments: [file.attachment] }],
+            })})) WHERE thread_id = ${live.threadId}`;
+
+        yield* deleteThread(gone.threadId);
+        assert.isTrue(yield* file.exists);
+
+        // Guest and held messages release their files through services this layer leaves out.
+        if (use === "guest message" || use === "held message") return;
+        yield* deleteThread(live.threadId);
+        assert.isFalse(yield* file.exists);
+      }),
+  );
+
+  it.effect.each(["pending", "declined", "expired", "cancelled", "stale", "approved"] as const)(
+    "a held message that is %s keeps its file while it can still be put back",
+    (status) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const gone = yield* seedThread(`held-${status}-gone`);
+        const live = yield* seedThread(`held-${status}-live`);
+        const file = yield* storeFile(gone.threadId);
+        yield* sendFile(gone.threadId, file.attachment);
+        yield* sql`INSERT INTO plugin_thread_policy_approvals VALUES (${`held:${status}`}, 'e',
+          ${live.projectId}, ${live.threadId}, ${`held:${status}`}, 'd', ${JSON.stringify({
+            payload: { command: { type: "message.dispatch", attachments: [file.attachment] } },
+          })}, ${status}, '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z', NULL, NULL)`;
+        yield* deleteThread(gone.threadId);
+        // An approved one was sent, so its message names the file instead.
+        assert.equal(yield* file.exists, status !== "approved");
+      }),
+  );
+
+  it.effect.each(["before", "after"] as const)(
+    "an image removed from a message can be added back %s its cleanup ran",
+    (moment) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const name = `readd-${moment}`;
+        const { threadId } = yield* seedThread(name);
+        const messageId = MessageId.make(`message:${name}`);
+        const upload = persistChatAttachments({
+          threadId,
+          messageId,
+          attachments: [
+            {
+              type: "image",
+              name: "map.png",
+              mimeType: "image/png",
+              sizeBytes: 3,
+              dataUrl: "data:image/png;base64,AQID",
+            },
+          ],
+        });
+        let saves = 0;
+        const save = Effect.fnUntraced(function* (attachments: Effect.Success<typeof upload>) {
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              messageUpdatedEvent(
+                `event:${name}:${(saves += 1)}`,
+                makeMessage(threadId, messageId, now, { role: "user", attachments }),
+              ),
+            ],
+          });
+        });
+        const stored = Effect.map(fileSystem.readDirectory(attachmentsDir), (files) =>
+          files.filter((file) => file.includes(name)),
+        );
+        const first = yield* upload;
+        yield* save(first);
+        // The edit that drops the image queues its cleanup, as `queued-run.edit` does.
+        yield* save([]);
+        yield* outbox.enqueue([
+          {
+            id: `effect:${name}`,
+            commandId: CommandId.make(`command:${name}`),
+            threadId,
+            request: { type: "attachment.cleanup", attachmentIds: first.map(({ id }) => id) },
+          },
+        ]);
+        if (moment === "after") yield* worker.drain();
+
+        const again = yield* upload;
+        // The same save sent twice stores one file.
+        assert.deepEqual(yield* upload, again);
+        yield* save(again);
+        yield* worker.drain();
+        assert.deepEqual(yield* stored, [`${again[0]!.id}.png`]);
+        assert.notEqual(again[0]!.id, first[0]!.id);
+      }),
+  );
+
+  it.effect("a late event cannot bring a deleted thread back, but an import can", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const gone = yield* seedThread("late-event");
+      const file = yield* storeFile(gone.threadId);
+      yield* sendFile(gone.threadId, file.attachment);
+      yield* deleteThread(gone.threadId);
+      const now = yield* DateTime.now;
+      const late = yield* Effect.exit(
+        sink.write({
+          events: [
+            {
+              id: EventId.make("late-event:title"),
+              type: "thread.metadata-updated",
+              threadId: gone.threadId,
+              occurredAt: now,
+              payload: { ...gone.thread, title: "Renamed too late" },
+            },
+          ],
+        }),
+      );
+      assert.equal(late._tag, "Failure");
+      assert.isNotNull((yield* projections.getThread(gone.threadId)).deletedAt);
+      // Its own last events may still name the file that went with it.
+      yield* sendFile(gone.threadId, file.attachment);
+
+      yield* sink.write({ events: [threadCreatedEvent("late-event:imported", gone.thread)] });
+      assert.isNull((yield* projections.getThread(gone.threadId)).deletedAt);
+    }),
+  );
+
+  it.effect("a deleted thread's file stays while a live fork shows it, and only that one", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const source = yield* seedThread("shown-source");
+      const forkId = ThreadId.make("thread:shown-fork");
+      const files = [];
+      for (const ordinal of [1, 2]) {
+        const { runId } = yield* writeHtmlRenderRun({
+          threadId: source.threadId,
+          key: `shown-${ordinal}`,
+          ordinal,
+        });
+        const file = yield* storeFile(source.threadId);
+        yield* sendFile(source.threadId, file.attachment, runId);
+        files.push(file);
+        if (ordinal === 1)
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("fork:shown"),
+            sourceThreadId: source.threadId,
+            targetThreadId: forkId,
+            sourcePoint: { type: "run", runId },
+            createdBy: "user",
+            creationSource: "web",
+          });
+      }
+      const [shown, later] = [files[0]!, files[1]!];
+      yield* deleteThread(source.threadId);
+      assert.deepEqual([yield* shown.exists, yield* later.exists], [true, false]);
+      // A plugin approval of the deleted thread can queue the shown file again.
+      assert.deepEqual(yield* projections.claimUnusedFiles([shown.id, later.id]), [later.id]);
+      yield* deleteThread(forkId);
+      assert.isFalse(yield* shown.exists);
+    }),
+  );
+
+  it.effect.each(["message", "message in the timeline"] as const)(
+    "a file whose removal has begun cannot be used again by a %s",
+    (use) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const name = `claimed-${use.replaceAll(" ", "-")}`;
+        const gone = yield* seedThread(`${name}-gone`);
+        const live = yield* seedThread(`${name}-live`);
+        const file = yield* storeFile(gone.threadId);
+        yield* sendFile(gone.threadId, file.attachment);
+        yield* deleteThread(gone.threadId);
+        assert.isFalse(yield* file.exists);
+        const now = yield* DateTime.now;
+        const {
+          toolName: _tool,
+          input: _input,
+          ...item
+        } = makeDynamicToolItem(live.threadId, TurnItemId.make(`item:${name}`), now);
+        const used = yield* Effect.exit(
+          use === "message"
+            ? sendFile(live.threadId, file.attachment)
+            : sink.write({
+                events: [
+                  {
+                    id: EventId.make(`event:${name}`),
+                    type: "turn-item.updated",
+                    threadId: live.threadId,
+                    occurredAt: now,
+                    payload: {
+                      ...item,
+                      type: "user_message",
+                      createdBy: "user",
+                      creationSource: "web",
+                      inputIntent: "turn_start",
+                      messageId: MessageId.make(`message:${name}`),
+                      text: "Look at this again",
+                      attachments: [file.attachment],
+                    },
+                  },
+                ],
+              }),
+        );
+        assert.equal(used._tag, "Failure");
+      }),
+  );
+
+  it.effect.each(["while the image is written", "before a crash was cleaned up"] as const)(
+    "an upload leaves no file behind when its id is claimed %s",
+    (moment) =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const name = `stray-${moment.split(" ")[0]}`;
+        const { threadId } = yield* seedThread(name);
+        const upload = persistChatAttachments({
+          threadId,
+          messageId: MessageId.make(`message:${name}`),
+          attachments: [
+            {
+              type: "image",
+              name: "map.png",
+              mimeType: "image/png",
+              sizeBytes: 3,
+              dataUrl: "data:image/png;base64,AQID",
+            },
+          ],
+        });
+        const claim = (file: string) => projections.claimUnusedFiles([path.parse(file).name]);
+        let claimed: string | undefined;
+        if (moment === "before a crash was cleaned up") {
+          // The claim was stored and the file written back, and then T3 stopped.
+          const [first] = yield* upload;
+          claimed = `${first!.id}.png`;
+          yield* claim(claimed);
+        }
+        const stored = yield* upload.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            writeFile: (file, bytes, options) =>
+              Effect.gen(function* () {
+                if (claimed === undefined) {
+                  claimed = path.basename(file);
+                  yield* claim(claimed).pipe(Effect.orDie);
+                }
+                yield* fileSystem.writeFile(file, bytes, options);
+              }),
+          }),
+        );
+        assert.notEqual(`${stored[0]!.id}.png`, claimed);
+        const files = yield* fileSystem.readDirectory(attachmentsDir);
+        assert.deepEqual(
+          files.filter((file) => file.includes(name)),
+          [`${stored[0]!.id}.png`],
+        );
+      }),
+  );
+
+  it.effect.each(["create", "move", "fork of a deleted thread"] as const)(
+    "%s cannot put a live thread in the way of a deletion that already happened",
+    (route) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projects = yield* ProjectService.ProjectService;
+        const name = `entry-${route.replaceAll(" ", "-")}`;
+        const gone = yield* seedThread(`${name}-gone`);
+        const live = yield* seedThread(`${name}-live`);
+        const now = yield* DateTime.now;
+        yield* projects.delete({
+          commandId: CommandId.make(`delete:${name}`),
+          projectId: gone.projectId,
+          force: true,
+        });
+        const created = (overrides: Parameters<typeof makeThread>[2]) => {
+          const id = ThreadId.make(`thread:${name}-late`);
+          return sink.write({
+            events: [threadCreatedEvent(`late:${name}`, makeThread(id, now, overrides))],
+          });
+        };
+        const entered = yield* Effect.exit(
+          route === "create"
+            ? created({ projectId: gone.projectId })
+            : route === "move"
+              ? sink.write({
+                  events: [
+                    {
+                      id: EventId.make(`move:${name}`),
+                      type: "thread.metadata-updated",
+                      threadId: live.threadId,
+                      occurredAt: now,
+                      payload: { ...live.thread, projectId: gone.projectId },
+                    },
+                  ],
+                })
+              : created({
+                  projectId: live.projectId,
+                  forkedFrom: {
+                    type: "run",
+                    threadId: gone.threadId,
+                    runId: RunId.make("run:source"),
+                  },
+                }),
+        );
+        assert.equal(entered._tag, "Failure");
+      }),
+  );
+
+  it.effect("a command that already read its thread cannot move it into a deleted project", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projects = yield* ProjectService.ProjectService;
+      const gone = yield* seedThread("pinned-gone");
+      const live = yield* seedThread("pinned-live");
+      yield* projects.delete({
+        commandId: CommandId.make("delete:pinned"),
+        projectId: gone.projectId,
+        force: true,
+      });
+      const now = yield* DateTime.now;
+      const write = (name: string, projectId: ProjectId) =>
+        sink.commitCommand({
+          commandId: CommandId.make(`pinned:${name}`),
+          threadId: live.threadId,
+          commandType: "thread.metadata.update",
+          acceptedAt: now,
+          // The pin check reads the thread inside the commit.
+          threadPolicyPins: [
+            {
+              threadId: live.threadId,
+              pin: {
+                binding: BUILTIN_CHAT_POLICY_BINDING,
+                releaseId: "host",
+                generation: "host",
+                supportsRelatedWork: false,
+                supportsRelatedWorkInterrupts: false,
+                supportsInitialRelatedWork: false,
+                isCurrent: () => true,
+              },
+            },
+          ],
+          events: [
+            {
+              id: EventId.make(`pinned:${name}`),
+              type: "thread.metadata-updated",
+              threadId: live.threadId,
+              occurredAt: now,
+              payload: { ...live.thread, projectId, title: name },
+            },
+          ],
+          effects: [],
+        });
+      yield* write("stays", live.projectId);
+      assert.equal((yield* Effect.exit(write("moves", gone.projectId)))._tag, "Failure");
+    }),
+  );
+
+  it.effect("a project cannot be deleted under a live thread that arrived after the listing", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projects = yield* ProjectService.ProjectService;
+      const late = yield* seedThread("late-arrival");
+      const now = yield* DateTime.now;
+      const commandId = CommandId.make("delete:late-arrival");
+      const committed = yield* Effect.exit(
+        sink.commitProjectCommand({
+          commandId,
+          projectId: late.projectId,
+          commandType: "project.delete",
+          acceptedAt: now,
+          event: {
+            eventId: EventId.make("event:delete:late-arrival"),
+            aggregateKind: "project",
+            aggregateId: late.projectId,
+            occurredAt: DateTime.formatIso(now),
+            commandId,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.deleted",
+            payload: { projectId: late.projectId, deletedAt: DateTime.formatIso(now) },
+          },
+        }),
+      );
+      assert.equal(committed._tag, "Failure");
+      assert.isTrue(Option.isSome(yield* projects.getById(late.projectId)));
+    }),
   );
 
   it.effect.each(["archive", "thread delete", "project delete"] as const)(
