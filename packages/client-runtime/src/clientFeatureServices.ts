@@ -23,6 +23,7 @@ import {
   type FeatureServiceToken,
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -68,6 +69,11 @@ interface ScopedClientServices {
   withheld: ReadonlySet<string>;
 }
 
+type BoundClientServices = FeatureServices["Service"] & {
+  /** Whether the provider behind a declared service still serves this owner. */
+  readonly isCurrent: (localId: string) => boolean;
+};
+
 interface RetainedOwner {
   readonly scoped: ScopedClientServices;
   readonly controller: AbortController;
@@ -87,7 +93,7 @@ export interface ClientServiceContainer<Owner extends ClientServiceOwner = Clien
   readonly blocked: (owner: Owner) => ReadonlySet<string> | null;
   readonly subscribe: (listener: () => void) => () => void;
   /** Resolves a consumer's declared services. A resolution waits only for the provider it names. */
-  readonly bind: (owner: Owner, pluginId: string) => FeatureServices["Service"];
+  readonly bind: (owner: Owner, pluginId: string) => BoundClientServices;
   /** Closes every owner. Unloading the composition calls this so no provider outlives it. */
   readonly dispose: () => Promise<void>;
 }
@@ -115,6 +121,21 @@ const sanitize =
         }),
       ),
       Effect.mapError(() => new FeatureServiceError({ reason })),
+    );
+
+/** A finalizer that crashes must not keep other plugins from closing, or fail whoever closed them. */
+const reportCrash =
+  (pluginId: string) =>
+  <A>(cleanup: Effect.Effect<A>): Effect.Effect<void> =>
+    cleanup.pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) => {
+        const error = Cause.squash(cause);
+        return Effect.logWarning("Client service provider did not close cleanly", {
+          pluginId,
+          errorType: error instanceof Error ? error.name : typeof error,
+        });
+      }),
     );
 
 function scopeFor(
@@ -192,88 +213,98 @@ export function createClientServiceContainer(
     return settled === undefined ? Effect.void : Deferred.await(settled);
   };
 
-  const bindScoped = (
-    current: ScopedClientServices,
-    pluginId: string,
-  ): FeatureServices["Service"] => ({
-    resolve: Effect.fn("ClientServices.resolve")(function* (localId, token) {
-      if (current.withheld.has(pluginId)) return yield* unavailable();
-      const binding = planned.get(pluginId)?.services.find((entry) => entry.localId === localId);
-      if (binding === undefined) return yield* new FeatureServiceError({ reason: "undeclared" });
-      if (featureServiceKey(binding.token) !== featureServiceKey(token))
-        return yield* new FeatureServiceError({ reason: "incompatible" });
-      const identity = binding.provider;
-      if (identity !== undefined) yield* awaitProvider(current, identity.pluginId);
-      const service =
-        identity === undefined
-          ? undefined
-          : current.activations.get(identity.pluginId)?.get(identity.localId);
-      if (identity === undefined || service === undefined)
-        return binding.required
-          ? yield* unavailable()
-          : Object.freeze({ status: "absent" as const });
-      const provider = planned.get(identity.pluginId);
-      const isCurrent = () =>
+  const bindingOf = (pluginId: string, localId: string) =>
+    planned.get(pluginId)?.services.find((entry) => entry.localId === localId);
+
+  const bindScoped = (current: ScopedClientServices, pluginId: string): BoundClientServices => {
+    const serves = (localId: string) => {
+      const provider = bindingOf(pluginId, localId)?.provider;
+      return (
         !disposed &&
-        live.get(ownerKey(current.owner))?.scoped === current &&
-        provider?.isActive?.() !== false;
-      const decodeInput = Schema.decodeUnknownEffect(service.definition.input);
-      const encodeOutput = Schema.encodeEffect(service.definition.output);
-      const encodeError = Schema.encodeEffect(service.definition.error);
-      return Object.freeze({
-        status: "bound" as const,
-        provider: Object.freeze({
-          pluginId: identity.pluginId,
-          releaseId: provider?.releaseId ?? "",
-        }),
-        invoke: Effect.fn("ClientServices.invoke")(function* (value: unknown) {
-          if (!isCurrent()) return yield* unavailable();
-          const invocation = yield* FeatureServiceInvocation;
-          const caller = invocation.scope;
-          if (
-            invocation.pluginId !== pluginId ||
-            caller.environmentId !== current.owner.environmentId ||
-            (caller.type !== "environment" && caller.projectId !== current.owner.projectId) ||
-            (caller.type === "thread" && caller.threadId !== current.owner.threadId)
-          )
-            return yield* unavailable();
-          const narrowed = scopeFor(binding.token, caller);
-          if (narrowed === null) return yield* new FeatureServiceError({ reason: "incompatible" });
-          // The consumer's SDK encoded the input; the provider's codecs decode it and encode replies.
-          const decoded = yield* decodeInput(value).pipe(sanitize("invalid-input"));
-          if (!isCurrent()) return yield* unavailable();
-          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The provider's declared error is encoded at this boundary.
-          const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
-            Effect.mapError((cause) => new ClientServiceHandlerError({ cause })),
-            clientCapabilities,
-            Effect.provideService(FeatureServiceInvocation, {
-              scope: Object.freeze(narrowed),
-              principal: invocation.principal,
-              pluginId: identity.pluginId,
-              consumerPluginId: pluginId,
-            }),
-            Effect.catchTags({
-              ClientServiceHandlerError: ({ cause }) =>
-                isFeatureServiceError(cause)
-                  ? Effect.fail(cause)
-                  : encodeError(cause).pipe(
-                      sanitize("internal"),
-                      Effect.flatMap((encodedError) =>
-                        Effect.fail(
-                          new FeatureServiceError({ reason: "provider-error", encodedError }),
+        isRetained(current) &&
+        provider !== undefined &&
+        planned.get(provider.pluginId)?.isActive?.() !== false
+      );
+    };
+    return {
+      isCurrent: serves,
+      resolve: Effect.fn("ClientServices.resolve")(function* (localId, token) {
+        if (current.withheld.has(pluginId)) return yield* unavailable();
+        const binding = bindingOf(pluginId, localId);
+        if (binding === undefined) return yield* new FeatureServiceError({ reason: "undeclared" });
+        if (featureServiceKey(binding.token) !== featureServiceKey(token))
+          return yield* new FeatureServiceError({ reason: "incompatible" });
+        const identity = binding.provider;
+        if (identity !== undefined) yield* awaitProvider(current, identity.pluginId);
+        const service =
+          identity === undefined
+            ? undefined
+            : current.activations.get(identity.pluginId)?.get(identity.localId);
+        if (identity === undefined || service === undefined)
+          return binding.required
+            ? yield* unavailable()
+            : Object.freeze({ status: "absent" as const });
+        const provider = planned.get(identity.pluginId);
+        const isCurrent = () => serves(localId);
+        const decodeInput = Schema.decodeUnknownEffect(service.definition.input);
+        const encodeOutput = Schema.encodeEffect(service.definition.output);
+        const encodeError = Schema.encodeEffect(service.definition.error);
+        return Object.freeze({
+          status: "bound" as const,
+          provider: Object.freeze({
+            pluginId: identity.pluginId,
+            releaseId: provider?.releaseId ?? "",
+          }),
+          invoke: Effect.fn("ClientServices.invoke")(function* (value: unknown) {
+            if (!isCurrent()) return yield* unavailable();
+            const invocation = yield* FeatureServiceInvocation;
+            const caller = invocation.scope;
+            if (
+              invocation.pluginId !== pluginId ||
+              caller.environmentId !== current.owner.environmentId ||
+              (caller.type !== "environment" && caller.projectId !== current.owner.projectId) ||
+              (caller.type === "thread" && caller.threadId !== current.owner.threadId)
+            )
+              return yield* unavailable();
+            const narrowed = scopeFor(binding.token, caller);
+            if (narrowed === null)
+              return yield* new FeatureServiceError({ reason: "incompatible" });
+            // The consumer's SDK encoded the input; the provider's codecs decode it and encode replies.
+            const decoded = yield* decodeInput(value).pipe(sanitize("invalid-input"));
+            if (!isCurrent()) return yield* unavailable();
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The provider's declared error is encoded at this boundary.
+            const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
+              Effect.mapError((cause) => new ClientServiceHandlerError({ cause })),
+              clientCapabilities,
+              Effect.provideService(FeatureServiceInvocation, {
+                scope: Object.freeze(narrowed),
+                principal: invocation.principal,
+                pluginId: identity.pluginId,
+                consumerPluginId: pluginId,
+              }),
+              Effect.catchTags({
+                ClientServiceHandlerError: ({ cause }) =>
+                  isFeatureServiceError(cause)
+                    ? Effect.fail(cause)
+                    : encodeError(cause).pipe(
+                        sanitize("internal"),
+                        Effect.flatMap((encodedError) =>
+                          Effect.fail(
+                            new FeatureServiceError({ reason: "provider-error", encodedError }),
+                          ),
                         ),
                       ),
-                    ),
-            }),
-            Effect.scoped,
-          );
-          const encoded = yield* encodeOutput(result).pipe(sanitize("invalid-output"));
-          if (!isCurrent()) return yield* unavailable();
-          return encoded;
-        }),
-      });
-    }),
-  });
+              }),
+              Effect.scoped,
+            );
+            const encoded = yield* encodeOutput(result).pipe(sanitize("invalid-output"));
+            if (!isCurrent()) return yield* unavailable();
+            return encoded;
+          }),
+        });
+      }),
+    };
+  };
 
   const start = Effect.fn("ClientServices.start")(function* (
     scoped: ScopedClientServices,
@@ -331,22 +362,32 @@ export function createClientServiceContainer(
     ).pipe(Scope.provide(resources));
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        // On record before the factory runs, because the factory itself can end its owner.
+        const begun = Deferred.makeUnsafe<Fiber.Fiber<void, FeatureServiceError>>();
+        scoped.cleanups.set(
+          plugin.pluginId,
+          Deferred.await(begun).pipe(
+            Effect.flatMap((fiber) => Effect.andThen(Fiber.interrupt(fiber), Fiber.await(fiber))),
+            // Its owner ended first, so even a factory that finished never counted as started.
+            Effect.flatMap((exit) =>
+              Scope.close(resources, Exit.isSuccess(exit) ? Exit.interrupt() : exit),
+            ),
+            reportCrash(plugin.pluginId),
+          ),
+        );
         // Detached, so an acquisition that ignores interruption cannot hold up its dependents.
         const fiber = yield* Effect.forkDetach(activate, { startImmediately: true });
-        const cancel = Fiber.interrupt(fiber).pipe(
-          Effect.andThen(Fiber.await(fiber)),
-          Effect.flatMap((exit) => Scope.close(resources, exit)),
-        );
-        scoped.cleanups.set(plugin.pluginId, cancel);
-        // The factory itself can end its owner before the cleanup above exists.
-        if (!isRetained(scoped)) return yield* cancel;
+        yield* Deferred.succeed(begun, fiber);
         const acquired = yield* restore(
           Fiber.await(fiber).pipe(Effect.timeoutOption(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS)),
         );
         // Publish a plugin's handlers together. A failed factory rolls back just that plugin.
         if (Option.isSome(acquired) && Exit.isSuccess(acquired.value)) {
           scoped.activations.set(plugin.pluginId, services);
-          scoped.cleanups.set(plugin.pluginId, Scope.close(resources, Exit.void));
+          scoped.cleanups.set(
+            plugin.pluginId,
+            Scope.close(resources, Exit.void).pipe(reportCrash(plugin.pluginId)),
+          );
           return;
         }
         if (Option.isNone(acquired))
@@ -354,17 +395,23 @@ export function createClientServiceContainer(
             pluginId: plugin.pluginId,
             timeoutMs: FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
           });
+        // On record first here too, because a finalizer can end the owner as well.
+        const rolledBack = Deferred.makeUnsafe<void>();
+        scoped.cleanups.set(plugin.pluginId, Deferred.await(rolledBack));
         // A late acquisition may never end, so its scope closes now and finalizes what still arrives.
-        const rollback = yield* Effect.forkDetach(
-          Option.isSome(acquired)
+        yield* Effect.forkDetach(
+          (Option.isSome(acquired)
             ? Scope.close(resources, acquired.value)
             : Effect.all(
                 [Fiber.interrupt(fiber), Scope.close(resources, Exit.fail(unavailable()))],
                 { concurrency: "unbounded", discard: true },
-              ),
+              )
+          ).pipe(
+            reportCrash(plugin.pluginId),
+            Effect.ensuring(Deferred.succeed(rolledBack, undefined)),
+          ),
           { startImmediately: true },
         );
-        scoped.cleanups.set(plugin.pluginId, Fiber.join(rollback));
       }),
     );
   });
@@ -417,11 +464,10 @@ export function createClientServiceContainer(
           { discard: true },
         ).pipe(
           Effect.andThen(Effect.suspend(() => cleanups.get(pluginId) ?? Effect.void)),
-          Effect.exit,
-          Effect.tap(() => Deferred.succeed(stopped.get(pluginId)!, undefined)),
+          Effect.andThen(Deferred.succeed(stopped.get(pluginId)!, undefined)),
         ),
-      { concurrency: "unbounded" },
-    ).pipe(Effect.flatMap(Exit.asVoidAll));
+      { concurrency: "unbounded", discard: true },
+    );
   };
 
   const close = async (key: string, { scoped, controller, acquired }: RetainedOwner) => {
@@ -465,7 +511,7 @@ export function createClientServiceContainer(
     bind: (owner: ClientServiceOwner, pluginId: string) => {
       const scoped = live.get(ownerKey(owner))?.scoped;
       return scoped === undefined
-        ? { resolve: () => Effect.fail(unavailable()) }
+        ? { resolve: () => Effect.fail(unavailable()), isCurrent: () => false }
         : bindScoped(scoped, pluginId);
     },
     dispose: async () => {
@@ -501,8 +547,9 @@ export async function invokeClientService<Owner extends ClientServiceOwner, Inpu
       : threadId === null
         ? { type: "project", environmentId, projectId }
         : { type: "thread", environmentId, projectId, threadId };
+  const services = container.bind(owner, pluginId);
   const request = resolveFeatureService(localId, definition).pipe(
-    Effect.provideService(FeatureServices, container.bind(owner, pluginId)),
+    Effect.provideService(FeatureServices, services),
     Effect.flatMap((binding) =>
       binding.status === "bound"
         ? binding.invoke(input).pipe(
@@ -522,6 +569,10 @@ export async function invokeClientService<Owner extends ClientServiceOwner, Inpu
   if (signal.aborted) return { ok: false, code: "cancelled", retryable: false };
   if (Exit.isFailure(exit)) return { ok: false, code: "internal", retryable: false };
   const result = exit.value;
+  // Decoding the answer can take time, and its provider can be withdrawn meanwhile.
+  const answered = Result.isSuccess(result) || !isFeatureServiceError(result.failure);
+  if (answered && !services.isCurrent(localId))
+    return { ok: false, code: "unavailable", retryable: false };
   if (Result.isSuccess(result)) return { ok: true, value: result.success };
   const error = result.failure;
   if (!isFeatureServiceError(error))

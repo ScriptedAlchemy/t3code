@@ -12,6 +12,7 @@ import {
 } from "@t3tools/plugin-api/feature-services";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { initializeNativePluginRuntime } from "./nativeLoader";
@@ -254,6 +255,36 @@ describe("native page services", () => {
     reply.resolve();
     expect(await settled(pending), change).toEqual(refusal);
     expect(await settled(call("notes", notes, 41)), change).toEqual(refusal);
+    runtime.dispose();
+  });
+
+  it("refuses an answer whose provider is withdrawn while the page decodes it", async () => {
+    const { runtime, open } = compose();
+    await runtime.ready;
+    const decoding = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const slow = {
+      ...notes,
+      output: Schema.Struct({
+        scope: Schema.Unknown,
+        next: Schema.NumberFromString.pipe(
+          Schema.decode({
+            decode: SchemaGetter.transformEffect((value: number) =>
+              Effect.promise(() => {
+                decoding.resolve();
+                return gate.promise;
+              }).pipe(Effect.as(value)),
+            ),
+            encode: SchemaGetter.passthrough(),
+          }),
+        ),
+      }),
+    };
+    const pending = open().call("notes", slow, 41);
+    await settled(decoding.promise);
+    runtime.registry.markUnavailable(provider.pluginId);
+    gate.resolve();
+    expect(await settled(pending)).toEqual(unavailable);
     runtime.dispose();
   });
 

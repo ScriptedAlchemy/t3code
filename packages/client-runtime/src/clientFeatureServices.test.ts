@@ -141,6 +141,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
   return { container, events, exits, published, release, call, answer, log };
 }
 const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+const stops = (events: readonly string[]) => events.filter((event) => event.startsWith("stop"));
 
 describe("client service startup", () => {
   it.each(["a-stuck", "z-stuck"])(
@@ -298,32 +299,87 @@ describe("client service startup", () => {
       release();
       await advance();
       // The unfinished cleanup holds up nothing but its own dependency.
-      expect(events.filter((event) => event.startsWith("stop"))).toEqual(["stop:unrelated"]);
+      expect(stops(events)).toEqual(["stop:unrelated"]);
       cleaning.open();
       await advance();
-      expect(events.filter((event) => event.startsWith("stop"))).toEqual([
-        "stop:unrelated",
-        "stop:dependent",
-        "stop:dependency",
-      ]);
+      expect(stops(events)).toEqual(["stop:unrelated", "stop:dependent", "stop:dependency"]);
     },
   );
 
-  it("cleans up a provider whose own start ends its owner", async () => {
+  it("closes a dependency after a dependent whose own start ends its owner", async () => {
     const slow = gate();
     let end = () => {};
-    const { events, release } = compose({
+    const { events, exits, release } = compose({
       slow: { start: slow.start },
       ending: { requires: "slow", start: Effect.sync(() => end()) },
     });
     end = release;
     slow.open();
     await advance();
-    expect(events.filter((event) => event.startsWith("stop")).sort()).toEqual([
-      "stop:ending",
-      "stop:slow",
-    ]);
+    expect(stops(events)).toEqual(["stop:ending", "stop:slow"]);
+    expect(exits["ending"]).toBe("Failure");
   });
+
+  it("closes a dependency after a failed dependent whose finalizer ends the owner", async () => {
+    const slow = gate();
+    const cleaning = gate();
+    let end = () => {};
+    const { events, release } = compose({
+      slow: { start: slow.start },
+      failed: {
+        requires: "slow",
+        start: Effect.fail("broken"),
+        cleanup: Effect.sync(() => end()).pipe(Effect.andThen(cleaning.start)),
+      },
+    });
+    end = release;
+    slow.open();
+    await advance();
+    expect(stops(events)).toEqual([]);
+    cleaning.open();
+    await advance();
+    expect(stops(events)).toEqual(["stop:failed", "stop:slow"]);
+  });
+
+  it("closes a dependency only after a dependent that uses it optionally", async () => {
+    const cleaning = gate();
+    const { events, release } = compose({
+      dependency: {},
+      dependent: { optional: "dependency", cleanup: cleaning.start },
+    });
+    await advance();
+    release();
+    await advance();
+    expect(stops(events)).toEqual([]);
+    cleaning.open();
+    await advance();
+    expect(stops(events)).toEqual(["stop:dependent", "stop:dependency"]);
+  });
+
+  it.each(["failed", "cancelled", "started"] as const)(
+    "logs a crashing finalizer of a %s provider once and still closes everything else",
+    async (state) => {
+      const start = {
+        failed: Effect.fail("broken"),
+        cancelled: Effect.never,
+        started: Effect.void,
+      };
+      const { container, events, log } = compose({
+        dependency: {},
+        crashing: {
+          requires: "dependency",
+          start: start[state],
+          cleanup: Effect.die("finalizer crashed"),
+        },
+        unrelated: {},
+      });
+      await advance();
+      await expect(container.dispose()).resolves.toBeUndefined();
+      expect(new Set(stops(events))).toEqual(new Set(["stop:dependency", "stop:unrelated"]));
+      const reports = log.mock.calls.filter((entry) => JSON.stringify(entry).includes("crashing"));
+      expect(reports).toHaveLength(1);
+    },
+  );
 
   it("does not hold up an optional dependent while a failed provider cleans up", async () => {
     const { call, answer } = compose({
