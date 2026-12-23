@@ -15,6 +15,7 @@ function fakeDocument(name: string) {
   const state = {
     name,
     rendered: false,
+    viewerShown: false,
     activeElement: elsewhere as FakeElement | null,
     request,
     button,
@@ -24,7 +25,9 @@ function fakeDocument(name: string) {
       return state.activeElement;
     },
     querySelector: (selector: string) =>
-      state.rendered && selector === "#request" ? state.request : null,
+      (state.rendered && selector === "#request") || (state.viewerShown && selector === "#thread")
+        ? state.request
+        : null,
   } as unknown as Document;
   return { document, state };
 }
@@ -33,12 +36,15 @@ function harness() {
   let time = 0;
   const queue: Array<{ document: Document; check: () => void }> = [];
   const requests: Array<{ target: WorkspaceFocusTarget; document: Document }> = [];
+  const lifetimes: Array<number | undefined> = [];
   const results: string[] = [];
   const port = createRuntimeRequestFocusPort({
     timeoutMs: 100,
+    openTimeoutMs: 1_000,
     now: () => time,
-    request: (target, document = globalThis.document) => {
+    request: (target, document = globalThis.document, _isAvailable, lifetimeMs) => {
       requests.push({ target, document });
+      lifetimes.push(lifetimeMs);
       return undefined;
     },
     schedule: (document, check) => {
@@ -55,7 +61,7 @@ function harness() {
     const pending = queue.splice(0);
     for (const entry of pending) entry.check();
   };
-  return { port, queue, requests, results, frame };
+  return { port, queue, requests, lifetimes, results, frame };
 }
 
 const target = { area: "conversation", selector: "#request" };
@@ -179,6 +185,65 @@ describe("runtime request focus port", () => {
 
     for (let index = 0; index < 5; index++) frame(25);
 
+    expect(results).toEqual(["unavailable"]);
+    expect(queue).toHaveLength(0);
+  });
+
+  // A slow page showed the thread late, and its request row later still.
+  it("gives the request its full time once a slow page shows the thread", () => {
+    const { port, lifetimes, results, frame } = harness();
+    const main = fakeDocument("main");
+    port(target, main.document, {
+      isAvailable: () => true,
+      viewer: "#thread",
+      onSettled: (r) => results.push(r),
+    });
+
+    frame(400);
+    main.state.viewerShown = true;
+    frame(50);
+    frame(50);
+    expect(results).toEqual([]);
+    main.state.rendered = true;
+    main.state.activeElement = main.state.button;
+    frame(40);
+
+    expect(results).toEqual(["focused"]);
+    // The focus request itself must last as long as the port may wait for it.
+    expect(lifetimes).toEqual([1_100]);
+  });
+
+  it("leaves the thread open when its request never takes focus", () => {
+    const { port, queue, results, frame } = harness();
+    const main = fakeDocument("main");
+    port(target, main.document, {
+      isAvailable: () => true,
+      viewer: "#thread",
+      onSettled: (r) => results.push(r),
+    });
+
+    frame(400);
+    main.state.viewerShown = true;
+    frame();
+    frame(99);
+    expect(results).toEqual([]);
+    frame(1);
+    expect(results).toEqual(["shown"]);
+    expect(queue).toHaveLength(0);
+  });
+
+  it("settles unavailable when the thread never appears", () => {
+    const { port, queue, results, frame } = harness();
+    const main = fakeDocument("main");
+    port(target, main.document, {
+      isAvailable: () => true,
+      viewer: "#thread",
+      onSettled: (r) => results.push(r),
+    });
+
+    frame(999);
+    expect(results).toEqual([]);
+    frame(1);
     expect(results).toEqual(["unavailable"]);
     expect(queue).toHaveLength(0);
   });

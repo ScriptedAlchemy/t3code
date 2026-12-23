@@ -18,12 +18,15 @@ export type RuntimeRequestFocusPort = (
   },
 ) => void;
 
-/** How long a focus request may wait for its destination to commit and take focus. */
+/** How long a request may take to appear and take focus once its thread is on screen. */
 const RUNTIME_REQUEST_FOCUS_TIMEOUT_MS = 1_500;
+/** How long the thread itself may take to appear, such as on a slow page right after a reload. */
+const RUNTIME_REQUEST_OPEN_TIMEOUT_MS = 10_000;
 
 interface FocusPortOptions {
   readonly request?: typeof requestWorkspaceFocus;
   readonly timeoutMs?: number;
+  readonly openTimeoutMs?: number;
   /** Runs the next check after the destination document's next frame. Returns a cancel. */
   readonly schedule?: (document: Document, check: () => void) => () => void;
   readonly now?: () => number;
@@ -51,6 +54,7 @@ export function createRuntimeRequestFocusPort(
 ): RuntimeRequestFocusPort {
   const request = options.request ?? requestWorkspaceFocus;
   const timeoutMs = options.timeoutMs ?? RUNTIME_REQUEST_FOCUS_TIMEOUT_MS;
+  const openTimeoutMs = options.openTimeoutMs ?? RUNTIME_REQUEST_OPEN_TIMEOUT_MS;
   const schedule = options.schedule ?? nextFrame;
   const now = options.now ?? (() => performance.now());
   return (target, document, lifecycle) => {
@@ -70,7 +74,9 @@ export function createRuntimeRequestFocusPort(
     if (!lifecycle.isAvailable()) return settle("unavailable");
     if (lifecycle.isTyping?.()) return settle("shown");
     lifecycle.signal?.addEventListener("abort", onAbort, { once: true });
-    const deadline = now() + timeoutMs;
+    const { viewer } = lifecycle;
+    let viewerShown = false;
+    let deadline = now() + (viewer ? openTimeoutMs : timeoutMs);
     const check = () => {
       cancelCheck = undefined;
       if (settled) return;
@@ -78,13 +84,20 @@ export function createRuntimeRequestFocusPort(
       if (!lifecycle.isAvailable()) return settle("unavailable");
       if (focusIsWithin(document, target.selector)) return settle("focused");
       if (lifecycle.isTyping?.()) return settle("shown");
+      if (viewer && !viewerShown && document.querySelector(viewer)) {
+        viewerShown = true;
+        deadline = now() + timeoutMs;
+      }
       if (now() >= deadline)
-        return settle(
-          lifecycle.viewer && document.querySelector(lifecycle.viewer) ? "shown" : "unavailable",
-        );
+        return settle(viewer && document.querySelector(viewer) ? "shown" : "unavailable");
       cancelCheck = schedule(document, check);
     };
-    cancelFocus = request(target, document, lifecycle.isAvailable);
+    cancelFocus = request(
+      target,
+      document,
+      lifecycle.isAvailable,
+      viewer ? openTimeoutMs + timeoutMs : timeoutMs,
+    );
     if (!settled) cancelCheck = schedule(document, check);
   };
 }
