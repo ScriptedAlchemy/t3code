@@ -5,7 +5,10 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { threadPolicyDefaultChoice } from "@t3tools/client-runtime/thread-policy-default";
+import {
+  threadPolicyDefaultChoice,
+  threadPolicyDefaultRows,
+} from "@t3tools/client-runtime/thread-policy-default";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
@@ -653,7 +656,9 @@ export function ServerSettingsScreen() {
   };
 
   const threadType = threadPolicyDefaultChoice(
-    displayTargets.map(({ environment, settings }) => ({
+    displayTargets.map(({ environment, settings, sources }) => ({
+      label: environment.label,
+      overridden: sources.defaultThreadPolicySelection === "project",
       serverConfig: environment.serverConfig,
       selection: settings.defaultThreadPolicySelection,
     })),
@@ -740,19 +745,23 @@ export function ServerSettingsScreen() {
                     ? `${threadTypeTitle} · ${m(msg("Mixed"))}`
                     : threadTypeTitle
                 }
-                {...footerOf(managed("defaultThreadPolicySelection"))}
-              >
-                {threadType.other === null ? null : (
-                  <ChoiceRow title={threadType.other} selected disabled onPress={() => {}} />
+                {...footerOf(
+                  [managed("defaultThreadPolicySelection"), threadType.notice]
+                    .filter(Boolean)
+                    .join(" ") || undefined,
                 )}
-                {threadType.options.map((option) => (
+              >
+                {threadPolicyDefaultRows(threadType, {
+                  canOperate: canChangeThreadType,
+                  disabled: disabledFor("defaultThreadPolicySelection"),
+                }).map(({ id, label, value, ...row }) => (
                   <ChoiceRow
-                    key={option.id}
-                    title={option.label}
-                    description={option.description}
-                    selected={threadType.selected === option}
-                    disabled={!canChangeThreadType || disabledFor("defaultThreadPolicySelection")}
-                    onPress={() => write({ defaultThreadPolicySelection: option.value })}
+                    key={id}
+                    title={label}
+                    {...row}
+                    onPress={() => {
+                      if (value !== undefined) write({ defaultThreadPolicySelection: value });
+                    }}
                   />
                 ))}
               </GroupedSection>

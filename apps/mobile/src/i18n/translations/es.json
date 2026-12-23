@@ -8155,7 +8155,21 @@
   "0a4087a49999bc9d": "Chat integrado",
   "a7cf1b9a8ae7570b": "Inicia los hilos nuevos como chats normales.",
   "e924b08b4c9577cc": "Predeterminado de la distribución",
-  "d491007c7a99a079": "Predeterminado de la distribución (no declarado por este servidor)",
+  "245d86d821ce389b": [
+    "El valor predeterminado de la distribución no puede ejecutarse en ",
+    ["environments"],
+    ". Los hilos nuevos que lo usen se rechazan allí."
+  ],
+  "f4e0ab0625ab5237": [
+    "No hay ningún valor predeterminado de la distribución declarado en ",
+    ["environments"],
+    ". Los hilos nuevos que lo usen se rechazan allí."
+  ],
+  "c16414475330f80b": [
+    "No se sabe si hay un valor predeterminado de la distribución declarado en ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Iniciando",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " en ", ["elapsed"]],

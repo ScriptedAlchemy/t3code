@@ -457,6 +457,7 @@ const withSettingsIssues = (
 interface FeaturePluginsUpdated {
   readonly type: "featurePluginsUpdated";
   readonly featurePlugins: NonNullable<ClientServerConfig["featurePlugins"]>;
+  readonly distributionDefaultAvailable: boolean | undefined;
 }
 
 interface ProviderPluginsUpdated {
@@ -613,9 +614,19 @@ const withLateConfigDiscovery = <E, R>(
           }
           case "featurePluginsUpdated": {
             // The first catalog is usually the one the snapshot already carries.
-            if (event.featurePlugins === (current.featurePlugins ?? event.featurePlugins))
+            const { distributionThreadPolicyDefaultAvailable: available, ...rest } = current;
+            if (
+              event.featurePlugins === (current.featurePlugins ?? event.featurePlugins) &&
+              event.distributionDefaultAvailable === available
+            )
               return [current, []];
-            const next = { ...current, featurePlugins: event.featurePlugins };
+            const next = {
+              ...rest,
+              featurePlugins: event.featurePlugins,
+              ...(event.distributionDefaultAvailable !== undefined && {
+                distributionThreadPolicyDefaultAvailable: event.distributionDefaultAvailable,
+              }),
+            };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           // The catalog edits its presets in place, so the current config already has them.
@@ -2652,6 +2663,8 @@ export const layerServerConfigWsRpc = (options: {
           secretProviderCatalog,
         );
         const pstackSkills = yield* pstack.catalog;
+        const distributionDefaultAvailable =
+          yield* featureRuntime.distributionThreadPolicyDefaultAvailable;
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: loadOptions.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2702,6 +2715,9 @@ export const layerServerConfigWsRpc = (options: {
             : {}),
           ...(featureRuntime.distributionThreadPolicyDefault && {
             distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault,
+          }),
+          ...(distributionDefaultAvailable !== undefined && {
+            distributionThreadPolicyDefaultAvailable: distributionDefaultAvailable,
           }),
           ...(currentSession.scopes.includes(AuthOrchestrationReadScope)
             ? { pluginPreviews: true }
@@ -3154,10 +3170,16 @@ export const layerServerConfigWsRpc = (options: {
                 AuthOrchestrationReadScope,
               )
                 ? featureRuntime.catalogChanges.pipe(
-                    Stream.map((featurePlugins) => ({
-                      type: "featurePluginsUpdated" as const,
-                      featurePlugins,
-                    })),
+                    Stream.mapEffect((featurePlugins) =>
+                      Effect.map(
+                        featureRuntime.distributionThreadPolicyDefaultAvailable,
+                        (distributionDefaultAvailable) => ({
+                          type: "featurePluginsUpdated" as const,
+                          featurePlugins,
+                          distributionDefaultAvailable,
+                        }),
+                      ),
+                    ),
                   )
                 : Stream.empty;
 

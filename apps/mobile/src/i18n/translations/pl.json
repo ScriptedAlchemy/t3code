@@ -8911,7 +8911,21 @@
   "0a4087a49999bc9d": "Wbudowany czat",
   "a7cf1b9a8ae7570b": "Rozpoczyna nowe wątki jako zwykłe czaty.",
   "e924b08b4c9577cc": "Domyślna dystrybucji",
-  "d491007c7a99a079": "Domyślna dystrybucji (nie zadeklarowana przez ten serwer)",
+  "245d86d821ce389b": [
+    "Domyślna dystrybucji nie może działać w: ",
+    ["environments"],
+    ". Nowe wątki, które jej używają, są tam odrzucane."
+  ],
+  "f4e0ab0625ab5237": [
+    "Domyślna dystrybucji nie jest zadeklarowana w: ",
+    ["environments"],
+    ". Nowe wątki, które jej używają, są tam odrzucane."
+  ],
+  "c16414475330f80b": [
+    "Nie wiadomo, czy domyślna dystrybucji jest zadeklarowana w: ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Uruchamianie",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " w ", ["elapsed"]],

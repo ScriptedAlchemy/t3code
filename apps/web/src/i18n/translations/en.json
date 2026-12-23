@@ -3535,7 +3535,21 @@
   "0a4087a49999bc9d": "Built-in chat",
   "a7cf1b9a8ae7570b": "Start new threads as ordinary chats.",
   "e924b08b4c9577cc": "Distribution default",
-  "d491007c7a99a079": "Distribution default (not declared by this server)",
+  "245d86d821ce389b": [
+    "The distribution default cannot run on ",
+    ["environments"],
+    ". New threads that use it are refused there."
+  ],
+  "f4e0ab0625ab5237": [
+    "No distribution default is declared on ",
+    ["environments"],
+    ". New threads that use it are refused there."
+  ],
+  "c16414475330f80b": [
+    "It is not known whether a distribution default is declared on ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Starting",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " in ", ["elapsed"]],

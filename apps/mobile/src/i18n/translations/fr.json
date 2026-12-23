@@ -8212,7 +8212,21 @@
   "0a4087a49999bc9d": "Chat intégré",
   "a7cf1b9a8ae7570b": "Démarre les nouveaux fils comme des discussions ordinaires.",
   "e924b08b4c9577cc": "Valeur par défaut de la distribution",
-  "d491007c7a99a079": "Valeur par défaut de la distribution (non déclarée par ce serveur)",
+  "245d86d821ce389b": [
+    "La valeur par défaut de la distribution ne peut pas s’exécuter sur ",
+    ["environments"],
+    ". Les nouveaux fils qui l’utilisent y sont refusés."
+  ],
+  "f4e0ab0625ab5237": [
+    "Aucune valeur par défaut de la distribution n’est déclarée sur ",
+    ["environments"],
+    ". Les nouveaux fils qui l’utilisent y sont refusés."
+  ],
+  "c16414475330f80b": [
+    "On ne sait pas si une valeur par défaut de la distribution est déclarée sur ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Démarrage",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " en ", ["elapsed"]],
