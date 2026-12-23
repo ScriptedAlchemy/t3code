@@ -307,6 +307,7 @@ import {
   type DraftThreadEnvMode,
   composerTargetKey,
   useComposerDraftStore,
+  shownSendSettings,
   DraftId,
 } from "../composerDraftStore";
 import { type TerminalContextDraft } from "../lib/terminalContext";
@@ -1286,6 +1287,16 @@ export default function ChatView(props: ChatViewProps) {
     composerRuntimeMode ??
     (isServerThread ? activeThread?.runtimeMode : undefined) ??
     defaultRuntimeMode;
+  const returned = useComposerDraftStore(
+    useShallow((state) =>
+      shownSendSettings(
+        state,
+        composerDraftTarget,
+        isServerThread ? activeThread?.runtimeMode : undefined,
+      ),
+    ),
+  );
+  const displayedRuntimeMode = returned?.runtimeMode ?? runtimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
@@ -1738,11 +1749,20 @@ export default function ChatView(props: ChatViewProps) {
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
-  const { enabled: interactionModeEnabled, interactionMode } = resolveComposerInteractionMode({
+  const { interactionMode } = resolveComposerInteractionMode({
     planModeEnabled: settings.planModeEnabled,
     provider: activeProviderStatus,
     interactionMode:
       composerInteractionMode ?? activeThread?.interactionMode ?? DEFAULT_INTERACTION_MODE,
+  });
+  const displayedProvider = returned?.activeProvider
+    ? (providerStatuses.find((entry) => entry.instanceId === returned.activeProvider) ??
+      activeProviderStatus)
+    : activeProviderStatus;
+  const displayedPlan = resolveComposerInteractionMode({
+    planModeEnabled: settings.planModeEnabled,
+    provider: displayedProvider,
+    interactionMode: returned?.interactionMode ?? interactionMode,
   });
   const activeUsageModel =
     [
@@ -1809,7 +1829,7 @@ export default function ChatView(props: ChatViewProps) {
   })();
   const showPlanFollowUpPrompt = shouldShowPlanFollowUpPrompt({
     pendingUserInputCount: pendingUserInputs.length,
-    interactionMode,
+    interactionMode: displayedPlan.interactionMode,
     latestTurnSettled: latestRunSettled,
     hasActionableProposedPlan: hasActionableProposedPlan(activeProposedPlan),
     hasComposerAttachments: composerHasAttachments,
@@ -3640,9 +3660,9 @@ export default function ChatView(props: ChatViewProps) {
     lockedProvider,
     supportsProviderSwitchingViaHandoff,
     multipleModelSelections,
-    runtimeMode,
-    interactionMode,
-    interactionModeEnabled,
+    runtimeMode: displayedRuntimeMode,
+    interactionMode: displayedPlan.interactionMode,
+    interactionModeEnabled: displayedPlan.enabled,
     isLocalDraftThread,
     canOverrideServerThreadEnvMode,
     setPendingServerThreadEnvModeEntry,
@@ -3688,6 +3708,7 @@ export default function ChatView(props: ChatViewProps) {
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,
+    routeThreadRef,
     routeThreadKey,
     currentRouteThreadKeyRef,
     draftId,
@@ -3706,6 +3727,7 @@ export default function ChatView(props: ChatViewProps) {
     knownIsGitRepo,
     phase,
     runtimeMode,
+    displayedRuntimeMode,
     sendEnvMode,
     worktreeRepositories,
     startFromOrigin,
@@ -4643,7 +4665,8 @@ export default function ChatView(props: ChatViewProps) {
                                 threadSyncPhase={
                                   activeEnvironmentUnavailable ? null : threadSyncPhase
                                 }
-                                runtimeMode={runtimeMode}
+                                runtimeMode={displayedRuntimeMode}
+                                returnedSettings={returned}
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 interactionMode={interactionMode}
                                 lockedProvider={modelPickerLockedProvider}
@@ -4790,14 +4813,14 @@ export default function ChatView(props: ChatViewProps) {
                                         trailing: (
                                           <ComposerContextPermissions
                                             environmentId={environmentId}
-                                            runtimeMode={runtimeMode}
+                                            runtimeMode={displayedRuntimeMode}
                                             supportedRuntimeModes={draftSupportedRuntimeModes(
-                                              activeProviderStatus?.supportedRuntimeModes,
+                                              displayedProvider?.supportedRuntimeModes,
                                               multipleModelSelections,
                                               providerStatuses,
                                             )}
                                             instanceId={draftRuntimeModeLimitsInstance(
-                                              activeProviderStatus?.instanceId,
+                                              displayedProvider?.instanceId,
                                               multipleModelSelections,
                                             )}
                                             cwd={gitCwd}

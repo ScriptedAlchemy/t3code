@@ -51,6 +51,7 @@ import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { APP_VERSION } from "~/branding";
 import * as DateTime from "effect/DateTime";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -242,6 +243,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly shell?: Partial<OrchestrationV2ThreadShell>;
   /** Makes this a side chat of that thread. */
   readonly projectId?: ProjectId;
   readonly sideChatOf?: ThreadId;
@@ -267,6 +269,7 @@ export interface FakeThread {
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly plans?: OrchestrationV2ThreadProjection["plans"];
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
   readonly subagents?: OrchestrationV2ThreadProjection["subagents"];
@@ -437,7 +440,8 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     status: latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
-    latestUserMessageAt: AT,
+    // A side chat without a run has no message yet, so a start may reuse it.
+    latestUserMessageAt: thread.sideChatOf && latest === undefined ? null : AT,
     hasActionableProposedPlan: false,
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,
@@ -449,6 +453,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     lastVisitedAt: AT,
     deletedAt: null,
     ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
+    ...thread.shell,
   };
 }
 
@@ -498,7 +503,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
     messages: [],
-    plans: [],
+    plans: thread.plans ?? [],
     turnItems: [...thread.items],
     checkpointScopes: [],
     checkpoints: [],
@@ -523,7 +528,10 @@ let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
 let holdCommand: (command: OrchestrationV2Command) => boolean = () => false;
 let pendingDispatches: Array<{
   readonly command: OrchestrationV2Command;
-  readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
+  readonly reply: Deferred.Deferred<
+    never,
+    OrchestrationV2DispatchCommandError | Cause.TimeoutError
+  >;
 }> = [];
 let sequence = 1;
 const configSnapshot = () => ({
@@ -649,14 +657,16 @@ const handlers: Record<string, (input: never) => unknown> = {
         }
         if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
           return Effect.succeed({ sequence: sequence + 1 });
-        const fork: FakeThread = {
+        // A resent fork finds the side chat it already made.
+        const existing = threads.find((thread) => thread.id === command.targetThreadId);
+        const fork: FakeThread = existing ?? {
           id: command.targetThreadId,
           title: command.title ?? "Side chat",
           sideChatOf: command.sourceThreadId,
           runs: [],
           items: [],
         };
-        threads = [...threads, fork];
+        if (existing === undefined) threads = [...threads, fork];
         sequence += 1;
         return Queue.offer(shellSubscriber, {
           kind: "thread.updated",
@@ -665,7 +675,10 @@ const handlers: Record<string, (input: never) => unknown> = {
           thread: shellOf(fork),
         }).pipe(Effect.as({ sequence }));
       }
-      const reply = Deferred.makeUnsafe<never, OrchestrationV2DispatchCommandError>();
+      const reply = Deferred.makeUnsafe<
+        never,
+        OrchestrationV2DispatchCommandError | Cause.TimeoutError
+      >();
       pendingDispatches.push({ command, reply });
       return Deferred.await(reply);
     }),
@@ -750,6 +763,7 @@ export type OpenSession = (
 ) => Effect.Effect<EnvironmentConnectionLease["session"]>;
 const openDefaultSession: OpenSession = Effect.succeed;
 let openSession = openDefaultSession;
+let environmentDisposed = Promise.withResolvers<void>();
 let dropCurrentSession: (error: ConnectionTransientError) => void = () => {};
 
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
@@ -760,7 +774,12 @@ export const fakeDriver = {
     Effect.gen(function* () {
       // Each connection's session can be lost on its own, as with a real socket.
       const lost = Deferred.makeUnsafe<never, ConnectionTransientError>();
-      const opened = yield* openSession({ ...session, closed: Deferred.await(lost) });
+      const plain = { ...session, closed: Deferred.await(lost) };
+      // An attempt that a test keeps waiting must not outlive the test and hold up the next one.
+      const opened = yield* Effect.raceFirst(
+        openSession(plain),
+        Effect.promise(() => environmentDisposed.promise).pipe(Effect.as(plain)),
+      );
       dropCurrentSession = (error) => Deferred.doneUnsafe(lost, Effect.fail(error));
       // Like the real driver, a connection is not up until its session is ready.
       yield* opened.ready;
@@ -898,14 +917,25 @@ export function installFakeEnvironment(
       projects = [project];
       holdCommand = () => false;
       openSession = openDefaultSession;
+      environmentDisposed.resolve();
+      environmentDisposed = Promise.withResolvers<void>();
       pendingDispatches = [];
       publishSnapshots();
     },
   };
 }
 
+/** Ends the oldest held command as the client does when the server confirms nothing for a minute. */
+export async function abandonPendingCommand(): Promise<void> {
+  const pending = pendingDispatches.shift();
+  if (!pending) throw new Error("No pending command");
+  await Effect.runPromise(
+    Deferred.fail(pending.reply, new Cause.TimeoutError("No confirmation within 60 seconds.")),
+  );
+}
+
 /** Answers the oldest unanswered command with the server's rejection. */
-export async function rejectPendingCommand(message: string): Promise<void> {
+export async function rejectPendingCommand(message: string, cause?: Error): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");
   await Effect.runPromise(
@@ -915,6 +945,7 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         commandId: pending.command.commandId,
         commandType: pending.command.type,
         message,
+        ...(cause && { cause }),
       }),
     ),
   );

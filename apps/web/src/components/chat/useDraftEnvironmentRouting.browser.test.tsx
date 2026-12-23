@@ -15,6 +15,8 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
+  CommandId,
+  MessageId,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -272,6 +274,32 @@ it("moves an automatic draft off the preferred machine when it goes offline", as
     loadBalancedEnvironmentId: b,
   });
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+});
+
+it("keeps a draft on its machine while its message may have arrived there", async () => {
+  const { a, draftId, input, store } = setup();
+  const preferred = { ...input, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } };
+  store.clearComposerContent(draftId, {
+    savedSend: {
+      kind: "new-threads",
+      deliveries: [
+        {
+          threadId: store.getDraftSession(draftId)!.threadId,
+          commandId: CommandId.make("command"),
+          messageId: MessageId.make("message"),
+        },
+      ],
+      settings: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        modelSelectionByProvider: {},
+        activeProvider: null,
+      },
+    },
+  });
+  await using screen = await render(<Harness input={preferred} />);
+  await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
 });
 
 interface HarnessProps {
