@@ -72,6 +72,11 @@ interface FeatureCommandToolInput extends Omit<
   readonly expectedRevision?: number;
 }
 
+export interface FeatureCommandPrincipal extends FeaturePrincipal {
+  /** Set from a T3 thread's own MCP credential, never from tool input. */
+  readonly callerThreadId?: ThreadId;
+}
+
 /** A preview-observation tool carries the exact agent frame its handler observed. */
 export interface FeatureToolResult extends PluginOperationResult {
   readonly image?: {
@@ -89,7 +94,7 @@ export interface ToolDispatch {
   ) => Effect.Effect<FeatureToolResult, PluginOperationError>;
   readonly invokeCommandTool: (
     input: FeatureCommandToolInput,
-    principal: FeaturePrincipal,
+    principal: FeatureCommandPrincipal,
   ) => Effect.Effect<PluginCommandResult, PluginCommandError, DomainCommit.DomainCommit>;
 }
 
@@ -271,6 +276,15 @@ export function makeToolDispatch(
     if (!isCommandId(input.commandId) || !isRequestId(input.requestId))
       return yield* failure("invalid-input");
     const sessionId = principal.sessionId;
+    // Reissuing a thread's credential gives its agent a new MCP session, so the thread owns its
+    // retries and receipts. The key's first part keeps them apart from every client session.
+    const callerThreadId = principal.callerThreadId;
+    const callerKey =
+      callerThreadId === undefined ? ["mcp", sessionId] : ["mcp-thread", callerThreadId];
+    const caller =
+      callerThreadId === undefined
+        ? principal
+        : { ...principal, sessionId: `thread:${callerThreadId}` };
     const resolve = Effect.gen(function* () {
       const thread = yield* threads
         .findThread(input.threadId)
@@ -308,7 +322,7 @@ export function makeToolDispatch(
       commandVersion: tool.declaration.commandVersion,
       requestId,
       commandId: CommandId.make(
-        stableId("mcp", sessionId, tool.name, tool.declaration.effects, commandId),
+        stableId(...callerKey, tool.name, tool.declaration.effects, commandId),
       ),
       scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
       input: input.input,
@@ -316,7 +330,7 @@ export function makeToolDispatch(
     }).pipe(Effect.mapError(() => failure("invalid-input")));
     const commits = yield* DomainCommit.DomainCommit;
     const outcome = yield* Effect.result(
-      commits.execute(request, principal, { effects: tool.declaration.effects }),
+      commits.execute(request, caller, { effects: tool.declaration.effects }),
     );
     const latest = yield* resolve;
     if (
