@@ -1422,6 +1422,42 @@ describe("feature command answers after the caller's session ends", () => {
       expect(decisions).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
+
+  it.effect.each([
+    ["client", "on"],
+    ["client", "off"],
+    ["thread", "on"],
+    ["thread", "off"],
+  ] as const)(
+    "a %s whose session ends during a command is not told its error, with the plugin %s",
+    ([kind, plugin]) =>
+      Effect.gen(function* () {
+        const { call, hooks, state } = yield* serveCommandTools();
+        const registry = yield* makeRegistry;
+        let signedIn = true;
+        const caller =
+          kind === "thread"
+            ? yield* threadAgent(registry)
+            : { ...agent, isSessionCurrent: Effect.sync(() => signedIn) };
+        // The same command ID with another input is a conflict.
+        const conflicting = { input: { queue: true } };
+        yield* call("save", {}, caller);
+        hooks.afterCommand = Effect.gen(function* () {
+          if (plugin === "off") state.current = false;
+          if (kind === "thread") yield* registry.revokeThread(threadId);
+          else signedIn = false;
+        });
+        const answer = yield* call("save", conflicting, caller);
+        expect(answer).toMatchObject({ code: "capability_denied" });
+        expect(JSON.stringify(answer)).not.toContain("command-conflict");
+        // A current session is told, so there was an error to hide.
+        hooks.afterCommand = Effect.void;
+        state.current = true;
+        signedIn = true;
+        const next = kind === "thread" ? yield* threadAgent(registry) : caller;
+        expect(yield* call("save", conflicting, next)).toMatchObject({ code: "command-conflict" });
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
 });
 
 describe("feature command retries from a T3 thread", () => {

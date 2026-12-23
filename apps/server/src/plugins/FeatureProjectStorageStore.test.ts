@@ -734,6 +734,12 @@ describe("FeatureProjectStorageStore", () => {
         const stepped: Clock.Clock = Object.assign(Object.create(clock), {
           currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + offset,
           currentTimeMillis: Effect.map(clock.currentTimeMillis, (now) => now + offset),
+          currentTimeNanosUnsafe: () =>
+            clock.currentTimeNanosUnsafe() + BigInt(offset) * 1_000_000n,
+          currentTimeNanos: Effect.map(
+            clock.currentTimeNanos,
+            (now) => now + BigInt(offset) * 1_000_000n,
+          ),
         });
         let left = 0;
         const wait = ProjectStorage.waitForCommit(

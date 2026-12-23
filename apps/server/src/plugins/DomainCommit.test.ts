@@ -1808,6 +1808,8 @@ describe("durable domain tasks", () => {
                         queued += 1;
                         const first = queued === 1;
                         if (queued === 2) yield* Deferred.succeed(allQueued, undefined);
+                        // Both need the writer to get here, so neither may hold it before that.
+                        yield* Deferred.await(allQueued);
                         if (stuck === "command" && first)
                           return yield* held.wrapSink(sink).commitFeatureCommand(input);
                         yield* held.waiting;
