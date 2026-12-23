@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
+import * as rewindCopies from "../rewindCopies";
 import { useRightPanelStore } from "../rightPanelStore";
 import {
   readThreadDetailsExpanded,
@@ -409,6 +410,7 @@ describe("thread action permissions", () => {
   });
 
   it("deletes an archived thread only with its own environment's grant", async () => {
+    using eraseCopies = vi.spyOn(rewindCopies, "eraseThreadRewindCopies").mockResolvedValue();
     state.serverConfig.shellThreadFamilies = true;
     state.familyThreads = [
       {
@@ -447,6 +449,7 @@ describe("thread action permissions", () => {
     ]);
     expect(state.localEffects).not.toContain("clear-draft:fork");
     expect(state.localEffects).not.toContain("clear-draft:other-side-chat");
+    expect(eraseCopies.mock.calls).toEqual([[target], [sideChatRef]]);
 
     // The family read only finds drafts to clear; it never blocks the delete.
     state.familyLookupFails = true;
@@ -515,6 +518,17 @@ describe("thread action permissions", () => {
       ...(expected === "removed" ? ["removeWorktree", "refreshStatus"] : []),
     ]);
   }
+
+  it("removes the messages kept from rewinds with a thread and its side chats only", async () => {
+    using eraseCopies = vi.spyOn(rewindCopies, "eraseThreadRewindCopies").mockResolvedValue();
+    const sideChatId = ThreadId.make("side-chat");
+    seedWorktreeThread([
+      { id: sideChatId, relationship: "fork", sideChat: true },
+      { id: ThreadId.make("fork"), relationship: "fork" },
+    ]);
+    await expectWorktreeDelete("kept");
+    expect(eraseCopies.mock.calls).toEqual([[target], [scopeThreadRef(secondary, sideChatId)]]);
+  });
 
   it("offers to delete the worktree that only its side chats and subagents share", async () => {
     const sideChatId = ThreadId.make("side-chat");

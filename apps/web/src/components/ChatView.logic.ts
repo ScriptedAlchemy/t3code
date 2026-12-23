@@ -1090,6 +1090,20 @@ export async function waitForStartedServerThread(
   });
 }
 
+/** The server took a rewind and then reported that it failed for good. */
+class RewindFailedError extends Schema.TaggedError<RewindFailedError>()("RewindFailedError", {
+  message: Schema.String,
+}) {}
+
+export const isRewindFailedError = Schema.is(RewindFailedError);
+
+export function isRunRolledBack(threadRef: ScopedThreadRef, runId: RunId | null): boolean {
+  const projection = Option.getOrNull(
+    appAtomRegistry.get(environmentThreadDetails.stateAtom(threadRef)).data,
+  );
+  return projection?.runs.some((run) => run.id === runId && run.status === "rolled_back") === true;
+}
+
 /**
  * Asks for a rewind and waits until the thread shows it. Resolves with the repositories it left
  * alone, or null when time ran out with no answer, so the rewind may still go through. Rejects when
@@ -1146,7 +1160,7 @@ export async function waitForRevertedMessage(
       if (!thread) return;
       const failure = thread.thread.rollbackFailure;
       if (failure?.requestId === requestId) {
-        finish(new Error(failure.message));
+        finish(new RewindFailedError({ message: failure.message }));
         return;
       }
       if (
