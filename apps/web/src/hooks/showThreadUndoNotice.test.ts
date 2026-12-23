@@ -1,5 +1,5 @@
 import { AsyncResult } from "effect/reactivity";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { toastManager } from "../components/ui/toast";
 import {
@@ -10,18 +10,18 @@ import {
 } from "./showThreadUndoNotice";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 
-vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
+rs.mock("../lib/announce", () => ({ announce: rs.fn(), cancelAnnouncement: rs.fn() }));
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => rs.useFakeTimers());
 afterEach(() => {
-  vi.runAllTimers();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
+  rs.runAllTimers();
+  rs.useRealTimers();
+  rs.restoreAllMocks();
 });
 
 function setup() {
-  const add = vi.spyOn(toastManager, "add").mockReturnValue("error-toast");
-  const undo = vi.fn(async () => AsyncResult.success(undefined));
+  const add = rs.spyOn(toastManager, "add").mockReturnValue("error-toast");
+  const undo = rs.fn(async () => AsyncResult.success(undefined));
   const claim = ThreadUndo.begin("pin", "env/thread");
   const options = { action: "Unpinned" as const, failureTitle: "Restore failed", undo, claim };
   return { add, undo, claim, options };

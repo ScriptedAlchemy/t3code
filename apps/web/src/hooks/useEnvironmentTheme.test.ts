@@ -1,19 +1,20 @@
 import type { EnvironmentTheme } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
-const publishedThemes = vi.hoisted(() => ({
+const publishedThemes = rs.hoisted(() => ({
   atom: null as unknown as import("effect/reactivity").Atom.Writable<ReadonlyArray<EnvironmentTheme> | null>,
 }));
-vi.mock(import("../state/server"), async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../state/server"), () => {
+  const { Atom } = effectReactivity;
   publishedThemes.atom = Atom.make<ReadonlyArray<EnvironmentTheme> | null>([]);
   return { themeServerEnvironmentThemesAtom: publishedThemes.atom } as never;
 });
-const refreshTheme = vi.hoisted(() => vi.fn());
-vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
+const refreshTheme = rs.hoisted(() => rs.fn());
+rs.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { getThemeDefinition, publishedThemeDefinitions } from "../themePalette";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 const NIGHTFALL_THEME = {
   id: "nightfall",

@@ -2,7 +2,7 @@ import { Editor, type Extensions } from "@tiptap/core";
 import { redo, undo } from "@tiptap/pm/history";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
 
 import {
   buildDocJson,
@@ -173,9 +173,9 @@ describe("composer list normalization", () => {
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
     editor.view.dispatch(editor.state.tr.insertText("確定", 3, 6).setMeta("composition", 1));
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     onTestFinished(() => {
-      vi.useRealTimers();
+      rs.useRealTimers();
     });
     for (const plugin of editor.state.plugins) {
       plugin.props.handleDOMEvents?.compositionend?.call(
@@ -184,7 +184,7 @@ describe("composer list normalization", () => {
         new Event("compositionend") as CompositionEvent,
       );
     }
-    vi.runAllTimers();
+    rs.runAllTimers();
     expect(editor.state.doc.firstChild?.type.name).toBe("bulletList");
     expect(serializeEditorDoc(editor.state.doc).value).toBe("- 確定");
     expect(undo(editor.state, editor.view.dispatch)).toBe(true);

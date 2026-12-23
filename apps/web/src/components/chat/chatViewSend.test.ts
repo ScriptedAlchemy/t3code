@@ -11,7 +11,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "@rstest/core";
 
 import { partializeComposerDraftStoreState, useComposerDraftStore } from "../../composerDraftStore";
 import { addHeldMessageToDraft, messagePartsLeftOut, restoreHeldMessage } from "./chatViewSend";

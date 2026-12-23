@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { projectKnowledgeContextRecord } from "@t3tools/client-runtime/projectKnowledge";
 import { EnvironmentId, ProjectFactId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { hydrateImagesFromPersisted, type useComposerDraftStore } from "./composerDraftStore";
 import { createMemoryStorage } from "./lib/storage";
@@ -10,26 +10,26 @@ import { createMemoryStorage } from "./lib/storage";
 type Tab = ReturnType<(typeof useComposerDraftStore)["getState"]>;
 const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
 const SAVE_DELAY_MS = 300;
-const wait = () => vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+const wait = () => rs.advanceTimersByTimeAsync(SAVE_DELAY_MS);
 /** The page goes away in the normal way, which saves what is pending in every tab still open. */
 const closeAll = () => window.dispatchEvent(new Event("beforeunload"));
 
 let storage: ReturnType<typeof createMemoryStorage>;
 beforeEach(() => {
   storage = createMemoryStorage();
-  vi.stubGlobal("localStorage", storage);
-  vi.stubGlobal("window", new EventTarget());
-  vi.useFakeTimers();
+  rs.stubGlobal("localStorage", storage);
+  rs.stubGlobal("window", new EventTarget());
+  rs.useFakeTimers();
 });
 afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  vi.resetModules();
+  rs.useRealTimers();
+  rs.unstubAllGlobals();
+  rs.resetModules();
 });
 
 const openTab = async (): Promise<Tab> => {
-  vi.resetModules();
-  vi.stubGlobal("sessionStorage", createMemoryStorage());
+  rs.resetModules();
+  rs.stubGlobal("sessionStorage", createMemoryStorage());
   return (await import("./composerDraftStore")).useComposerDraftStore.getState();
 };
 const openTabs = async (text = "") => {
@@ -198,8 +198,8 @@ describe("what one tab attached while the other typed", () => {
 it("loses text typed less than the save delay before a crash", async () => {
   const tab = await openTab();
   tab.setPrompt(threadRef, "Typed just now");
-  await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS - 1);
+  await rs.advanceTimersByTimeAsync(SAVE_DELAY_MS - 1);
   expect(kept()).not.toContain("Typed just now");
-  await vi.advanceTimersByTimeAsync(1);
+  await rs.advanceTimersByTimeAsync(1);
   expect(kept()).toContain("Typed just now");
 });

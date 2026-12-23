@@ -1640,9 +1640,6 @@ importers:
       '@effect/platform-node':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)
-      '@effect/vitest':
-        specifier: 4.2.0
-        version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
       '@generaltranslation/compiler':
         specifier: 12.0.0-samsara.21
         version: 12.0.0-samsara.21(supports-color@8.1.1)(typescript@6.0.3)
@@ -1658,6 +1655,9 @@ importers:
       '@rsbuild/plugin-tailwindcss':
         specifier: 2.0.3
         version: 2.0.3(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.4.0-rc.0(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 'catalog:'
+        version: 1.0.0-rc.1(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(jsdom@30.1.0(@noble/hashes@1.8.0))
       '@t3tools/plugin-browser-action':
         specifier: workspace:*
         version: link:../../examples/plugin-browser-action
@@ -1709,6 +1709,9 @@ importers:
       compression:
         specifier: ^1.8.2
         version: 1.8.2(supports-color@8.1.1)
+      effect-rstest:
+        specifier: 'catalog:'
+        version: 1.0.0(@rstest/core@1.0.0-rc.1(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(jsdom@30.1.0(@noble/hashes@1.8.0)))(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))
       gt:
         specifier: 12.0.0-samsara.21
         version: 12.0.0-samsara.21(supports-color@8.1.1)(typescript@6.0.3)

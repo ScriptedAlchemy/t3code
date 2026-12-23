@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   isChunkLoadError,
@@ -28,7 +28,7 @@ function createStorageStub(): Storage {
 describe("reloadOnceForChunkLoadError", () => {
   it("reloads on the first failure and lets the second one surface", () => {
     const storage = createStorageStub();
-    const reload = vi.fn();
+    const reload = rs.fn();
 
     expect(reloadOnceForChunkLoadError(() => storage, reload, "1.0.0")).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
@@ -49,8 +49,8 @@ describe("isChunkLoadError", () => {
 
 describe("preloadChunk and trackRequiredChunkLoad", () => {
   it("only reloads when a required consumer sees the failed preload", async () => {
-    const reload = vi.fn();
-    vi.stubGlobal("window", { sessionStorage: createStorageStub(), location: { reload } });
+    const reload = rs.fn();
+    rs.stubGlobal("window", { sessionStorage: createStorageStub(), location: { reload } });
     try {
       const error = Object.assign(new Error("Loading chunk 12 failed."), {
         name: "ChunkLoadError",
@@ -62,7 +62,7 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
       await expect(trackRequiredChunkLoad(() => shared)).rejects.toBe(error);
       expect(reload).toHaveBeenCalledTimes(1);
     } finally {
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   });
 });

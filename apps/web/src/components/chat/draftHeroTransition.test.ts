@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { runMobileComposerTransition } from "./draftHeroTransition";
 
@@ -20,12 +20,12 @@ function stubEnvironment(input: {
     },
     dataset: {} as Record<string, string>,
   };
-  vi.stubGlobal("window", {
+  rs.stubGlobal("window", {
     matchMedia: (query: string) => ({
       matches: query.includes("max-width") ? input.mobile : (input.reducedMotion ?? false),
     }),
   });
-  vi.stubGlobal("document", {
+  rs.stubGlobal("document", {
     documentElement: root,
     ...(input.startViewTransition ? { startViewTransition: input.startViewTransition } : {}),
   });
@@ -41,7 +41,7 @@ function deferredViewTransition(): StartViewTransition {
 
 describe("runMobileComposerTransition", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it.each([
@@ -50,9 +50,9 @@ describe("runMobileComposerTransition", () => {
     { name: "panel motion off", mobile: true, active: false },
     { name: "no view transition support", mobile: true, active: true, unsupported: true },
   ])("applies the update before returning on $name", ({ unsupported, active, ...env }) => {
-    const startViewTransition = vi.fn(deferredViewTransition());
+    const startViewTransition = rs.fn(deferredViewTransition());
     stubEnvironment({ ...env, ...(unsupported ? {} : { startViewTransition }) });
-    const update = vi.fn();
+    const update = rs.fn();
 
     const docking = runMobileComposerTransition(update, { active, durationMs: 200 });
 
@@ -66,12 +66,12 @@ describe("runMobileComposerTransition", () => {
     const finished = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    const startViewTransition = vi.fn((update: () => void) => {
+    const startViewTransition = rs.fn((update: () => void) => {
       void Promise.resolve().then(update);
       return { finished };
     });
     const root = stubEnvironment({ mobile: true, startViewTransition });
-    const update = vi.fn();
+    const update = rs.fn();
 
     const docking = runMobileComposerTransition(update, { active: true, durationMs: 200 });
 
@@ -94,12 +94,12 @@ describe("runMobileComposerTransition", () => {
       startViewTransition: (): ReturnType<StartViewTransition> => {
         throw new Error("InvalidStateError");
       },
-      update: vi.fn(),
+      update: rs.fn(),
     },
     {
       name: "the update throws",
       startViewTransition: deferredViewTransition(),
-      update: vi.fn(() => {
+      update: rs.fn(() => {
         throw new Error("render failed");
       }),
     },
@@ -107,7 +107,7 @@ describe("runMobileComposerTransition", () => {
       name: "an inline update throws",
       mobile: false,
       startViewTransition: deferredViewTransition(),
-      update: vi.fn(() => {
+      update: rs.fn(() => {
         throw new Error("render failed");
       }),
     },

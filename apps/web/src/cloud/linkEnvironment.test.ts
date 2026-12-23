@@ -5,14 +5,14 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import { RelayWebClientId } from "@t3tools/contracts/relay";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
-import { afterEach, beforeEach, vi } from "vite-plus/test";
+import { afterEach, beforeEach, rs } from "@rstest/core";
 import {
   AVAILABLE_CONNECTION_STATE,
   type PreparedConnection,
@@ -42,19 +42,19 @@ const SAVED_SERVICE_TARGET = {
   wsBaseUrl: "ws://127.0.0.1:3773",
 };
 
-const relayClientInstallDialog = vi.hoisted(() => ({
-  requestConfirmation: vi.fn(),
-  reportProgress: vi.fn(),
-  finish: vi.fn(),
+const relayClientInstallDialog = rs.hoisted(() => ({
+  requestConfirmation: rs.fn(),
+  reportProgress: rs.fn(),
+  finish: rs.fn(),
 }));
 
-vi.mock("./relayClientInstallDialog", () => ({
+rs.mock("./relayClientInstallDialog", () => ({
   requestRelayClientInstallConfirmation: relayClientInstallDialog.requestConfirmation,
   reportRelayClientInstallProgress: relayClientInstallDialog.reportProgress,
   finishRelayClientInstall: relayClientInstallDialog.finish,
 }));
 
-const createProof = vi.fn(() => Effect.succeed("dpop-proof"));
+const createProof = rs.fn(() => Effect.succeed("dpop-proof"));
 const layerDpopSigner = Layer.succeed(
   ManagedRelay.ManagedRelayDpopSigner,
   ManagedRelay.ManagedRelayDpopSigner.of({
@@ -189,22 +189,22 @@ function withServices<A, E>(
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.example.test");
+  rs.clearAllMocks();
+  rs.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.example.test");
   relayClientInstallDialog.requestConfirmation.mockResolvedValue(true);
 });
 
 afterEach(() => {
   __resetDesktopPrimaryAuthForTests();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-  vi.restoreAllMocks();
+  rs.unstubAllGlobals();
+  rs.unstubAllEnvs();
+  rs.restoreAllMocks();
 });
 
 describe("web cloud link environment client", () => {
   it.effect("reads link state from the chosen environment with its own credentials", () =>
     Effect.gen(function* () {
-      const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      const fetchMock = rs.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
         Response.json({
           linked: true,
           cloudUserId: "user-1",
@@ -214,11 +214,11 @@ describe("web cloud link environment client", () => {
           publishAgentActivity: false,
         }),
       );
-      vi.stubGlobal("fetch", fetchMock);
-      vi.stubGlobal("window", {
+      rs.stubGlobal("fetch", fetchMock);
+      rs.stubGlobal("window", {
         location: { origin: "t3code://app" },
         desktopBridge: {
-          getLocalEnvironmentBearerToken: vi.fn().mockResolvedValue("desktop-bearer-token"),
+          getLocalEnvironmentBearerToken: rs.fn().mockResolvedValue("desktop-bearer-token"),
         } as unknown as DesktopBridge,
       });
 

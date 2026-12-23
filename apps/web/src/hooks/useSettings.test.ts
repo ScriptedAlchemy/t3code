@@ -1,13 +1,13 @@
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const persistenceMocks = vi.hoisted(() => ({
-  getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
-  setClientSettings: vi.fn<(settings: ClientSettings) => Promise<void>>(),
+const persistenceMocks = rs.hoisted(() => ({
+  getClientSettings: rs.fn<() => Promise<ClientSettings | null>>(),
+  setClientSettings: rs.fn<(settings: ClientSettings) => Promise<void>>(),
 }));
 
-vi.mock("~/localApi", () => ({
+rs.mock("~/localApi", () => ({
   ensureLocalApi: () => ({ persistence: persistenceMocks }),
 }));
 
@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  rs.restoreAllMocks();
 });
 
 describe("client settings hydration", () => {
@@ -71,7 +71,7 @@ describe("client settings hydration", () => {
 
   it("rejects completion after a failed read and preserves saved preferences on retry", async () => {
     const failure = new Error("storage unavailable");
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    rs.spyOn(console, "error").mockImplementation(() => undefined);
     persistenceMocks.getClientSettings
       .mockRejectedValueOnce(failure)
       .mockResolvedValue(savedSettings);
@@ -144,7 +144,7 @@ describe("persistClientSettingsPatch", () => {
 
   // regression: #35010 a save in one tab reverted settings another tab saved after it loaded
   it("keeps a setting another tab saved after this tab loaded", async () => {
-    vi.stubGlobal("window", new EventTarget());
+    rs.stubGlobal("window", new EventTarget());
     try {
       await ensureClientSettingsHydrated();
       const otherTabSettings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" as const };
@@ -160,7 +160,7 @@ describe("persistClientSettingsPatch", () => {
         wordWrap: false,
       });
     } finally {
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   });
 });
@@ -188,7 +188,7 @@ describe("mergeEnvironmentSettings", () => {
 describe("onboarding completion persistence", () => {
   it("keeps onboarding incomplete after a failed save and preserves preferences on retry", async () => {
     const failure = new Error("disk full");
-    const persist = vi
+    const persist = rs
       .fn<(settings: typeof DEFAULT_CLIENT_SETTINGS) => Promise<void>>()
       .mockRejectedValueOnce(failure)
       .mockResolvedValue(undefined);

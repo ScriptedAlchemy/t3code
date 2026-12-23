@@ -14,7 +14,7 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import type { PluginSettingField } from "@t3tools/plugin-api/ui";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import {
   acceptsPluginSetting,

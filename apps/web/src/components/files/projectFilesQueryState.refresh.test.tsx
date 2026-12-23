@@ -7,44 +7,44 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const authorizationMocks = vi.hoisted(() => ({
+const authorizationMocks = rs.hoisted(() => ({
   sessionAtom: null as Atom.Atom<
     AsyncResult.AsyncResult<Pick<AuthSessionState, "authenticated" | "scopes">, Error>
   > | null,
   phase: "connected" as "connected" | "offline",
 }));
 
-vi.mock("gt-react", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react")>();
+rs.mock("gt-react", () => {
+  const gt = actualGtReact;
   return { ...gt, useMessages: () => gt.mSource };
 });
-vi.mock("~/state/session", () => ({
+rs.mock("~/state/session", () => ({
   environmentSession: { sessionStateAtom: () => authorizationMocks.sessionAtom },
 }));
 
-vi.mock("~/state/presentation", () => ({
+rs.mock("~/state/presentation", () => ({
   useEnvironmentPresentation: () => ({
     isReady: true,
     presentation: { connection: { phase: authorizationMocks.phase, error: null } },
   }),
 }));
 
-const projectMocks = vi.hoisted(() => ({
-  listEntries: vi.fn(),
-  optimisticFile: vi.fn(),
-  readFile: vi.fn(),
+const projectMocks = rs.hoisted(() => ({
+  listEntries: rs.fn(),
+  optimisticFile: rs.fn(),
+  readFile: rs.fn(),
 }));
 
-const atomHooks = vi.hoisted(() => ({
+const atomHooks = rs.hoisted(() => ({
   registry: null as {
     get(atom: object): unknown;
     refresh(atom: object): void;
   } | null,
 }));
 
-const reactHooks = vi.hoisted(() => {
+const reactHooks = rs.hoisted(() => {
   let cursor = 0;
   let refs: Array<{ current: unknown }> = [];
   const nextIndex = () => cursor++;
@@ -73,15 +73,15 @@ const reactHooks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@effect/atom-react", () => ({
+rs.mock("@effect/atom-react", () => ({
   useAtomRefresh: (atom: object) => () => {
     atomHooks.registry?.refresh(atom);
   },
   useAtomValue: (atom: object) => atomHooks.registry?.get(atom),
 }));
 
-vi.mock("react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react")>();
+rs.mock("react", () => {
+  const actual = actualReact;
   return {
     ...actual,
     useCallback: reactHooks.useCallback,
@@ -91,14 +91,16 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-vi.mock("~/state/projects", () => ({
+rs.mock("~/state/projects", () => ({
   projectEnvironment: projectMocks,
 }));
 
-vi.mock("~/state/queries", () => ({
-  useProjectPathSearch: vi.fn(),
+rs.mock("~/state/queries", () => ({
+  useProjectPathSearch: rs.fn(),
 }));
 import { useProjectEntriesQuery, useProjectFileQuery } from "./projectFilesQueryState";
+import * as actualGtReact from "gt-react" with { rstest: "importActual" };
+import * as actualReact from "react" with { rstest: "importActual" };
 
 const environmentId = EnvironmentId.make("environment-1");
 

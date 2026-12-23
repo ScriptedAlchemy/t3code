@@ -1,28 +1,31 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { useThreadActions } from "./useThreadActions";
 import { threadEnvironment } from "../state/threads";
 import { toastManager } from "../components/ui/toast";
 import { useThreadUndoNotice } from "./showThreadUndoNotice";
 import { announce } from "../lib/announce";
+import * as actualGtReact from "gt-react" with { rstest: "importActual" };
+import * as actualStateSession from "../state/session" with { rstest: "importActual" };
+import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
 
-const commands = vi.hoisted(() => ({
-  pin: vi.fn(),
-  unpin: vi.fn(),
-  archive: vi.fn(),
-  unarchive: vi.fn(),
-  delete: vi.fn(),
-  settle: vi.fn(),
-  unsettle: vi.fn(),
-  snooze: vi.fn(),
-  unsnooze: vi.fn(),
-  reorderActive: vi.fn(),
+const commands = rs.hoisted(() => ({
+  pin: rs.fn(),
+  unpin: rs.fn(),
+  archive: rs.fn(),
+  unarchive: rs.fn(),
+  delete: rs.fn(),
+  settle: rs.fn(),
+  unsettle: rs.fn(),
+  snooze: rs.fn(),
+  unsnooze: rs.fn(),
+  reorderActive: rs.fn(),
 }));
-const router = vi.hoisted(() => {
+const router = rs.hoisted(() => {
   const listeners = new Set<(event: { action: { type: string } }) => void>();
   return {
-    navigate: vi.fn(async () => {}),
+    navigate: rs.fn(async () => {}),
     state: { location: { href: "/" }, matches: [{ params: {} as Record<string, string> }] },
     history: {
       listeners,
@@ -33,41 +36,41 @@ const router = vi.hoisted(() => {
     },
   };
 });
-vi.mock("gt-react", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react")>();
+rs.mock("gt-react", () => {
+  const gt = actualGtReact;
   return { ...gt, useMessages: () => gt.mSource };
 });
-vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
-vi.mock("../state/session", async (original) => ({
-  ...(await original<typeof import("../state/session")>()),
+rs.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => rs.fn() }));
+rs.mock("../state/session", () => ({
+  ...actualStateSession,
   readEnvironmentScope: () => true,
 }));
-vi.mock("react", async (original) => ({
-  ...(await original<typeof import("react")>()),
+rs.mock("react", () => ({
+  ...rs.requireActual<typeof import("react")>("react"),
   useCallback: (callback: unknown) => callback,
   useMemo: (create: () => unknown) => create(),
   useRef: (value: unknown) => ({ current: value }),
 }));
-vi.mock("@tanstack/react-router", () => ({ useRouter: () => router }));
-vi.mock("./useSettings", () => ({ useClientSettings: () => false }));
-vi.mock("./useHandleNewThread", () => ({
+rs.mock("@tanstack/react-router", () => ({ useRouter: () => router }));
+rs.mock("./useSettings", () => ({ useClientSettings: () => false }));
+rs.mock("./useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => {
     router.state.location.href = "/draft/project";
   },
 }));
-vi.mock("../composerDraftStore", () => ({ useComposerDraftStore: () => vi.fn() }));
-vi.mock("../lib/composerDraftUploads", () => ({ releaseComposerDraftUploads: vi.fn() }));
-vi.mock("../terminalUiStateStore", () => ({ useTerminalUiStateStore: () => vi.fn() }));
-vi.mock("../uiStateStore", () => ({ useUiStateStore: () => vi.fn() }));
-vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn() }));
-vi.mock("../lib/archivedThreadsState", () => ({
-  refreshArchivedThreadsForEnvironment: vi.fn(),
+rs.mock("../composerDraftStore", () => ({ useComposerDraftStore: () => rs.fn() }));
+rs.mock("../lib/composerDraftUploads", () => ({ releaseComposerDraftUploads: rs.fn() }));
+rs.mock("../terminalUiStateStore", () => ({ useTerminalUiStateStore: () => rs.fn() }));
+rs.mock("../uiStateStore", () => ({ useUiStateStore: () => rs.fn() }));
+rs.mock("../lib/announce", () => ({ announce: rs.fn(), cancelAnnouncement: rs.fn() }));
+rs.mock("../lib/archivedThreadsState", () => ({
+  refreshArchivedThreadsForEnvironment: rs.fn(),
   readArchivedThreadShell: () => null,
   readArchivedThreadShells: () => [],
   readArchivedProject: () => null,
   readArchivedProjects: () => [],
 }));
-const threadShell = vi.hoisted(() => ({
+const threadShell = rs.hoisted(() => ({
   title: "Thread",
   pinOrderKey: "a0" as string | null,
   pinnedAt: null as string | null,
@@ -79,15 +82,15 @@ const threadShell = vi.hoisted(() => ({
   session: null,
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
-const shellLoaded = vi.hoisted(() => ({ current: true }));
-const waitForThreadShell = vi.hoisted(() => vi.fn(async (_ref: unknown) => true));
-vi.mock("../state/entities", async (original) => ({
-  ...(await original<typeof import("../state/entities")>()),
+const shellLoaded = rs.hoisted(() => ({ current: true }));
+const waitForThreadShell = rs.hoisted(() => rs.fn(async (_ref: unknown) => true));
+rs.mock("../state/entities", () => ({
+  ...actualStateEntities,
   readEnvironmentServerConfigLoaded: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
   waitForThreadShell,
 }));
-vi.mock("../state/use-atom-command", () => ({
+rs.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => {
     switch (command) {
       case threadEnvironment.pin:
@@ -111,7 +114,7 @@ vi.mock("../state/use-atom-command", () => ({
       case threadEnvironment.reorderActive:
         return commands.reorderActive;
       default:
-        return vi.fn();
+        return rs.fn();
     }
   },
 }));
@@ -127,7 +130,7 @@ function currentUndo() {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   for (const command of Object.values(commands)) {
     command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   }
@@ -142,9 +145,9 @@ beforeEach(() => {
   shellLoaded.current = true;
 });
 afterEach(() => {
-  vi.runAllTimers();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
+  rs.runAllTimers();
+  rs.useRealTimers();
+  rs.restoreAllMocks();
 });
 
 describe("unpin Undo", () => {
@@ -152,7 +155,7 @@ describe("unpin Undo", () => {
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
     threadShell.snoozedUntil = "2030-01-01T09:00:00.000Z";
     await useThreadActions().unpinThread(target);
-    vi.mocked(announce).mockClear();
+    rs.mocked(announce).mockClear();
     await currentUndo()();
     expect(announce).not.toHaveBeenCalledWith("Pinned 1 thread");
     expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
@@ -173,7 +176,7 @@ describe("archive Undo", () => {
   it.each([{ name: "returns to the thread when archiving left it", leaves: false }])(
     "unarchives and $name",
     async ({ leaves }) => {
-      const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      const add = rs.spyOn(toastManager, "add").mockReturnValue("toast");
       router.state.matches[0]!.params = {
         environmentId: target.environmentId,
         threadId: target.threadId,
@@ -190,7 +193,7 @@ describe("archive Undo", () => {
         }),
       );
       const undone = currentUndo()();
-      await vi.advanceTimersByTimeAsync(0);
+      await rs.advanceTimersByTimeAsync(0);
       expect(commands.unarchive).toHaveBeenCalledExactlyOnceWith({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
@@ -279,7 +282,7 @@ describe("settle and snooze Undo", () => {
 
   // regression: #12972 the sidebar undo notice must reverse a snooze
   it("wakes the thread from the snooze notice", async () => {
-    const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+    const add = rs.spyOn(toastManager, "add").mockReturnValue("toast");
     const actions = useThreadActions();
     await actions.snoozeThread(target, "2100-01-01T00:00:00.000Z");
     expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Snoozed", count: 1 });

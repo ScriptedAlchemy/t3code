@@ -1,6 +1,6 @@
 import { EnvironmentId, type AssetResource } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { makeLongLivedAssetUrlFamily } from "./longLivedAssetUrls";
 

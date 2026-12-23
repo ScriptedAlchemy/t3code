@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { readMediaBlob, readMediaPng } from "./mediaContent";
 
@@ -6,7 +6,7 @@ const PNG_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 it("copies a data URL image without fetching it", async () => {
   // The desktop renderer's connect-src rejects data: URLs the way fetch rejects a CORS failure.
-  using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+  using fetch = rs.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
   const src = `data:image/png;base64,${btoa(String.fromCharCode(...PNG_BYTES))}`;
 
   const png = await readMediaPng(src);
@@ -17,13 +17,13 @@ it("copies a data URL image without fetching it", async () => {
 });
 
 it("reads media the renderer cannot fetch through the desktop main process", async () => {
-  using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
-  const readMedia = vi.fn().mockResolvedValue({
+  using fetch = rs.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+  const readMedia = rs.fn().mockResolvedValue({
     status: 200,
     mimeType: "image/png",
     data: new Uint8Array(PNG_BYTES),
   });
-  vi.stubGlobal("window", { desktopBridge: { readMedia } });
+  rs.stubGlobal("window", { desktopBridge: { readMedia } });
   try {
     const png = await readMediaPng("https://example.com/image.png");
 
@@ -31,7 +31,7 @@ it("reads media the renderer cannot fetch through the desktop main process", asy
     expect(readMedia).toHaveBeenCalledWith("https://example.com/image.png");
     expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
   } finally {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   }
 });
 

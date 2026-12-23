@@ -4,7 +4,7 @@ import type {
   WorkspaceObservation,
   WorkspaceResource,
 } from "@t3tools/plugin-api/ui";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import {
   createWorkspaceObservationOwner,

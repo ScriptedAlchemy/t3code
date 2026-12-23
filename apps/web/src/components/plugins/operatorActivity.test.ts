@@ -1,5 +1,5 @@
 import type { ActivityScope } from "@t3tools/plugin-api/ui";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import {
   createOperatorActivitySource,
@@ -13,8 +13,8 @@ function activitySource(owner: ActivityScope, generation: string | null = "gener
   let publish: (signals: OperatorSignals) => void = () => {
     throw new Error("The observer has not started");
   };
-  const stop = vi.fn();
-  const start = vi.fn((update: typeof publish) => {
+  const stop = rs.fn();
+  const start = rs.fn((update: typeof publish) => {
     publish = update;
     return stop;
   });
@@ -85,7 +85,7 @@ it("keeps unavailable generations empty and starts replacements with fresh signa
 
 it("preserves the activity snapshot identity until its kind or destination changes", () => {
   const activity = activitySource(scope);
-  const listener = vi.fn();
+  const listener = rs.fn();
   const unsubscribe = activity.source.subscribe(listener);
   const release = activity.source.observe();
   activity.publish({ operatorActivity: { kind: "file", path: "src/one.ts" } });

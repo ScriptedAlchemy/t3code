@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import * as browserDefaults from "~/browser/browserDefaults";
 import {
@@ -54,7 +54,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  rs.restoreAllMocks();
 });
 
 describe("openPreviewSession", () => {
@@ -68,7 +68,7 @@ describe("openPreviewSession", () => {
     const panels = useRightPanelStore.getState();
     panels.openBrowser(threadRef, source.tabId);
     panels.openBrowser(threadRef, "other-tab");
-    const openPreview = vi.fn(async () =>
+    const openPreview = rs.fn(async () =>
       AsyncResult.success({ ...source, tabId: "duplicate-tab" }),
     );
 
@@ -104,7 +104,7 @@ describe("openPreviewSession", () => {
     expect(failed._tag).toBe("Failure");
     expect(useRightPanelStore.getState().byThreadKey).toBe(state.byThreadKey);
 
-    vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
+    rs.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");
     const clientRendered = { ...source, runtime: undefined };
     await addBrowserSurface({ threadRef, openPreview, duplicateFrom: clientRendered });
     expect(openPreview).toHaveBeenLastCalledWith({
@@ -117,7 +117,7 @@ describe("openPreviewSession", () => {
     "does not open a %s with unread settings and uses the saved profile on retry",
     async (entryPoint) => {
       const failure = new Error("Settings read failed");
-      vi.spyOn(browserDefaults, "resolveBrowserDefaults").mockRejectedValueOnce(failure);
+      rs.spyOn(browserDefaults, "resolveBrowserDefaults").mockRejectedValueOnce(failure);
       const viewport = { _tag: "freeform", width: 1280, height: 720 } as const;
       __setClientSettingsForTests({
         ...DEFAULT_CLIENT_SETTINGS,
@@ -125,7 +125,7 @@ describe("openPreviewSession", () => {
         browserDefaultProfileId: "work",
         browserProfiles: [{ id: "work", name: "Work", kind: "persistent" }],
       });
-      const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
+      const openPreview = rs.fn(async () => AsyncResult.success(snapshot));
       const input = { openPreview, threadRef, url: "https://t3.chat/" };
       const open = entryPoint === "session" ? openPreviewSession : openUrlInPreview;
 
@@ -160,9 +160,9 @@ describe("openUrlInPreview from a link", () => {
     async (entryPoint) => {
       const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
       const unhost = hostRightPanel(sideChatRef, threadRef);
-      const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
-      vi.spyOn(previewRuntime, "isPreviewAvailableFor").mockReturnValue(true);
-      vi.spyOn(browserDefaults, "resolveBrowserDefaults").mockImplementation(async () => {
+      const openPreview = rs.fn(async () => AsyncResult.success(snapshot));
+      rs.spyOn(previewRuntime, "isPreviewAvailableFor").mockReturnValue(true);
+      rs.spyOn(browserDefaults, "resolveBrowserDefaults").mockImplementation(async () => {
         unhost();
         return browserDefaults.getBrowserDefaults();
       });

@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
