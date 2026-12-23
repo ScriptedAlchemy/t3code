@@ -28,6 +28,7 @@ export default defineConfig(({ envMode }) => {
           assetPrefix: "auto",
           distPath: { root: `./dist/federation/${target}` },
           autoExternal: false,
+          ...(node ? { copy: [{ from: "./t3-companion.json" }] } : {}),
         },
         ...(node ? { tools: { rspack: { externalsType: "commonjs" } } } : {}),
       },

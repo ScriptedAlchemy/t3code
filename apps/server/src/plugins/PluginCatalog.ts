@@ -17,6 +17,7 @@ import {
   featureInstallationRoot,
   providerInstallationRoot,
   readFeatureActivation,
+  readFeatureCompanionPins,
   readFeaturePin,
   readProviderActivation,
   readProviderPin,
@@ -164,11 +165,17 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const savedSelections = Effect.all({
     provider: readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
     feature: readFeaturePin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
+    companions: featureInstallationRoot(stateDir).pipe(
+      Effect.flatMap(readFeatureCompanionPins),
+      Effect.map((pins) => Object.fromEntries(pins)),
+      Effect.orElseSucceed(() => unknownSelection),
+    ),
   }).pipe(Effect.provide(files));
   const saved = yield* savedSelections;
   const loaded = {
     provider: selectionKey(running.provider ?? saved.provider),
     feature: selectionKey(running.feature ?? saved.feature),
+    companions: canonicalizeJson(saved.companions),
   };
   const checkRestart = Effect.fn("PluginCatalog.checkRestart")(function* (
     plugins: ReadonlyArray<Installed>,
@@ -179,15 +186,22 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       (!overridden.provider && selectionKey(now.provider) !== loaded.provider) ||
       (!overridden.feature &&
         (selectionKey(now.feature) !== loaded.feature ||
+          canonicalizeJson(now.companions) !== loaded.companions ||
           (running.companionDisabled?.() === true &&
             plugins.some(({ pluginId, enabled }) => pluginId === PEEKABOO_PLUGIN_ID && enabled))))
     );
   });
 
-  const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* (previous?: PluginKind) {
+  const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* (
+    previous?: PluginKind,
+    checkCompanions = false,
+  ) {
     const selection = previous ? "previous" : "active";
     const provider = previous === "feature" ? undefined : yield* providers.status(selection);
-    const feature = previous === "provider" ? undefined : yield* features.status(selection);
+    const feature =
+      previous === "provider"
+        ? undefined
+        : yield* features.status(selection, checkCompanions ? {} : { checkCompanions });
     const reason = (
       status: { readonly unavailable: ReadonlyArray<{ pluginId: string; reason: string }> },
       id: string,
@@ -221,6 +235,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       }),
       ...(feature?.plugins ?? []).map(({ enabled, release, lockSha256 }): Installed => {
         const unavailable = reason(feature!, release.pluginId);
+        const companion = feature!.companions.find(({ pluginId }) => pluginId === release.pluginId);
         return {
           kind: "feature",
           pluginId: release.pluginId,
@@ -228,7 +243,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           title: undefined,
           description: undefined,
           enabled: enabled || unavailable !== undefined,
-          unavailable,
+          unavailable:
+            unavailable ?? (companion && FeaturePluginInstaller.companionProblem(companion)),
           artifact: lockSha256,
           url: undefined,
           provider: undefined,
@@ -302,7 +318,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     const [sources, records, installed] = yield* Effect.all([
       registries.read({ refresh }),
       registries.installs,
-      readInstalled(),
+      readInstalled(undefined, true),
     ]);
     const joined = installed.plugins.map((plugin) => {
       const record = recordOf(records, plugin);
