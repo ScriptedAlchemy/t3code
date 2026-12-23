@@ -710,6 +710,7 @@ describe("shared feature preview sessions", () => {
           {
             ...services,
             installer: {
+              overridden: false,
               manageCompanions: () =>
                 Effect.succeed({
                   companions: [],
@@ -835,8 +836,9 @@ describe("shared feature preview sessions", () => {
                 {
                   ...services,
                   installer: {
-                    manageCompanions: (input) =>
-                      (blocked === "installer" ? stall : Effect.void).pipe(
+                    overridden: false,
+                    manageCompanions: (input, revokePeekaboo = Effect.void) =>
+                      (blocked === "installer" ? stall : revokePeekaboo).pipe(
                         Effect.as({
                           companions: input.action === "status" ? [companion] : [],
                           releases: [],
