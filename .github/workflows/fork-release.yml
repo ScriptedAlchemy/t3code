@@ -297,7 +297,7 @@ jobs:
           done
           rm -f builder-debug.yml
           shopt -s nullglob
-          archives=(t3-*.tar.gz t3-*.zip T3-Code-*.dmg T3-Code-*.zip T3-Code-*.exe T3-Code-*.AppImage T3-Code-*.deb)
+          archives=(t3-*.tar.gz t3_api-*.tar.gz t3-*.zip T3-Code-*.dmg T3-Code-*.zip T3-Code-*.exe T3-Code-*.AppImage T3-Code-*.deb)
           shopt -u nullglob
           sha256sum "${archives[@]}" > SHA256SUMS
           cat SHA256SUMS
