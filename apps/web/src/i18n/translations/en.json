@@ -11447,7 +11447,7 @@
   "8165e9cbb12d15bc": "Open",
   "2fc7da2ccaeffac9": "Message may not have been sent",
   "28846ef77c2a6f87": "Message not sent",
-  "108c75a784ec2a7e": "Your new draft was kept. The failed message will be offered above the composer.",
+  "46c80aa534167fcc": "Your new draft was kept. If the message did not arrive, it will be offered above the composer.",
   "8ffd6203ffaceda4": "Your new draft was kept. Copy the failed message to send it again.",
   "c069c56a37d2e044": "Your new draft was kept.",
   "39ca71ea767d048c": "Clipboard API is unavailable while copying failed message.",

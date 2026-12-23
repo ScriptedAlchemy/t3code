@@ -2162,6 +2162,8 @@ it.each([{ used: false }, { used: true }])(
   },
 );
 
+const OFFERED_IF_MISSING =
+  "Your new draft was kept. If the message did not arrive, it will be offered above the composer.";
 it("a failed message is offered beside a new draft only once the server was asked", async () => {
   const answer = Promise.withResolvers<void>();
   using _runs = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
@@ -2172,7 +2174,7 @@ it("a failed message is offered beside a new draft only once the server was aske
   draft.store.setPrompt(draft.threadRef, "Next draft");
   await rejectPendingCommand("Not now.");
   await expect.element(page.getByText("Message not sent")).toBeVisible();
-  await expect.element(page.getByText(/will be offered above the composer/)).toBeVisible();
+  await expect.element(page.getByText(OFFERED_IF_MISSING)).toBeVisible();
   // It may have arrived. Offered now, the user would send it a second time.
   expect(savedSends(draft.threadRef)).toMatchObject([{ status: "unconfirmed" }]);
   await expect.element(otherVersion).not.toBeInTheDocument();
@@ -2184,9 +2186,54 @@ it("a failed message is offered beside a new draft only once the server was aske
   ]);
 });
 
+it("the notice of a failure does not promise the card for a message that arrived", async () => {
+  const arrived: string[] = [];
+  using _runs = answerRuns(() => arrived);
+  await using draft = await renderOrdinarySend("failed-but-arrived", { image: false });
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  draft.store.setPrompt(draft.threadRef, "Next draft");
+  arrived.push(sentMessages()[0]!.messageId);
+  await rejectPendingCommand("Not now.");
+  await expect.element(page.getByText(OFFERED_IF_MISSING)).toBeVisible();
+  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
+  await expect.element(otherVersion).not.toBeInTheDocument();
+});
+
+it("a message that another tab sends again leaves the composer until the server was asked", async () => {
+  await using _tabs = closesTabs();
+  let answer = Promise.resolve();
+  let questions = 0;
+  using _runs = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () => {
+    questions += 1;
+    return Effect.promise(() => answer).pipe(Effect.as({ runs: [], messages: [], turnItems: [] }));
+  });
+  await using draft = await renderOrdinarySend("sent-again-elsewhere", { image: false });
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rejectPendingCommand("Not now.");
+  const prompt = () => readComposerDraftPrompt(draft.threadRef);
+  await vi.waitFor(() => expect(prompt()).toBe("Ordinary message"));
+  // That this page asked once already must not stop it from asking again.
+  await vi.waitFor(() => expect(questions).toBe(2));
+  const asked = Promise.withResolvers<void>();
+  answer = asked.promise;
+  const tab = await openDraftTab(draft.threadRef);
+  const [{ deliveries }] = savedSends(draft.threadRef) as [SavedSend];
+  await tab.run(
+    `app.returnSavedSend(arg[0].messageId);
+    store.clearComposerContent(ref, { savedSend: { kind: "thread", deliveries: arg, settings: {
+      runtimeMode: "approval-required", interactionMode: "default", modelSelectionByProvider: {},
+      activeProvider: null } } });`,
+    deliveries,
+  );
+  await vi.waitFor(() => expect(prompt()).toBe(""), 3_000);
+  expect(savedSends(draft.threadRef)).toMatchObject([{ status: "unconfirmed", deliveries }]);
+  asked.resolve();
+  await vi.waitFor(() => expect(prompt()).toBe("Ordinary message"), 3_000);
+});
+
 it.each([
   { how: "without room to save it", notice: /Copy the failed message to send it again/ },
-  { how: "without an answer", notice: /^Your new draft was kept\.$/ },
+  { how: "without an answer or room", notice: /^Your new draft was kept\.$/ },
 ])(
   "the notice does not promise the card for a message that failed $how",
   async ({ how, notice }) => {
@@ -2197,7 +2244,6 @@ it.each([
       { acceptCommands: true, holdCommand: (command) => command.type === "message.dispatch" },
       undefined,
       () => {
-        if (how === "without an answer") return;
         vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
           throw new DOMException("full", "QuotaExceededError");
         });
@@ -2207,11 +2253,11 @@ it.each([
     try {
       await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
       draft.store.setPrompt(draft.threadRef, "Next draft");
-      await (how === "without an answer"
+      await (how === "without an answer or room"
         ? abandonPendingCommand()
         : rejectPendingCommand("Not now."));
       await expect.element(page.getByText(notice)).toBeVisible();
-      await expect.element(page.getByText(/will be offered/)).not.toBeInTheDocument();
+      await expect.element(page.getByText(/it will be offered/)).not.toBeInTheDocument();
     } finally {
       vi.restoreAllMocks();
     }

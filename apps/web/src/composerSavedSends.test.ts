@@ -446,6 +446,121 @@ describe("a message that came back", () => {
     expect(await reachable()).toEqual(["Message", ...kept]);
   });
 
+  const shownInTwo = async () => {
+    const [a, b] = [await returned(), await openTab()];
+    b.returnSavedSend(id("message"));
+    return { a, b };
+  };
+  const edit = (tab: Tab) => store(tab).setPrompt(threadRef, "Message, edited");
+
+  describe.each<[string, (sendAgain: () => void, b: Tab) => unknown]>([
+    ["before the send, and saved after it", (sendAgain, b) => (edit(b), sendAgain())],
+    ["before the other window heard of the send", (sendAgain, b) => (sendAgain(), edit(b))],
+    ["after it heard of the send", (sendAgain, b) => (sendAgain(), hear(), edit(b))],
+  ])("sent again in one window and edited in another, %s,", (_when, act) => {
+    it.each<[string, string, (a: Tab) => unknown, ReadonlyArray<string>]>([
+      ["arrives", "", (a) => a.settleSavedSend(id("message")), []],
+      ["fails", "", (a) => a.returnFailedSend(id("message")), ["Message"]],
+      ["fails", "Next", (a) => a.returnFailedSend(id("message")), ["Message", "Next"]],
+      ["loses its window", "", () => {}, ["Message"]],
+    ])("%s beside the new draft '%s'", async (_how, next, end, kept) => {
+      const { a, b } = await shownInTwo();
+      await act(() => send(a, "message"), b);
+      if (next) store(a).setPrompt(threadRef, next);
+      await save();
+      hear();
+      expect(text(b)).toBe("Message, edited");
+      end(a);
+      await save();
+      hear();
+      expect(await reachable()).toEqual([...kept, "Message, edited"].toSorted());
+    });
+  });
+
+  it("leaves the other windows while one sends it again, and comes back with its attachments", async () => {
+    const { a, b } = await shownInTwo();
+    const file = new File(["x"], "x.png", { type: "image/png" });
+    // Not encoded yet, so only this window has it.
+    b.useComposerDraftStore.setState((state) => {
+      const draft = state.draftsByThreadKey[key]!;
+      const image = { type: "image", id: "x", name: "x.png", mimeType: "image/png", sizeBytes: 1 };
+      const images = [{ ...image, previewUrl: "blob:x", file }] as typeof draft.images;
+      const [shown] = state.savedSendsByThreadKey[key]!;
+      return {
+        draftsByThreadKey: { [key]: { ...draft, images } },
+        savedSendsByThreadKey: { [key]: [{ ...shown!, draft: { ...shown!.draft, images } }] },
+      };
+    });
+    send(a, "message", { mode: "approval-required" });
+    hear();
+    expect([text(b), sends(b)]).toMatchObject(["", [{ status: "unconfirmed" }]]);
+    expect(sends(b)[0]!.shown).toBeUndefined();
+    b.returnSavedSend(id("message"));
+    expect(store(b).getComposerDraft(threadRef)).toMatchObject({
+      prompt: "Message",
+      images: [{ id: "x", file }],
+    });
+    expect(b.shownSendSettings(store(b), threadRef, "full-access")?.runtimeMode).toBe(
+      "approval-required",
+    );
+  });
+
+  it("leaves the card of the other windows while one sends it again", async () => {
+    const a = await returned();
+    const b = await openTab();
+    store(b).setPrompt(threadRef, "Next");
+    b.returnSavedSend(id("message"));
+    const version = (await offered())!;
+    expect(version.content.prompt).toBe("Message");
+    send(a, "message");
+    // Used before this window heard of the send.
+    b.draftSync.showOther(key, version.id);
+    expect([text(b), await offered()]).toEqual(["Next", undefined]);
+  });
+
+  it("stays while a menu is open there, cannot be sent, and an edit leaves the one on its way", async () => {
+    const { a, b } = await shownInTwo();
+    setInUse(true);
+    send(a, "message");
+    hear();
+    expect(text(b)).toBe("Message");
+    expect(b.isComposerDraftCurrent(threadRef)).toBe(false);
+    expect(text(b)).toBe("");
+    b.returnSavedSend(id("message"), true);
+    a.returnFailedSend(id("message"));
+    send(a, "message");
+    hear();
+    edit(b);
+    await save();
+    a.returnFailedSend(id("message"));
+    expect(await reachable()).toEqual(["Message", "Message, edited"]);
+  });
+
+  it("is not found beside an edit that is not saved yet, also after a pick elsewhere", async () => {
+    const { a, b } = await shownInTwo();
+    edit(b);
+    hear();
+    expect(sends(b)).toEqual([]);
+    store(a).setRuntimeMode(threadRef, "approval-required");
+    await save();
+    expect(await reachable()).toEqual(["Message, edited"]);
+  });
+
+  it("stays hidden where its send failed while another window sends it", async () => {
+    const { a, b } = await shownInTwo();
+    send(a, "message");
+    // Each read storage before the other wrote.
+    const stale = vi.spyOn(b.draftSync, "sync").mockReturnValue(null);
+    send(b, "message");
+    stale.mockRestore();
+    hear();
+    expect(sends(a)).toMatchObject([{ status: "unconfirmed" }]);
+    a.returnFailedSend(id("message"));
+    expect([text(a), sends(a)]).toMatchObject(["", [{ status: "unconfirmed" }]]);
+    b.returnFailedSend(id("message"));
+    expect(text(b)).toBe("Message");
+  });
+
   it("comes back to its composer after a reload, not another text from the card", async () => {
     const session = createMemoryStorage();
     const before = await openTab(session);
@@ -563,6 +678,14 @@ describe("a message that came back", () => {
     vi.spyOn(storage, "setItem").mockImplementation(() => {
       throw new DOMException("full", "QuotaExceededError");
     });
+
+  it("is not offered beside an edit of it that there is no room for", async () => {
+    const tab = await returned();
+    block();
+    store(tab).setPrompt(threadRef, "Message, edited");
+    tab.draftSync.sync();
+    expect([sends(tab), await offered(), text(tab)]).toEqual([[], undefined, "Message, edited"]);
+  });
 
   it("goes back to the composer without room for it, and says that it is not saved", async () => {
     const tab = await openTab();

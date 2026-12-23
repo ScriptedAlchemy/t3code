@@ -11702,7 +11702,7 @@
   "8165e9cbb12d15bc": "Ouvrir",
   "2fc7da2ccaeffac9": "Le message n’a peut-être pas été envoyé",
   "28846ef77c2a6f87": "Message non envoyé",
-  "108c75a784ec2a7e": "Votre nouveau brouillon a été conservé. Le message en échec sera proposé au-dessus de la zone de saisie.",
+  "46c80aa534167fcc": "Votre nouveau brouillon a été conservé. Si le message n’est pas arrivé, il sera proposé au-dessus de la zone de saisie.",
   "8ffd6203ffaceda4": "Votre nouveau brouillon a été conservé. Copiez le message en échec pour le renvoyer.",
   "c069c56a37d2e044": "Votre nouveau brouillon a été conservé.",
   "39ca71ea767d048c": "L’API Presse-papiers n’est pas disponible pour copier le message en échec.",

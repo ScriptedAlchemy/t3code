@@ -11744,7 +11744,7 @@
   "8165e9cbb12d15bc": "Öffnen",
   "2fc7da2ccaeffac9": "Nachricht wurde möglicherweise nicht gesendet",
   "28846ef77c2a6f87": "Nachricht nicht gesendet",
-  "108c75a784ec2a7e": "Dein neuer Entwurf wurde behalten. Die fehlgeschlagene Nachricht wird über dem Eingabefeld angeboten.",
+  "46c80aa534167fcc": "Dein neuer Entwurf wurde behalten. Falls die Nachricht nicht angekommen ist, wird sie über dem Eingabefeld angeboten.",
   "8ffd6203ffaceda4": "Dein neuer Entwurf wurde behalten. Kopiere die fehlgeschlagene Nachricht, um sie erneut zu senden.",
   "c069c56a37d2e044": "Dein neuer Entwurf wurde behalten.",
   "39ca71ea767d048c": "Die Zwischenablage-API ist beim Kopieren der fehlgeschlagenen Nachricht nicht verfügbar.",

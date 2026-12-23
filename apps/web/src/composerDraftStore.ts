@@ -121,6 +121,7 @@ import { createDraftSync, type SavedDraftVersion, useDraftVersionStore } from ".
 import {
   type DraftVersionStorage,
   isDraftVersionStorageKey,
+  newId,
   type SendDelivery,
   SentMessage,
 } from "./composerDraftVersions";
@@ -659,6 +660,7 @@ export function composerDraftHasUserContent(
 export interface SavedSend {
   readonly kind: "side-chat" | "thread" | "new-threads";
   readonly deliveries: readonly [SendDelivery, ...SendDelivery[]];
+  readonly attempt: string;
   /** The content and settings it was sent with. */
   readonly draft: ComposerThreadDraftState;
   /**
@@ -5192,9 +5194,10 @@ const draftSettings = (draft: ComposerThreadDraftState) => ({
   interactionMode: draft.interactionMode,
 });
 
-const sentMessage = ({ kind, deliveries, draft }: SavedSend): typeof SentMessage.Type => ({
+const sentMessage = ({ kind, deliveries, attempt, draft }: SavedSend): typeof SentMessage.Type => ({
   kind,
   deliveries,
+  attempt,
   runtimeMode: draft.runtimeMode ?? "approval-required",
   interactionMode: draft.interactionMode ?? "default",
   modelSelectionByProvider: draft.modelSelectionByProvider as Record<string, ModelSelection>,
@@ -5230,10 +5233,10 @@ function saveSend(
 ): SavedSend | undefined {
   const draft = { ...current, ...settings, ...content, modelSelectionExplicit: true };
   if (!composerDraftHasUserContent(draft)) return undefined;
-  const saved = sentContent(key, { kind, deliveries, draft, status: "sending" });
+  const send: SavedSend = { kind, deliveries, attempt: newId(), draft, status: "sending" };
+  const saved = sentContent(key, send);
   draftSync.send(key, saved);
-  const persistedAttachments = [...saved.attachments];
-  return { kind, deliveries, draft: { ...draft, persistedAttachments }, status: "sending" };
+  return { ...send, draft: { ...draft, persistedAttachments: [...saved.attachments] } };
 }
 type ClearOptions = NonNullable<Parameters<ComposerDraftStoreState["clearComposerContent"]>[1]>;
 
@@ -5348,7 +5351,7 @@ composerDraftStore.subscribe((state, previous) => {
     if (!hasMoved && draft === previous.draftsByThreadKey[key]) continue;
     const id = savedSendId(send);
     if (hasMoved || !Equal.equals(sentText(draft), sentText(send.draft))) {
-      draftSync.retireSent(id);
+      draftSync.retireSent(id, key);
       updateSavedSend(id, () => null);
     } else {
       updateSavedSend(id, (each) => ({
@@ -5403,13 +5406,15 @@ export function returnSavedSend(id: MessageId, isNow = false): void {
 
 /**
  * Gives a message back whose send failed here: at once to an empty composer. Beside other text the
- * server is asked first, because the card would offer it as one that was not sent.
+ * server is asked first, because the card would offer it as one that was not sent. So it is when
+ * another window sends the message too.
  */
 export function returnFailedSend(id: MessageId): void {
   const { draftsByThreadKey } = composerDraftStore.getState();
-  const key = readSends().get(id)?.key;
+  const { key, send } = readSends().get(id) ?? {};
   if (key === undefined) return;
-  if (composerDraftHasUserContent(draftsByThreadKey[key])) releaseSavedSend(id);
+  const isSentElsewhere = send?.status !== "sending";
+  if (isSentElsewhere || composerDraftHasUserContent(draftsByThreadKey[key])) releaseSavedSend(id);
   else returnSavedSend(id, true);
 }
 
@@ -5514,13 +5519,16 @@ const withLostSession = (
 /** Takes over a sent message of another page or an earlier one, or what another page changed. */
 function adoptSent(version: SavedDraftVersion): void {
   const { draftKey, content } = version;
-  const { kind, deliveries, ...settings } = content.sent!;
+  const { kind, deliveries, attempt, ...settings } = content.sent!;
   const id = savedSendId({ deliveries });
   if (hasSavedSend(id)) {
     updateSavedSend(id, (send) => ({
       ...send,
       deliveries,
+      attempt,
       draft: { ...send.draft, ...settings },
+      // Another page sends it again, so it is not for the user to send or change here.
+      ...(send.attempt !== attempt && { status: "unconfirmed" as const }),
       ...(send.shown &&
         send.draft.runtimeMode !== settings.runtimeMode && {
           shown: {},
@@ -5537,7 +5545,7 @@ function adoptSent(version: SavedDraftVersion): void {
       ...state.savedSendsByThreadKey,
       [draftKey]: [
         ...(state.savedSendsByThreadKey[draftKey] ?? []),
-        { kind, deliveries, draft, status: "unconfirmed" },
+        { kind, deliveries, attempt, draft, status: "unconfirmed" },
       ],
     },
   }));
@@ -5620,6 +5628,7 @@ export const draftSync = createDraftSync({
           isShown: send.shown !== undefined,
           hasReturned: send.status === "returned",
           runtimeMode: send.draft.runtimeMode,
+          attempt: send.attempt,
         },
       ]),
     ),

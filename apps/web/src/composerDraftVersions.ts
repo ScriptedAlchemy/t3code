@@ -27,6 +27,8 @@ export const SentMessage = Schema.Struct({
   kind: Schema.Literals(["side-chat", "thread", "new-threads"]),
   /** The first one's message id also identifies the message. */
   deliveries: Schema.NonEmptyArray(SendDelivery),
+  /** New with each Send, also of the same message. A pick or a new command id keeps it. */
+  attempt: Schema.String,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   modelSelectionByProvider: Schema.Record(Schema.String, ModelSelection),
@@ -40,7 +42,7 @@ export type DraftVersionStorage = Pick<
 >;
 
 // Not from lib/utils, which imports the draft store.
-const newId = () => crypto.getRandomValues(new Uint32Array(4)).join("-");
+export const newId = () => crypto.getRandomValues(new Uint32Array(4)).join("-");
 
 const VERSION_PREFIX = "t3code:composer-draft:v1:";
 const ROOM_KEY = "t3code:composer-draft-room";

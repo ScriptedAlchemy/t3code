@@ -181,6 +181,30 @@ describe("a message sent in one real tab", () => {
     await b.run(isNotThere("failed"));
     await soon(async () => expect(await b.offered()).not.toBeNull());
   });
+
+  it.each(["the composer", "the card"])(
+    "is not lost when another tab changes it in %s during a second send that fails",
+    async (place) => {
+      const { a, b } = await openTwo("Fix the build");
+      await a.run(send("again") + isNotThere("again"));
+      if (place === "the card") await b.type("Next message");
+      await b.run(isNotThere("again"));
+      await a.run(send("again"));
+      await soon(async () =>
+        expect([await b.text(), await b.offered()]).toEqual([
+          place === "the card" ? "Next message" : "",
+          null,
+        ]),
+      );
+      await b.type("Fix the build, edited");
+      await b.save();
+      await a.run(`app.returnFailedSend("again");`);
+      await a.run(isNotThere("again"));
+      const both = ["Fix the build", "Fix the build, edited"];
+      expect([await a.text(), await a.offered()].toSorted()).toEqual(both);
+      expect(saved()).toEqual(both);
+    },
+  );
 });
 
 describe("a message whose attachments are still uploading", () => {

@@ -288,12 +288,13 @@ export function openStartedThread(draftId: DraftId, thread: ScopedThreadRef): vo
 export function useSavedSends(target: ComposerThreadTarget, environmentId: EnvironmentId): void {
   const draftId = typeof target === "string" ? target : null;
   const threadId = typeof target === "string" ? null : target.threadId;
-  const ids = useComposerDraftStore((state) =>
+  // Not the messages: one that another window sends again has to be asked about again.
+  const attempts = useComposerDraftStore((state) =>
     (state.savedSendsByThreadKey[composerTargetKey(target)] ?? [])
-      .flatMap((send) => (send.status === "sending" ? [] : [savedSendId(send)]))
+      .flatMap((send) => (send.status === "sending" ? [] : [send.attempt]))
       .join(" "),
   );
-  const hasReturnedMessage = ids.length > 0;
+  const hasReturnedMessage = attempts.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a local permission override expires when the server changes mode or this composer closes
   useEffect(() => {
     // A draft's thread has no mode on the server yet.
@@ -319,12 +320,12 @@ export function useSavedSends(target: ComposerThreadTarget, environmentId: Envir
     if (ref === null) return;
     const stopped = new AbortController();
     const { signal } = stopped;
-    const find = (id: string) =>
+    const find = (attempt: string) =>
       useComposerDraftStore
         .getState()
-        .savedSendsByThreadKey[composerTargetKey(ref)]?.find((send) => savedSendId(send) === id);
-    const settle = (id: string, arrived: boolean) => {
-      const send = signal.aborted ? undefined : find(id);
+        .savedSendsByThreadKey[composerTargetKey(ref)]?.find((send) => send.attempt === attempt);
+    const settle = (attempt: string, arrived: boolean) => {
+      const send = signal.aborted ? undefined : find(attempt);
       if (!send) return;
       if (arrived) {
         settleSavedSend(savedSendId(send));
@@ -335,33 +336,34 @@ export function useSavedSends(target: ComposerThreadTarget, environmentId: Envir
       } else if (send.status === "unconfirmed") returnSavedSend(savedSendId(send));
     };
     // The thread on screen can have it before the server answers, or get it after.
-    const watchThread = (thread: ScopedThreadRef, id: string, delivery: SendDelivery) => {
+    const watchThread = (thread: ScopedThreadRef, attempt: string, delivery: SendDelivery) => {
       const stop = appAtomRegistry.subscribe(
         environmentThreadDetails.quietThreadAtom(thread),
         (current) => {
-          if (current && hasMessage(current.projection, delivery)) settle(id, true);
+          if (current && hasMessage(current.projection, delivery)) settle(attempt, true);
         },
         { immediate: true },
       );
       signal.addEventListener("abort", stop);
     };
-    const check = async (id: string) => {
-      await sendingEnds(MessageId.make(id), signal);
+    const check = async (attempt: string) => {
+      const waiting = find(attempt);
+      if (waiting) await sendingEnds(savedSendId(waiting), signal);
       // Another window may have settled it before the news of it got here, or during a send here.
       draftSync.sync();
-      const send = find(id);
+      const send = find(attempt);
       if (!send) return;
       if (send.kind === "thread" && typeof ref !== "string") {
-        watchThread(ref, id, send.deliveries[0]);
+        watchThread(ref, attempt, send.deliveries[0]);
       }
-      const timer = setTimeout(() => settle(id, false), ASK_TIMEOUT_MS);
+      const timer = setTimeout(() => settle(attempt, false), ASK_TIMEOUT_MS);
       signal.addEventListener("abort", () => clearTimeout(timer));
       if (session === null) return;
       const answer = await askAboutDelivery(environmentId, send.deliveries[0]);
       clearTimeout(timer);
-      settle(id, answer === "arrived");
+      settle(attempt, answer === "arrived");
     };
-    for (const id of ids ? ids.split(" ") : []) check(id).catch(() => {});
+    for (const attempt of attempts ? attempts.split(" ") : []) check(attempt).catch(() => {});
     return () => stopped.abort();
-  }, [environmentId, draftId, threadId, ids, session]);
+  }, [environmentId, draftId, threadId, attempts, session]);
 }

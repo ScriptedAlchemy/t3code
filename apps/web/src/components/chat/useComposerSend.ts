@@ -2340,7 +2340,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 records: failedRecords,
               });
         const isInterrupted = isAtomCommandInterrupted(failure);
-        // Without an answer it may have arrived, and then it is not offered.
+        // Without an answer it may have arrived, and a copy of it would run twice.
         const isUnanswered =
           isInterrupted ||
           Cause.isTimeoutError(failureError) ||
@@ -2355,16 +2355,15 @@ export function useComposerSend(input: ComposerSendInput) {
               : m(msg("Message not sent")),
             ...(!draftOwnerChanged &&
               !draftRemoved && {
-                description:
-                  !isUnanswered && draftSync.hasSent(messageIdForSend)
-                    ? m(
-                        msg(
-                          "Your new draft was kept. The failed message will be offered above the composer.",
-                        ),
-                      )
-                    : hasText && !isUnanswered
-                      ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
-                      : m(msg("Your new draft was kept.")),
+                description: draftSync.hasSent(messageIdForSend)
+                  ? m(
+                      msg(
+                        "Your new draft was kept. If the message did not arrive, it will be offered above the composer.",
+                      ),
+                    )
+                  : hasText && !isUnanswered
+                    ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
+                    : m(msg("Your new draft was kept.")),
               }),
             // It can hold the only trace of the failed message, so it stays until dismissed.
             timeout: 0,

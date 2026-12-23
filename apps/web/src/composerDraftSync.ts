@@ -100,6 +100,7 @@ export function createDraftSync(host: {
       readonly isShown: boolean;
       readonly hasReturned: boolean;
       readonly runtimeMode: RuntimeMode | null;
+      readonly attempt: string;
     }
   >;
   readonly readSent: (key: string, id: MessageId) => Content;
@@ -119,10 +120,10 @@ export function createDraftSync(host: {
   /** The version this page last saw of each sent message. One that could not be saved has none. */
   const knownSent = new Map<MessageId, string>();
   /**
-   * Messages the user changed here, with the versions they had. What takes the place of those is
-   * saved a little later. If another page sends the message meanwhile, that one stays.
+   * The attempts at sending a message that the user changed here. What takes their place is saved a
+   * little later. If another page sends the message again, that attempt stays.
    */
-  const retired = new Map<MessageId, ReadonlyArray<SavedDraftVersion>>();
+  const retired = new Set<string>();
   /** Messages that go back to an empty composer, and whether they do not wait for the user. */
   const returning = new Map<MessageId, boolean>();
   let seenMarks = new Map<string, string>();
@@ -152,12 +153,10 @@ export function createDraftSync(host: {
   const replacedIn = (key: string) => {
     const { id, after } = shownDrafts.get(key) ?? {};
     const last = id ?? after;
-    const old = [...retired.values()].flat().filter((version) => version.draftKey === key);
+    const old = readVersions().filter(
+      ({ draftKey, content: { sent } }) => draftKey === key && sent && retired.has(sent.attempt),
+    );
     return [...(last ? [last] : []), ...old.map((version) => version.id)];
-  };
-  const forgetRetired = (key: string) => {
-    for (const [id, versions] of retired)
-      if (versions.every((version) => version.draftKey === key)) retired.delete(id);
   };
   const savedContents = (): Drafts =>
     Object.fromEntries(
@@ -236,12 +235,14 @@ export function createDraftSync(host: {
       host.forgetSent(id);
     }
     for (const [id, version] of sent) {
-      const last = knownSent.get(id);
-      const mode = host.readSends().get(id)?.runtimeMode;
-      if (retired.has(id) || (last === version.id && mode === version.content.sent?.runtimeMode))
-        continue;
+      const { attempt, runtimeMode } = version.content.sent!;
+      const send = host.readSends().get(id);
+      const isKnown = knownSent.get(id) === version.id && send?.runtimeMode === runtimeMode;
+      if (retired.has(attempt) || isKnown) continue;
       host.adoptSent(version);
-      setKnown(id, version);
+      // Another page sends it again, so what is shown here is gone like any text that was sent.
+      if (send && send.attempt !== attempt) knownSent.set(id, version.id);
+      else setKnown(id, version);
     }
   };
   /** Saves a sent message again after a change. Not when another page settled it. */
@@ -360,7 +361,6 @@ export function createDraftSync(host: {
     const { startedAt } = shownDrafts.get(key) ?? {};
     const version = write(key, content, replacedIn(key), { id: nextIds.get(key), startedAt });
     nextIds.delete(key);
-    forgetRetired(key);
     if (content.sent) knownSent.set(content.sent.deliveries[0].messageId, version.id);
     setShown(key, { id: version.id, startedAt: version.startedAt, content });
   };
@@ -416,7 +416,6 @@ export function createDraftSync(host: {
         }
       } else if (step.type === "remove") {
         for (const id of replacedIn(key)) removeDraftVersion(storage, id);
-        forgetRetired(key);
         setNothingShown(key);
       } else if (step.type === "show") {
         if (isInUse && key !== sending) later();
@@ -499,7 +498,6 @@ export function createDraftSync(host: {
       try {
         replaced = replacedIn(key);
         knownSent.set(id, write(key, content, replaced).id);
-        forgetRetired(key);
       } catch {
         knownSent.delete(id);
         for (const each of replaced) removeDraftVersion(storage, each);
@@ -521,14 +519,12 @@ export function createDraftSync(host: {
       returning.set(id, isNow);
       sync();
     },
-    /** The user changed a message that came back, which makes it a new one. */
-    retireSent: (id: MessageId) => {
+    /** The user changed a message that came back to this draft, which makes it a new one. */
+    retireSent: (id: MessageId, key: string) => {
       knownSent.delete(id);
-      try {
-        retired.set(id, versionsOf(id));
-      } catch {
-        retired.set(id, []);
-      }
+      // As it is shown: another page can be sending it again already.
+      const attempt = shownDrafts.get(key)?.content?.sent?.attempt;
+      if (attempt !== undefined) retired.add(attempt);
     },
     settleSent,
     /** Settles the messages this page no longer has, because their draft was removed. */
