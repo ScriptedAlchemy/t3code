@@ -2657,17 +2657,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
         let retired = false;
-        /** Steers Codex has not answered, while the turn that could take them is still open. */
-        const unansweredSteers = new Map<string, CodexSteerUpdate>();
         const retireAppServer = Effect.fn("CodexAdapter.retireAppServer")(function* (
           cause: unknown,
         ) {
           retired = true;
-          // Codex may have these. Nothing can follow the failure below, and the host sends a
-          // steer still pending when the run ends again.
-          for (const steer of unansweredSteers.values()) {
-            yield* Queue.offer(events, { ...steer, status: "completed", deliveryUnknown: true });
-          }
           return yield* Queue.fail(
             events,
             new ProviderAdapter.ProviderAdapterEventStreamError({
@@ -8242,9 +8235,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 input.context.latestProviderFailure ??= input.stalledRetry.failure;
               }
               input.context.steersClosed = true;
-              for (const id of input.context.pendingSteers?.keys() ?? []) {
-                unansweredSteers.delete(id);
-              }
               input.context.fileChangeKindsByItem.clear();
               const providerRetry = yield* Ref.modify(providerRetries, (current) => {
                 const retry = current.get(input.context.providerTurnId);
@@ -10354,6 +10344,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const unsentNotes = (turnInput.appContext ?? []).filter(
                 (entry) => sentContext?.[entry.key]?.value !== entry.text,
               );
+              if (activeTurn.steersClosed) return yield* declined;
               // Register before sending: Codex can record the steer before it answers the request.
               const clientUserMessageId = turnInput.message.messageId;
               const pendingSteers = (activeTurn.pendingSteers ??= new Map());
@@ -10366,11 +10357,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 status: "pending",
               } satisfies CodexSteerUpdate;
               pendingSteers.set(clientUserMessageId, pendingSteer);
-              // The turn can end while the steer is prepared.
-              if (!activeTurn.steersClosed) {
-                unansweredSteers.set(clientUserMessageId, pendingSteer);
-              }
-              let endedUnread = false;
               yield* emitProviderEvent(pendingSteer);
               yield* client
                 .request("turn/steer", {
@@ -10386,32 +10372,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
-                  // A steer Codex did not take is not waiting to be read; the caller handles the
-                  // failure. One its turn ended without reading stays pending, so the host sends it.
-                  Effect.onError((cause) => {
-                    const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
-                    endedUnread =
-                      pendingSteers.has(clientUserMessageId) &&
-                      !unansweredSteers.has(clientUserMessageId);
-                    return !endedUnread && pendingSteers.delete(clientUserMessageId)
-                      ? emitProviderEvent({
-                          ...pendingSteer,
-                          status: "completed",
-                          // The caller reports this too, unless the failed run cancels it first.
-                          ...(failure !== undefined && !isCodexRefusal(failure)
-                            ? { deliveryUnknown: true }
-                            : { unconfirmed: true }),
-                        })
-                      : Effect.void;
-                  }),
-                  Effect.ensuring(Effect.sync(() => unansweredSteers.delete(clientUserMessageId))),
+                  Effect.onError(() =>
+                    Effect.sync(() => pendingSteers.delete(clientUserMessageId)),
+                  ),
                   Effect.mapError((cause) => {
                     const target = {
                       driver: CODEX_PROVIDER,
                       providerThreadId: turnInput.providerThread.id,
                       providerTurnId: turnInput.providerTurnId,
                     };
-                    return endedUnread || isCodexRefusal(cause)
+                    return isCodexRefusal(cause)
                       ? declined
                       : new ProviderAdapter.ProviderAdapterSteerRunError({
                           ...target,

@@ -1501,6 +1501,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       rejected: true,
       failure: new CodexError.CodexAppServerInputStreamEndedError(),
       endsFirst: true,
+      unknown: true,
       end: "completed" as const,
     },
     {
@@ -1518,6 +1519,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       rejected: true,
       failure: new CodexError.CodexAppServerInputStreamEndedError(),
       endsFirst: true,
+      unknown: true,
       end: "interrupted" as const,
     },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
@@ -1598,7 +1600,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
       if (Exit.isFailure(steered)) {
-        // Only a refusal, or a turn that ended without the steer, lets the host send it again.
+        // Turn end alone does not prove a request already on the wire was refused.
         const error = Cause.squash(steered.cause);
         assert.equal(
           Predicate.hasProperty(error, "deliveryUnknown") && error.deliveryUnknown === true,
@@ -1612,28 +1614,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
       const late = yield* turn.steer("Too late.").pipe(Effect.flip);
       assert.equal(late._tag, "ProviderAdapterSteerDeclinedError");
-      yield* harness.awaitEventOf("steer.updated");
       assert.deepEqual(
-        harness.eventsOf("steer.updated").map((event) => ({
-          messageId: event.messageId,
-          status: event.status,
-          runId: event.runId,
-          unknown: event.deliveryUnknown === true,
-        })),
-        [
-          { messageId: steerMessageId, status: "pending", runId: turn.runId, unknown: false },
-          // The failed run can cancel the steer request, so the event alone must say it is unknown.
-          ...((scenario.rejected && !scenario.endsFirst) || scenario.recorded
-            ? [
-                {
-                  messageId: steerMessageId,
-                  status: "completed",
-                  runId: turn.runId,
-                  unknown: scenario.unknown === true,
-                },
-              ]
-            : []),
-        ],
+        harness
+          .eventsOf("steer.updated")
+          .map((event) => [event.messageId, event.status, event.runId]),
+        scenario.endsWhilePreparing
+          ? []
+          : [
+              [steerMessageId, "pending", turn.runId],
+              ...(scenario.recorded ? [[steerMessageId, "completed", turn.runId]] : []),
+            ],
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

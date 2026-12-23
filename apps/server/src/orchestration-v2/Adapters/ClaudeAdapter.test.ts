@@ -3989,7 +3989,6 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* TestClock.adjust("2 seconds");
         assert.deepEqual(moves, []);
       }
-      const eventsBefore = h.harness.events().length;
       yield* h.runtime.interruptTurn({
         providerThread: h.providerThread,
         providerTurnId: h.lastProviderTurn().id,
@@ -3999,24 +3998,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       yield* TestClock.adjust("2 seconds");
       if (readBy === "none") assert.deepEqual(moves, [toolUseId]);
 
-      const notices = h.harness
-        .events()
-        .slice(eventsBefore)
-        .flatMap((e) =>
-          e.type === "turn_item.updated" && e.turnItem.type === "system_notice"
-            ? [e.turnItem.message]
-            : [],
-        );
-      const undelivered = notices.find((m) =>
-        /not (have )?(been )?delivered|never (reached|delivered)/i.test(m ?? ""),
+      // The host owns the one notice, including when Stop races a lost reply.
+      assert.deepEqual(
+        h.harness.events().flatMap((e) => (e.type === "steer.updated" ? [e.status] : [])),
+        ["pending", readBy === "none" ? "cancelled" : "completed"],
       );
-      if (readBy !== "none") {
-        assert.isUndefined(undelivered);
-        return;
-      }
-      assert.isDefined(undelivered);
-      assert.match(undelivered ?? "", /resend|send it again|re-send/i);
-      assert.include(undelivered, "PELICAN");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -4075,6 +4061,24 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps a failed offer uncertain once Claude has committed it", () =>
+    Effect.gen(function* () {
+      let committed = false;
+      const h = yield* makeClaudeHarness({
+        query: {
+          afterOffer: () =>
+            committed ? Effect.fail(claudeRunnerError("offer", "lost reply")) : Effect.void,
+        },
+      });
+      const turn = yield* h.startTurn("Run the slow build.");
+      committed = true;
+      assert.deepInclude(yield* Effect.flip(h.steerTurn(turn, "Stop the queue.")), {
+        _tag: "ProviderAdapterSteerRunError",
+        deliveryUnknown: true,
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     "ended turn",
     "failed offer",
@@ -4115,18 +4119,20 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.lengthOf(h.claude.offers(), scenario === "failed offer" ? 2 : 1);
       }
       if (scenario !== "ended turn") {
-        yield* h.harness.awaitEventOf("steer.updated", (e) => e.status === "completed");
+        yield* h.harness.awaitEventOf(
+          "steer.updated",
+          (e) => e.deliveryUnknown === true || e.declined === true,
+        );
       }
       assert.deepEqual(
         h.harness
           .eventsOf("steer.updated")
-          // A live Claude may still run it after a failed turn, so the user is told.
-          .map((e) => [e.status, (failedTurn ? e.deliveryUnknown : e.unconfirmed) === true]),
+          .map((e) => [e.status, e.deliveryUnknown === true, e.declined === true]),
         scenario === "ended turn"
           ? []
           : [
-              ["pending", false],
-              ["completed", true],
+              ["pending", false, false],
+              scenario === "failed offer" ? ["pending", false, true] : ["completed", true, false],
             ],
       );
     }).pipe(Effect.provide(layerAdapterTest)),
