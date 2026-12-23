@@ -140,7 +140,13 @@ function PluginDetails(props: ScopedProps) {
   if (!plugin) {
     return (
       <>
-        <PluginNotices catalog={catalog} canChange={api.canChange} environmentLabel={label} />
+        <PluginNotices
+          catalog={catalog}
+          canChange={api.canChange}
+          environmentId={environmentId}
+          environmentLabel={label}
+          busy={api.pending !== null}
+        />
         {findCatalogPlugin(catalog, pluginId) ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-sm text-muted-foreground sm:px-4">
             <p>
@@ -179,7 +185,9 @@ function PluginDetails(props: ScopedProps) {
       <PluginNotices
         catalog={catalog}
         canChange={api.canChange}
+        environmentId={environmentId}
         environmentLabel={label}
+        busy={api.pending !== null}
         kind={plugin.kind}
       />
       <PluginSummary

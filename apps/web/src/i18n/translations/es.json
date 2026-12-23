@@ -42213,5 +42213,104 @@
   "ac1e976e69a027c2": "Dónde encontrarlo",
   "aece6dffdce6baf7": "Un panel en los hilos que ya has iniciado. Ábrelo con + en el panel derecho o búscalo en la paleta de comandos.",
   "9da2aa370f25707f": "Editor de mensajes",
-  "1d004af8d64d4ef4": "Añade controles debajo del texto que escribes en un hilo."
+  "1d004af8d64d4ef4": "Añade controles debajo del texto que escribes en un hilo.",
+  "4984b069e93dc2f7": "El servidor no respondió, así que no se reinició.",
+  "c75197998c328a75": "El servidor no ha vuelto. Revisa T3 Code en esa máquina.",
+  "b631ed84236a4fa3": "Reiniciar",
+  "2c6667c682fec5da": [
+    "¿Reiniciar T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "No hay agentes en ejecución allí.",
+  "b2322a813dc971d9": "T3 Code continúa los hilos interrumpidos tras el reinicio cuando es posible.",
+  "e3a99102d006e274": "Los comandos en los terminales de allí también se detienen.",
+  "08e32852ba2b6dde": [
+    "En ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", cierra la app de escritorio de T3 Code y vuelve a abrirla."
+  ],
+  "cc080536941a85b1": [
+    "En ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", ejecuta ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "Si esta app inició T3 Code allí por SSH, ciérrala y vuelve a abrirla. Si no, detén T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " e inícialo con el mismo comando que antes."
+  ],
+  "fe0e394a916ee70c": [
+    "En el terminal que ejecuta T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", pulsa ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Luego ejecuta el mismo comando que antes."
+  ],
+  "04aca7cb400f1bbd": [
+    "T3 Code se reinició en ",
+    [
+      "environment"
+    ]
+  ],
+  "dc6df0a5478ff928": [
+    "No se pudo reiniciar T3 Code en ",
+    [
+      "environment"
+    ]
+  ],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " agente en ejecución se detendrá."
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " agentes en ejecución se detendrán."
+        ]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Reiniciando T3 Code en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "Esta página se vuelve a conectar sola."
 }

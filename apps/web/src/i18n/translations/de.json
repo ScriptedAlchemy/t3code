@@ -42175,5 +42175,106 @@
   "ac1e976e69a027c2": "Wo du es findest",
   "aece6dffdce6baf7": "Ein Panel in Threads, die du gestartet hast. Öffne es mit + im rechten Panel oder suche in der Befehlspalette danach.",
   "9da2aa370f25707f": "Nachrichteneditor",
-  "1d004af8d64d4ef4": "Fügt Bedienelemente unter dem Text hinzu, den du in einem Thread schreibst."
+  "1d004af8d64d4ef4": "Fügt Bedienelemente unter dem Text hinzu, den du in einem Thread schreibst.",
+  "4984b069e93dc2f7": "Der Server hat nicht geantwortet und wurde daher nicht neu gestartet.",
+  "c75197998c328a75": "Der Server ist nicht zurückgekehrt. Prüfe T3 Code auf diesem Rechner.",
+  "b631ed84236a4fa3": "Neu starten",
+  "2c6667c682fec5da": [
+    "T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " neu starten?"
+  ],
+  "71e31e55e0342aff": "Dort laufen keine Agenten.",
+  "b2322a813dc971d9": "T3 Code setzt unterbrochene Threads nach dem Neustart fort, soweit möglich.",
+  "e3a99102d006e274": "Befehle in Terminals dort werden ebenfalls beendet.",
+  "08e32852ba2b6dde": [
+    "Beende auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " die T3 Code-Desktop-App und öffne sie erneut."
+  ],
+  "cc080536941a85b1": [
+    "Führe auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    " aus."
+  ],
+  "d74945456a2da33c": [
+    "Wenn diese App T3 Code dort über SSH gestartet hat, beende die App und öffne sie erneut. Andernfalls stoppe T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " und starte es mit demselben Befehl wie zuvor."
+  ],
+  "fe0e394a916ee70c": [
+    "Drücke in dem Terminal, in dem T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " läuft, ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Führe dann denselben Befehl wie zuvor aus."
+  ],
+  "04aca7cb400f1bbd": [
+    "T3 Code auf ",
+    [
+      "environment"
+    ],
+    " wurde neu gestartet"
+  ],
+  "dc6df0a5478ff928": [
+    "T3 Code auf ",
+    [
+      "environment"
+    ],
+    " konnte nicht neu gestartet werden"
+  ],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " laufender Agent wird gestoppt."
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " laufende Agenten werden gestoppt."
+        ]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "T3 Code auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wird neu gestartet…"
+  ],
+  "6caa5104aba19026": "Diese Seite verbindet sich von selbst wieder."
 }

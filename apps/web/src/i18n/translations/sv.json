@@ -42119,5 +42119,104 @@
   "ac1e976e69a027c2": "Var du hittar det",
   "aece6dffdce6baf7": "En panel i trådar du har startat. Öppna den med + i högerpanelen eller sök efter den i kommandopaletten.",
   "9da2aa370f25707f": "Meddelanderedigerare",
-  "1d004af8d64d4ef4": "Lägger till kontroller under texten du skriver i en tråd."
+  "1d004af8d64d4ef4": "Lägger till kontroller under texten du skriver i en tråd.",
+  "4984b069e93dc2f7": "Servern svarade inte, så den startades inte om.",
+  "c75197998c328a75": "Servern har inte kommit tillbaka. Kontrollera T3 Code på den datorn.",
+  "b631ed84236a4fa3": "Starta om",
+  "2c6667c682fec5da": [
+    "Starta om T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "Inga agenter körs där.",
+  "b2322a813dc971d9": "T3 Code fortsätter avbrutna trådar efter omstarten när det går.",
+  "e3a99102d006e274": "Kommandon i terminaler där stoppas också.",
+  "08e32852ba2b6dde": [
+    "Avsluta skrivbordsappen T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " och öppna den igen."
+  ],
+  "cc080536941a85b1": [
+    "Kör ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    " på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "Om den här appen startade T3 Code där via SSH, avsluta appen och öppna den igen. Annars stoppar du T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " och startar det med samma kommando som tidigare."
+  ],
+  "fe0e394a916ee70c": [
+    "Tryck på ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    " i terminalen som kör T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Kör sedan samma kommando som tidigare."
+  ],
+  "04aca7cb400f1bbd": [
+    "T3 Code startades om på ",
+    [
+      "environment"
+    ]
+  ],
+  "dc6df0a5478ff928": [
+    "Det gick inte att starta om T3 Code på ",
+    [
+      "environment"
+    ]
+  ],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " agent som körs stoppas."
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " agenter som körs stoppas."
+        ]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Startar om T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "Sidan ansluter igen av sig själv."
 }

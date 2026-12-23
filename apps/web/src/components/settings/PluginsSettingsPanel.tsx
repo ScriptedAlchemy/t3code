@@ -167,7 +167,9 @@ function PluginList({
       <PluginNotices
         catalog={catalog}
         canChange={api.canChange}
+        environmentId={environmentId}
         environmentLabel={environmentLabel}
+        busy={busy}
       />
       <FeatureStartupSection
         environmentId={environmentId}

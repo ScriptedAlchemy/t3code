@@ -49677,5 +49677,116 @@
   "ac1e976e69a027c2": "Gdzie to znaleźć",
   "aece6dffdce6baf7": "Panel w rozpoczętych wątkach. Otwórz go przyciskiem + w prawym panelu lub wyszukaj w palecie poleceń.",
   "9da2aa370f25707f": "Edytor wiadomości",
-  "1d004af8d64d4ef4": "Dodaje elementy sterujące pod tekstem, który piszesz w wątku."
+  "1d004af8d64d4ef4": "Dodaje elementy sterujące pod tekstem, który piszesz w wątku.",
+  "4984b069e93dc2f7": "Serwer nie odpowiedział, więc nie został uruchomiony ponownie.",
+  "c75197998c328a75": "Serwer nie wrócił. Sprawdź T3 Code na tym komputerze.",
+  "b631ed84236a4fa3": "Uruchom ponownie",
+  "2c6667c682fec5da": [
+    "Uruchomić ponownie T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "Nie działają tam żadne agenty.",
+  "b2322a813dc971d9": "Po ponownym uruchomieniu T3 Code wznawia przerwane wątki, gdy to możliwe.",
+  "e3a99102d006e274": "Polecenia w tamtejszych terminalach też zostaną zatrzymane.",
+  "08e32852ba2b6dde": [
+    "Na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zamknij aplikację desktopową T3 Code i otwórz ją ponownie."
+  ],
+  "cc080536941a85b1": [
+    "Na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " uruchom ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "Jeśli ta aplikacja uruchomiła tam T3 Code przez SSH, zamknij ją i otwórz ponownie. W przeciwnym razie zatrzymaj T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " i uruchom tym samym poleceniem co wcześniej."
+  ],
+  "fe0e394a916ee70c": [
+    "W terminalu, w którym działa T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", naciśnij ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Następnie uruchom to samo polecenie co wcześniej."
+  ],
+  "04aca7cb400f1bbd": [
+    "Ponownie uruchomiono T3 Code na ",
+    [
+      "environment"
+    ]
+  ],
+  "dc6df0a5478ff928": [
+    "Nie udało się ponownie uruchomić T3 Code na ",
+    [
+      "environment"
+    ]
+  ],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          [
+            "count"
+          ],
+          " działające agenty zostaną zatrzymane."
+        ],
+        "many": [
+          [
+            "count"
+          ],
+          " działających agentów zostanie zatrzymanych."
+        ],
+        "one": [
+          [
+            "count"
+          ],
+          " działający agent zostanie zatrzymany."
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " działającego agenta zostanie zatrzymane."
+        ]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Ponowne uruchamianie T3 Code na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "Ta strona połączy się ponownie sama."
 }
