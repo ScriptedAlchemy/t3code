@@ -30,7 +30,7 @@ import {
 import { usePluginCatalog, usePluginEnvironment } from "./pluginCatalog";
 import { isOfficialPlugin, pluginLists, pluginOrigin, pluginSource } from "./pluginCatalog.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
+import { installKey, usePluginActions, waitWhile, type PluginActions } from "./usePluginActions";
 
 export function PluginsSettingsPanel() {
   const environment = usePluginEnvironment();
@@ -195,8 +195,7 @@ function PluginList({
               <Button
                 size="xs"
                 variant="ghost-muted"
-                disabled={busy}
-                onClick={() => void actions.checkForUpdates()}
+                {...waitWhile(busy, () => void actions.checkForUpdates())}
               >
                 <RefreshIcon refreshing={api.pending === "refresh"} />
                 <T>Check for updates</T>
@@ -209,7 +208,6 @@ function PluginList({
                         size="icon-xs"
                         variant="ghost-muted"
                         aria-label={gt`More plugin actions`}
-                        disabled={busy}
                       />
                     }
                   >
@@ -217,12 +215,12 @@ function PluginList({
                   </MenuTrigger>
                   <MenuPopup align="end">
                     {canRollback.provider ? (
-                      <MenuItem onClick={() => actions.rollback("provider")}>
+                      <MenuItem disabled={busy} onClick={() => actions.rollback("provider")}>
                         <T>Roll back provider plugins</T>
                       </MenuItem>
                     ) : null}
                     {canRollback.feature ? (
-                      <MenuItem onClick={() => actions.rollback("feature")}>
+                      <MenuItem disabled={busy} onClick={() => actions.rollback("feature")}>
                         <T>Roll back app plugins</T>
                       </MenuItem>
                     ) : null}
@@ -259,13 +257,13 @@ function PluginList({
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={busy || catalog.overridden[plugin.kind]}
+                    disabled={catalog.overridden[plugin.kind]}
                     aria-label={
                       api.pending === installKey(plugin)
                         ? gt`Updating ${{ plugin: plugin.title }}…`
                         : gt`Update ${{ plugin: plugin.title }}`
                     }
-                    onClick={() => actions.update(plugin)}
+                    {...waitWhile(busy, () => actions.update(plugin))}
                   >
                     {api.pending === installKey(plugin) ? gt`Updating…` : gt`Update`}
                   </Button>
@@ -341,7 +339,7 @@ function PluginList({
                 ).length
               }
               actions={actions}
-              disabled={busy || !api.canChange}
+              disabled={!api.canChange}
               checking={api.pending === "refresh"}
               busy={busy}
               onRetry={() => void actions.checkForUpdates()}
@@ -407,13 +405,13 @@ const AvailableRow = memo(function AvailableRow({
         <Button
           size="xs"
           variant="outline"
-          disabled={pending !== null || problem !== undefined || catalog.overridden[plugin.kind]}
+          disabled={problem !== undefined || catalog.overridden[plugin.kind]}
           aria-label={
             pending === installKey(plugin)
               ? gt`Installing ${{ plugin: plugin.title }}…`
               : gt`Install ${{ plugin: plugin.title }}`
           }
-          onClick={() => actions.install(plugin)}
+          {...waitWhile(pending !== null, () => actions.install(plugin))}
         >
           {pending === installKey(plugin)
             ? gt`Installing…`
@@ -458,7 +456,8 @@ function SourceRow({
         </>
       ),
       confirm: gt`Remove`,
-      run: () => actions.run({ action: "removeRegistry", id }),
+      focusAfter: "plugin-sources",
+      run: () => actions.run({ action: "removeRegistry", id }, { done: gt`${{ source }} removed` }),
     });
   return (
     <SettingsRow
@@ -473,7 +472,7 @@ function SourceRow({
         registry.enabled && registry.problem ? (
           <span role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
             {registry.problem}
-            <Button size="micro" variant="ghost-muted" disabled={busy} onClick={onRetry}>
+            <Button size="micro" variant="ghost-muted" {...waitWhile(busy, onRetry)}>
               {checking ? gt`Checking…` : gt`Try again`}
             </Button>
           </span>
@@ -487,7 +486,7 @@ function SourceRow({
               variant="ghost-muted"
               disabled={disabled}
               aria-label={gt`Remove ${{ name: source }}`}
-              onClick={remove}
+              {...waitWhile(busy, remove)}
             >
               <T>Remove</T>
             </Button>
@@ -495,6 +494,7 @@ function SourceRow({
           <Switch
             checked={registry.enabled}
             disabled={disabled || registry.readOnly}
+            readOnly={busy}
             aria-label={gt`Use ${{ source }}`}
             onCheckedChange={(enabled) =>
               void actions.run({ action: "setRegistryEnabled", id, enabled })

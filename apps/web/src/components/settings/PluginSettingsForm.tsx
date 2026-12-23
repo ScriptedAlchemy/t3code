@@ -33,7 +33,7 @@ import { toastManager } from "../ui/toast";
 import type { PluginSettingsEdit, usePluginSettings } from "./pluginCatalog";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
-import type { PluginActions } from "./usePluginActions";
+import { waitWhile, type PluginActions } from "./usePluginActions";
 
 type SettingsApi = ReturnType<typeof usePluginSettings>;
 type ListField = Extract<PluginSettingsField, { readonly type: "list" }>;
@@ -325,13 +325,16 @@ function ListSection({
   const gt = useGT();
   const [editing, setEditing] = useState<{ readonly row: ListRowValue | null } | null>(null);
   const [open, setOpen] = useState(false);
+  const [addedFirst, setAddedFirst] = useState(false);
+  const sectionId = `plugin-option-${field.key}`;
   const edit = (row: ListRowValue | null) => {
     setEditing({ row });
+    setAddedFirst(false);
     setOpen(true);
   };
   return (
     <SettingsSection
-      id={`plugin-option-${field.key}`}
+      id={sectionId}
       title={field.label}
       description={
         field.description ??
@@ -383,6 +386,7 @@ function ListSection({
                 confirm: gt`Remove`,
                 destructive: true,
                 providerSetting: true,
+                focusAfter: sectionId,
                 run: () => onRemove(row.rowId),
               });
             }}
@@ -390,7 +394,11 @@ function ListSection({
         ))
       )}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogPopup className="max-w-lg">
+        <DialogPopup
+          className="max-w-lg"
+          // The first row replaces the empty state, and the button that opened this with it.
+          {...(addedFirst ? { finalFocus: () => document.getElementById(sectionId) } : {})}
+        >
           {editing ? (
             <RowForm
               key={editing.row?.rowId ?? "new"}
@@ -398,6 +406,7 @@ function ListSection({
               field={field}
               row={editing.row}
               change={change}
+              onSaved={() => setAddedFirst(rows.length === 0)}
               onClose={() => setOpen(false)}
             />
           ) : null}
@@ -480,9 +489,8 @@ function ListRow({
               <Button
                 size="xs"
                 variant="outline"
-                disabled={current?.result === null}
                 aria-label={gt`Test ${{ name }}`}
-                onClick={onTest}
+                {...waitWhile(current?.result === null, onTest)}
               >
                 {current?.result === null ? <Spinner /> : null}
                 <T context="verb, checks a connection">Test</T>
@@ -516,12 +524,14 @@ function RowForm({
   field,
   row,
   change,
+  onSaved,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly field: ListField;
   readonly row: ListRowValue | null;
   readonly change: SettingsApi["change"];
+  readonly onSaved: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -570,8 +580,10 @@ function RowForm({
       return;
     }
     setSaving(false);
-    if (result.ok) onClose();
-    else setError(result.message);
+    if (result.ok) {
+      onSaved();
+      onClose();
+    } else setError(result.message);
   };
   return (
     <form
@@ -691,7 +703,11 @@ function RowForm({
         <Button type="button" variant="outline" onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" disabled={saving || missing || !secretsReady}>
+        <Button
+          type="submit"
+          disabled={missing || !secretsReady}
+          aria-disabled={saving || undefined}
+        >
           {saving ? gt`Saving…` : gt`Save`}
         </Button>
       </DialogFooter>

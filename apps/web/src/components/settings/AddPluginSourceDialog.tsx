@@ -93,7 +93,7 @@ export function AddPluginSourceDialog({
               if (!busy) void submit();
             }}
           >
-            <DialogHeader>
+            <DialogHeader aria-live="polite" aria-atomic>
               <DialogTitle>
                 {step.kind === "url"
                   ? gt`Add a plugin source`
@@ -203,7 +203,11 @@ export function AddPluginSourceDialog({
               >
                 {step.kind === "url" ? gt`Cancel` : gt`Back`}
               </Button>
-              <Button type="submit" disabled={busy || blocked || !url.trim()}>
+              <Button
+                type="submit"
+                disabled={blocked || !url.trim()}
+                aria-disabled={busy || undefined}
+              >
                 {step.kind === "url"
                   ? busy
                     ? gt`Checking…`

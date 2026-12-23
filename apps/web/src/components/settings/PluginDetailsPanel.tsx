@@ -67,7 +67,7 @@ import {
   SettingsSearchTarget,
   SettingsSection,
 } from "./settingsLayout";
-import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
+import { installKey, usePluginActions, waitWhile, type PluginActions } from "./usePluginActions";
 import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
 
 type InstalledPlugin = PluginCatalogEntry & {
@@ -194,7 +194,8 @@ function PluginDetails(props: ScopedProps) {
           catalog={catalog}
           plugin={{ ...plugin, installed: plugin.installed }}
           actions={actions}
-          disabled={api.pending !== null || !api.canChange || catalog.overridden[plugin.kind]}
+          busy={api.pending !== null}
+          disabled={!api.canChange || catalog.overridden[plugin.kind]}
         />
       ) : pluginId === PEEKABOO_PLUGIN_ID ? (
         // Access outlives the plugin, so it can still be turned off here.
@@ -261,7 +262,8 @@ function PluginSummary({
   const gt = useGT();
   const { installed, available } = plugin;
   const homepage = pluginHomepage(plugin.homepage);
-  const locked = api.pending !== null || catalog.overridden[plugin.kind];
+  const busy = api.pending !== null;
+  const locked = catalog.overridden[plugin.kind];
   const installing = api.pending === installKey(plugin);
   const from = installed?.source;
   const facts = [
@@ -302,7 +304,7 @@ function PluginSummary({
                   size="sm"
                   variant="ghost-muted"
                   disabled={locked}
-                  onClick={() => actions.uninstall(plugin)}
+                  {...waitWhile(busy, () => actions.uninstall(plugin))}
                 >
                   <T>Uninstall</T>
                 </Button>
@@ -310,9 +312,9 @@ function PluginSummary({
                   size="sm"
                   variant="outline"
                   disabled={locked}
-                  onClick={() =>
-                    installed.enabled ? actions.disable(plugin) : actions.enable(plugin)
-                  }
+                  {...waitWhile(busy, () =>
+                    installed.enabled ? actions.disable(plugin) : actions.enable(plugin),
+                  )}
                 >
                   {installed.enabled ? gt`Disable` : gt`Enable`}
                 </Button>
@@ -321,7 +323,7 @@ function PluginSummary({
               <Button
                 size="sm"
                 disabled={locked || !available || available.problem !== undefined}
-                onClick={() => actions.install(plugin)}
+                {...waitWhile(busy, () => actions.install(plugin))}
               >
                 {installing ? gt`Installing…` : gt({ context: "verb, installs a plugin" })`Install`}
               </Button>
@@ -365,7 +367,7 @@ function PluginSummary({
                 size="xs"
                 variant="outline"
                 disabled={locked || available.problem !== undefined}
-                onClick={() => actions.update(plugin)}
+                {...waitWhile(busy, () => actions.update(plugin))}
               >
                 {installing
                   ? gt`Updating…`
@@ -413,10 +415,11 @@ function InstalledPluginOptions(
     readonly catalog: PluginCatalog;
     readonly plugin: InstalledPlugin;
     readonly actions: PluginActions;
+    readonly busy: boolean;
     readonly disabled: boolean;
   },
 ) {
-  const { catalog, plugin, actions, disabled, environment } = props;
+  const { catalog, plugin, actions, busy, disabled, environment } = props;
   const gt = useGT();
   const pages = useSettingsPages().filter((page) => page.pluginId === plugin.pluginId);
   const mismatch = pluginReleaseMismatch(
@@ -473,6 +476,7 @@ function InstalledPluginOptions(
                 <Switch
                   checked={selected}
                   disabled={disabled || !enabled}
+                  readOnly={busy}
                   aria-label={gt`Use this plugin's editor`}
                   onCheckedChange={(next) =>
                     void actions.run({ action: "setComposerEditor", id: next ? id : null })
