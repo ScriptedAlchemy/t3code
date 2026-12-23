@@ -130,9 +130,11 @@ jobs:
   build:
     name: Build ${{ inputs.label }}
     # Only literal pools can be selected. Windows cross-compiles on Linux. The owner's MacBook Pro
-    # builds both Mac architectures. Keep PR preview bundles on hosted runners.
+    # builds both Mac architectures. Keep signed PR previews on hosted runners.
     runs-on: >-
-      ${{ inputs.platform == 'mac' && (github.repository == 'ScriptedAlchemy/t3code' && !inputs.untrusted_bundle &&
+      ${{ inputs.platform == 'mac' && (github.repository == 'ScriptedAlchemy/t3code' &&
+          (!inputs.untrusted_bundle || inputs.validation_only) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request') &&
           github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest') ||
           inputs.platform == 'linux' && inputs.arch == 'arm64' && 'ubuntu-24.04-arm' ||
           'ubuntu-24.04' }}
@@ -798,6 +800,8 @@ jobs:
           set -euo pipefail
           check=(node scripts/smoke-desktop-app.ts --artifacts-dir "$RUNNER_TEMP/desktop-launch-check")
           if [[ "${{ inputs.platform }}" == "mac" ]]; then
+            # A test build can otherwise block on the installed app's keychain prompt.
+            check+=(--isolated)
             mount="$RUNNER_TEMP/desktop-launch-dmg"
             hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$(ls "$GITHUB_WORKSPACE"/release/*.dmg)"
             trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT
