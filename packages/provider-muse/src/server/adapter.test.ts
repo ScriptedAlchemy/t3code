@@ -850,6 +850,37 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect.each([
+    { steered: false, retracted: false },
+    { steered: true, retracted: true },
+  ])(
+    "does not count a Muse user item as injected (steered $steered, retracted $retracted)",
+    ({ steered, retracted }) =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        yield* turn.steer("Hold off");
+        const { commandId } = yield* fake.takeCall("turn/steer");
+        yield* fake.emit("item/completed", {
+          item: {
+            kind: "userMessage",
+            turnId: nativeId,
+            itemId: "other",
+            commandId,
+            revision: 1,
+            status: "completed",
+            text: "Hold off",
+            steered,
+            retracted,
+          },
+        });
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        yield* turn.awaitTerminal();
+        assert.isEmpty(harness.eventsOf("steer.updated"));
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("steers only the active native turn and waits for confirmed interruption", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();

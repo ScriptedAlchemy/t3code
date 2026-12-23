@@ -2626,6 +2626,120 @@ describe("PiAdapter", () => {
       }),
   );
 
+  piEach(
+    ["/review src", "/skill:review src", "Look at src"] as const,
+    "confirms a Pi steer after expansion or an input extension rewrites %s",
+    (text) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const turn = yield* beginTurn(thread, fake);
+        fake.deferNextLifecycle("prompt");
+        const messageId = yield* turn.steer(text);
+        const prompt = yield* fake.takeRequest("prompt");
+        if (!text.startsWith("/"))
+          yield* fake.emit({
+            type: "queue_update",
+            steering: ["Review the code in src"],
+            followUp: [],
+          });
+        yield* fake.emit(pi.promptAck({ id: prompt["id"], data: { disposition: "queued" } }));
+        // Pi 0.73 expands /template args before queueing the steer; the user message holds the expansion.
+        yield* fake.emit({
+          type: "message_start",
+          message: { role: "user", content: [{ type: "text", text: "Review the code in src" }] },
+        });
+        yield* fake.emitTurnEnd();
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(
+          harness
+            .eventsOf("steer.updated")
+            .filter((e) => e.status !== "pending")
+            .map((e) => [e.messageId, e.status]),
+          [[messageId, "completed"]],
+        );
+      }),
+  );
+
+  piTest(
+    "matches rewritten Pi steers in order without crediting other or unaccepted prompts",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      const read = (text: string) =>
+        fake.emit({
+          type: "message_start",
+          message: { role: "user", content: [{ type: "text", text }] },
+        });
+      fake.deferNextLifecycle("prompt");
+      const first = yield* turn.steer("/first");
+      const a = yield* fake.takeRequest("prompt");
+      yield* read("Hello pi");
+      yield* fake.emit({ type: "queue_update", steering: ["Expanded first"], followUp: [] });
+      yield* fake.emit(pi.promptAck({ id: a["id"], data: { disposition: "queued" } }));
+      fake.deferNextLifecycle("prompt");
+      const second = yield* turn.steer("/second");
+      const b = yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "queue_update",
+        steering: ["Expanded first", "Expanded second"],
+        followUp: [],
+      });
+      yield* fake.emit(pi.promptAck({ id: b["id"], data: { disposition: "queued" } }));
+      yield* read("Some other user's message");
+      yield* fake.emit({ type: "queue_update", steering: ["Expanded second"], followUp: [] });
+      yield* read("Expanded first");
+      yield* fake.emitTurnEnd();
+      yield* turn.awaitTerminal();
+      const reads = harness
+        .eventsOf("steer.updated")
+        .filter((e) => e.status === "completed")
+        .map((e) => e.messageId);
+      assert.deepEqual(reads, [first]);
+      assert.notInclude(reads, second);
+    }),
+  );
+
+  piTest(
+    "uses a Pi request ID before text or order and ignores an ambiguous steering queue",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* beginTurn(thread, fake);
+      fake.deferNextLifecycle("prompt");
+      const first = yield* turn.steer("/review src");
+      const a = yield* fake.takeRequest("prompt");
+      yield* fake.emit(pi.promptAck({ id: a["id"], data: { disposition: "queued" } }));
+      yield* fake.emit({
+        type: "message_start",
+        message: { role: "user", requestId: "foreign", content: "/review src" },
+      });
+      yield* fake.emit({
+        type: "queue_update",
+        steering: ["Extension input", "Review src"],
+        followUp: [],
+      });
+      yield* fake.emit({
+        type: "message_start",
+        message: { role: "user", content: [{ type: "text", text: "Extension input" }] },
+      });
+      fake.deferNextLifecycle("prompt");
+      const second = yield* turn.steer("Next");
+      const b = yield* fake.takeRequest("prompt");
+      yield* fake.emit(pi.promptAck({ id: b["id"], data: { disposition: "queued" } }));
+      yield* fake.emit({
+        type: "message_start",
+        message: { role: "user", requestId: b["id"], content: "Rewritten next" },
+      });
+      yield* fake.emitTurnEnd();
+      yield* turn.awaitTerminal();
+      const reads = harness
+        .eventsOf("steer.updated")
+        .filter((e) => e.status === "completed")
+        .map((e) => e.messageId);
+      assert.notInclude(reads, first);
+      assert.deepEqual(reads, [second]);
+    }),
+  );
+
   piTest(
     "reports a missing steer attachment as unsent before writing Pi stdin",
     Effect.gen(function* () {

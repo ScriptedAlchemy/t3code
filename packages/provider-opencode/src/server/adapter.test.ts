@@ -2702,11 +2702,14 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         yield* turn.awaitStarted();
         const first = yield* turn.steer("one");
         yield* push(ev.user(ids[1]!, "root", now + 1));
+        yield* turn.steer("unseen");
         const second = yield* turn.steer("two");
+        yield* push(ev.user(ids[3]!, "root", now + 2));
+        yield* turn.steer("later");
         yield* push(
-          ev.user(ids[2]!, "root", now + 2),
-          ev.asst("step", "root", ids[2]),
-          ev.asst("step", "root", ids[2], now + 3),
+          ev.user(ids[4]!, "root", now + 3),
+          ev.asst("step", "root", ids[3]),
+          ev.asst("step", "root", ids[3], now + 4),
           ev.status("idle"),
         );
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
@@ -2717,7 +2720,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             [second, "completed"],
           ],
         );
-        assert.lengthOf(ids, 3);
+        assert.lengthOf(ids, 5);
       }),
   );
 
