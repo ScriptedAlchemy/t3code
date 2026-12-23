@@ -13,7 +13,7 @@ A plugin runs with full access to that machine. Install plugins only from publis
 2. Restart T3 Code on that machine. This stops running agents, so wait for them to finish. The
    reminder stays on the page until you restart.
 3. Open the plugin and add any options it needs, such as a server and its key. These apply without
-   another restart.
+   another restart. Choosing a plugin's message editor does need one.
 
 If the plugin connects provider accounts, select **Connect an account** on its page. T3 Code opens
 that account in **Settings → Providers**, at the setting to change.
