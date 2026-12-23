@@ -286,6 +286,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
   ) => AcpSessionRuntime.AcpSessionRuntime["Service"]["cancel"];
   readonly drive: (session: {
     readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;
+    readonly steer: (id: ProviderTurnId) => Effect.Effect<void, ProviderAdapterError>;
     readonly startTurn: Effect.Effect<void, ProviderAdapterError>;
     /** Starts turn `ordinal` (from 1) on `model`, with `options` if given. */
     readonly startTurnOn: (
@@ -410,6 +411,11 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
           );
     yield* input.drive({
       events: session.events,
+      steer: (providerTurnId) =>
+        session.steerTurn({
+          ...turnInput(1, modelSelection.model, input.options, "also test"),
+          providerTurnId,
+        }),
       startTurn: startTurnOn(1, modelSelection.model, input.options),
       startTurnOn,
       compact,
@@ -462,7 +468,54 @@ const terminalStatus = (events: ReadonlyArray<ProviderAdapterEvent>) => {
   return terminal?.type === "turn.terminal" ? terminal.status : undefined;
 };
 
+const runningProviderTurnId = (event: ProviderAdapterEvent) =>
+  event.type === "provider_turn.updated" && event.providerTurn.status === "running"
+    ? event.providerTurn.id
+    : undefined;
+
 describe("KiroAdapter", () => {
+  it.effect("does not resend a steer after an undecodable Kiro acknowledgement", () =>
+    runKiroScript({
+      scenario: "steer-reply",
+      frames: [
+        ...openSessionFrames({
+          initialize: KIRO_V3_INITIALIZE,
+          configOptions: [modeOption, autopilotOption("on")],
+        }),
+        turnPrompt,
+        update({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "working" },
+        }),
+        outbound("_session/steer", { sessionId: SESSION_ID, message: "also test" }),
+        answer("_session/steer", { queued: true }),
+        answer("session/prompt", { stopReason: "end_turn" }),
+        ...closeSession,
+      ],
+      drive: ({ events, startTurn, steer }) =>
+        Effect.gen(function* () {
+          const running = yield* Deferred.make<ProviderTurnId>();
+          const done = yield* collectTurn(
+            events.pipe(
+              Stream.tap((event) => {
+                const id = runningProviderTurnId(event);
+                return id === undefined ? Effect.void : Deferred.succeed(running, id);
+              }),
+            ),
+          ).pipe(Effect.forkChild);
+          yield* startTurn;
+          const error = yield* Effect.flip(steer(yield* Deferred.await(running))).pipe(
+            Effect.orDie,
+          );
+          yield* Fiber.join(done);
+          assert.deepInclude(error, {
+            _tag: "ProviderAdapterSteerRunError",
+            deliveryUnknown: true,
+          });
+        }),
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.effect("opens a session and refuses compaction on a deployment with no Kiro extensions", () =>
     runKiroScript({
       scenario: "no-extensions",
@@ -827,10 +880,6 @@ describe("KiroAdapter early Stop", () => {
     frame: { kind: "notification", method: "session/cancel", params: { sessionId: SESSION_ID } },
   };
   const cancelled = answer("session/prompt", { stopReason: "cancelled" });
-  const runningProviderTurnId = (event: ProviderAdapterEvent) =>
-    event.type === "provider_turn.updated" && event.providerTurn.status === "running"
-      ? event.providerTurn.id
-      : undefined;
 
   /**
    * Runs a Kiro turn and presses Stop as soon as it runs. Once Stop holds its

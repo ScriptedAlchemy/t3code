@@ -2672,7 +2672,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         );
         const turn = yield* thread.startTurn("hi");
         const send = turn.steer("$greet again", { messageId: STEER_MSG_ID });
-        assert.isTrue(Exit.isFailure(yield* Effect.exit(send)));
+        assert.deepInclude(yield* Effect.flip(send), {
+          _tag: "ProviderAdapterSteerRunError",
+          deliveryUnknown: true,
+        });
         const retry = timing === "during" ? yield* Effect.forkScoped(send) : undefined;
         gate.releaseAll();
         yield* harness.awaitEventOf(

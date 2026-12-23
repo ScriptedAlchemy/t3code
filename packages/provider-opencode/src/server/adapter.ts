@@ -1114,14 +1114,15 @@ const OPENCODE_UNSENT_REQUEST_CODES = new Set([
   "UND_ERR_CONNECT_TIMEOUT",
 ]);
 
-// Only an HTTP error reply (the SDK puts its status on `cause`) or an unsent request
-// proves OpenCode did not take a prompt; a reset or timeout after sending is ambiguous.
+// A gateway can fail after OpenCode has accepted a prompt. Only explicit client errors
+// and connection failures before the write prove it did not arrive.
 function isOpenCodePromptRejected(error: unknown): boolean {
   const cause = OpenCodeRuntime.isOpenCodeRuntimeError(error) ? error.cause : error;
   if (!(cause instanceof Error)) return false;
   const reason = cause.cause as { readonly status?: unknown; readonly code?: unknown } | undefined;
   return (
-    typeof reason?.status === "number" ||
+    (typeof reason?.status === "number" &&
+      [400, 401, 403, 404, 409, 413, 422].includes(reason.status)) ||
     (typeof reason?.code === "string" && OPENCODE_UNSENT_REQUEST_CODES.has(reason.code))
   );
 }

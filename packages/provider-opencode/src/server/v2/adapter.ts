@@ -5898,17 +5898,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const sessionId = yield* sessionIdOf(steerInput.providerThread);
           const state = threads.get(sessionId);
           const turn = state?.active;
+          const target = {
+            driver,
+            providerThreadId: steerInput.providerThread.id,
+            providerTurnId: steerInput.providerTurnId,
+          };
           if (
             state === undefined ||
             turn === undefined ||
             turn.providerTurn.id !== steerInput.providerTurnId ||
             turn.interrupted
           ) {
-            return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-              driver,
-              providerThreadId: steerInput.providerThread.id,
-              providerTurnId: steerInput.providerTurnId,
-            });
+            return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
           }
           const inboxID = steerPromptId(sessionId, steerInput.message.messageId);
           if (turn.settledInbox.has(inboxID)) return;
@@ -5967,15 +5968,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }
                   yield* endIfSettled(state, turn);
                 }
-                // An earlier attempt that may be admitted is cancelled before the next turn's prompt.
-                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                  driver,
-                  providerThreadId: steerInput.providerThread.id,
-                  providerTurnId: steerInput.providerTurnId,
+                return yield* previouslyUnconfirmed
+                  ? new ProviderAdapter.ProviderAdapterSteerRunError({
+                      ...target,
+                      deliveryUnknown: true,
+                    })
+                  : new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
+              }
+              if (previouslyUnconfirmed) {
+                releaseSubmission(true);
+                return yield* new ProviderAdapter.ProviderAdapterSteerRunError({
+                  ...target,
+                  deliveryUnknown: true,
                 });
               }
               // OpenCode can deliver before session.prompt returns.
-              if (!previouslyUnconfirmed) yield* emit(steer);
+              yield* emit(steer);
               return false;
             }),
           );
@@ -5995,11 +6003,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.tapError((cause) =>
                 lock.withPermit(
                   Effect.gen(function* () {
-                    // Leave delivery pending for the worker's retry or Stop's unread-steer sweep.
+                    // Keep a possible admission for late receipts and cleanup, never for retry.
                     releaseSubmission(!CLEAR_PROMPT_REJECTIONS.has(cause._tag));
                     if (state.active === turn) yield* endIfSettled(state, turn);
                   }),
                 ),
+              ),
+              Effect.mapError((cause) =>
+                CLEAR_PROMPT_REJECTIONS.has(cause._tag)
+                  ? new ProviderAdapter.ProviderAdapterSteerDeclinedError(target)
+                  : new ProviderAdapter.ProviderAdapterSteerRunError({
+                      ...target,
+                      deliveryUnknown: true,
+                      cause,
+                    }),
               ),
             );
           // Admit the steer first so the step released by backgrounding can read it.
