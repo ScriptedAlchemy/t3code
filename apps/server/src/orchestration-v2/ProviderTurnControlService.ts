@@ -492,6 +492,8 @@ export const layer: Layer.Layer<
         function* (input) {
           const refusal = (reason: ThreadPolicyRefusal["reason"]) =>
             new ThreadPolicyRefusal({ threadId: input.threadId, reason });
+          // A plugin waits for an exact stop. A user's Stop uses the ordinary interrupt instead.
+          const notExact = () => refusal(input.stoppedWork === undefined ? "busy" : "unavailable");
           const records = yield* projections.getThreadRecords(
             input.threadId,
             ["runs", "attempts", "providerThreads", "providerTurns"],
@@ -534,16 +536,6 @@ export const layer: Layer.Layer<
             providerTurn.nodeId !== run.rootNodeId
           )
             return yield* refusal("stale-decision");
-          const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
-          const nativeTurnId = providerTurn.nativeTurnRef?.nativeId;
-          if (
-            nativeThreadId == null ||
-            nativeTurnId == null ||
-            (attempt.nativeThreadId !== undefined && attempt.nativeThreadId !== nativeThreadId) ||
-            (providerTurn.nativeThreadRef !== undefined &&
-              providerTurn.nativeThreadRef.nativeId !== nativeThreadId)
-          )
-            return yield* refusal("busy");
           if (input.stoppedWork === undefined) {
             yield* projections.assertThreadPolicyWork(run, records.thread);
           } else {
@@ -559,6 +551,16 @@ export const layer: Layer.Layer<
             )
               return yield* refusal("stale-decision");
           }
+          const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+          const nativeTurnId = providerTurn.nativeTurnRef?.nativeId;
+          if (
+            nativeThreadId == null ||
+            nativeTurnId == null ||
+            (attempt.nativeThreadId !== undefined && attempt.nativeThreadId !== nativeThreadId) ||
+            (providerTurn.nativeThreadRef !== undefined &&
+              providerTurn.nativeThreadRef.nativeId !== nativeThreadId)
+          )
+            return yield* notExact();
           const live = yield* sessions.getExactInterruptRuntime(providerThread.providerSessionId);
           if (Option.isNone(live)) return yield* refusal("unavailable");
           const { exactInterrupt } = live.value.runtime;
@@ -576,7 +578,7 @@ export const layer: Layer.Layer<
               nativeTurnId,
             }))
           )
-            return yield* refusal("busy");
+            return yield* notExact();
           return {
             requestId: input.requestId,
             sourceCommandId: input.sourceCommandId,

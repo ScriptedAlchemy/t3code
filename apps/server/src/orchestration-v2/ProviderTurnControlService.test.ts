@@ -1752,7 +1752,9 @@ it.effect.each([
   { name: "no live runtime", expected: "unavailable" },
   { name: "no exact capability", expected: "unavailable" },
   { name: "another provider instance", expected: "stale-decision" },
-  { name: "adapter declines the target", expected: "busy" },
+  // A user's Stop goes on with the ordinary interrupt; a plugin's own request waits.
+  { name: "adapter declines the target", expected: "unavailable" },
+  { name: "adapter declines a plugin's request", expected: "busy" },
   { name: "eligible", expected: undefined },
 ] as const)(
   "admits an exact interrupt only against a live capable runtime: $name",
@@ -1772,7 +1774,7 @@ it.effect.each([
           ? {}
           : {
               exactInterrupt: {
-                canInterrupt: () => Effect.succeed(name !== "adapter declines the target"),
+                canInterrupt: () => Effect.succeed(!name.startsWith("adapter declines")),
                 interrupt: () => Effect.die("Admission must not interrupt."),
               },
             }),
@@ -1791,6 +1793,7 @@ it.effect.each([
                   providerThreads: [providerThread],
                   providerTurns: [context.providerTurn],
                 } as never),
+              assertThreadPolicyWork: () => Effect.undefined,
             }),
             layerSessions(
               providerSessionId,
@@ -1813,15 +1816,19 @@ it.effect.each([
           attemptId: target.attemptId,
           providerThreadId: target.providerThreadId,
           providerTurnId: target.providerTurnId,
-          stoppedWork: {
-            parentThreadId: policyWork.parentThreadId,
-            childThreadId: threadId,
-            runId: target.runId,
-            messageId: target.messageId,
-            policyWork,
-            attemptId: target.attemptId,
-            providerTurnId: target.providerTurnId,
-          },
+          ...(name === "adapter declines a plugin's request"
+            ? {}
+            : {
+                stoppedWork: {
+                  parentThreadId: policyWork.parentThreadId,
+                  childThreadId: threadId,
+                  runId: target.runId,
+                  messageId: target.messageId,
+                  policyWork,
+                  attemptId: target.attemptId,
+                  providerTurnId: target.providerTurnId,
+                },
+              }),
         });
       }).pipe(Effect.provide(layerControl), Effect.result);
       if (expected === undefined) {

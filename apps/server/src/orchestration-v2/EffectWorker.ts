@@ -127,6 +127,8 @@ export interface OrchestrationEffectExecutorV2Shape {
 }
 
 const POLICY_WAIT_MS = 30_000;
+/** A Stop waits only for a child's start or lock, so it looks again soon. */
+const DELEGATED_STOP_RETRY_MS = 1_000;
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
   OrchestrationEffectExecutorV2,
@@ -213,6 +215,27 @@ export const layerExecutor: Layer.Layer<
                   }),
                 ),
               ),
+          ),
+        );
+    /** Offers Force stop for a turn whose Stop failed; it does nothing without a user's Stop. */
+    const reportUnansweredStop = (
+      effect: EffectOutbox.OrchestrationEffectV2,
+      turn: Pick<EffectOutbox.PolicyOwnedInterruptTarget, "providerThreadId" | "providerTurnId">,
+    ) =>
+      threads
+        .dispatch({
+          type: "thread.interrupt.unresponsive",
+          commandId: CommandId.make(`${effect.id}:unresponsive`),
+          threadId: effect.threadId,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.providerTurnId,
+        })
+        .pipe(
+          Effect.catchCause((reportCause) =>
+            Effect.logWarning("Failed to report an unanswered Stop", {
+              effectId: effect.id,
+              cause: reportCause,
+            }),
           ),
         );
     const executeRequest: OrchestrationEffectExecutorV2Shape["execute"] = (effect, options) => {
@@ -414,6 +437,11 @@ export const layerExecutor: Layer.Layer<
                         providerTurnId: request.providerTurnId,
                       }),
               ),
+              Effect.tapError(() =>
+                willRetry || request.subagent !== undefined
+                  ? Effect.void
+                  : reportUnansweredStop(effect, request),
+              ),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -542,20 +570,25 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
-        case "provider-turn.interrupt-exact":
-          return providerTurnControl
-            .interruptExact({ threadId: effect.threadId, target: effect.request.target })
-            .pipe(
-              Effect.asVoid,
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-            );
+        case "provider-turn.interrupt-exact": {
+          const { target } = effect.request;
+          return providerTurnControl.interruptExact({ threadId: effect.threadId, target }).pipe(
+            Effect.asVoid,
+            Effect.tapError((cause) =>
+              willRetry && cause.unresponsive !== true
+                ? Effect.void
+                : reportUnansweredStop(effect, target),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause,
+                }),
+            ),
+          );
+        }
         case "provider-turn.restart":
           return providerTurnControl
             .interruptAndAwaitTerminal({
@@ -1289,7 +1322,10 @@ const layerWorkerWithOptions = (
             const deferred = yield* outbox
               .deferFenced({
                 ...fence,
-                delayMs: POLICY_WAIT_MS,
+                delayMs:
+                  effect.request.type === "delegated-tasks.stop"
+                    ? DELEGATED_STOP_RETRY_MS
+                    : POLICY_WAIT_MS,
                 ...(effect.request.type === "provider-turn.start" ? { policyAdmission: true } : {}),
               })
               .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));

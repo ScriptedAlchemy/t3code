@@ -1729,6 +1729,8 @@ const layerBase: Layer.Layer<
             updatedAt: input.acceptedAt,
             type: "run_interrupt_request",
             message: reason ?? "Stopped with its parent.",
+            // A wake that arrives before the child's interrupt lands must not start it again.
+            ...(run.policyWork === undefined ? {} : { stopsThread: true as const }),
           },
         });
       }

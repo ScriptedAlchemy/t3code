@@ -26,9 +26,16 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
     readonly beforeExact?: Effect.Effect<void>;
     readonly beforeGeneric?: Effect.Effect<void>;
+    readonly onGeneric?: (
+      input: ProviderAdapter.ProviderAdapterInterruptInput,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
     readonly failExact?: boolean;
+    /** Supports the exact stop but cannot use it for the running turn, as Codex with a goal. */
+    readonly declinesExact?: boolean;
     readonly failExactFor?: number;
     readonly supportsExact?: boolean;
+    readonly supportsInterrupt?: boolean;
+    readonly supportsSteering?: boolean;
   } = {},
 ) {
   const driver = ProviderDriverKind.make("codex");
@@ -112,10 +119,20 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
       status,
     });
   });
+  const capabilities = {
+    ...CodexProviderCapabilities,
+    turns: {
+      ...CodexProviderCapabilities.turns,
+      supportsInterrupt: options.supportsInterrupt ?? true,
+      ...(options.supportsSteering === false
+        ? { supportsActiveSteering: false, supportsSteeringByInterruptRestart: false }
+        : {}),
+    },
+  };
   const adapter = ProviderAdapter.ProviderAdapter.of({
     instanceId: providerInstanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+    getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (opened) =>
       Effect.gen(function* () {
@@ -135,7 +152,7 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
             status: "ready",
             cwd,
             model: opened.modelSelection.model,
-            capabilities: CodexProviderCapabilities,
+            capabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,
@@ -196,6 +213,7 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
             Effect.gen(function* () {
               yield* Ref.update(genericCalls, (calls) => [...calls, input]);
               yield* options.beforeGeneric ?? Effect.void;
+              yield* options.onGeneric?.(input) ?? Effect.void;
               const execution = [...executions.values()].find(
                 (entry) =>
                   entry.turn.providerThreadId === input.providerThread.id &&
@@ -212,7 +230,7 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
                 exactInterrupt: {
                   canInterrupt: (
                     input: Omit<ProviderAdapter.ProviderAdapterExactInterruptInput, "isCurrent">,
-                  ) => Effect.sync(() => matchesExecution(input)),
+                  ) => Effect.sync(() => options.declinesExact !== true && matchesExecution(input)),
                   interrupt: (input: ProviderAdapter.ProviderAdapterExactInterruptInput) =>
                     Effect.gen(function* () {
                       yield* options.beforeExact ?? Effect.void;
