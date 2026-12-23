@@ -1153,3 +1153,57 @@ it.live("binds a replacement to a new proof and reports only missing discoveries
     }),
   ),
 );
+
+// Review 553 r2: a No project thread lives in a plain folder inside ~/.t3/scratch.
+it.live("review553r2: a scratch thread keeps its folder for a plugin that reads project folders", () =>
+  withFixture(({ fs, inside, path, repositories }) =>
+    Effect.gen(function* () {
+      const scratch = inside("home", ".t3", "scratch");
+      const folder = path.join(scratch, "2026-12-23-fix-login-abc12345");
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.writeFileString(path.join(folder, "notes.md"), "notes");
+      const project = yield* makeProject(scratch, ProjectId.make("project:no-project"));
+      const threadId = ThreadId.make("thread:scratch");
+      const thread = makeThread(threadId, DateTime.makeUnsafe(at), {
+        projectId: project.projectId,
+        worktreePath: folder,
+      });
+      yield* (yield* ProjectionStore.ProjectionStoreV2).apply(
+        threadCreatedEvent("scratch", thread),
+      );
+      // Without projectFolder (as on main) the thread has no repositories and no failure.
+      expect(
+        yield* repositories.threadRepositories({
+          scope: { environmentId, projectId: project.projectId, threadId },
+          threadCheckoutOnly: false,
+        }),
+      ).toEqual([]);
+      // The worker page withholds a thread's path exactly when this fails.
+      const grant = yield* repositories.workspaceAccess(project.projectId, folder).pipe(Effect.exit);
+      expect(grant._tag).toBe("Success");
+      const listed = yield* repositories
+        .threadRepositories({
+          scope: { environmentId, projectId: project.projectId, threadId },
+          threadCheckoutOnly: false,
+          projectFolder: true,
+        })
+        .pipe(Effect.exit);
+      expect(listed._tag).toBe("Success");
+    }),
+  ),
+);
+
+it.live("review553r2: projects below hidden and application data folders keep their repository", () =>
+  withFixture(({ init, inside, repositories }) =>
+    Effect.gen(function* () {
+      for (const name of ["home/.config/tool", "home/Library/Application Support/app", "home/AppData/Roaming/x"]) {
+        const folder = inside(...name.split("/"));
+        yield* init(folder);
+        const project = yield* makeProject(folder, ProjectId.make(`project:${name}`));
+        const inventory = yield* repositories.projectInventory(project, true);
+        expect([name, inventory.repositories.map(({ root }) => root)]).toEqual([name, [folder]]);
+        yield* (yield* repositories.workspaceAccess(project.projectId, null)).verify;
+      }
+    }),
+  ),
+);

@@ -2082,3 +2082,89 @@ it.effect("gives up on a listing after 20 seconds", () =>
     }).pipe(Effect.provide(stuck));
   }),
 );
+
+// Review 553 r2: without projectFolder, a release sees the project's repository as on main.
+// Main lists each of these layouts; the branch drops the repository from both reads.
+it.live.each([
+  "worktree moved by hand",
+  "symlinked .git into a folder named .git",
+  "new separate Git directory with untracked files",
+  "separate Git directory after an editor's atomic saves",
+] as const)("review553r2: keeps the project's repository without projectFolder: %s", (layout) =>
+  Effect.gen(function* () {
+    const { at, fs, path, root, repositories } = yield* fixture;
+    let folder: string;
+    if (layout === "worktree moved by hand") {
+      yield* git(root, "worktree", "add", "-b", "topic", at("old"));
+      yield* fs.rename(at("old"), at("moved"));
+      folder = at("moved");
+    } else if (layout === "symlinked .git into a folder named .git") {
+      yield* fs.makeDirectory(at("store", "primary"), { recursive: true });
+      yield* fs.rename(path.join(root, ".git"), at("store", "primary", ".git"));
+      yield* fs.symlink(at("store", "primary", ".git"), path.join(root, ".git"));
+      folder = root;
+    } else {
+      folder = at("separate");
+      yield* fs.makeDirectory(at("store"), { recursive: true });
+      yield* git(at(), "init", "--template=", "-b", "main", "--separate-git-dir", at("store", "separate.git"), folder);
+      for (const name of ["a", "b", "c"]) yield* fs.writeFileString(path.join(folder, name), name);
+      if (layout === "separate Git directory after an editor's atomic saves") {
+        yield* git(folder, "add", ".");
+        yield* commit(folder);
+        for (const name of ["a", "b", "c"]) {
+          yield* fs.writeFileString(path.join(folder, ".tmp"), "edited");
+          yield* fs.rename(path.join(folder, ".tmp"), path.join(folder, name));
+        }
+      }
+    }
+    const project = yield* makeProject(folder);
+    expect((yield* repositories.projectInventory(project)).repositories).toMatchObject([
+      { root: folder },
+    ]);
+    expect(yield* repositories.projectRepositories(project)).toMatchObject([{ root: folder }]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+// Review 553 r2: a projectFolder worker's page asks workspaceAccess for every thread path and
+// verifies each grant. Each call proves every repository of the project again, so one page of 32
+// threads in a project with 126 repositories runs about 8,000 Git processes (measured: 128 per
+// call, 1.3 s each). A thread's grant should not cost a Git run per unrelated repository.
+it.live("review553r2: a thread's workspace grant does not prove every project repository", () =>
+  Effect.gen(function* () {
+    const { at, fs, root } = yield* fixture;
+    const nested = Array.from({ length: 8 }, (_, i) => at("primary", "repo-" + i));
+    yield* Effect.forEach(nested, init, { concurrency: 4 });
+    yield* fs.writeFileString(at("primary", ".git", "info", "exclude"), "repo-*/\n").pipe(
+      Effect.catch(() =>
+        fs.makeDirectory(at("primary", ".git", "info"), { recursive: true }).pipe(
+          Effect.andThen(fs.writeFileString(at("primary", ".git", "info", "exclude"), "repo-*/\n")),
+        ),
+      ),
+    );
+    yield* git(root, "worktree", "add", "-b", "topic", at("topic"));
+    yield* makeProject(root, [], primaryProjectId, nested);
+    const vcs = yield* VcsProcess.VcsProcess;
+    let calls = 0;
+    const scoped = yield* FeatureProjectRepositories.FeatureProjectRepositories.pipe(
+      Effect.provide(
+        Layer.fresh(FeatureProjectRepositories.layer).pipe(
+          Layer.provide(
+            Layer.succeed(
+              VcsProcess.VcsProcess,
+              VcsProcess.VcsProcess.of({
+                run: (input) => {
+                  calls++;
+                  return vcs.run(input);
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    const grant = yield* scoped.workspaceAccess(primaryProjectId, at("topic"));
+    yield* grant.verify;
+    // The thread's own checkout and the primary, each proven once, then once more to verify.
+    expect(calls).toBeLessThanOrEqual(4);
+  }).pipe(Effect.provide(testLayer)),
+);
