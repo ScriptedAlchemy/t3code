@@ -104,7 +104,7 @@ t3 plugins get t3/reference-provider
 ```
 
 - `url` names the release's lock, relative to the registry. `sha256` is the SHA-256 of that file. The lock pins every other file, which must stay beside it.
-- To add a feature, set `kind` to `feature`. If its package has a `federation-artifacts.json`, use that file as the `url`.
+- To add a feature, put its release in `feature.json` beside `web/` and `node/`, pack it the same way, and list it with `kind` set to `feature`. If its package has a `federation-artifacts.json`, use that file as the `url`.
 - Give each release a new `releaseId` and a new directory. If the digest of a published `releaseId` changes, T3 Code warns people who installed it instead of offering an update.
 - `hostApiVersion` and `effectVersion` must match the host. T3 Code lists a plugin it cannot run, with the reason.
 
@@ -258,11 +258,11 @@ In Settings → Providers → Add provider, expand the provider list and choose 
 
 ## Route one account through an external plugin
 
-Install a format 2 release that declares provider preparations and configure its profiles on the server as directed by the plugin. Format 1 driver releases still work.
+Install a format 2 release that declares provider preparations and set its options on its page in **Settings → Plugins**. A plugin that declares no options there documents its own setup. Format 1 driver releases still work.
 
 Open **Settings → Providers** and choose a profile under **Connection** on one account. For CPA, use an unmanaged Codex or Claude Code account without manual routing overrides. Check the endpoint number, model count and provider status. The catalog uses the endpoint's exact IDs. A successful catalog read does not verify generation.
 
-Accounts that used the retired CLI proxy stay unavailable until you choose a profile or **Direct**. T3 does not send old credentials to the plugin. **Direct** restores the account's saved launch settings, including any manual overrides. Picker preferences follow the account across profiles for matching model IDs. Missing profiles never fall back to Direct. Restart after changing profile names.
+Accounts that used the retired CLI proxy stay unavailable until you choose a profile or **Direct**. T3 does not send old credentials to the plugin. **Direct** restores the account's saved launch settings, including any manual overrides. Picker preferences follow the account across profiles for matching model IDs. Missing profiles never fall back to Direct. Changes to a plugin's options on its page in **Settings → Plugins** need no restart.
 
 Refresh models to update the selected endpoint's IDs and labels without interrupting sessions. If discovery fails or returns a different endpoint, credentials or launch settings, T3 keeps the last working catalog. To deliberately pick up a route change, disable and re-enable the account after its sessions finish.
 
