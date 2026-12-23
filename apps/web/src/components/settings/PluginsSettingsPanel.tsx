@@ -221,7 +221,14 @@ function PluginList({
         >
           {installed.length === 0 ? (
             <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-              <T>No plugins yet. Install one from the list below.</T>
+              {api.canChange &&
+              available.some(
+                (plugin) => !catalog.overridden[plugin.kind] && !plugin.available?.problem,
+              ) ? (
+                <T>No plugins yet. Install one from the list below.</T>
+              ) : (
+                <T>No plugins installed.</T>
+              )}
             </p>
           ) : (
             installed.map((plugin) => (
@@ -271,8 +278,10 @@ function PluginList({
               )
             ) : catalog.registries.some((registry) => registry.enabled) ? (
               <T>Nothing else to install from your sources.</T>
-            ) : (
+            ) : api.canChange ? (
               <T>Turn on a source below to see plugins you can install.</T>
+            ) : (
+              <T>No sources are enabled.</T>
             )}
           </p>
         ) : (

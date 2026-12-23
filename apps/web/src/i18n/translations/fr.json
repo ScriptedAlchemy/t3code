@@ -25406,6 +25406,7 @@
   "bd2be494b5da8bae": "Restaurer les plugins de fournisseur",
   "75e83ec1bf2d15a1": "Restaurer les plugins de l’app",
   "547f8d12b12244c7": "Aucun plugin pour l’instant. Installez-en un depuis la liste ci-dessous.",
+  "38323dafff7d21f9": "Aucun plugin installé.",
   "13ac2fbb458c0977": [
     "Il manque peut-être des plugins, car ",
     {
@@ -25418,6 +25419,7 @@
   "24cada65426a0921": "Aucun plugin ne correspond à votre recherche.",
   "f1a065bd59e1b9d1": "Vos sources ne proposent rien d’autre à installer.",
   "d1e66e25f20838ea": "Activez une source ci-dessous pour voir les plugins à installer.",
+  "2c89e66a52ff2d70": "Aucune source activée.",
   "d8ad38c1c8f74552": [
     "Où ",
     {

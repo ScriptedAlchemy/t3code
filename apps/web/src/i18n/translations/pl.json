@@ -26990,6 +26990,7 @@
   "bd2be494b5da8bae": "Przywróć poprzednie wtyczki dostawców",
   "75e83ec1bf2d15a1": "Przywróć poprzednie wtyczki aplikacji",
   "547f8d12b12244c7": "Brak wtyczek. Zainstaluj jakąś z listy poniżej.",
+  "38323dafff7d21f9": "Nie zainstalowano żadnych wtyczek.",
   "13ac2fbb458c0977": [
     "Może brakować niektórych wtyczek, ponieważ nie udało się odczytać ",
     {
@@ -27002,6 +27003,7 @@
   "24cada65426a0921": "Żadne wtyczki nie pasują do wyszukiwania.",
   "f1a065bd59e1b9d1": "Twoje źródła nie mają nic więcej do zainstalowania.",
   "d1e66e25f20838ea": "Włącz źródło poniżej, aby zobaczyć wtyczki do zainstalowania.",
+  "2c89e66a52ff2d70": "Żadne źródło nie jest włączone.",
   "d8ad38c1c8f74552": [
     "Skąd ",
     {

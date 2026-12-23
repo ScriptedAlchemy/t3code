@@ -25285,6 +25285,7 @@
   "bd2be494b5da8bae": "Reverter plugins de provedor",
   "75e83ec1bf2d15a1": "Reverter plugins do app",
   "547f8d12b12244c7": "Nenhum plugin ainda. Instale um da lista abaixo.",
+  "38323dafff7d21f9": "Nenhum plugin instalado.",
   "13ac2fbb458c0977": [
     "Alguns plugins podem estar faltando porque não foi possível ler ",
     {
@@ -25297,6 +25298,7 @@
   "24cada65426a0921": "Nenhum plugin corresponde à sua busca.",
   "f1a065bd59e1b9d1": "Não há mais nada para instalar das suas fontes.",
   "d1e66e25f20838ea": "Ative uma fonte abaixo para ver os plugins que você pode instalar.",
+  "2c89e66a52ff2d70": "Nenhuma fonte ativada.",
   "d8ad38c1c8f74552": [
     "Onde ",
     {
