@@ -160,10 +160,14 @@ interface ComposerDraftWrite {
   readonly local: PersistedComposerDraftStoreState;
   readonly merged: PersistedComposerDraftStoreState;
   readonly cleared: ReadonlySet<string>;
+  readonly seen: PersistedComposerDraftStoreState["draftsByThreadKey"];
 }
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: ComposerDraftWrite | null = null;
+/** Each draft as this tab last loaded or saved it. What is stored differs once another tab saves. */
+let composerDraftSeen: PersistedComposerDraftStoreState["draftsByThreadKey"] = {};
+const composerDraftSaveListeners = new Set<() => void>();
 // Drafts sent or cleared here since the last save. What is typed next is a new message,
 // so it must not take over images another tab saved for the old one. A draft restored
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
@@ -176,6 +180,14 @@ function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null
   try {
     const parsed = JSON.parse(text) as StorageValue<PersistedComposerDraftStoreState>;
     return parsed.version === COMPOSER_DRAFT_STORAGE_VERSION ? parsed.state : null;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredComposerDraftStateSafely(): PersistedComposerDraftStoreState | null {
+  try {
+    return readStoredComposerDraftState();
   } catch {
     return null;
   }
@@ -266,7 +278,17 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   const merged =
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
   const text = JSON.stringify({ state: merged, version: value.version });
-  composerDraftPendingWrite = { text, local, merged, cleared };
+  const seen = { ...composerDraftSeen };
+  for (const key of new Set([
+    ...Object.keys(local.draftsByThreadKey),
+    ...Object.keys(baseline?.draftsByThreadKey ?? {}),
+  ])) {
+    const draft = local.draftsByThreadKey[key];
+    if (stored && baseline && Equal.equals(draft, baseline.draftsByThreadKey[key])) continue;
+    if (draft) seen[key] = draft;
+    else delete seen[key];
+  }
+  composerDraftPendingWrite = { text, local, merged, cleared, seen };
   return text;
 }
 
@@ -284,8 +306,10 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
         composerDraftBaseStorage.setItem(name, text);
         if (composerDraftPendingWrite?.text === text) {
           composerDraftLastWrite = composerDraftPendingWrite;
+          composerDraftSeen = composerDraftPendingWrite.seen;
           for (const key of composerDraftPendingWrite.cleared) composerDraftClearedKeys.delete(key);
           confirmWrittenAttachments(composerDraftLastWrite.merged);
+          for (const listener of composerDraftSaveListeners) listener();
         }
       } catch {
         // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
@@ -299,6 +323,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
       }
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
+      composerDraftSeen = {};
       composerDraftClearedKeys.clear();
     },
   },
@@ -5111,6 +5136,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 );
 
 composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
+composerDraftSeen = readStoredComposerDraftStateSafely()?.draftsByThreadKey ?? {};
 
 export const useComposerDraftStore = composerDraftStore;
 
@@ -5201,6 +5227,63 @@ export function clearBackgroundDraftSubmissionByRef(threadRef: ScopedThreadRef):
     delete backgroundSubmissionThreadKeys[threadKey];
     return { backgroundSubmissionThreadKeys };
   });
+}
+
+/**
+ * Changes a draft for something other than the user's own edit, and saves it in the same step.
+ * Changes nothing, and returns null, when another tab saved this draft since this tab last loaded
+ * or saved it, because saving here would replace what that tab saved.
+ */
+export function changeComposerDraftUnlessNewer<A>(
+  threadRef: ComposerThreadTarget,
+  change: () => A,
+): { readonly value: A } | null {
+  const key = resolveComposerDraftKey(useComposerDraftStore.getState(), threadRef) ?? "";
+  let stored: PersistedComposerDraftStoreState | null;
+  try {
+    stored = readStoredComposerDraftState();
+  } catch {
+    // Storage this tab cannot read is not written either.
+    return { value: change() };
+  }
+  const isSeen =
+    JSON.stringify(stored?.draftsByThreadKey[key]) === JSON.stringify(composerDraftSeen[key]);
+  if (!isSeen) return null;
+  const value = change();
+  composerDebouncedStorage.flush();
+  return { value };
+}
+
+/**
+ * How far a message put back in a draft is saved with it: "no", its "words", or "all" with the
+ * contents of its attachments, or their uploads. One the user removed since is not waited for.
+ * "gone" when the draft no longer holds the message.
+ */
+export function restoredMessageSaved(
+  threadRef: ComposerThreadTarget,
+  approvalId: string,
+): "gone" | "no" | "words" | "all" {
+  const state = useComposerDraftStore.getState();
+  const draft = state.getComposerDraft(threadRef);
+  const restored = draft?.restoredMessages?.find((entry) => entry.approvalId === approvalId);
+  if (!draft || !restored) return "gone";
+  const saved =
+    readStoredComposerDraftStateSafely()?.draftsByThreadKey[
+      resolveComposerDraftKey(state, threadRef) ?? ""
+    ];
+  if (!saved?.restoredMessages?.some((entry) => entry.approvalId === approvalId)) return "no";
+  const present = new Set([...draft.images, ...draft.files].map(({ id }) => id));
+  const kept = new Set([
+    ...saved.attachments.map(({ id }) => id),
+    ...(saved.files ?? []).filter((file) => file.attachmentId !== undefined).map(({ id }) => id),
+  ]);
+  return restored.attachmentIds.every((id) => kept.has(id) || !present.has(id)) ? "all" : "words";
+}
+
+/** Runs after each successful save of the drafts. */
+export function onComposerDraftsSaved(listener: () => void): () => void {
+  composerDraftSaveListeners.add(listener);
+  return () => composerDraftSaveListeners.delete(listener);
 }
 
 export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): void {
