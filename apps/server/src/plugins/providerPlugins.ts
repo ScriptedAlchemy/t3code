@@ -16,6 +16,7 @@ import {
 import type { ServerProviderPlugin as ServerProviderContribution } from "@t3tools/plugin-api/server";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
@@ -86,6 +87,12 @@ const loadRemote: ProviderRemoteLoader = async (release) => {
   );
 };
 
+/** How installed provider code is imported. */
+export const ProviderCodeLoader = Context.Reference<ProviderRemoteLoader>(
+  "t3/plugins/ProviderCodeLoader",
+  { defaultValue: () => loadRemote },
+);
+
 const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
   release: ProviderPluginRelease,
   loader: ProviderRemoteLoader,
@@ -137,14 +144,17 @@ const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
 
 export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugins")(function* (
   input: ProviderPluginSelection,
-  loader: ProviderRemoteLoader = loadRemote,
+  injected?: ProviderRemoteLoader,
   retainedOwners: ReadonlyArray<ProviderOwnership> = [],
   source?: {
     readonly stateDir: string;
     readonly fs: FileSystem.FileSystem;
     readonly path: Path.Path;
   },
+  /** Plugins that wait for the user's agreement. None of their code may load. */
+  held: ReadonlyMap<string, string> = new Map(),
 ) {
+  const loader = injected ?? (yield* ProviderCodeLoader);
   const { selection, owners } = yield* Effect.try({
     try: () => {
       const selection = decodeProviderPluginSelection(input);
@@ -170,21 +180,25 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
 
   for (const { enabled, release } of selection.plugins) {
     const driverKinds = release.providers.map(({ driverKind }) => driverKind);
-    // Selection owns the slot even when disabled, incompatible or unavailable.
-    for (const provider of release.providers) {
+    const heldReason = held.get(release.pluginId);
+    const waits = heldReason !== undefined;
+    // Selection owns the slot even when disabled, incompatible or unavailable. A plugin that waits
+    // owns nothing yet, so a built-in driver keeps serving its accounts.
+    for (const provider of waits ? [] : release.providers) {
       drivers.delete(provider.driverKind);
       usageDrivers.delete(provider.driverKind);
     }
-    const contribution = enabled
-      ? yield* loadRelease(release, loader).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Selected provider plugin is unavailable", {
-              pluginId: release.pluginId,
-              stage: error._tag === "ProviderPluginError" ? error.stage : "timeout",
-            }).pipe(Effect.as(undefined)),
-          ),
-        )
-      : undefined;
+    const contribution =
+      enabled && !waits
+        ? yield* loadRelease(release, loader).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Selected provider plugin is unavailable", {
+                pluginId: release.pluginId,
+                stage: error._tag === "ProviderPluginError" ? error.stage : "timeout",
+              }).pipe(Effect.as(undefined)),
+            ),
+          )
+        : undefined;
     if (contribution !== undefined) {
       for (const { localId, driver } of contribution.providers) {
         const declaration = release.providers.find((provider) => provider.localId === localId)!;
@@ -255,8 +269,9 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       hostApiVersion: release.hostApiVersion,
-      driverKinds,
+      driverKinds: waits ? driverKinds.filter((kind) => !drivers.has(kind)) : driverKinds,
       available: contribution !== undefined,
+      ...(waits ? { heldReason } : {}),
       ...(preparationPresets.length ? { preparationPresets } : {}),
     });
   }

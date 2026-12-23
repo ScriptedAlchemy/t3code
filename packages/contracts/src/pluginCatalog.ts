@@ -87,6 +87,27 @@ export const PluginCatalogEntry = Schema.Struct({
   composerEditors: Schema.optionalKey(
     Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, selected: Schema.Boolean })),
   ),
+  /** The installed plugin comes from a new source. It does not run until `allowAccounts` answers this. */
+  accountRequest: Schema.optionalKey(
+    Schema.Struct({
+      source: Schema.String,
+      origin: Schema.Literals(["registry", "url", "local", "unknown"]),
+      publisher: Schema.optionalKey(Schema.String),
+      registry: Schema.optionalKey(Schema.String),
+      url: Schema.optionalKey(Schema.String),
+      accounts: Schema.Array(Schema.String),
+      /** Where it came from when the user last let it use accounts. */
+      previous: Schema.optionalKey(
+        Schema.Struct({
+          origin: Schema.Literals(["registry", "url", "local", "unknown"]),
+          publisher: Schema.optionalKey(Schema.String),
+          url: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
+  /** The user allowed it since this server started without it. */
+  startsAfterRestart: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PluginCatalogEntry = typeof PluginCatalogEntry.Type;
 
@@ -120,6 +141,12 @@ export const PluginChangeInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("enable"), pluginId: PluginId }),
   Schema.Struct({ action: Schema.Literal("disable"), pluginId: PluginId }),
   Schema.Struct({ action: Schema.Literal("uninstall"), pluginId: PluginId }),
+  /** `source` repeats the `accountRequest` the user was shown. */
+  Schema.Struct({
+    action: Schema.Literal("allowAccounts"),
+    pluginId: PluginId,
+    source: Schema.String,
+  }),
   Schema.Struct({ action: Schema.Literal("previewRollback"), kind: PluginKind }),
   Schema.Struct({
     action: Schema.Literal("rollback"),

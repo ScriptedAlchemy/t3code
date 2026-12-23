@@ -3472,6 +3472,15 @@
   "4fa595c89e45eb46": "Os dados que plugins salvaram para este checkout também são excluídos. Os arquivos no disco são mantidos.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
+  "59cc440ad0fe73ac": [
+    "Os plugins não conseguem ler ",
+    ["path"],
+    ". O .git aponta para um repositório que não menciona esta pasta. Se você moveu um worktree, execute ",
+    ["repair"],
+    " na pasta. Se o diretório Git fica em outro lugar, defina ",
+    ["setting"],
+    " como o caminho da pasta."
+  ],
   "fc2ffe5f298d89fa": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o T3 Code.",
   "f35ed412353e4761": "O ambiente não respondeu à solicitação do PR.",
   "fbd8f6c6e68baa18": "O ambiente foi removido.",
@@ -25263,6 +25272,16 @@
     " foi removida ou desativada, então este plugin não recebe atualizações."
   ],
   "1d38bde35353a290": "Este plugin foi instalado de arquivos locais, então não recebe atualizações.",
+  "5ea1ad48d316305e": [
+    "O T3 Code não o executa nem fornece suas contas existentes até você permitir. Depois disso, o código dele é executado no T3 Code em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " com acesso total."
+  ],
+  "4dbeac3e33b8dfc8": "Antes, este plugin vinha de:",
+  "1cd34dbe9f6a26e3": "Uma cópia local com outros arquivos.",
   "d85842dbbf668fa3": "Se este plugin tiver mais opções, elas aparecerão aqui após a reinicialização.",
   "469c326076f5d2f8": "Ative este plugin para alterar as opções. Suas opções salvas são mantidas.",
   "a53a20a9cef0b2a7": "Este plugin não tem opções.",
@@ -25363,6 +25382,8 @@
     },
     ", mas esta conexão não pode alterá-los."
   ],
+  "63f45b1f05b70822": "Recarregue para concluir",
+  "c19006e08f9927e0": "Esta janela ainda executa o código de um plugin que foi removido ou não é permitido.",
   "b7b7d22c19959f82": "Oficial",
   "b16a0fa60a1ce747": "Não foi possível salvar esta opção",
   "2c21739e2683ac5c": "As mudanças valem sem reiniciar. As sessões em execução mantêm as configurações com que começaram.",
@@ -25644,8 +25665,18 @@
   "86ba1d21ae6fd881": ["Tentar novamente: ", ["source"]],
   "9b66d546e7aa8454": ["Testar ", ["name"]],
   "4fea3739a53a651a": [["plugin"], " ativado"],
+  "9e972c81849e5287": [["plugin"], " poderá usar suas contas após reiniciar"],
   "34c56b92a49c5e80": [["plugin"], " desativado"],
   "40a5e32cb34e21b2": [["plugin"], " desinstalado"],
   "d33fa58188bac5cb": "Plugins revertidos",
-  "fb2acb50633df0cd": "Disponível para as contas"
+  "fb2acb50633df0cd": "Disponível para as contas",
+  "d9580f97c71efcea": "Este plugin vem de uma nova fonte",
+  "3564f91d21208a6e": ["Editor: ", ["publisher"]],
+  "1b0f37254e278496": ["Nome do registro: ", ["registry"]],
+  "f71727054013b286": "Um nome usa letras de outro alfabeto que se parecem com outras. Confira o endereço.",
+  "6b117b2b1036ec6b": "Instalado de uma cópia local.",
+  "7c2f0511b1d21503": "O T3 Code não consegue saber de onde veio esta cópia.",
+  "8a453b75f11d5817": ["Contas: ", ["names"]],
+  "30e424362d6f310e": "Permitir contas",
+  "7463f235e8461310": "Precisa de confirmação"
 }

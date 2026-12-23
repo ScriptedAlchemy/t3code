@@ -3441,6 +3441,15 @@
   "4fa595c89e45eb46": "Data som insticksprogram har sparat för den här utcheckningen tas också bort. Filer på disken behålls.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
   "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
+  "59cc440ad0fe73ac": [
+    "Plugins kan inte läsa ",
+    ["path"],
+    ". Dess .git pekar på ett repository som inte anger den här mappen. Om du har flyttat ett worktree kör du ",
+    ["repair"],
+    " i mappen. Om Git-katalogen finns någon annanstans anger du mappen i ",
+    ["setting"],
+    "."
+  ],
   "fc2ffe5f298d89fa": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna T3 Code igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
@@ -25091,6 +25100,16 @@
     " har tagits bort eller stängts av, så pluginet får inga uppdateringar."
   ],
   "1d38bde35353a290": "Pluginet installerades från lokala filer, så det får inga uppdateringar.",
+  "5ea1ad48d316305e": [
+    "T3 Code kör det inte och ger det inte dina befintliga konton förrän du tillåter det. Därefter körs koden i T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " med full åtkomst."
+  ],
+  "4dbeac3e33b8dfc8": "Tidigare kom det här tillägget från:",
+  "1cd34dbe9f6a26e3": "En lokal kopia med andra filer.",
   "d85842dbbf668fa3": "Om pluginet har fler alternativ visas de här efter omstarten.",
   "469c326076f5d2f8": "Aktivera pluginet för att ändra dess alternativ. Dina sparade alternativ finns kvar.",
   "a53a20a9cef0b2a7": "Det här pluginet har inga alternativ.",
@@ -25191,6 +25210,8 @@
     },
     ", men den här anslutningen kan inte ändra dem."
   ],
+  "63f45b1f05b70822": "Läs in igen för att slutföra",
+  "c19006e08f9927e0": "Det här fönstret kör fortfarande kod från ett tillägg som har tagits bort eller inte är tillåtet.",
   "b7b7d22c19959f82": "Officiell",
   "b16a0fa60a1ce747": "Alternativet kunde inte sparas",
   "2c21739e2683ac5c": "Ändringar gäller utan omstart. Pågående sessioner behåller inställningarna de startade med.",
@@ -25472,8 +25493,18 @@
   "86ba1d21ae6fd881": ["Försök igen: ", ["source"]],
   "9b66d546e7aa8454": ["Testa ", ["name"]],
   "4fea3739a53a651a": [["plugin"], " har aktiverats"],
+  "9e972c81849e5287": [["plugin"], " får använda dina konton efter en omstart"],
   "34c56b92a49c5e80": [["plugin"], " har inaktiverats"],
   "40a5e32cb34e21b2": [["plugin"], " har avinstallerats"],
   "d33fa58188bac5cb": "Ändringen av plugins har ångrats",
-  "fb2acb50633df0cd": "Tillgänglig för konton"
+  "fb2acb50633df0cd": "Tillgänglig för konton",
+  "d9580f97c71efcea": "Det här tillägget kommer från en ny källa",
+  "3564f91d21208a6e": ["Utgivare: ", ["publisher"]],
+  "1b0f37254e278496": ["Registrets namn: ", ["registry"]],
+  "f71727054013b286": "Ett namn använder bokstäver från ett annat alfabet som liknar andra. Kontrollera adressen.",
+  "6b117b2b1036ec6b": "Installerat från en lokal kopia.",
+  "7c2f0511b1d21503": "T3 Code kan inte avgöra var den här kopian kommer ifrån.",
+  "8a453b75f11d5817": ["Konton: ", ["names"]],
+  "30e424362d6f310e": "Tillåt konton",
+  "7463f235e8461310": "Behöver bekräftas"
 }

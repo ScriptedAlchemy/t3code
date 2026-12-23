@@ -15,6 +15,7 @@ import {
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
+  DESKTOP_RELAUNCH_EVENT,
   ResponseContextRecord,
   ElementContextDetails,
   DEFAULT_MODEL,
@@ -334,10 +335,12 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
 };
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("beforeunload", () => {
+  const saveDrafts = () => {
     composerDebouncedStorage.flush();
     draftSync.sync();
-  });
+  };
+  window.addEventListener("beforeunload", saveDrafts);
+  window.addEventListener(DESKTOP_RELAUNCH_EVENT, saveDrafts);
   const syncDrafts = ({ key }: { readonly key?: string | null }) => {
     if (!key || key === COMPOSER_DRAFT_STORAGE_KEY || isDraftVersionStorageKey(key))
       draftSync.sync();

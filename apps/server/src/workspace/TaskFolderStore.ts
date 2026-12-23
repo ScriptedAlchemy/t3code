@@ -20,6 +20,18 @@ export class TaskFolderStore extends Context.Service<
     /** The task folder that is, or contains, `target`. */
     readonly findContaining: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
     readonly list: Effect.Effect<ReadonlyArray<TaskFolder>, TaskFolderError>;
+    /** Ownership lookups need the stored canonical roots, not every task's repository payload. */
+    readonly roots: Effect.Effect<
+      ReadonlyArray<{
+        readonly projectId: string;
+        readonly root: string;
+        readonly realRoot: string;
+      }>,
+      TaskFolderError
+    >;
+    readonly forProject: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<TaskFolder>, TaskFolderError>;
     readonly put: (taskFolder: TaskFolder) => Effect.Effect<void, TaskFolderError>;
     readonly remove: (root: string) => Effect.Effect<void, TaskFolderError>;
   }
@@ -82,6 +94,13 @@ const make = Effect.gen(function* () {
       ORDER BY length(root) DESC
       LIMIT 1
     `,
+  });
+
+  const byProject = SqlSchema.findAll({
+    Request: ProjectId,
+    Result: TaskFolderRow,
+    execute: (projectId) =>
+      sql`SELECT ${selectColumns} FROM task_folders WHERE project_id = ${projectId} ORDER BY root`,
   });
 
   const listRows = SqlSchema.findAll({
@@ -164,6 +183,17 @@ const make = Effect.gen(function* () {
   return TaskFolderStore.of({
     findContaining,
     list: listRows(undefined).pipe(Effect.mapError(failed)),
+    roots: sql<{
+      projectId: string;
+      root: string;
+      realRoot: string;
+    }>`SELECT project_id AS "projectId", root, real_root AS "realRoot" FROM task_folders`.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(failed),
+    ),
+    forProject: Effect.fn("TaskFolderStore.forProject")((projectId) =>
+      byProject(projectId).pipe(NodeSqliteClient.readOnly, Effect.mapError(failed)),
+    ),
     put,
     remove: Effect.fn("TaskFolderStore.remove")(function* (root) {
       yield* sql`DELETE FROM task_folders WHERE root = ${root}`.pipe(Effect.mapError(failed));

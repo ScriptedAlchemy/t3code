@@ -12,8 +12,9 @@ import * as ServerConfig from "../config.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import * as FeaturePluginInstaller from "../plugins/FeaturePluginInstaller.ts";
 import * as PluginCatalog from "../plugins/PluginCatalog.ts";
+import { ProviderAccountMode } from "../plugins/providerAccounts.ts";
 import * as ProviderPluginInstaller from "../plugins/ProviderPluginInstaller.ts";
-import { baseDirFlag } from "./serverFlags.ts";
+import { allowAccountsFlag, baseDirFlag } from "./serverFlags.ts";
 
 type Service = PluginCatalog.PluginCatalog["Service"];
 
@@ -73,7 +74,7 @@ const formatRegistries = ({ registries }: Catalog) =>
 const formatPlugins = ({ plugins, registries }: Catalog) => {
   if (plugins.length === 0) return "No plugins.";
   return plugins
-    .map(({ pluginId, title, registryId, installed, available, update }) => {
+    .map(({ pluginId, title, registryId, installed, available, update, accountRequest }) => {
       const source =
         registries.find(({ id }) => id === registryId)?.name ??
         (installed?.source?.type === "registry"
@@ -86,6 +87,7 @@ const formatPlugins = ({ plugins, registries }: Catalog) => {
         installed
           ? `${installed.releaseId} ${installed.unavailable === undefined ? (installed.enabled ? "enabled" : "disabled") : `unavailable (${plain(installed.unavailable)})`}`
           : "not installed",
+        ...(accountRequest ? ["waits until you allow it to use your accounts"] : []),
         ...(update === "available" ? [`update: ${available?.releaseId}`] : []),
         ...(update === "digest-changed"
           ? ["warning: the registry changed the files of this release"]
@@ -139,10 +141,11 @@ const get = Command.make("get", {
     Flag.optional,
     Flag.withDescription("Registry ID or address, when more than one lists the plugin."),
   ),
+  allowAccounts: allowAccountsFlag,
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription("Install a plugin from a registry, or update it."),
-  Command.withHandler(({ pluginId, registry, baseDir }) =>
+  Command.withHandler(({ pluginId, registry, allowAccounts, baseDir }) =>
     withCatalog(baseDir, (catalog) =>
       Effect.gen(function* () {
         const { plugins, registries } = yield* catalog.list();
@@ -167,7 +170,7 @@ const get = Command.make("get", {
             `No registry lists ${pluginId}. Run t3 plugins list to see what is available.`,
           );
         }
-        if (row.installed && row.update === "none") {
+        if (row.installed && row.update === "none" && !allowAccounts) {
           return yield* Console.log(`${pluginId} ${row.installed.releaseId} is up to date.`);
         }
         if (row.update === "digest-changed") {
@@ -176,7 +179,9 @@ const get = Command.make("get", {
           );
         }
         const { registryId } = row;
-        yield* catalog.change({ action: "install", registryId, pluginId });
+        yield* catalog
+          .change({ action: "install", registryId, pluginId })
+          .pipe(Effect.provideService(ProviderAccountMode, allowAccounts ? "allow" : "refuse"));
         yield* Console.log(`Installed ${pluginId} ${row.available?.releaseId}. ${restart}`);
       }),
     ),

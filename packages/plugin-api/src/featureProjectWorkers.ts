@@ -72,6 +72,7 @@ export interface FeatureProjectRepository {
   readonly id: string;
   readonly name: string;
   readonly root: string;
+  readonly checkoutUnavailable?: true;
 }
 
 export interface FeatureProjectRepositoryCheckout {
@@ -85,6 +86,9 @@ export interface FeatureProjectWorktreePage {
     readonly worktreePath: string | null;
     readonly branch: string | null;
     readonly archived: boolean;
+    /** The thread remains in the project, but its checkout is missing or withheld.
+     * Null paths on these rows never select the project root. */
+    readonly checkoutUnavailable?: true;
     readonly repositories: ReadonlyArray<FeatureProjectRepositoryCheckout>;
   }>;
   readonly complete: boolean;
@@ -95,7 +99,8 @@ export class FeatureProjectWorkerError extends Schema.TaggedError<
   FeatureProjectWorkerError,
   { readonly brand: unique symbol }
 >()("FeatureProjectWorkerError", {
-  reason: Schema.Literals(["invalid-input", "unavailable", "storage"]),
+  /** `unproven-checkout` has the meaning it has on `FeatureServiceError`. */
+  reason: Schema.Literals(["invalid-input", "unavailable", "unproven-checkout", "storage"]),
 }) {}
 
 export class FeatureProjectWorker extends Context.Service<

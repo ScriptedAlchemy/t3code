@@ -2451,15 +2451,27 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
 
   const traced = traceSqlStatements();
   assert.deepEqual(yield* store.getThreadWorktreePaths().pipe(Effect.withTracer(traced.tracer)), [
-    { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
+    {
+      threadId: ThreadId.make("thread:active"),
+      projectId: ProjectId.make("project:worktree-paths"),
+      worktreePath: "/worktrees/active",
+    },
   ]);
   assert.deepEqual(
     yield* store
       .getThreadWorktreePaths({ includeArchived: true })
       .pipe(Effect.withTracer(traced.tracer)),
     [
-      { threadId: ThreadId.make("thread:active"), worktreePath: "/worktrees/active" },
-      { threadId: ThreadId.make("thread:archived"), worktreePath: "/worktrees/archived" },
+      {
+        threadId: ThreadId.make("thread:active"),
+        projectId: ProjectId.make("project:worktree-paths"),
+        worktreePath: "/worktrees/active",
+      },
+      {
+        threadId: ThreadId.make("thread:archived"),
+        projectId: ProjectId.make("project:worktree-paths"),
+        worktreePath: "/worktrees/archived",
+      },
     ],
   );
   const queries = traced.statements.filter((statement) =>

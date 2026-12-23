@@ -532,6 +532,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
+      readonly heldProviderPlugins: ReadonlySet<string>;
     },
   ): Effect.fn.Return<
     DesktopBackendManager.DesktopBackendStartConfig,
@@ -569,6 +570,9 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       }),
       ...(providerActivation === undefined ? {} : { providerActivation }),
       ...(featureActivation === undefined ? {} : { featureActivation }),
+      ...(input.heldProviderPlugins.size === 0
+        ? {}
+        : { heldProviderPlugins: [...input.heldProviderPlugins] }),
       mode: "desktop" as const,
       noBrowser: true,
       port: backendExposure.port,
@@ -916,6 +920,7 @@ export const make = Effect.gen(function* () {
       cliPath,
       shellEnvironmentPrepared,
       desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),
+      heldProviderPlugins: yield* Ref.get(desktopState.heldProviderPlugins),
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopServerExposure.DesktopServerExposure, serverExposure),
