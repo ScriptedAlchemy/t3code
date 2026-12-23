@@ -478,7 +478,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       return yield* fail(
         status.problem === undefined
           ? `${status.name} does not list '${pluginId}'.`
-          : `Cannot read ${status.name}. ${status.problem}`,
+          : `Could not find '${pluginId}' in ${status.name}. ${status.problem}`,
       );
     }
     if (entry.problem !== undefined) return yield* fail(entry.problem);
@@ -622,7 +622,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     yield* requireEditable(kind);
     const revision = yield* rollbackRevision(kind);
     const { plugins, savedEditor } = yield* readInstalled(kind);
-    if (!plugins.length) return yield* fail("There is no previous plugin selection to restore.");
+    if (!plugins.length) return yield* fail("There is no earlier setup to go back to.");
     const records = yield* registries.installs;
     return {
       revision,
@@ -684,7 +684,9 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           input.revision !== undefined &&
           input.revision !== (yield* rollbackRevision(input.kind))
         ) {
-          return yield* fail("The plugin selection changed. Review the rollback again.");
+          return yield* fail(
+            "Your plugins changed in the meantime. Select Roll back again to review the change.",
+          );
         }
         yield* input.kind === "provider"
           ? providers.rollback()

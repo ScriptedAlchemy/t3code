@@ -161,11 +161,11 @@ export function companionProblem(companion: CompanionStatus): string | undefined
   const command = `"t3 plugins feature companion ${pluginId} <path-or-url> --manifest-sha256 <digest>"`;
   switch (companion.state) {
     case "missing":
-      return `Its companion is not set up. Run ${command} or enable '${companionPluginId}'.`;
+      return `This plugin needs a companion, a separate set of files, that is not set up. Run ${command} or enable '${companionPluginId}'.`;
     case "invalid":
-      return `Its companion cannot be used. ${companion.reason} To repair it, run ${command}.`;
+      return `This plugin's companion files cannot be used. ${companion.reason} To repair it, run ${command}.`;
     case "partial-override":
-      return `Only some of ${companion.environment.join(", ")} are set in this environment. Set all or none.`;
+      return `Only some of the variables this plugin needs are set on this machine: ${companion.environment.join(", ")}. Set all of them or none.`;
     default:
       return undefined;
   }
