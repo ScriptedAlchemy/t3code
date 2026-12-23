@@ -34,6 +34,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import {
+  canReplayPrompt,
   conversationEvidenceText,
   finalizedToolStatuses,
   summaryToolText,
@@ -1325,6 +1326,7 @@ const make = Effect.gen(function* () {
       const finalized = records.messages
         .filter(
           (message): message is FinalizedMessage =>
+            canReplayPrompt(message) &&
             (message.role === "user" || message.role === "assistant") &&
             (message.runId === null || !excluded.has(message.runId)) &&
             !invisible.has(message.id) &&
