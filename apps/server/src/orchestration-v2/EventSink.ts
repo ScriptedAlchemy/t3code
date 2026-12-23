@@ -824,7 +824,8 @@ const layerBase: Layer.Layer<
           if (
             ["preparing", "starting", "running"].includes(run.status) &&
             (run.policyWork !== undefined || ownedRuns.has(run.id)) &&
-            (previous.get(run.id)?.status ?? "queued") === "queued"
+            // A late promotion may arrive after Stop has already cancelled a queued run.
+            ["queued", "cancelled"].includes(previous.get(run.id)?.status ?? "queued")
           )
             startingPolicyRuns.set(run.id, run);
         }

@@ -16378,7 +16378,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* markStoppedRun({ ...input, thread, run });
       }
       if (run.status !== "queued") continue;
-      if (bufferedMessageIds.has(run.userMessageId) || isUnattendedPromptWake(run.userMessageId)) {
+      // Stop makes queued policy work ineligible to start, even if the queue is resumed.
+      if (
+        run.policyWork !== undefined ||
+        bufferedMessageIds.has(run.userMessageId) ||
+        isUnattendedPromptWake(run.userMessageId)
+      ) {
         yield* dispatchQueuedRunCancel(
           {
             type: "queued-run.cancel",
@@ -16388,6 +16393,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
           input.events,
         );
+        if (run.policyWork !== undefined)
+          yield* emitEvent(policyWorkNotRunNotice(run, "stopped", input.now));
         continue;
       }
       if (run.queueHeld === true) continue;
