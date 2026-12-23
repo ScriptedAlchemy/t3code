@@ -13,6 +13,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { useCommandResult } from "./pluginCatalog";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { waitWhile } from "./usePluginActions";
 
 const NONE_UNLOADED: ReadonlySet<string> = new Set();
 
@@ -57,6 +58,7 @@ export function FeatureStartupRows({
   readonly onRetry: ((pluginId: string) => void) | undefined;
   readonly onReload: () => void;
 }) {
+  const gt = useGT();
   return plugins.map((plugin) => {
     const { pluginId, title, startup, available, homepage } = plugin;
     if (!startup && available && !unloaded.has(featureKey(plugin))) return null;
@@ -76,7 +78,12 @@ export function FeatureStartupRows({
         }
         control={
           available ? (
-            <Button size="xs" variant="outline" onClick={onReload}>
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={gt`Reload to use ${{ plugin: title ?? pluginId }}`}
+              onClick={onReload}
+            >
               <T>Reload</T>
             </Button>
           ) : !startup || startup.status === "failed" ? (
@@ -95,8 +102,8 @@ export function FeatureStartupRows({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={busy}
-                  onClick={() => onRetry(pluginId)}
+                  aria-label={gt`Try again: ${{ plugin: title ?? pluginId }}`}
+                  {...waitWhile(busy, () => onRetry(pluginId))}
                 >
                   <T>Try again</T>
                 </Button>

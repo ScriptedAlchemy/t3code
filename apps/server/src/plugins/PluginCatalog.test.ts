@@ -138,7 +138,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         kind: "feature",
         revision: rollback!.revision,
       }).pipe(Effect.flip);
-      expect(stale.message).toContain("selection changed");
+      expect(stale.message).toContain("plugins changed");
       publish(official, [listing(first, "v1")]);
       yield* list(true);
       yield* change({ action: "install", registryId: "official", pluginId });

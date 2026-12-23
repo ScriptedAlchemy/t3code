@@ -15940,7 +15940,21 @@
   "e62cedcbcdbafc75": "Verwaltungsschlüssel",
   "f1b3d0634ec035cb": "Bezeichnung (optional)",
   "b35256ca61016104": "Quelle hinzufügen",
-  "166240ed155efa18": "Füge eine Registrierungsadresse ein. Auf diesem Server werden Anbieter-Plugins außerhalb von T3 Code festgelegt.",
+  "d1d8407452f518e1": "Füge die Adresse einer Quelle ein. Anbieter-Plugins werden außerhalb von T3 Code festgelegt, daher kannst du keines über seine Adresse installieren.",
+  "49ceb4a91258d657": [
+    "Füge die Adresse einer Quelle ein, um ihre Plugins auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aufzulisten, oder eine ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    "-Adresse, um ein einzelnes Plugin zu installieren."
+  ],
   "52814dd6f7d0a15c": "Hub hinzufügen",
   "27b770d3402abfa2": "Erweitert",
   "2f0c483a5aea8b35": "Artwork",
@@ -17416,6 +17430,8 @@
     ]
   ],
   "fef2638aa5e797f4": "Vollständigen Fehler anzeigen",
+  "8d86bf7e3a5a6ff7": ["Neu laden, um ", ["plugin"], " zu verwenden"],
+  "5a169f3764261c22": ["Erneut versuchen: ", ["plugin"]],
   "c69383bdc09b36ab": "Das Plugin konnte nicht gestartet werden.",
   "73c2ae7a56f0cb77": "Funktionserweiterungen",
   "a4969565290fdef2": "Startet noch. Es ist hier verfügbar, sobald es bereit ist.",
@@ -18279,6 +18295,10 @@
     " aktivieren"
   ],
   "076351dc26d6c490": "macOS-Berechtigungen",
+  "08091c72a1347fbb": "Starte T3 Code neu, um das Peekaboo-Plugin zu verwenden.",
+  "f3b66568cfa10452": "Aktiviere das Peekaboo-Plugin und starte T3 Code neu, um es wieder zu verwenden.",
+  "8fbb874d4f87fe83": "Installiere und aktiviere das Peekaboo-Plugin und starte T3 Code dann neu.",
+  "51e008de20e6f9d0": "Das Peekaboo-Plugin konnte nicht geladen werden. Prüfe die Installation und starte T3 Code neu.",
   "4f0b69908bd4d2a5": "Erneut prüfen",
   "02241e8f7740186a": "Die Einschränkung ist aktiv, konnte aber nicht gespeichert werden. Versuche es vor dem Neustart von T3 Code erneut.",
   "17b0142941b6fd5d": "Erneut speichern",
@@ -21569,7 +21589,7 @@
   "6cd876a197a18762": "Aufblitzen bei Aufnahme",
   "5984818f07f6decd": "Aufnahmeanimationen",
   "7d8c4fc69eb08bd8": "agenten cli codex claude cursor grok fx kiro opencode antigravity google anmelden abmelden installieren abonnement instanzen authentifizierung api-schlüssel modelle konfiguration binärdatei pfad konfigurationsverzeichnis codex_home shadow home endpunkt argumente umgebungsvariablen anzeigename akzentfarbe benutzerdefiniert favorit ausgeblendet automatisch komprimieren native sitzungen import fortsetzen",
-  "000e6726bcc5cd18": "Provider-Plugins",
+  "000e6726bcc5cd18": "Anbieter-Plugins",
   "c7d523a8080278d1": "Nutzungsanbieter",
   "5adabd515ad931c3": "nutzungsquellen CLIProxyAPI cli proxy hub kontingent abonnement limits verwaltung schlüssel hinzufügen entfernen",
   "9064800223f7e641": "Textgeneratoren",
@@ -25247,20 +25267,6 @@
   "5e1c46705e90a3fb": "Dieses Plugin installieren?",
   "025d5fcc1a524acf": "Quelle hinzufügen",
   "e31fe3b76c386aef": "Plugin installieren",
-  "82359967577f11ae": [
-    "Füge die Adresse einer Registry ein, um ihre Plugins auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " aufzulisten, oder eine ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "provider.json"
-    },
-    "-Adresse, um ein einzelnes Plugin zu installieren."
-  ],
   "468548206ba16551": "T3 Code prüft Plugins aus dieser Quelle nicht. Beim Hinzufügen wird nichts installiert.",
   "379bf097bb0966f0": [
     "T3 Code prüft dieses Plugin nicht. Es läuft mit vollem Zugriff auf ",
@@ -25285,23 +25291,6 @@
     " wurde entfernt oder deaktiviert, daher erhält dieses Plugin keine Updates."
   ],
   "1d38bde35353a290": "Dieses Plugin wurde aus lokalen Dateien installiert und erhält daher keine Updates.",
-  "4e79605e6da81c32": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " verwendet Version ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " und diese App Version ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    ". Die Konten bleiben nicht verfügbar, bis beide dieselbe Version verwenden."
-  ],
   "d85842dbbf668fa3": "Falls dieses Plugin weitere Optionen hat, erscheinen sie hier nach dem Neustart.",
   "469c326076f5d2f8": "Aktiviere dieses Plugin, um seine Optionen zu ändern. Gespeicherte Optionen bleiben erhalten.",
   "a53a20a9cef0b2a7": "Dieses Plugin hat keine Optionen.",
@@ -25315,11 +25304,11 @@
   "693ea2b78c273b2a": "Installiert",
   "92ef720987bc2a06": "Plugins suchen",
   "723c67a0a8769dbd": "Weitere Plugin-Aktionen",
+  "7478b0aa1e5152c0": "Erhält keine Updates",
   "a8a52e8692f662d1": "Verfügbar",
   "6bd702c37c508c45": "Plugins werden geladen",
   "4d6cbd429ae088e7": [["plugin"], " installieren"],
   "00046d6747744c6e": [["source"], " entfernen?"],
-  "015fca913f1c4d0f": "Wird beim Start von T3 Code festgelegt",
   "016da9b44d07dce0": [["source"], " verwenden"],
   "bd35feb8c5dd0c8a": [
     "Aktualisiere T3 Code auf ",
@@ -25330,23 +25319,23 @@
     ", um die Plugins hier zu verwalten."
   ],
   "cb7e37cc5c7f83de": "Nach Updates suchen",
-  "bd2be494b5da8bae": "Provider-Plugins zurücksetzen",
-  "75e83ec1bf2d15a1": "App-Plugins zurücksetzen",
+  "bd2be494b5da8bae": "Änderung an Anbieter-Plugins rückgängig machen",
+  "75e83ec1bf2d15a1": "Änderung an App-Plugins rückgängig machen",
   "547f8d12b12244c7": "Noch keine Plugins. Installiere eines aus der Liste unten.",
   "38323dafff7d21f9": "Keine Plugins installiert.",
-  "13ac2fbb458c0977": [
-    "Einige Plugins fehlen möglicherweise, weil ",
+  "e770bcae40165ac9": [
+    "Einige Plugins fehlen möglicherweise, weil T3 Code nicht alles aus ",
     {
       "i": 1,
       "v": "v"
     },
-    " nicht gelesen werden konnte."
+    " lesen konnte."
   ],
   "a8af63c457eb90df": "Keine weiteren Plugins entsprechen deiner Suche.",
   "24cada65426a0921": "Keine Plugins entsprechen deiner Suche.",
   "f1a065bd59e1b9d1": "Deine Quellen bieten nichts Weiteres zum Installieren.",
   "d1e66e25f20838ea": "Aktiviere unten eine Quelle, um installierbare Plugins zu sehen.",
-  "2c89e66a52ff2d70": "Keine Quellen aktiviert.",
+  "89c9631212713bdf": "Keine Quellen aktiviert.",
   "d8ad38c1c8f74552": [
     "Wo ",
     {
@@ -25356,15 +25345,12 @@
     " nach Plugins und Updates sucht."
   ],
   "c411d2fa39641c38": "Daraus installierte Plugins funktionieren weiter, erhalten aber keine Updates mehr.",
-  "d4e62c555651441d": "Ihre Plugins erscheinen hier nicht mehr. Du kannst sie später wieder hinzufügen.",
-  "b4a0724e9a030e84": "Aktiviere das Peekaboo-Plugin und starte diese Umgebung neu, um es wieder zu verwenden.",
-  "13e01c8d54e75d7b": "Installiere und aktiviere das Peekaboo-Plugin und starte diese Umgebung dann neu.",
-  "a7e5f31e404dd988": "Das Peekaboo-Plugin konnte nicht geladen werden. Prüfe die Installation und starte diese Umgebung neu.",
+  "d4e62c555651441d": "Die Plugins dieser Quelle erscheinen hier nicht mehr. Du kannst sie später wieder hinzufügen.",
   "93dd9519ec94137d": ["Von ", ["publisher"]],
   "13ed190b65e4c339": "Installieren",
   "483a1a026a1b2a6f": "Dieses Plugin konnte nicht starten",
   "5cb3013a87c6a4be": ["Dieses Plugin läuft nicht auf ", ["environment"]],
-  "a9c3d5c1fe99dbdf": "Die Dateien dieser Version haben sich geändert",
+  "cd72331942b134e1": "Die Dateien dieser Version haben sich geändert",
   "02e1dc929e434bfc": ["Version ", ["version"], " ist verfügbar"],
   "80eea8bf570080ab": "Überprüfen",
   "f73336636d3a20d8": ["Plugin-Einstellungen für ", ["plugin"]],
@@ -25379,7 +25365,7 @@
     " neu, um abzuschließen"
   ],
   "2d23211033f92df6": "Plugin-Änderungen gelten nach dem Neustart. Ein Neustart stoppt laufende Agenten.",
-  "2324ba2b5457fce4": "Provider-Plugins werden außerhalb von T3 Code festgelegt",
+  "2324ba2b5457fce4": "Anbieter-Plugins werden außerhalb von T3 Code festgelegt",
   "2517dab3e0e80993": "App-Plugins werden außerhalb von T3 Code festgelegt",
   "6bf133e5b806bd4f": [
     {
@@ -25413,6 +25399,7 @@
   "b019f1079e9ff531": "Gespeicherten Wert behalten",
   "5eaa72a3526a18c0": "Gespeicherten Wert entfernen",
   "9f8b5fb5ba56ac5b": "Diese Verbindung darf keine Anbieter verwalten und kann die Optionen dieses Plugins daher nicht sehen.",
+  "18c7294fe037be38": "Dieses Plugin läuft nicht. Diese Verbindung darf keine Anbieter verwalten und kann die Optionen dieses Plugins daher nicht sehen.",
   "b25d6fd3d9160ea9": "Optionen werden geladen…",
   "8021e4b9e176560d": "Du kannst diese Optionen nach dem Neustart festlegen.",
   "31c3ba3d269bf243": "Gespeicherten Wert entfernen",
@@ -25464,7 +25451,7 @@
   ],
   "170aa460e42f54f1": "Suchst du Funktionserweiterungen oder Peekaboo? Sie sind jetzt unter „Plugins“.",
   "60b330d6c0b5f65c": "Plugins",
-  "705245fa7ef8e6e2": "erweiterungen companions hinzufügen installieren aktualisieren aktivieren deaktivieren deinstallieren zurücksetzen",
+  "705245fa7ef8e6e2": "erweiterungen companions hinzufügen installieren aktualisieren aktivieren deaktivieren deinstallieren rückgängig zurücksetzen",
   "3ad82ee73b178040": "Plugins konnten nicht geändert werden",
   "011ec6561fdca1e6": [["plugin"], " installieren?"],
   "463f6c6ab57bfbd2": [["plugin"], " ersetzen?"],
@@ -25472,9 +25459,9 @@
   "4cc53425d8859700": [["plugin"], " deaktivieren?"],
   "285dcdebf50c6b9c": [["plugin"], " deinstallieren?"],
   "07b773573e17e28a": "Deinstallieren",
-  "5a1324598e13a988": "Provider-Plugins zurücksetzen?",
-  "1df64832e93084ca": "App-Plugins zurücksetzen?",
-  "6bb464666d35beac": "Zurücksetzen",
+  "5a1324598e13a988": "Änderung an Anbieter-Plugins rückgängig machen?",
+  "1df64832e93084ca": "Änderung an App-Plugins rückgängig machen?",
+  "6bb464666d35beac": "Rückgängig machen",
   "f577c5888cf9e8aa": "Diese Konten funktionieren dann nicht mehr. Ihre Einstellungen bleiben erhalten.",
   "afce69cc836f7912": [
     "Herausgegeben von ",
@@ -25494,7 +25481,7 @@
     },
     "."
   ],
-  "3076edaf9f24fedf": [
+  "63828a98df249f92": [
     {
       "i": 1,
       "v": "v"
@@ -25507,7 +25494,7 @@
       "i": 1,
       "v": "v"
     },
-    " gelöscht. Zurücksetzen kann es nicht wiederherstellen."
+    " gelöscht. Auch durch Rückgängigmachen lässt es sich nicht wiederherstellen."
   ],
   "0152673b88ac0a7a": "T3 Code vergisst auch, was du ihm erlaubt hast. Seine gespeicherten Daten bleiben erhalten.",
   "83dc4859006a554c": [
@@ -25541,6 +25528,23 @@
     },
     " führt dieses Plugin aus, aber diese App hat es nicht geladen. Wenn Neuladen nicht hilft, installiere das Plugin auf dem Rechner, der die App bereitstellt."
   ],
+  "5ab0a44809aa35b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " verwendet Version ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " und diese App Version ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Die Konten bleiben nicht verfügbar, bis beide dieselbe Version verwenden."
+  ],
   "0eaff39ddd09585f": "Plugin wird geladen…",
   "6aab57afadf6f153": "Vor der Installation",
   "ecd547300ae54f58": "Neustart erforderlich",
@@ -25561,12 +25565,11 @@
     },
     " neu gestartet hast. Falls es Optionen hat, legst du sie auf dieser Seite fest."
   ],
-  "97f2e1a8a95c7c51": "Starte diese Umgebung neu, um das Peekaboo-Plugin zu verwenden.",
   "bc74a5a861b9f496": "Mit dem Deaktivieren von Peekaboo wurde auch der Zugriff ausgeschaltet. Schalte ihn wieder ein, nachdem du das Plugin aktiviert und neu gestartet hast.",
   "345dd7e8462fbf7a": "Nicht gestartet. Falls es in dieser Umgebung eingerichtet werden muss, schließe das ab und starte T3 Code neu. Das Serverprotokoll zeigt, welcher Schritt fehlgeschlagen ist.",
   "1b94344a40d3b431": "Diese Umgebung kann es nicht ausführen. Der Grund steht im Serverprotokoll.",
   "399045ffedf327fd": "Modellnutzung",
-  "1528be0563b08f97": "Agentenläufe, die es in Threads startet, werden hier weder begrenzt noch gezählt.",
+  "abf0a37c0bdc49e3": "Agentenläufe, die das Plugin in Threads startet, werden hier weder begrenzt noch gezählt.",
   "1cebc07daa63a1ba": "Modellaufrufe im Hintergrund",
   "d8aa7e66e97ef5d5": "Für alle Plugins pausiert.",
   "4470088f510e74ee": "Limits für alle Plugins",
@@ -25578,7 +25581,7 @@
   "9da2aa370f25707f": "Nachrichteneditor",
   "1d004af8d64d4ef4": "Fügt Bedienelemente unter dem Text hinzu, den du in einem Thread schreibst.",
   "4984b069e93dc2f7": "Der Server hat nicht geantwortet und wurde daher nicht neu gestartet.",
-  "c75197998c328a75": "Der Server ist nicht zurückgekehrt. Prüfe T3 Code auf diesem Rechner.",
+  "c75197998c328a75": "Der Server ist noch nicht wieder erreichbar. Prüfe T3 Code auf diesem Rechner.",
   "b631ed84236a4fa3": "Neu starten",
   "2c6667c682fec5da": [
     "T3 Code auf ",
@@ -25635,6 +25638,7 @@
     },
     ". Führe dann denselben Befehl wie zuvor aus."
   ],
+  "adcf49dcfadd13be": "Diese Verbindung darf keine Anbieter verwalten, daher siehst du nur Namen. T3 Code hat sie nicht getestet.",
   "04aca7cb400f1bbd": ["T3 Code auf ", ["environment"], " wurde neu gestartet"],
   "dc6df0a5478ff928": ["T3 Code auf ", ["environment"], " konnte nicht neu gestartet werden"],
   "6c9a987f07be0cf2": [
@@ -25655,5 +25659,21 @@
     },
     " wird neu gestartet…"
   ],
-  "6caa5104aba19026": "Diese Seite verbindet sich von selbst wieder."
+  "6caa5104aba19026": "Diese Seite verbindet sich von selbst wieder.",
+  "946697559511ef8b": "Suche nach Updates abgeschlossen",
+  "50a7468b74bc5cd8": [["plugin"], " aktualisiert"],
+  "6585083a0de948f7": [["plugin"], " installiert"],
+  "d6c173b02ef74917": [["plugin"], " wird aktualisiert…"],
+  "9a62e82de1c4bf6a": [["plugin"], " aktualisieren"],
+  "c309a300704f2923": [["plugin"], " wird installiert…"],
+  "e1a37fa731a327ec": [["source"], " entfernt"],
+  "bcb5ac4b898ec2c4": "Außerhalb von T3 Code festgelegt",
+  "20c0c20893884858": [["source"], " wird geprüft…"],
+  "86ba1d21ae6fd881": ["Erneut versuchen: ", ["source"]],
+  "9b66d546e7aa8454": [["name"], " testen"],
+  "4fea3739a53a651a": [["plugin"], " aktiviert"],
+  "34c56b92a49c5e80": [["plugin"], " deaktiviert"],
+  "40a5e32cb34e21b2": [["plugin"], " deinstalliert"],
+  "d33fa58188bac5cb": "Änderung an Plugins rückgängig gemacht",
+  "fb2acb50633df0cd": "Für Konten verfügbar"
 }
