@@ -345,7 +345,11 @@ const ui = ({ page, client }: Launch) => {
     button,
     open: async (threadId: ThreadId) => {
       await page.goto(`t3code://app/#/${client.environmentId}/${threadId}`);
-      await editor.waitFor({ state: "visible" });
+      // The composer stays mounted between threads, so wait for this thread's own.
+      await page
+        .locator(`[data-chat-thread-key="${client.environmentId}:${threadId}"]`)
+        .getByTestId("composer-editor")
+        .waitFor();
     },
     send: async (text: string, action: "Submit message" | "Steer message") => {
       await editor.fill(text);
@@ -552,6 +556,7 @@ const converse = async (app: Launch, indexHelper: string) => {
   const view = ui(app);
   const { page, client } = app;
   const index = page.getByTestId("federated-index");
+  const insertDraft = view.button("Insert fixture draft");
   enter("loading the installed plugins");
   await waitFor(async () => {
     const { featurePlugins } = await Effect.runPromise(client.rpc[WS_METHODS.serverGetConfig]({}));
@@ -565,7 +570,7 @@ const converse = async (app: Launch, indexHelper: string) => {
   await view.open(threads.decline);
   await waitFor(async () => {
     await page.reload();
-    return index.waitFor({ timeout: 10_000 }).then(
+    return Promise.all([index, insertDraft].map((item) => item.waitFor({ timeout: 10_000 }))).then(
       () => true,
       () => undefined,
     );
@@ -586,7 +591,7 @@ const converse = async (app: Launch, indexHelper: string) => {
         return view.editor.textContent();
       },
       insertDraft: async (expected) => {
-        await view.button("Insert fixture draft").click();
+        await insertDraft.click();
         await waitFor(async () =>
           (await view.editor.textContent()) === expected ? true : undefined,
         );
