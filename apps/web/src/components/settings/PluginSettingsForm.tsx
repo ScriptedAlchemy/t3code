@@ -494,7 +494,10 @@ function RowForm({
   const sources = useSecretSources(environmentId);
   // Only what the user changed, so an untouched secret is not sent back.
   const [draft, setDraft] = useState<Readonly<Record<string, PluginSettingsInputValue>>>({});
-  const [secretsReady, setSecretsReady] = useState(true);
+  const [secretValidity, setSecretValidity] = useState<Readonly<Record<string, boolean>>>({});
+  const secretsReady = Object.values(secretValidity).every(Boolean);
+  const validateSecret = (key: string, valid: boolean) =>
+    setSecretValidity((current) => ({ ...current, [key]: valid }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const values = { ...row?.values, ...draft };
@@ -559,7 +562,9 @@ function RowForm({
                 ) : entry.type === "secret" ? (
                   <>
                     <SecretSourceInput
+                      key={value === null ? "removed" : "active"}
                       id={id}
+                      disabled={value === null}
                       environmentId={environmentId}
                       sources={sources}
                       aria-label={entry.label}
@@ -569,7 +574,7 @@ function RowForm({
                         isSecretReference(value) ? value : typeof value === "string" ? value : ""
                       }
                       onChange={(event) => set(entry.key, event.currentTarget.value)}
-                      onValidityChange={setSecretsReady}
+                      onValidityChange={(valid) => validateSecret(entry.key, valid)}
                       onSecretChange={(secret) => set(entry.key, secret ?? "")}
                     />
                     {!entry.required && hasSavedSecret(row?.values[entry.key]) ? (
@@ -578,7 +583,11 @@ function RowForm({
                         size="xs"
                         variant="ghost-muted"
                         className="w-fit"
-                        onClick={() => (value === null ? reset(entry.key) : set(entry.key, null))}
+                        onClick={() => {
+                          validateSecret(entry.key, true);
+                          if (value === null) reset(entry.key);
+                          else set(entry.key, null);
+                        }}
                       >
                         {value === null ? gt`Keep the saved value` : gt`Remove the saved value`}
                       </Button>
