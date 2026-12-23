@@ -4,6 +4,7 @@ import { vi } from "vite-plus/test";
 import {
   CommandId,
   EventId,
+  MessageId,
   type OrchestrationV2Run,
   type RunId,
   ThreadId,
@@ -39,8 +40,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 type ProviderOptions = NonNullable<Parameters<typeof makeControlledProvider>[1]>;
@@ -133,7 +136,9 @@ const setup = Effect.fn("ThreadPolicyStop.setup")(function* (
     ).pipe(
       Effect.andThen(effect),
       Effect.provide(
-        layerRuntime("policy-stop", undefined, provider.layer, path.join(root, "state.sqlite")),
+        layerRuntime("policy-stop", undefined, provider.layer, path.join(root, "state.sqlite"), {
+          continueThreadsAfterServerUpdate: true,
+        }),
       ),
       Effect.scoped,
     );
@@ -162,21 +167,25 @@ const setup = Effect.fn("ThreadPolicyStop.setup")(function* (
     yield* awaitProviderTurn(work.child, work.childRun);
     return work;
   });
+  const recovery = ProviderRuntimeRecovery.layer.pipe(
+    Layer.provide(
+      Layer.merge(
+        IdAllocator.layer,
+        ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+      ),
+    ),
+    Layer.provide(SecureRandom.layerWebCrypto),
+  );
+  const prepare = ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use(
+    (service) => service.prepareForShutdown,
+  ).pipe(Effect.provide(recovery));
   const recover = Effect.gen(function* () {
-    const settings = ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true });
     yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
       service.reconcile("startup"),
-    ).pipe(
-      Effect.provide(
-        ProviderRuntimeRecovery.layer.pipe(
-          Layer.provide(Layer.merge(IdAllocator.layer, settings)),
-          Layer.provide(SecureRandom.layerWebCrypto),
-        ),
-      ),
-    );
+    ).pipe(Effect.provide(recovery));
     yield* (yield* Orchestrator.OrchestratorV2).recoverDelegatedTasks;
   });
-  return { begin, beginRunning, launch, provider, recover, starts };
+  return { begin, beginRunning, launch, prepare, provider, recover, starts };
 });
 const scenario = <A, E, R>(body: Effect.Effect<A, E, R>) =>
   body.pipe(Effect.provide(NodeServices.layer), Effect.scoped);
@@ -581,6 +590,8 @@ it.effect("a message being sent while Stop is pressed keeps its turn and is deli
             );
           const sending = yield* Effect.forkChild(orchestrator.dispatch(message));
           yield* Deferred.await(planned);
+          const locks = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+          assert.include(yield* locks.activeKeys, parent);
           // The message holds the parent's lock too, so Stop comes wholly after it.
           const stopping = yield* Effect.forkChild(stop(parent));
           yield* Deferred.succeed(commit, undefined);
@@ -1143,4 +1154,263 @@ it.effect(
         );
       }),
     ),
+);
+
+const declined: ProviderOptions["onSteer"] = ({ providerThread, providerTurnId }) =>
+  Effect.fail(
+    new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+      driver: providerThread.driver,
+      providerThreadId: providerThread.id,
+      providerTurnId,
+    }),
+  );
+
+it.effect("Stop spares and names a declined message running as the next turn", () =>
+  scenario(
+    Effect.gen(function* () {
+      const { beginRunning, launch, provider } = yield* setup({
+        supportsExact: false,
+        onSteer: declined,
+      });
+      yield* launch(
+        Effect.gen(function* () {
+          const { child, childRun, parent, title } = yield* beginRunning;
+          yield* (yield* Orchestrator.OrchestratorV2).dispatch(
+            steer(child, childRun, "declined", "Also check this"),
+          );
+          yield* drain;
+          yield* complete(provider, child, childRun);
+          yield* settle;
+          const mine = (yield* read(child)).runs.find((run) => run.id !== childRun)!;
+          yield* awaitProviderTurn(child, mine.id);
+          yield* stop(parent);
+          yield* settle;
+          assert.strictEqual((yield* runOf(child, mine.id)).status, "running");
+          assert.deepEqual((yield* reported(parent, child)).parent, [personal(title)]);
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect.each(["before", "after"] as const)(
+  "Stop %s two restarts leaves the user's turn running and named until completion",
+  (when) =>
+    scenario(
+      Effect.gen(function* () {
+        const { beginRunning, launch, prepare, provider, recover } = yield* setup({
+          supportsExact: false,
+          onSteer: () => Effect.void,
+        });
+        const { parent, child, childRun, title } = yield* launch(
+          Effect.gen(function* () {
+            const work = yield* beginRunning;
+            yield* (yield* Orchestrator.OrchestratorV2).dispatch(
+              steer(work.child, work.childRun, "restart", "Also check this"),
+            );
+            yield* settle;
+            if (when === "before") {
+              yield* stop(work.parent);
+              yield* settle;
+            }
+            yield* prepare;
+            return work;
+          }),
+        );
+        let previous = childRun;
+        for (const last of [false, true]) {
+          yield* TestClock.adjust("1 minute");
+          previous = yield* launch(
+            Effect.gen(function* () {
+              yield* recover;
+              yield* settle;
+              const live = (yield* read(child)).runs.find((run) => run.status === "running");
+              assert.isDefined(live);
+              assert.strictEqual(live.restartContinuationOfRunId, previous);
+              if (!last) {
+                yield* prepare;
+                return live.id;
+              }
+              if (when === "after") {
+                yield* stop(parent);
+                yield* settle;
+              }
+              assert.strictEqual((yield* runOf(child, live.id)).status, "running");
+              assert.include((yield* reported(parent, child)).parent, personal(title));
+              yield* complete(provider, child, live.id);
+              yield* settle;
+              assert.include((yield* reported(parent, child)).parent, ended(title));
+              return live.id;
+            }),
+          );
+        }
+      }),
+    ),
+);
+
+it.effect.each(["queued", "sent afterwards"] as const)(
+  "Stop names the user's own turn in a policy child until it ends (%s)",
+  (when) =>
+    scenario(
+      Effect.gen(function* () {
+        const { beginRunning, launch, provider } = yield* setup({ supportsExact: false });
+        yield* launch(
+          Effect.gen(function* () {
+            const { child, childRun, parent, title } = yield* beginRunning;
+            const message = send(child, "policy-stop:own", "My own question");
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            if (when === "queued") yield* orchestrator.dispatch(message);
+            yield* complete(provider, child, childRun);
+            yield* settle;
+            if (when === "sent afterwards") yield* orchestrator.dispatch(message);
+            yield* drain;
+            const mine = (yield* read(child)).runs.find(
+              (run) => run.userMessageId === message.messageId,
+            )!;
+            yield* awaitProviderTurn(child, mine.id);
+            yield* stop(parent);
+            yield* settle;
+            assert.strictEqual((yield* runOf(child, mine.id)).status, "running");
+            assert.deepEqual((yield* reported(parent, child)).parent, [personal(title)]);
+            yield* complete(provider, child, mine.id);
+            yield* settle;
+            assert.deepEqual((yield* reported(parent, child)).parent, [ended(title)]);
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect("Stop leaves a grandchild the user wrote in and names it on its parent", () =>
+  scenario(
+    Effect.gen(function* () {
+      const { beginRunning, launch, provider } = yield* setup({
+        supportsExact: false,
+        onSteer: () => Effect.void,
+      });
+      yield* launch(
+        Effect.gen(function* () {
+          const { child, childRun, parent } = yield* beginRunning;
+          const { thread, run } = yield* delegate(child, childRun);
+          const { title } = (yield* read(thread)).thread;
+          yield* (yield* Orchestrator.OrchestratorV2).dispatch(
+            steer(thread, run, "grandchild", "Check this too"),
+          );
+          yield* drain;
+          yield* stop(parent);
+          yield* settle;
+          assert.strictEqual((yield* runOf(child, childRun)).status, "interrupted");
+          assert.strictEqual((yield* runOf(thread, run)).status, "running");
+          assert.include((yield* reported(child, thread)).parent, personal(title));
+          yield* complete(provider, thread, run);
+          yield* settle;
+          assert.include((yield* reported(child, thread)).parent, ended(title));
+          assert.lengthOf((yield* read(child)).runs, 1);
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("cleanup rechecks who wrote in a captured policy turn before interrupting it", () =>
+  scenario(
+    Effect.gen(function* () {
+      const { beginRunning, launch } = yield* setup({ supportsExact: false });
+      yield* launch(
+        Effect.gen(function* () {
+          const { parent, child, childRun, title } = yield* beginRunning;
+          yield* stop(parent);
+          // Replay a stored Stop whose capture predates the user's message.
+          const now = yield* DateTime.now;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("policy-stop:replayed"),
+                type: "message.updated",
+                threadId: child,
+                runId: childRun,
+                occurredAt: now,
+                payload: {
+                  id: MessageId.make("policy-stop:personal"),
+                  threadId: child,
+                  runId: childRun,
+                  nodeId: null,
+                  role: "user",
+                  createdBy: "user",
+                  creationSource: "web",
+                  text: "I still need this",
+                  attachments: [],
+                  streaming: false,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+          yield* settle;
+          assert.strictEqual((yield* runOf(child, childRun)).status, "running");
+          assert.deepEqual((yield* reported(parent, child)).parent, [personal(title)]);
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("a turn ending during the notice write leaves no stale running notice", () =>
+  scenario(
+    Effect.gen(function* () {
+      const { beginRunning, launch, provider } = yield* setup({
+        supportsExact: false,
+        onSteer: () => Effect.void,
+      });
+      yield* launch(
+        Effect.gen(function* () {
+          const { parent, child, childRun, title } = yield* beginRunning;
+          yield* (yield* Orchestrator.OrchestratorV2).dispatch(
+            steer(child, childRun, "ending", "Also check this"),
+          );
+          yield* drain;
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const reading = yield* Deferred.make<void>();
+          const resume = yield* Deferred.make<void>();
+          const get = store.getTurnItem;
+          using _pause = vi.spyOn(store, "getTurnItem").mockImplementation((input) =>
+            get(input).pipe(
+              Effect.tap(() =>
+                Effect.gen(function* () {
+                  if (
+                    input.itemId !== `turn-item:left-by-stop:${child}` ||
+                    (yield* Deferred.isDone(reading))
+                  )
+                    return;
+                  yield* Deferred.succeed(reading, undefined);
+                  yield* Deferred.await(resume);
+                }),
+              ),
+            ),
+          );
+          yield* stop(parent);
+          const draining = yield* Effect.forkChild(drain);
+          yield* Deferred.await(reading);
+          yield* provider.finish(childRun, "completed");
+          yield* awaitRun(child, (run) => run.id === childRun && run.status === "completed");
+          yield* (yield* EventSink.EventSinkV2)
+            .stream({ threadId: parent, afterSequence: 0, eventType: "subagent.updated" })
+            .pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "subagent.updated" &&
+                  event.payload.childThreadId === child &&
+                  event.payload.result !== null,
+              ),
+              Stream.runHead,
+            );
+          yield* Deferred.succeed(resume, undefined);
+          yield* Fiber.join(draining);
+          yield* settle;
+          assert.notInclude((yield* reported(parent, child)).parent, personal(title));
+        }),
+      );
+    }),
+  ),
 );

@@ -66,7 +66,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { policyChildRuns } from "./PolicyChildRuns.ts";
+import { personalRunIds, policyChildRuns } from "./PolicyChildRuns.ts";
 import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -1491,6 +1491,7 @@ const layerBase: Layer.Layer<
       const policyWork: Array<PolicyWorkStopTarget> = [];
       const stopSources = new Map<RunId, OrchestrationV2Run>();
       const policySources = new Set<RunId>();
+      const policyDescendantTaskIds = new Set<NodeId>();
       const pendingChildSources = new Set<RunId>();
       const visited = new Map<ThreadId, Set<RunId> | null>();
       const capturedRuns = new Set<RunId>();
@@ -1606,9 +1607,12 @@ const layerBase: Layer.Layer<
           if (task.origin !== "app_owned") continue;
           if (task.policyOwnership === undefined) {
             if (task.childThreadId !== null && policyChildren.has(task.childThreadId)) continue;
-            taskIds.add(task.id);
-            if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
-            continue;
+            if (runIds === undefined || task.childThreadId === null) {
+              taskIds.add(task.id);
+              if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
+              continue;
+            }
+            policyDescendantTaskIds.add(task.id);
           }
           if (task.childThreadId === null || task.runId === null) continue;
           const child = yield* projectionStore.findThread(task.childThreadId);
@@ -1618,9 +1622,10 @@ const layerBase: Layer.Layer<
             ["runs", "messages"],
             { messageRoles: ["user"] },
           );
-          const taskRuns = policyChildRuns(records, task.id);
+          const taskRuns = policyChildRuns(records, task);
+          const personal = personalRunIds(records);
           // A turn a person wrote in keeps running, with everything it started.
-          const owned = taskRuns.flatMap(({ run, personal }) => (personal ? [] : [run]));
+          const owned = taskRuns.filter((run) => !personal.has(run.id));
           for (const run of owned) policySources.add(run.id);
           for (const run of owned) {
             if (
@@ -1657,7 +1662,7 @@ const layerBase: Layer.Layer<
             threads.push({
               threadId: task.childThreadId,
               lastRunOrdinal: Math.max(0, ...records.runs.map((run) => run.ordinal)),
-              runs: taskRuns.map(({ run }) => ({ runId: run.id, attemptId: run.activeAttemptId })),
+              runs: records.runs.map((run) => ({ runId: run.id, attemptId: run.activeAttemptId })),
             });
           }
         }
@@ -1667,6 +1672,9 @@ const layerBase: Layer.Layer<
           taskIds: [...taskIds],
           threads,
           policyWork,
+          ...(policyDescendantTaskIds.size === 0
+            ? {}
+            : { policyDescendantTaskIds: [...policyDescendantTaskIds] }),
           ...(pendingChildSources.size === 0
             ? {}
             : { pendingChildSources: [...pendingChildSources] }),

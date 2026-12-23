@@ -237,7 +237,7 @@ import {
   type DelegatedStopScope,
   type PolicyWorkStopTarget,
 } from "./PolicyWorkStop.ts";
-import { policyChildRuns } from "./PolicyChildRuns.ts";
+import { personalRunIds, policyChildRuns } from "./PolicyChildRuns.ts";
 import { childNeedsStop } from "./DelegatedChildStop.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -16466,8 +16466,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const { child, tasks } = yield* readPolicyTasks(command.threadId).pipe(
         mapDispatchError(command),
       );
-      const task = tasks.find(({ id }) =>
-        policyChildRuns(child, id).some((r) => r.run.id === run.id),
+      const task = tasks.find((candidate) =>
+        policyChildRuns(child, candidate).some((r) => r.id === run.id),
       );
       if (task !== undefined)
         for (const event of yield* leftByStopNotice(
@@ -16492,7 +16492,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
-  /** A child's runs and messages, and the tasks for which its parent's plugin uses it. */
+  /** A child's runs, messages and local delegations, including later turns in the same thread. */
   const readPolicyTasks = Effect.fnUntraced(function* (childThreadId: ThreadId) {
     const child = yield* projectionStore.getThreadRecords(childThreadId, ["runs", "messages"], {
       messageRoles: ["user"],
@@ -16502,7 +16502,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parentThreadId === null
         ? []
         : (yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"])).subagents.filter(
-            (task) => task.childThreadId === childThreadId && task.policyOwnership !== undefined,
+            (task) => task.childThreadId === childThreadId && task.origin === "app_owned",
           );
     return { child, tasks };
   });
@@ -18918,10 +18918,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             } satisfies OrchestrationV2ContextHandoff)
           : undefined;
 
-      const leftByStop =
-        task.policyOwnership === undefined
-          ? []
-          : yield* leftByStopNotice(childControls.thread, parentThreadId, "ended", now);
+      const leftByStop = hasLiveRun(childControls)
+        ? []
+        : yield* leftByStopNotice(childControls.thread, parentThreadId, "ended", now);
       const completionEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
         ...leftByStop,
         {
@@ -22470,12 +22469,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               return;
             const { child: childRecords } = yield* readPolicyTasks(target.childThreadId);
             // stopPolicyChildRuns tells the parent about a turn a person wrote in.
-            if (
-              policyChildRuns(childRecords, target.policyWork.taskId).some(
-                (owned) => owned.run.id === run.id && owned.personal,
-              )
-            )
-              return;
+            if (personalRunIds(childRecords).has(run.id)) return;
             const commandId = CommandId.make(`${input.commandId}${POLICY_STOP}${run.id}`);
             const requestId = TurnItemId.make(`turn-item:policy-interrupt:${commandId}`);
             const existing = yield* projectionStore.getTurnItem({
@@ -22647,9 +22641,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   )(
     function* (input) {
       const { threadId } = input;
-      const captured = (yield* acceptedStopScope(input))?.threads.find(
-        (entry) => entry.threadId === threadId,
-      );
+      const scope = yield* acceptedStopScope(input);
+      const captured = scope?.threads.find((entry) => entry.threadId === threadId);
       if (captured === undefined || threadId === input.stopThreadId) return;
       yield* KeyedLock.withLockWithin(
         threadDispatch,
@@ -22657,7 +22650,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         input.lockWaitMs,
         Effect.gen(function* () {
           const { child, tasks } = yield* readPolicyTasks(threadId);
-          for (const task of tasks) {
+          const scoped = tasks.filter(
+            (task) =>
+              task.policyOwnership !== undefined ||
+              scope?.policyDescendantTaskIds?.includes(task.id),
+          );
+          if (scoped.length === 0) return;
+          const personal = personalRunIds(child);
+          // A person's own turn may have its own task, or no task at all.
+          const live = child.runs.find(
+            (run) =>
+              personal.has(run.id) &&
+              hasLiveRun({ runs: [run] }) &&
+              captured.runs.some((entry) => entry.runId === run.id),
+          );
+          if (live !== undefined) {
+            const notice = yield* leftByStopNotice(
+              child.thread,
+              scoped[0]!.threadId,
+              "personal",
+              yield* DateTime.now,
+            );
+            const { committed } = yield* eventSink.writeIfRunCurrent({
+              threadId,
+              runId: live.id,
+              activeAttemptId: live.activeAttemptId,
+              expectedStatus: live.status,
+              events: yield* Effect.forEach(notice, (event) => makeSystemEvent(event)),
+            });
+            if (!committed) return yield* new ThreadPolicyRefusal({ threadId, reason: "busy" });
+          }
+          for (const task of scoped) {
             // Below the stopped thread, only tasks of a turn that Stop reached end with it.
             if (
               task.threadId !== input.stopThreadId &&
@@ -22665,18 +22688,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 !(yield* projectionStore.hasRunInterruptRequest(task.threadId, task.runId)))
             )
               continue;
-            for (const { run, personal } of policyChildRuns(child, task.id)) {
+            for (const run of policyChildRuns(child, task)) {
+              if (personal.has(run.id)) continue;
               const before = captured.runs.find((entry) => entry.runId === run.id);
               const live = hasLiveRun({ runs: [run] });
               if (before === undefined || (!live && run.status !== "queued")) continue;
               const now = yield* DateTime.now;
-              if (personal) {
-                if (!live) continue;
-                yield* writeSystemEvents(
-                  yield* leftByStopNotice(child.thread, task.threadId, "personal", now),
-                );
-                continue;
-              }
               // stopPolicyOwnedWork has this one.
               if (run.policyWork !== undefined && before.attemptId === run.activeAttemptId)
                 continue;
