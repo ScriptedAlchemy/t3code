@@ -2054,7 +2054,7 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:change-plugins",
       tag: WS_METHODS.serverChangePlugins,
       onSuccess: ({ environmentId, input }, registry) =>
-        input.action === "previewRegistry"
+        input.action === "previewRegistry" || input.action === "previewRollback"
           ? Effect.void
           : rereadPluginCatalog(registry, environmentId),
     }),

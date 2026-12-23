@@ -8,7 +8,6 @@ import { featureKey, unloadedFeaturesAtom } from "../../federation/unloadedFeatu
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { toastManager } from "../ui/toast";
 import { useCommandResult } from "./pluginCatalog";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -82,9 +81,11 @@ export function FeatureStartupSection({
   environmentId,
   catalog,
   pluginId,
+  onError,
 }: {
   readonly environmentId: EnvironmentId;
   readonly catalog: PluginCatalog;
+  readonly onError: (title: string, message: string) => void;
   /** Only this plugin, on its own page. */
   readonly pluginId?: string;
 }) {
@@ -119,12 +120,7 @@ export function FeatureStartupSection({
       await manage({ environmentId, input: { action: "retry", pluginId: id } }),
     );
     setBusy(false);
-    if (!result.ok)
-      toastManager.add({
-        type: "error",
-        title: gt`Could not start the plugin.`,
-        description: result.message,
-      });
+    if (!result.ok) onError(gt`Could not start the plugin.`, result.message);
   };
   return (
     <SettingsSection id="plugins-startup" title={gt`Needs attention`}>
