@@ -791,8 +791,8 @@ export const layer: Layer.Layer<
       ),
       steer: Effect.fn("ProviderTurnControlService.steer")(
         function* (input) {
-          const updateSteer = (signal: "offer" | "refused" | "unknown") =>
-            eventSink.updateSteer({ ...input, signal }).pipe(
+          const updateSteer = (transition: EventSink.SteerTransition) =>
+            eventSink.updateSteer({ ...input, ...transition }).pipe(
               // Retry the database write only. A worker retry sees the committed offer and
               // cannot send a second copy if the write failed persistently.
               Effect.retry({ times: 2 }),
@@ -846,7 +846,7 @@ export const layer: Layer.Layer<
             ).pipe(Effect.provideService(ProjectKnowledge.ProjectKnowledge, knowledge));
             if (state.sentThisAttempt) return;
             if (state.uncertain) {
-              yield* updateSteer("unknown");
+              yield* updateSteer({ signal: "unknown" });
               return;
             }
           }
@@ -1041,7 +1041,7 @@ export const layer: Layer.Layer<
             );
             if (state.sentThisAttempt) return;
             if (state.uncertain) {
-              yield* updateSteer("unknown");
+              yield* updateSteer({ signal: "unknown" });
               return;
             }
             text = state.sent
@@ -1085,7 +1085,14 @@ export const layer: Layer.Layer<
             pluginContext: string,
           ) {
             yield* authorizeSteer;
-            if (userSteer && !(yield* updateSteer("offer"))) return;
+            if (
+              userSteer &&
+              !(yield* updateSteer({
+                signal: "offer",
+                attemptId: loaded.providerTurn.runAttemptId,
+              }))
+            )
+              return;
             return yield* session.steerTurn({
               threadId: input.threadId,
               runId: run.id,
@@ -1155,7 +1162,7 @@ export const layer: Layer.Layer<
                 yield* knowledgeDelivery?.settle(unsent ? "failed" : "uncertain") ?? Effect.void;
                 // Child results and other wakes are offered until read, so those may repeat.
                 if (userSteer) {
-                  if (unsent) yield* updateSteer("refused");
+                  if (unsent) yield* updateSteer({ signal: "refused" });
                   else {
                     // A transport can still deliver a read event after an unclassified error.
                     // Leave the offer claimed until that receipt or the run's end. Never retry it.
@@ -1163,7 +1170,7 @@ export const layer: Layer.Layer<
                       Predicate.isTagged(cause, "ProviderAdapterSteerRunError") &&
                       cause.deliveryUnknown === true
                     )
-                      yield* updateSteer("unknown");
+                      yield* updateSteer({ signal: "unknown" });
                     return "unconfirmed" as const;
                   }
                 }

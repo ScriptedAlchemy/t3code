@@ -63,6 +63,7 @@ import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimi
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 
+import { isActiveRun } from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
@@ -179,14 +180,19 @@ export type EffectCancellation = Omit<
   "threadId"
 >;
 
+export type SteerTransition =
+  | { readonly signal: "offer"; readonly attemptId: RunAttemptId | null }
+  | { readonly signal: Exclude<SteerSignal, "offer"> };
+
 export interface EventSinkV2Shape {
   /** Only a committed offer permits the adapter call. */
-  readonly updateSteer: (input: {
-    readonly threadId: ThreadId;
-    readonly messageId: MessageId;
-    readonly providerTurnId: OrchestrationV2TurnItem["providerTurnId"];
-    readonly signal: SteerSignal;
-  }) => Effect.Effect<boolean, EventSinkV2Error>;
+  readonly updateSteer: (
+    input: {
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+      readonly providerTurnId: OrchestrationV2TurnItem["providerTurnId"];
+    } & SteerTransition,
+  ) => Effect.Effect<boolean, EventSinkV2Error>;
   /**
    * Cancels a thread's unsettled steers after their server process ended. One that was never
    * attempted runs next; one that may have arrived is reported instead.
@@ -1190,14 +1196,22 @@ const layerBase: Layer.Layer<
 
     const steerEvents = Effect.fnUntraced(function* (
       item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
-      signal: SteerSignal,
+      transition: SteerTransition,
     ) {
       if (item.runId === null) return [];
+      const { signal } = transition;
       const { runId, threadId } = item;
       const now = yield* DateTime.now;
       const updates = steerUpdates(item, signal, now);
       if (updates.length === 0) return [];
       const run = yield* projectionStore.getRun(threadId, runId);
+      // Preparation can outlive the turn. Once its end can queue a waiting message,
+      // an old worker must no longer be able to claim that same message.
+      if (
+        transition.signal === "offer" &&
+        (!run || !isActiveRun(run) || run.activeAttemptId !== transition.attemptId)
+      )
+        return [];
       return yield* Effect.forEach(updates, (payload) =>
         Effect.gen(function* () {
           return {
@@ -1234,7 +1248,7 @@ const layerBase: Layer.Layer<
           )
             return;
           const decision = decideSteer(item, signal);
-          const events = yield* normalizeEvents(yield* steerEvents(item, signal));
+          const events = yield* normalizeEvents(yield* steerEvents(item, input));
           const storedEvents = events.length === 0 ? [] : yield* eventStore.append({ events });
           const outcomes = yield* applyStoredEvents(storedEvents);
           return { decision, storedEvents, outcomes };
@@ -1245,7 +1259,7 @@ const layerBase: Layer.Layer<
             : publishStoredEvents(result.storedEvents, result.outcomes),
         "background",
       );
-      return result?.decision === "offer";
+      return result?.decision === "offer" && result.storedEvents.length > 0;
     });
 
     const closeSteers = Effect.fnUntraced(function* (
@@ -1260,7 +1274,7 @@ const layerBase: Layer.Layer<
       });
       const events: Array<OrchestrationV2DomainEvent> = [];
       for (const item of turnItems) {
-        if (item.type === "user_message") events.push(...(yield* steerEvents(item, signal)));
+        if (item.type === "user_message") events.push(...(yield* steerEvents(item, { signal })));
       }
       return events;
     });

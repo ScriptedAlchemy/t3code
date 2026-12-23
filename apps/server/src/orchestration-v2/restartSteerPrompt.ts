@@ -62,6 +62,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
         providerTurnId: item.providerTurnId,
         messageId: item.messageId,
         signal: "offer",
+        attemptId: attempt.id,
       }),
     );
     const promptMessages = [...carriedSteers, providerMessage];

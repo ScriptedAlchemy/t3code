@@ -3,6 +3,7 @@
 // for the first and last retry. A crash can occur between any two actions, including during Stop.
 // Turn one switch off at a time to check that its counterexample is reachable.
 const CLAIM_BEFORE_SEND: boolean = true;
+const RECHECK_ACTIVE_ATTEMPT: boolean = true;
 const REQUIRE_UNSENT_PROOF: boolean = true;
 const REQUIRE_READ_RECEIPT: boolean = true;
 const PROTECT_TURN_END: boolean = true;
@@ -173,6 +174,13 @@ export function restartOrQuit() {
   if (run !== "archived") run = "ended";
   recover(0);
   recover(1);
+}
+
+// A worker finished preparing the original offer after the turn ended. The queue
+// already owns the message when this stale worker tries to commit its claim.
+export function staleOffer(i: 0 | 1) {
+  if (RECHECK_ACTIVE_ATTEMPT || run !== "ended" || item[i] !== "next" || attempts[i] !== 0) return;
+  copy[i] = "held";
 }
 
 export function startNext(i: 0 | 1) {

@@ -16,6 +16,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RuntimeRequestId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ThreadId,
@@ -1912,6 +1913,17 @@ it.effect.each(
       );
       assert.isDefined(current);
       if (current.type !== "user_message") return assert.fail("missing steer");
+      if (phase === "waiting") {
+        // A worker can finish preparation after another attempt took over the run.
+        const stale = {
+          threadId,
+          messageId,
+          providerTurnId: current.providerTurnId,
+          signal: "offer" as const,
+          attemptId: RunAttemptId.make("retired"),
+        };
+        assert.isFalse(yield* (yield* EventSink.EventSinkV2).updateSteer(stale));
+      }
       // Test the whole signal table against the actual item saved by the fake provider.
       // Extending the protocol must also extend this table.
       const closed = phase === "read" || phase === "lost" || phase === "queued";
