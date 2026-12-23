@@ -116,11 +116,12 @@ it.effect("refuses a stale feature task immediately before sending a model reque
       Effect.provide(layer({ apiKey: "secret" })),
     );
     const rejected = new TextGenerationError({ operation: "generateFeature", detail: "stale" });
-    const run = yield* generators.featureRunner(ID, { admit: Effect.fail(rejected) });
-    const failure = yield* run!({ ...request, operation: "generateFeature" }).pipe(
-      Effect.provideService(FetchHttpClient.Fetch, upstream),
-      Effect.flip,
-    );
+    const run = yield* generators.featureRunner(ID);
+    const failure = yield* run!({
+      ...request,
+      operation: "generateFeature",
+      beforeDispatch: Effect.fail(rejected),
+    }).pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip);
     expect(failure).toBe(rejected);
     expect(upstream).not.toHaveBeenCalled();
   }),
@@ -138,7 +139,7 @@ it.effect("decodes a feature's whole JSON reply, never one element of an array",
     const generators = yield* TextGenerators.TextGenerators.pipe(
       Effect.provide(layer({ apiKey: "secret" })),
     );
-    const run = yield* generators.featureRunner(ID, { admit: Effect.void });
+    const run = yield* generators.featureRunner(ID);
     const generate = (outputSchema: Schema.Codec<unknown, unknown>, content: string) => {
       upstream.mockResolvedValueOnce(Response.json({ choices: [{ message: { content } }] }));
       return run!({ ...request, operation: "generateFeature", outputSchema }).pipe(
