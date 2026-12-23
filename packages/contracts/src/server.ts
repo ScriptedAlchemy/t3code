@@ -1214,6 +1214,12 @@ export const ServerConfig = Schema.Struct({
   featurePlugins: Schema.optionalKey(ForwardCompatibleArray(ServerFeaturePlugin)),
   /** The kind a default of `"distribution"` selects; absent when the distribution declares none. */
   distributionThreadPolicyDefault: Schema.optionalKey(ThreadKindIdentity),
+  /**
+   * Whether a new thread can use the distribution's default now; false when none is declared.
+   * Omitted while its plugin is starting. An older server always omits it, so an absent default
+   * then means unknown.
+   */
+  distributionThreadPolicyDefaultAvailable: Schema.optionalKey(Schema.Boolean),
   /** Present when this server hosts scoped plugin preview sessions the caller may read. */
   pluginPreviews: Schema.optionalKey(Schema.Boolean),
   availableEditors: ForwardCompatibleArray(EditorId),
@@ -1687,6 +1693,8 @@ export const FeatureCompanionManagementInput = Schema.Union([
   /** Send only to hosts whose status says canUninstall. */
   Schema.Struct({ action: Schema.Literal("uninstall"), pluginId: FeaturePluginId }),
   Schema.Struct({ action: Schema.Literal("rollback") }),
+  /** Starts a plugin again. Only for one whose catalog entry says `startup.canRetry`. */
+  Schema.Struct({ action: Schema.Literal("retry"), pluginId: FeaturePluginId }),
 ]);
 export type FeatureCompanionManagementInput = typeof FeatureCompanionManagementInput.Type;
 
@@ -1802,6 +1810,15 @@ export const ServerSelfUpdateProgressEvent = Schema.Union([
   }),
 ]);
 export type ServerSelfUpdateProgressEvent = typeof ServerSelfUpdateProgressEvent.Type;
+
+export class ServerRestartError extends Schema.TaggedError<ServerRestartError>()(
+  "ServerRestartError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
 
 export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateError>()(
   "ServerSelfUpdateError",

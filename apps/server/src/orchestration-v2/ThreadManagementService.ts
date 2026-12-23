@@ -49,7 +49,6 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -72,6 +71,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
+import { childNeedsStop } from "./DelegatedChildStop.ts";
 import type { DelegatedStopScope } from "./PolicyWorkStop.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -114,6 +114,10 @@ export function withCreationProvenance(
         workflowRun: _workflowRun,
         ...rest
       } = command;
+      return { ...rest, ...provenance };
+    }
+    case "queued-run.edit": {
+      const { senderThreadId: _senderThreadId, linkedSender: _linkedSender, ...rest } = command;
       return { ...rest, ...provenance };
     }
     case "message.dispatch":
@@ -477,6 +481,7 @@ export interface ThreadManagementServiceShape {
   }) => Effect.Effect<OrchestrationV2GetTurnItemResult, Orchestrator.OrchestratorV2Error>;
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
   readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
+  readonly hasPendingPolicyApproval: Orchestrator.OrchestratorV2["Service"]["hasPendingPolicyApproval"];
   readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
   readonly hasUnreadSteer: Orchestrator.OrchestratorV2["Service"]["hasUnreadSteer"];
   readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
@@ -2139,58 +2144,6 @@ const make = Effect.gen(function* () {
     return { matched, unmatched: input.taskIds.filter((taskId) => !matchedIds.has(taskId)) };
   });
 
-  // Mirrors what Orchestrator's thread.stop would change; a clause missing here leaves that work running.
-  const childNeedsStop = (
-    child: ProjectionRecords<"runs" | "providerThreads" | "turnItems" | "subagents">,
-  ): boolean => {
-    if (child.thread.deletedAt !== null) return false;
-    const latestRun = child.runs.findLast((run) => run.status !== "queued");
-    const hasStoppableRun = child.runs.some(
-      (run) =>
-        run.status === "preparing" ||
-        run.status === "starting" ||
-        run.status === "running" ||
-        run.status === "queued" ||
-        run.delegatedCompletion?.delivery != null,
-    );
-    const hasPendingRecovery =
-      latestRun !== undefined &&
-      (latestRun.status === "cancelled" ||
-        (latestRun.status === "failed" &&
-          (latestRun.restartContinuationOfRunId !== undefined ||
-            child.thread.limitRecovery?.runId !== latestRun.id ||
-            child.thread.limitRecovery.autoResume !== false)));
-    const hasPendingSubagent = child.subagents.some(
-      (task) =>
-        (task.origin === "provider_native" &&
-          task.runId !== null &&
-          isOrchestrationV2WorkActive(task.status)) ||
-        (task.origin === "app_owned" &&
-          (isOrchestrationV2WorkActive(task.status) ||
-            (task.runId !== null &&
-              task.completionDelivery?.state !== "acknowledged" &&
-              task.completionDelivery?.state !== "delivered" &&
-              task.completionDelivery?.state !== "disposed"))),
-    );
-    return (
-      hasStoppableRun ||
-      hasPendingRecovery ||
-      child.thread.limitRecovery?.autoResume === true ||
-      (child.thread.pullRequests ?? []).some((link) => link.watch !== undefined) ||
-      derivePendingBackgroundWork({
-        latestRun,
-        providerThreads: child.providerThreads,
-        turnItems: child.turnItems,
-        activeProviderThreadId: child.thread.activeProviderThreadId,
-        runs: child.runs,
-      }).length > 0 ||
-      child.turnItems.some(
-        (item) => item.type === "link_request" && item.linkStatus === "pending",
-      ) ||
-      hasPendingSubagent
-    );
-  };
-
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
@@ -2298,7 +2251,11 @@ const make = Effect.gen(function* () {
       if (stoppedChildThreadIds.has(threadId)) continue;
       stoppedChildThreadIds.add(threadId);
       yield* Effect.gen(function* () {
-        let shouldStop = activeChildThreadIds.has(threadId);
+        const settled =
+          input.scope?.threads.some(
+            (entry) => entry.threadId === threadId && entry.settled === true,
+          ) === true;
+        let shouldStop = !settled && activeChildThreadIds.has(threadId);
         let hasAppOwnedChildren = true;
         if (!shouldStop) {
           const child = yield* orchestrator.getThreadRecords(
@@ -2309,7 +2266,12 @@ const make = Effect.gen(function* () {
               turnItemStatuses: ["pending", "running", "waiting"],
             },
           );
-          shouldStop = childNeedsStop(child);
+          shouldStop = settled
+            ? child.turnItems.length > 0 ||
+              child.providerThreads.some(
+                (thread) => (thread.pendingBackgroundTasks?.length ?? 0) > 0,
+              )
+            : childNeedsStop(child);
           hasAppOwnedChildren = child.subagents.some(
             (childTask) => childTask.origin === "app_owned",
           );
@@ -2431,6 +2393,7 @@ const make = Effect.gen(function* () {
       },
     ),
     getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
+    hasPendingPolicyApproval: orchestrator.hasPendingPolicyApproval,
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
     hasUnreadSteer: orchestrator.hasUnreadSteer,
     awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,

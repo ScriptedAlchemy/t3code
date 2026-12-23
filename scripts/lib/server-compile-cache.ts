@@ -18,12 +18,22 @@ export const runtimeIdentity = () =>
     NodeV8.cachedDataVersionTag(),
   ].join("-");
 
-// Node 24's portable key is CRC32 of the one-byte ESM type followed by the relative filename.
+// Node 24's portable key is CRC32 of a one-byte type (CommonJS 0, ESM 1) and the relative filename.
 // Generation verifies this against files produced by the packaged engine before shipping them.
 export const cacheKey = (active: string, filename: string) =>
-  NodeZlib.crc32(NodePath.relative(active, filename), NodeZlib.crc32(Buffer.from([1])))
+  NodeZlib.crc32(
+    NodePath.relative(active, filename),
+    NodeZlib.crc32(Buffer.from([filename.endsWith(".mjs") ? 1 : 0])),
+  )
     .toString(16)
     .padStart(8, "0");
+
+/**
+ * The folder Node uses inside a portable cache directory, known before the cache is on: once on, it
+ * cannot be turned off. Generation verifies this too.
+ */
+const portableCacheFolder = () =>
+  `${process.version}-${process.arch}-${NodeV8.cachedDataVersionTag().toString(16).padStart(8, "0")}`;
 
 export function seedPreparedCache(prepared: string, active: string, runtime: string): boolean {
   try {
@@ -47,7 +57,9 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
         typeof entry?.module !== "string" ||
         typeof entry?.file !== "string" ||
         !/^[a-f0-9]{8}$/.test(entry.file) ||
-        !/^(app|server)\.asar\/apps\/server\/dist\/[^/\\]+\.mjs$/.test(entry.module)
+        !/^(app|server)\.asar\/(apps\/server\/dist\/[^/\\]+\.mjs|node_modules\/undici\/[\w/-]+\.js)$/.test(
+          entry.module,
+        )
       )
         return false;
       const source = NodePath.join(prepared, entry.file);
@@ -129,14 +141,16 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
         } catch {}
       });
     }
-    const result = NodeModule.enableCompileCache({
-      directory,
-      portable: true,
-    });
-    const active = NodeModule.getCompileCacheDir();
-    if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED || !active) return false;
-    const seeded = seedPreparedCache(prepared, active, runtimeIdentity());
-    if (seeded) Reflect.set(globalThis, Symbol.for("t3code.preparedServerCache"), true);
+    const active = NodePath.join(directory, portableCacheFolder());
+    NodeFS.mkdirSync(active, { recursive: true });
+    if (!seedPreparedCache(prepared, active, runtimeIdentity())) {
+      // The server's own cache logic takes over in this folder.
+      Reflect.set(globalThis, Symbol.for("t3code.serverCacheDirectory"), directory);
+      return false;
+    }
+    const result = NodeModule.enableCompileCache({ directory, portable: true });
+    if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED) return false;
+    Reflect.set(globalThis, Symbol.for("t3code.preparedServerCache"), true);
     return true;
   } catch {
     return false;
@@ -164,19 +178,32 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   await import(NodeURL.pathToFileURL(NodePath.join(dist, cli)).href);
   // The CLI loads the server dynamically; importing its declarative layers does not launch them.
   await import(NodeURL.pathToFileURL(NodePath.join(dist, server)).href);
+  const modules = files
+    .filter((file) => file !== cli && file !== server && file.endsWith(".mjs"))
+    .sort()
+    .map((file) => `apps/server/dist/${file}`);
+  // Every start loads undici, and Node writes what the cache lacks while the server quits.
+  // Windows ends the server without that, and limits how many files the package may hold.
+  if (process.platform !== "win32") {
+    const require = NodeModule.createRequire(NodePath.join(dist, server));
+    require("undici");
+    const root = NodePath.join(resources, archive);
+    for (const file of Object.keys(require.cache)) {
+      const module = NodePath.relative(root, file);
+      if (module.startsWith("node_modules/undici/")) modules.push(module);
+    }
+  }
   NodeModule.flushCompileCache();
   const active = NodeModule.getCompileCacheDir()!;
-  const candidates = [
-    cli,
-    server,
-    ...files.filter((file) => file !== cli && file !== server && file.endsWith(".mjs")).sort(),
-  ];
+  if (NodePath.basename(active) !== portableCacheFolder())
+    throw new Error("Packaged engine cache folder format is unsupported");
+  const candidates = [`apps/server/dist/${cli}`, `apps/server/dist/${server}`, ...modules];
   const entries: Array<{ module: string; file: string }> = [];
-  for (const file of candidates) {
-    const key = cacheKey(active, NodePath.join(dist, file));
+  for (const module of candidates) {
+    const key = cacheKey(active, NodePath.join(resources, archive, module));
     if (!NodeFS.existsSync(NodePath.join(active, key))) continue;
     NodeFS.copyFileSync(NodePath.join(active, key), NodePath.join(prepared, key));
-    entries.push({ module: `${archive}/apps/server/dist/${file}`, file: key });
+    entries.push({ module: `${archive}/${module}`, file: key });
     if (process.platform === "win32" && entries.length === MAX_WINDOWS_CACHE_MODULES) break;
   }
   if (![cli, server].every((file) => entries.some((entry) => entry.module.endsWith(`/${file}`))))

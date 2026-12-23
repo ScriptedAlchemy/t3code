@@ -6,8 +6,6 @@ import {
   type PluginCommandResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import {
   transactionDomain,
@@ -32,6 +30,7 @@ import {
   threadWithHistory,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
+import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
 
 it.each(["default", "compact"])("recovers a notice in the %s composer", async (layout) => {
@@ -49,8 +48,8 @@ it.each(["default", "compact"])("recovers a notice in the %s composer", async (l
           format: 1,
           selectedReplacement: "t3/composer-layout/compact",
           plugins: [
-            { enabled: true, release: composerLayoutRelease() },
-            { enabled: true, release: draftActionRelease() },
+            { enabled: true, release: composerLayoutRelease },
+            { enabled: true, release: draftActionRelease },
           ],
         }
       : undefined,

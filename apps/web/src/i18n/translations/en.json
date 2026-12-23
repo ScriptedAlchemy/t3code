@@ -3385,7 +3385,8 @@
   "d4c2ae84e841347e": ["This removes ", ["count"], " grouped project entries."],
   "883dcb0264d65bf1": "Those threads and any archived threads are deleted from T3 Code. Provider sessions are kept.",
   "f8991a490732b907": "Any archived threads are deleted from T3 Code. Provider sessions are kept.",
-  "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
+  "f0f93e6377406b2d": "Any data plugins saved for this project is deleted too. Files on disk are kept.",
+  "4fa595c89e45eb46": "Any data plugins saved for this checkout is deleted too. Files on disk are kept.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
   "0e54bead1984a4c7": "This action cannot be undone.",
   "fc2ffe5f298d89fa": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T3 Code.",
@@ -3535,7 +3536,21 @@
   "0a4087a49999bc9d": "Built-in chat",
   "a7cf1b9a8ae7570b": "Start new threads as ordinary chats.",
   "e924b08b4c9577cc": "Distribution default",
-  "d491007c7a99a079": "Distribution default (not declared by this server)",
+  "245d86d821ce389b": [
+    "The distribution default cannot run on ",
+    ["environments"],
+    ". New threads that use it are refused there."
+  ],
+  "f4e0ab0625ab5237": [
+    "No distribution default is declared on ",
+    ["environments"],
+    ". New threads that use it are refused there."
+  ],
+  "c16414475330f80b": [
+    "It is not known whether a distribution default is declared on ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Starting",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " in ", ["elapsed"]],
@@ -6735,7 +6750,6 @@
   "f844c41fac2d339c": "Current",
   "69154433587763c0": "No matching actions.",
   "90c3a382ecefa0ce": "No matching commands, projects, or threads.",
-  "7d5e182467672d61": "Extensions",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Light",
   "cfa1cbe98de1978a": "Dark",
@@ -15686,6 +15700,22 @@
   "e62cedcbcdbafc75": "Management key",
   "f1b3d0634ec035cb": "Label (optional)",
   "b35256ca61016104": "Add source",
+  "d1d8407452f518e1": "Paste the address of a source. Provider plugins are set outside T3 Code, so you can't install one by its address.",
+  "49ceb4a91258d657": [
+    "Paste the address of a source to list its plugins on",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", or a ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "provider.json"
+    },
+    " address to install one plugin."
+  ],
   "52814dd6f7d0a15c": "Add hub",
   "27b770d3402abfa2": "Advanced",
   "2f0c483a5aea8b35": "Artwork",
@@ -17132,42 +17162,16 @@
     ]
   ],
   "fef2638aa5e797f4": "Show full error",
-  "81f4297940e2e3fa": "Could not read feature companions.",
-  "ffc76c9049e315ab": "Could not change feature companions.",
-  "3597eb24bddf2376": [
-    "Uninstall ",
-    ["pluginId"],
-    " from ",
-    ["environmentLabel"],
-    "? Its files are deleted and rollback cannot restore it. Saved feature data stays."
-  ],
+  "8d86bf7e3a5a6ff7": ["Reload to use ", ["plugin"]],
+  "5a169f3764261c22": ["Try again: ", ["plugin"]],
+  "c69383bdc09b36ab": "Could not start the plugin.",
   "73c2ae7a56f0cb77": "Feature companions",
-  "f035cb826ddb9cae": "Host releases",
-  "98ce1a5adaeaf401": "Enable, disable, uninstall, or roll back verified companions on this environment.",
-  "de0d06f057459f58": "Manage companions",
-  "ea92a5fc43bd4333": "Feature companions",
-  "701aa1b1d2d4a0d4": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " verifies and installs the releases its operator approves."
-  ],
-  "77495bfe493865bf": "No approved companion releases are listed on this host.",
-  "df0b13d74a5eae90": "Enable",
-  "298ff7a5cf4e2568": "Unavailable",
-  "1c1ddbbd4567f2ab": "Disabled",
+  "a4969565290fdef2": "Still starting. It becomes available here when it is ready.",
+  "78945b092c503d2d": "Waiting for another plugin it depends on.",
+  "8629b6a1f81cbaa5": "Did not start. Restart T3 Code to try again.",
+  "35f731166a75fa9f": "Changed while it was starting. Restart T3 Code to apply the change.",
+  "02219ce936e20269": "Ready. Reload to use it here.",
   "cc0e82d6578ff61e": "Uninstall",
-  "ee01c9f48207db74": "The host overrides its saved feature selection.",
-  "a4ada5b9652d6b6c": [
-    "Saved. Restart T3 Code on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and reload the browser to apply changes."
-  ],
-  "c07c52ddef919371": "Roll back feature selection",
   "66900542779613c5": ["\"", ["font"], "\" isn't monospace"],
   "dda62607690bac8e": "Code and terminal need a fixed-width font, so the current font was kept.",
   "6a328224de0502b9": "default",
@@ -17948,8 +17952,8 @@
   "49acdb7e15af8e7b": "Danger",
   "a7e28cc09bb85621": "Remove checkout",
   "728196a992e71c49": "Remove this project everywhere",
-  "d58cd2a76b084587": "Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Deletes the selected machine's checkout entries, their threads and any data plugins saved for them. Other machines and files on disk are not touched.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
@@ -17957,12 +17961,12 @@
         "other": [
           "Deletes all ",
           ["count"],
-          " checkout entries and their threads on every machine. Files on disk are not touched."
+          " checkout entries, their threads and any data plugins saved for them on every machine. Files on disk are not touched."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Deletes the project entry and its threads. Files on disk are not touched.",
+  "e02c97ba72a92cc5": "Deletes the project entry, its threads and any data plugins saved for it. Files on disk are not touched.",
   "c10045b02d70533f": "Remove all entries",
   "49336f518559291d": "Use global default",
   "fc1af5f5b59bca35": "This checkout is no longer available in the selected project and environment.",
@@ -18008,10 +18012,11 @@
       "v": "v"
     }
   ],
-  "38a1e3c26121346b": "Enable the Peekaboo companion and restart this environment to use it again.",
-  "82dd58b0011a4f96": "Install and enable Peekaboo under Feature companions, then restart this environment.",
-  "6de04c202611851f": "The Peekaboo companion could not load. Check its installation and restart this environment.",
   "076351dc26d6c490": "macOS permissions",
+  "08091c72a1347fbb": "Restart T3 Code to use the Peekaboo plugin.",
+  "f3b66568cfa10452": "Enable the Peekaboo plugin and restart T3 Code to use it again.",
+  "8fbb874d4f87fe83": "Install and enable the Peekaboo plugin, then restart T3 Code.",
+  "51e008de20e6f9d0": "The Peekaboo plugin could not load. Check its installation and restart T3 Code.",
   "4f0b69908bd4d2a5": "Recheck",
   "02241e8f7740186a": "The restriction is active, but could not be saved. Retry before restarting T3 Code.",
   "17b0142941b6fd5d": "Retry save",
@@ -18135,8 +18140,6 @@
   "965f8441ae89f0ab": [["provider"], " update command copied"],
   "f8629709823c09c4": "Run it in a terminal when you are ready to update.",
   "1dab73615bc88ab3": ["Could not copy ", ["provider"], " update command"],
-  "f6b7991d8ed034de": ["Endpoint ", ["number"], " · Startup catalog (", ["count"], ")"],
-  "c9a9af377eff09bf": "Provider preparation",
   "939fb3a63e144fe3": "Direct",
   "d756b352c0ab8b98": "Incompatible",
   "cefb1c0307768675": "Unsupported",
@@ -18155,7 +18158,6 @@
   "9cd256a649ccf009": "Usage access",
   "8b47a54db7cec7b7": ["Usage access for ", ["provider"]],
   "35ec87449559ba42": "Setup",
-  "592a06e022fdeaaa": "Choose an available preparation or return to Direct.",
   "7785b9c923092c58": "Runtime",
   "245c4473a9c5c88f": "Models",
   "e141c49816ed7a1f": "Overridden for this project",
@@ -18227,10 +18229,6 @@
   "f3208165e06efd92": "Move down",
   "b6ad307ba765d6f4": "Edit name and options",
   "082c6baa31baf1c7": "Remove custom model",
-  "cc414146917ed7c7": "Could not manage provider plugins.",
-  "d5e1d01a22c1ab3e": "Add plugin",
-  "417b4e40bd246bae": "No plugins installed.",
-  "9d05421baf6e6d4b": "Local",
   "6dd647ab5f06aad0": "Launch arguments",
   "1133859d617c8eea": "CLAUDE_CONFIG_DIR path",
   "edc61db5a86061b3": "Auto-compact after",
@@ -18489,21 +18487,6 @@
   "964dfac8128e3c84": "Low power mode",
   "d5042c871aa6729a": "Enabled",
   "e42fd25c651cf773": "Disabled",
-  "38820216e63b2b01": "T3CODE_PROVIDER_PLUGINS overrides these saved plugins.",
-  "bd64e6f625c24880": ["Saved. Restart T3 Code on ", ["environment"], " to apply changes."],
-  "ebf33274ee2bbd52": "Plugins",
-  "b445a8ca9bd88315": "Provider plugins",
-  "16008e20062791f0": [
-    "Only add publishers you trust. Their code runs on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and in its app, and can change at any time."
-  ],
-  "882c47d65a295ee5": "Plugin URL",
-  "2c1bb648943fa4fb": "Disable all",
-  "7193ce455921f6a8": "Roll back",
   "8d60a0a27c146cab": "Idle",
   "2cca418a60f63106": "Active",
   "e55b6868eba798d4": "Session",
@@ -19479,7 +19462,6 @@
   "9576ed9e37ba8a78": "Clear settings search",
   "df39fd80b3b9e7e7": "Settings search results",
   "be82bbfef472ab44": "No settings found",
-  "3ee00b25e193ba8a": "Extensions",
   "6dc60d2bf74253b3": "Show all navigation entries",
   "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
   "e164e8883d084536": "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",
@@ -21292,14 +21274,12 @@
   "5984818f07f6decd": "Capture animations",
   "7d8c4fc69eb08bd8": "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
   "000e6726bcc5cd18": "Provider plugins",
-  "063c0a75b33c3277": "provider account route profile endpoint model catalog",
   "c7d523a8080278d1": "Usage providers",
   "5adabd515ad931c3": "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
   "9064800223f7e641": "Text generators",
   "4789486105d5b4aa": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
   "ba742ef27be1950e": "Health check interval",
   "17705d2a5c2f4986": "refresh availability versions auth state models background probes seconds off",
-  "89afc1f641c1d9c9": "plugins install enable disable roll back host releases",
   "f66824287d59f629": "computer use full access observe windows click screen recording accessibility",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
   "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
@@ -24922,5 +24902,422 @@
   "de4e2650162e7a36": "Signed in on",
   "2a756276fa9be701": "One login, one quota: these instances share this limit.",
   "a2c460d09df7da77": "Review layout",
-  "558a5467eef0a94e": "Instructions for plugins that request them (optional)"
+  "558a5467eef0a94e": "Instructions for plugins that request them (optional)",
+  "c5190c6aab78cb81": "Add a plugin source",
+  "347b75e1c27de3c0": ["Add ", ["source"], "?"],
+  "5e1c46705e90a3fb": "Install this plugin?",
+  "025d5fcc1a524acf": "Add source",
+  "e31fe3b76c386aef": "Install plugin",
+  "468548206ba16551": "T3 Code does not review plugins from this source. Adding it doesn't install anything.",
+  "379bf097bb0966f0": [
+    "T3 Code does not review this plugin. It runs with full access to",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", so install it only if you trust the publisher."
+  ],
+  "04c9b04e05ce666b": "Address",
+  "a22b4e25f2822b35": "This source doesn't list any plugins yet.",
+  "e65fc53e9e371d24": "Install it as one plugin instead",
+  "629e0684e3976090": "Plugin sources",
+  "047f51103f063f76": "registry url provider.json add official",
+  "7fe384fd8f9668a1": "The source now offers different files under the version you installed. Your copy has not changed.",
+  "4b015f16e602ca4e": "Added from an address. Its publisher can change the code there at any time.",
+  "9f02a4e5de8a6620": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " was removed or turned off, so this plugin doesn't get updates."
+  ],
+  "1d38bde35353a290": "This plugin was installed from local files, so it doesn't get updates.",
+  "d85842dbbf668fa3": "If this plugin has more options, they appear here after the restart.",
+  "469c326076f5d2f8": "Enable this plugin to change its options. Your saved options are kept.",
+  "a53a20a9cef0b2a7": "This plugin has no options.",
+  "4bf10b8a10601b52": "Connect an account",
+  "f6ce0f90b214fab8": "Open Providers",
+  "eb978404dcdd2e14": "No accounts use this plugin.",
+  "2df471e6150380a4": "Finish the options above first, then connect an account.",
+  "6e5e003ec06a5bdb": "You can connect accounts after the restart.",
+  "92b833fd1d6c924e": "No accounts use this plugin yet.",
+  "62fe78f40530ddd8": "Open Plugins",
+  "693ea2b78c273b2a": "Installed",
+  "92ef720987bc2a06": "Search plugins",
+  "723c67a0a8769dbd": "More plugin actions",
+  "7478b0aa1e5152c0": "Gets no updates",
+  "a8a52e8692f662d1": "Available",
+  "6bd702c37c508c45": "Loading plugins",
+  "4d6cbd429ae088e7": ["Install ", ["plugin"]],
+  "00046d6747744c6e": ["Remove ", ["source"], "?"],
+  "016da9b44d07dce0": ["Use ", ["source"]],
+  "bd35feb8c5dd0c8a": [
+    "Update T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to manage its plugins here."
+  ],
+  "cb7e37cc5c7f83de": "Check for updates",
+  "bd2be494b5da8bae": "Roll back provider plugins",
+  "75e83ec1bf2d15a1": "Roll back app plugins",
+  "547f8d12b12244c7": "No plugins yet. Install one from the list below.",
+  "38323dafff7d21f9": "No plugins installed.",
+  "e770bcae40165ac9": [
+    "Some plugins may be missing because T3 Code couldn't read all of",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "a8af63c457eb90df": "No other plugins match your search.",
+  "24cada65426a0921": "No plugins match your search.",
+  "f1a065bd59e1b9d1": "Nothing else to install from your sources.",
+  "d1e66e25f20838ea": "Turn on a source below to see plugins you can install.",
+  "89c9631212713bdf": "No sources are turned on.",
+  "d8ad38c1c8f74552": [
+    "Where ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " finds plugins and updates."
+  ],
+  "c411d2fa39641c38": "Plugins you installed from it keep working, but they stop getting updates.",
+  "d4e62c555651441d": "Its plugins no longer appear here. You can add it again later.",
+  "93dd9519ec94137d": ["By ", ["publisher"]],
+  "13ed190b65e4c339": "Install",
+  "483a1a026a1b2a6f": "This plugin couldn't start",
+  "5cb3013a87c6a4be": ["This plugin can't run on ", ["environment"]],
+  "cd72331942b134e1": "The files of this version changed",
+  "02e1dc929e434bfc": ["Version ", ["version"], " is available"],
+  "80eea8bf570080ab": "Review",
+  "f73336636d3a20d8": [["plugin"], " plugin settings"],
+  "aff3c973435ee0c8": "Plugins can add more providers and connections.",
+  "0b03bc2c5d351a8e": "Files changed",
+  "2536009bae96fdac": [
+    "Restart T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to finish"
+  ],
+  "2d23211033f92df6": "Plugin changes start after the restart. Restarting stops running agents.",
+  "2324ba2b5457fce4": "Provider plugins are set outside T3 Code",
+  "2517dab3e0e80993": "App plugins are set outside T3 Code",
+  "6bf133e5b806bd4f": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "replaces the plugins saved here. Unset it on ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " to change them."
+  ],
+  "9cbd213977cb5ccc": [
+    "You can see the plugins on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", but this connection can't change them."
+  ],
+  "b7b7d22c19959f82": "Official",
+  "b16a0fa60a1ce747": "Could not save this option",
+  "2c21739e2683ac5c": "Changes apply without a restart. Running sessions keep the settings they started with.",
+  "3d82e47755a19e14": ["Remove ", ["name"], "?"],
+  "ecea0195303bda42": "Testing…",
+  "b019f1079e9ff531": "Keep the saved value",
+  "5eaa72a3526a18c0": "Remove the saved value",
+  "9f8b5fb5ba56ac5b": "This connection can't manage providers, so it can't see this plugin's options.",
+  "18c7294fe037be38": "This plugin isn't running. This connection can't manage providers, so it can't see this plugin's options.",
+  "b25d6fd3d9160ea9": "Loading options…",
+  "8021e4b9e176560d": "You can set these options after the restart.",
+  "31c3ba3d269bf243": "Remove the saved value",
+  "6e42e145376d55d4": "Add",
+  "e4fadfb523ff5708": "Nothing here yet. Add one to start using this plugin.",
+  "0863bd3e6f0a3123": [
+    "These accounts will stop working: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "d1313da978887c8e": "No accounts use it.",
+  "a1c7b2fa9750843d": [
+    "Used by ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "c34332a1e7a3c9f6": "Test",
+  "3a75efb959ba0044": "Use this plugin's editor",
+  "110d9fd444230a9b": [["editor"], " replaces the built-in message editor."],
+  "6bc328c8a4ced96e": "Replaces the built-in message editor.",
+  "99dc2bc33b72657d": "Accounts",
+  "0b44371e5853ce19": "You add and change these accounts in Providers.",
+  "1453b02a6b39e44e": "Each account chooses its own connection in Providers.",
+  "9ae7dc472548fd0b": "Connect an environment to see its plugins.",
+  "2cde15126a347782": [
+    "This plugin isn't installed on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", and none of its sources list it."
+  ],
+  "d972f4d966a38f75": "Website",
+  "068d8b5061f5fac5": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "Plugins on"
+    },
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "170aa460e42f54f1": "Looking for feature companions or Peekaboo? They're in Plugins.",
+  "60b330d6c0b5f65c": "Plugins",
+  "705245fa7ef8e6e2": "extensions companions add install update enable disable uninstall roll back",
+  "3ad82ee73b178040": "Could not change plugins",
+  "011ec6561fdca1e6": ["Install ", ["plugin"], "?"],
+  "463f6c6ab57bfbd2": ["Replace ", ["plugin"], "?"],
+  "e04e10736f2fda85": "Replace files",
+  "4cc53425d8859700": ["Disable ", ["plugin"], "?"],
+  "285dcdebf50c6b9c": ["Uninstall ", ["plugin"], "?"],
+  "07b773573e17e28a": "Uninstall",
+  "5a1324598e13a988": "Roll back provider plugins?",
+  "1df64832e93084ca": "Roll back app plugins?",
+  "6bb464666d35beac": "Roll back",
+  "f577c5888cf9e8aa": "These accounts will stop working. Their settings are kept.",
+  "afce69cc836f7912": [
+    "Published by ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Source: ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ". The plugin runs with full access to ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    "."
+  ],
+  "63828a98df249f92": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " changed the files of a version you already installed. Publishers normally release a new version instead. Continue only if you know why they changed."
+  ],
+  "53b0e7ca997927a4": [
+    "This deletes the plugin from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Rolling back can't restore it."
+  ],
+  "0152673b88ac0a7a": "T3 Code also forgets what you allowed it to do. Data it saved stays.",
+  "83dc4859006a554c": [
+    "This undoes the last change on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", such as an install or an update. It can't restore an uninstalled plugin."
+  ],
+  "40a88370dc955bd5": "The connection was interrupted. After reconnecting, check the plugin before trying again.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " doesn't get this plugin from the source in this link, but another source lists it."
+  ],
+  "772b45760857f50f": "Show the other listing",
+  "d8798672f3fb2cf2": ["Using address ", ["number"], ". Models: ", ["count"]],
+  "68f1c6fce251985a": "Connection",
+  "1e0d054bedd42ec0": "Choose an available connection or return to Direct.",
+  "78acdd2e648a1a3f": "Choose a plugin's connection, or keep Direct to use this account's own sign-in.",
+  "645a80bd3e6aefd6": "Reload to use this plugin here",
+  "57cd4c3d3a5351c0": "Provider connection",
+  "9366c706e6e4abde": "provider account route profile endpoint model catalog preparation proxy",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " runs this plugin, but this app hasn't loaded it. If reloading doesn't help, install the plugin on the machine that serves the app."
+  ],
+  "5ab0a44809aa35b5": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " runs version ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " and this app has ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Its accounts stay unavailable until both use the same version."
+  ],
+  "0eaff39ddd09585f": "Loading plugin…",
+  "6aab57afadf6f153": "Before you install",
+  "ecd547300ae54f58": "Restart needed",
+  "24217a4efe22ecb1": "New entry",
+  "0cca44fa7b306a41": [
+    "Plugins can read, change and run anything T3 Code can on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Install only from publishers you trust."
+  ],
+  "2445c58bd3dfb945": [
+    "The plugin starts after you restart T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". If it has options, you set them on this page."
+  ],
+  "bc74a5a861b9f496": "Disabling Peekaboo also turned off its access. After you enable the plugin and restart, turn access on again.",
+  "345dd7e8462fbf7a": "Did not start. If it needs setup on this environment, finish that and restart T3 Code. The server log shows which step failed.",
+  "1b94344a40d3b431": "This environment can't run it. The server log says why.",
+  "399045ffedf327fd": "Model use",
+  "abf0a37c0bdc49e3": "Agent runs the plugin starts in threads are not limited or counted here.",
+  "1cebc07daa63a1ba": "Background model calls",
+  "d8aa7e66e97ef5d5": "Paused for all plugins.",
+  "4470088f510e74ee": "Limits for all plugins",
+  "ee1f3ff02fb64ddf": "Always allowed tools",
+  "9dd7bb18a26da4c2": "Agents use these tools without asking you.",
+  "394f80b18404035c": "Changes here start after a restart.",
+  "ac1e976e69a027c2": "Where to find it",
+  "aece6dffdce6baf7": "A panel in threads you have started. Open it with + in the right panel, or search for it in the command palette.",
+  "9da2aa370f25707f": "Message editor",
+  "1d004af8d64d4ef4": "Adds controls below the text you write in a thread.",
+  "4984b069e93dc2f7": "The server did not answer, so it was not restarted.",
+  "c75197998c328a75": "The server has not come back. Check T3 Code on that machine.",
+  "b631ed84236a4fa3": "Restart",
+  "2c6667c682fec5da": [
+    "Restart T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
+  "71e31e55e0342aff": "No agents are running there.",
+  "b2322a813dc971d9": "T3 Code continues interrupted threads after the restart where it can.",
+  "e3a99102d006e274": "Commands in terminals there stop too.",
+  "08e32852ba2b6dde": [
+    "On ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", quit the T3 Code desktop app and open it again."
+  ],
+  "cc080536941a85b1": [
+    "On ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", run ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "t3 service restart"
+    },
+    "."
+  ],
+  "d74945456a2da33c": [
+    "If this app started T3 Code there over SSH, quit the app and open it again. Otherwise, stop T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " and start it with the same command as before."
+  ],
+  "fe0e394a916ee70c": [
+    "In the terminal that runs T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", press ",
+    {
+      "t": "kbd",
+      "i": 2,
+      "c": "Ctrl+C"
+    },
+    ". Then run the same command as before."
+  ],
+  "adcf49dcfadd13be": "This connection can't manage providers, so you see only names. T3 Code hasn't tested them.",
+  "04aca7cb400f1bbd": ["T3 Code restarted on ", ["environment"]],
+  "dc6df0a5478ff928": ["Could not restart T3 Code on ", ["environment"]],
+  "6c9a987f07be0cf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running agent will stop."],
+        "other": [["count"], " running agents will stop."]
+      }
+    ]
+  ],
+  "722acf9cdb88b136": [
+    "Restarting T3 Code on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
+  "6caa5104aba19026": "This page reconnects by itself.",
+  "946697559511ef8b": "Finished checking for updates",
+  "50a7468b74bc5cd8": [["plugin"], " updated"],
+  "6585083a0de948f7": [["plugin"], " installed"],
+  "d6c173b02ef74917": ["Updating ", ["plugin"], "…"],
+  "9a62e82de1c4bf6a": ["Update ", ["plugin"]],
+  "c309a300704f2923": ["Installing ", ["plugin"], "…"],
+  "e1a37fa731a327ec": [["source"], " removed"],
+  "bcb5ac4b898ec2c4": "Set outside T3 Code",
+  "20c0c20893884858": ["Checking ", ["source"], "…"],
+  "86ba1d21ae6fd881": ["Try again: ", ["source"]],
+  "9b66d546e7aa8454": ["Test ", ["name"]],
+  "4fea3739a53a651a": [["plugin"], " enabled"],
+  "34c56b92a49c5e80": [["plugin"], " disabled"],
+  "40a5e32cb34e21b2": [["plugin"], " uninstalled"],
+  "d33fa58188bac5cb": "Plugins rolled back",
+  "fb2acb50633df0cd": "Available to accounts"
 }

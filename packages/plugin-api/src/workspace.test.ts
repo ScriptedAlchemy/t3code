@@ -280,10 +280,12 @@ describe("workspace contribution lifetimes", () => {
     const openSource = vi.fn(() => source.promise);
     const openResource = () => ({ status: "pending" as const, result: resourceOpen.promise });
     const followSession = {};
+    const presentation = {};
     const props: WorkspacePanelProps = {
       scope,
       activity: { getSnapshot: activitySnapshot, subscribe: subscribeActivity },
       followSession,
+      presentation,
       followFile: "src/a.ts",
       operatorPresence: "composing",
       operatorActivity: { kind: "file", path: "src/a.ts" },
@@ -316,6 +318,7 @@ describe("workspace contribution lifetimes", () => {
     const scoped = scopeWorkspacePanelProps(props, registry, entry);
     expect(scoped.followFile).toBe("src/a.ts");
     expect(scoped.followSession).toBe(followSession);
+    expect(scoped.presentation).toBe(presentation);
     expect(scoped.operatorPresence).toBe("composing");
     expect(scoped.operatorActivity).toEqual({ kind: "file", path: "src/a.ts" });
     expect(scoped.activity.getSnapshot().status).toBe("live");
@@ -340,6 +343,7 @@ describe("workspace contribution lifetimes", () => {
     expect(replacement.operatorPresence).toBe("composing");
     expect(scoped.followFile).toBeUndefined();
     expect(scoped.followSession).toBeUndefined();
+    expect(scoped.presentation).toBeUndefined();
     expect(scoped.operatorPresence).toBeUndefined();
     expect(scoped.operatorActivity).toBeUndefined();
     expect(scoped.activity.getSnapshot()).toEqual({

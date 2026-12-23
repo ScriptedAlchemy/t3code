@@ -87,7 +87,9 @@ export class ProviderPluginInstaller extends Context.Service<
     readonly uninstall: (
       pluginId: string,
     ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
-    readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
+    readonly status: (
+      selection?: "active" | "previous",
+    ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
     readonly enable: (pluginId: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly disable: (pluginId?: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly rollback: () => Effect.Effect<Status, ProviderInstallationError>;
@@ -137,7 +139,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
       },
       catch: (cause) =>
         new ProviderInstallationError({
-          problem: "Provider release requires a different host API or Effect version.",
+          problem: "This plugin was built for a different version of T3 Code.",
           cause,
         }),
     });
@@ -307,7 +309,13 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
           yield* requireComplete(distribution, pluginId);
           const activation = yield* readProviderActivation(root);
           const current = activation && (yield* inspect(activation.active));
-          const local = yield* composeLocal(current?.local, pluginId, distribution);
+          const local = yield* composeLocal(current?.local, pluginId, {
+            ...distribution,
+            requestedSelection: {
+              ...distribution.requestedSelection,
+              plugins: [{ ...added, enabled: expected?.keepDisabled !== true }],
+            },
+          });
           const remotes = (current?.remotes ?? []).filter(
             ({ release }) => release.pluginId !== pluginId,
           );
@@ -382,11 +390,12 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     );
   }, Effect.provide(context));
 
-  const status = Effect.fn("ProviderPluginInstaller.status")(function* () {
+  const status = Effect.fn("ProviderPluginInstaller.status")(function* (
+    selection: "active" | "previous" = "active",
+  ) {
     const activation = yield* readProviderActivation(root);
-    return (
-      activation && describe(yield* inspect(activation.active), activation.previous !== undefined)
-    );
+    if (activation?.[selection] === undefined) return undefined;
+    return describe(yield* inspect(activation[selection]), activation.previous !== undefined);
   }, Effect.provide(context));
 
   const setEnabled = Effect.fn("ProviderPluginInstaller.setEnabled")(function* (

@@ -71,10 +71,15 @@ if (!values.executable)
 const executable = NodePath.resolve(values.executable);
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "policy-recovery-check");
 const executableDir = NodePath.dirname(executable);
-const serverEntry = NodePath.join(
+const resourcesDir = NodePath.join(
   executableDir,
   NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
-  "app.asar/apps/server/dist/bin.mjs",
+);
+// Windows packages keep the server in its own archive.
+const serverEntry = NodePath.join(
+  resourcesDir,
+  NodeFS.existsSync(NodePath.join(resourcesDir, "server.asar")) ? "server.asar" : "app.asar",
+  "apps/server/dist/bin.mjs",
 );
 
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-policy-recovery-"));

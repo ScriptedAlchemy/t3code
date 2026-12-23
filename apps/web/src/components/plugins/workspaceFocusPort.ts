@@ -1,6 +1,7 @@
 import { requestWorkspaceFocus, type WorkspaceFocusTarget } from "~/lib/workspaceFocus";
 
-type FocusResult = "focused" | "unavailable" | "cancelled";
+/** `shown` leaves the destination open without focus. */
+type FocusResult = "focused" | "shown" | "unavailable" | "cancelled";
 
 /** Matches the focus port that `focusRuntimeRequest` accepts. */
 export type RuntimeRequestFocusPort = (
@@ -8,6 +9,10 @@ export type RuntimeRequestFocusPort = (
   document: Document,
   lifecycle: {
     readonly isAvailable: () => boolean;
+    /** The user is typing elsewhere, so the destination must not take focus. */
+    readonly isTyping?: (() => boolean) | undefined;
+    /** Selects the destination's surface. Once on screen, it stays open even without focus. */
+    readonly viewer?: string;
     readonly onSettled: (result: FocusResult) => void;
     readonly signal?: AbortSignal;
   },
@@ -63,6 +68,7 @@ export function createRuntimeRequestFocusPort(
     const onAbort = () => settle("cancelled");
     if (lifecycle.signal?.aborted) return settle("cancelled");
     if (!lifecycle.isAvailable()) return settle("unavailable");
+    if (lifecycle.isTyping?.()) return settle("shown");
     lifecycle.signal?.addEventListener("abort", onAbort, { once: true });
     const deadline = now() + timeoutMs;
     const check = () => {
@@ -71,7 +77,11 @@ export function createRuntimeRequestFocusPort(
       if (lifecycle.signal?.aborted) return settle("cancelled");
       if (!lifecycle.isAvailable()) return settle("unavailable");
       if (focusIsWithin(document, target.selector)) return settle("focused");
-      if (now() >= deadline) return settle("unavailable");
+      if (lifecycle.isTyping?.()) return settle("shown");
+      if (now() >= deadline)
+        return settle(
+          lifecycle.viewer && document.querySelector(lifecycle.viewer) ? "shown" : "unavailable",
+        );
       cancelCheck = schedule(document, check);
     };
     cancelFocus = request(target, document, lifecycle.isAvailable);

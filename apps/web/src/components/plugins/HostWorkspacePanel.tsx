@@ -42,6 +42,7 @@ import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
 import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { getUiComposition, useUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { watchTyping } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { randomUUID } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
@@ -61,19 +62,24 @@ import {
 import { workspaceActivityAtom } from "~/state/workspaceActivity";
 import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { whenSideThreadShown } from "../chat/sideThreadShown";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
+import { usePluginPresentation } from "./pluginPresentation";
 import { useProjectNavigation } from "./useProjectNavigation";
 import { followedFile } from "./useFollowWorkspacePanel";
-import { createWorkspaceSourceAction } from "./workspaceSource";
+import { createWorkspaceSourceAction, openSourceAcrossProjects } from "./workspaceSource";
+import { supersedePendingSource, WorkspaceSourceDialog } from "./WorkspaceSourceDialog";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
+import { isThreadConnected } from "./requestDecision";
 import { createRuntimeRequestFocusPort } from "./workspaceFocusPort";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
 import {
   focusRuntimeRequest,
   readRuntimeRequestSession,
+  readThreadRequest,
   requestDestination,
   revealProjectRuntimeRequest,
   workspaceRuntimeRequestGeneration,
@@ -84,6 +90,8 @@ import {
 const isThreadId = Schema.is(ThreadId);
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 const focusPort = createRuntimeRequestFocusPort();
+/** Bounds a side chat that never loads. */
+const SIDE_THREAD_TIMEOUT_MS = 10_000;
 
 // Runtime request focus outlives the panel that started it: opening the request in the
 // panel's own thread closes that panel. One navigation per registration and thread;
@@ -123,6 +131,11 @@ function WorkspacePanelInstance(props: {
 }) {
   const gt = useGT();
   const view = useOwnerWindow();
+  // A renderer cannot follow its canvas into another window's document.
+  const presentation = usePluginPresentation(
+    view === window ? props.entry : undefined,
+    props.scope.environmentId,
+  );
   const navigate = useNavigate();
   const activityKey = JSON.stringify([
     props.scope,
@@ -223,34 +236,68 @@ function WorkspacePanelInstance(props: {
       ownerStatus: readThreadStatus(source),
     });
   };
-  const projectRootIsLive = (includeArchived = false) => {
+  const requestDecision = (
+    target: ScopedThreadRef,
+    requestId: RuntimeRequestResource["requestId"],
+    opened = false,
+  ) =>
+    readThreadRequest(
+      appAtomRegistry.get(environmentThreadDetails.stateAtom(target)),
+      target,
+      requestId,
+      { opened },
+    ).decision;
+  const projectRootIsCurrent = (includeArchived = false) => {
     const root = readThread(props.threadRef)?.thread;
     const project = readProject(scopeProjectRef(environmentId, props.projectId));
     return (
       project !== null &&
       (project.archivedAt == null || includeArchived) &&
-      readThreadStatus(props.threadRef) === "live" &&
+      isThreadConnected(readThreadStatus(props.threadRef)) &&
       root?.id === scope.threadId &&
       root.projectId === scope.projectId &&
       root.deletedAt === null
     );
   };
   const router = useRouter();
-  const projectNavigation = useProjectNavigation({
+  const { projectNavigation, admitProject } = useProjectNavigation({
     entry: props.entry,
     scope,
     originIsCurrent: captures.isActive,
   });
-  const sourceActions = createWorkspaceSourceAction({
+  const navigationKey = `${props.entry.instanceId}:${scopedThreadKey(props.threadRef)}`;
+  const claimRequestNavigation = () => {
+    navigation.current?.abort();
+    supersedePendingSource(view);
+    const { controller, finish } = startRuntimeRequestNavigation(navigationKey);
+    const typing = watchTyping(view.document);
+    return {
+      controller,
+      isTyping: typing.isTyping,
+      finish: () => {
+        typing.stop();
+        finish();
+      },
+    };
+  };
+  const reportUnavailable = () => toastManager.add({ type: "error", title: gt`Unavailable` });
+  const sourceHost = {
     environmentId,
     projectId: props.projectId,
     entry: props.entry,
     hostIsCurrent,
     originIsCurrent: captures.isActive,
-    allowed: (target) => projectRootIsLive() && activitySources().includes(target.threadId),
-    navigation: () => navigation,
-    parent: props.threadRef,
+    // Read when a source claims the panel, which ends a request still being looked up.
+    navigation: () => {
+      runtimeRequestNavigations.get(navigationKey)?.abort();
+      return navigation;
+    },
     view,
+  };
+  const sourceActions = createWorkspaceSourceAction({
+    ...sourceHost,
+    allowed: (target) => projectRootIsCurrent() && activitySources().includes(target.threadId),
+    parent: props.threadRef,
     destination: (target) => {
       if (target.threadId === props.threadRef.threadId) return;
       const panels = useRightPanelStore.getState();
@@ -276,16 +323,28 @@ function WorkspacePanelInstance(props: {
         // the panel back while it still shows the side chat this request opened.
         onUnavailable: () => {
           if (origin && isCurrent()) panels.activateSurface(props.threadRef, origin.id);
-          toastManager.add({ type: "error", title: gt`Unavailable` });
+          reportUnavailable();
         },
       };
     },
   });
-  const navigationKey = `${props.entry.instanceId}:${scopedThreadKey(props.threadRef)}`;
+  // Another project's file opens over the panel, so its thread never joins this one's tabs.
+  const openSource = openSourceAcrossProjects(sourceActions.openSource, {
+    ...sourceHost,
+    allowed: () => projectRootIsCurrent(),
+    surface: captures,
+    admitProject,
+    destination: () => ({
+      reveal: () => undefined,
+      isCurrent: captures.isActive,
+      onUnavailable: reportUnavailable,
+    }),
+  });
   const revealRequest = (
     target: ScopedThreadRef,
     request: LiveRuntimeRequest,
     signal: AbortSignal,
+    isTyping: () => boolean,
     stillPending: () => boolean,
   ): Promise<WorkspaceActionResult> => {
     const panels = useRightPanelStore.getState();
@@ -298,6 +357,7 @@ function WorkspacePanelInstance(props: {
     if (session === null) return Promise.resolve({ status: "refused", reason: "inactive" });
     const location = router.history.location;
     let panelRevision = panels.getUserActionRevision(props.threadRef);
+    const usesPanel = ownThread || destination.inPanel;
     const ownsPanel = () =>
       router.history.location === location &&
       panels.getUserActionRevision(props.threadRef) === panelRevision;
@@ -308,32 +368,51 @@ function WorkspacePanelInstance(props: {
       focus: focusPort,
       signal,
       // The panel may unmount on purpose (its own thread closes it), so currency follows
-      // the host registration and connection, not this component.
-      isCurrent: () => hostIsCurrent() && readRuntimeRequestSession(environmentId) === session,
+      // the host registration and connection, not this component. Another tab chosen since
+      // then replaces the request.
+      isCurrent: () =>
+        hostIsCurrent() &&
+        readRuntimeRequestSession(environmentId) === session &&
+        (!usesPanel || ownsPanel()),
+      isTyping: destination.window === view ? isTyping : undefined,
       open: () => {
         if (ownThread) panels.close(props.threadRef);
         else if (popout) revealThreadPopout(target);
-        else if (destination.inPanel)
-          panels.openThread(props.threadRef, target.threadId, origin?.id);
-        else
-          void navigate({
+        else if (!destination.inPanel)
+          return navigate({
             to: "/$environmentId/$threadId",
             params: buildThreadRouteParams(target),
           });
+        else panels.openThread(props.threadRef, target.threadId, origin?.id, isTyping());
         panelRevision = panels.getUserActionRevision(props.threadRef);
+        if (!destination.inPanel) return;
+        // The time allowed for focus starts once the side chat is on screen.
+        const left = new AbortController();
+        const stops = [useRightPanelStore.subscribe, router.history.subscribe].map((subscribe) =>
+          subscribe(() => {
+            if (!ownsPanel()) left.abort();
+          }),
+        );
+        return whenSideThreadShown(
+          target,
+          AbortSignal.any([signal, left.signal, AbortSignal.timeout(SIDE_THREAD_TIMEOUT_MS)]),
+        ).finally(() => {
+          for (const stop of stops) stop();
+        });
       },
       isAvailable: () =>
         readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
         readFeatureGeneration() === generation &&
-        (!(ownThread || destination.inPanel) || ownsPanel()) &&
         stillPending(),
       onUnavailable: () => {
-        if (origin && (ownThread || destination.inPanel) && ownsPanel())
-          panels.activateSurface(props.threadRef, origin.id);
+        if (origin && usesPanel) panels.activateSurface(props.threadRef, origin.id);
         toastManager.add({ type: "error", title: gt`Unavailable` });
       },
     });
   };
+  /** Admission of the project a request names when that is not the panel's own. */
+  const otherProject = ({ projectId }: RuntimeRequestResource) =>
+    projectId === undefined || projectId === props.projectId ? undefined : admitProject(projectId);
   const openRuntimeRequest = (
     resource: RuntimeRequestResource,
   ): ReturnType<WorkspacePanelProps["actions"]["openResource"]> => {
@@ -344,45 +423,48 @@ function WorkspacePanelInstance(props: {
       return { status: "refused", reason: "permission-denied" };
     if (!isThreadId(threadId) || !isRuntimeRequestId(requestId))
       return { status: "refused", reason: "unavailable" };
+    const other = otherProject(resource);
+    if (other?.status === "refused") return other;
     const target = scopeThreadRef(environmentId, threadId);
-    const inActivity = activitySources().includes(threadId);
+    const inActivity = !other && activitySources().includes(threadId);
     const resolveActivityRequest = () =>
       resolveRequest({ kind: "runtime-request", ...target, requestId });
     const request = inActivity ? resolveActivityRequest() : null;
     if (request !== null) {
-      const { controller, finish } = startRuntimeRequestNavigation(navigationKey);
+      const { controller, isTyping, finish } = claimRequestNavigation();
       return {
         status: "pending",
         result: revealRequest(
           target,
           request,
           controller.signal,
-          () => resolveActivityRequest() !== null,
+          isTyping,
+          () => projectRootIsCurrent(true) && requestDecision(target, requestId, true) !== "refuse",
         ).finally(finish),
       };
     }
     const evidence = projectEvidence(appAtomRegistry.get(configAtom));
     if (!evidence)
       return { status: "refused", reason: inActivity ? "unavailable" : "scope-mismatch" };
-    const status = readThreadStatus(target);
-    if (status === "deleted" || (inActivity && status === "live"))
+    if (requestDecision(target, requestId) === "refuse")
       return { status: "refused", reason: "unavailable" };
     const generation = readFeatureGeneration();
     const session = readRuntimeRequestSession(environmentId);
-    if (generation === null || session === null || !projectRootIsLive(evidence.includeArchived))
+    if (generation === null || session === null || !projectRootIsCurrent(evidence.includeArchived))
       return { status: "refused", reason: "unavailable" };
 
     const panels = useRightPanelStore.getState();
     const location = router.history.location;
     const revision = panels.getUserActionRevision(props.threadRef);
-    const { controller, finish } = startRuntimeRequestNavigation(navigationKey);
+    const { controller, isTyping, finish } = claimRequestNavigation();
     requestLookup.current = controller;
     const projectIsCurrent = () =>
       readRuntimeRequestSession(environmentId) === session &&
       readFeatureGeneration() === generation &&
       projectEvidence(appAtomRegistry.get(configAtom))?.includeArchived ===
         evidence.includeArchived &&
-      projectRootIsLive(evidence.includeArchived);
+      projectRootIsCurrent(evidence.includeArchived) &&
+      (other?.isCurrent() ?? true);
     const lookupIsCurrent = () =>
       isCurrent() &&
       readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
@@ -393,7 +475,8 @@ function WorkspacePanelInstance(props: {
       if (requestLookup.current === controller) requestLookup.current = null;
     };
     const result = revealProjectRuntimeRequest({
-      projectId: props.projectId,
+      projectId: other?.projectId ?? props.projectId,
+      sourceProjectId: props.projectId,
       target,
       requestId,
       entry: props.entry,
@@ -408,6 +491,7 @@ function WorkspacePanelInstance(props: {
           target,
           request,
           controller.signal,
+          isTyping,
           () => projectIsCurrent() && ownerStillPending(),
         );
       },
@@ -518,16 +602,17 @@ function WorkspacePanelInstance(props: {
         !isRuntimeRequestId(requestId)
       )
         return false;
-      const inActivity = activitySources().includes(threadId);
+      const other = otherProject(resource);
+      if (other?.status === "refused") return false;
+      const inActivity = !other && activitySources().includes(threadId);
       if (inActivity && resolveRequest(resource) !== null) return true;
       if (
         featureGeneration === null ||
         !projectRequestEvidence ||
-        !projectRootIsLive(projectRequestEvidence.includeArchived)
+        !projectRootIsCurrent(projectRequestEvidence.includeArchived)
       )
         return false;
-      const status = readThreadStatus(scopeThreadRef(environmentId, threadId));
-      return status !== "deleted" && (!inActivity || status !== "live");
+      return requestDecision(scopeThreadRef(environmentId, threadId), requestId) !== "refuse";
     }
     if (!connection || !resourceAllowed(resource)) return false;
     switch (resource.kind) {
@@ -693,6 +778,7 @@ function WorkspacePanelInstance(props: {
   const panelProps: WorkspacePanelProps = {
     scope,
     ...(projectNavigation && { projectNavigation }),
+    ...(presentation && { presentation }),
     ...(props.entry.followActiveThread &&
       props.followSession && { followSession: props.followSession }),
     activity: owner.controller,
@@ -701,7 +787,7 @@ function WorkspacePanelInstance(props: {
       attachObservation,
       openResource,
       canOpenResource,
-      openSource: sourceActions.openSource,
+      openSource,
     },
     labels: {
       agents: gt`Agents`,
@@ -795,6 +881,7 @@ function WorkspacePanelInstance(props: {
             fallback={<PanelUnavailable />}
           />
         </div>
+        <WorkspaceSourceDialog host={captures} />
       </HostFeatureClientProvider>
     </WorkspaceHostContext>
   );

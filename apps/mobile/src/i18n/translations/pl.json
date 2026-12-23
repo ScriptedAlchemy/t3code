@@ -2719,7 +2719,7 @@
   ],
   "192c9355c404e1c1": "Skonfiguruj dostawcę z logowaniem w aplikacji w Ustawieniach webowych lub desktopowych.",
   "939fb3a63e144fe3": "Bezpośrednio",
-  "c9a9af377eff09bf": "Przygotowanie dostawcy",
+  "68f1c6fce251985a": "Połączenie",
   "2c11d08fee52b9e3": "Could not read the sign-in state.",
   "caa7d94f4b91f896": "Nie udało się zaktualizować logowania dostawcy.",
   "87db335d17f1a59a": "Wykrywanie metod logowania…",
@@ -8754,7 +8754,8 @@
   "d4c2ae84e841347e": ["To usuwa ", ["count"], " zgrupowanych wpisów projektów."],
   "883dcb0264d65bf1": "Te wątki i wszystkie zarchiwizowane wątki zostają usunięte z T3 Code. Sesje dostawców są zachowane.",
   "f8991a490732b907": "Wszystkie zarchiwizowane wątki zostają usunięte z T3 Code. Sesje dostawców są zachowane.",
-  "bebcd316dae945d9": "To usuwa tylko wpisy projektów, a nie pliki na dysku.",
+  "f0f93e6377406b2d": "Dane zapisane przez wtyczki dla tego projektu również zostaną usunięte. Pliki na dysku pozostaną.",
+  "4fa595c89e45eb46": "Dane zapisane przez wtyczki dla tego checkoutu również zostaną usunięte. Pliki na dysku pozostaną.",
   "35dbd4fa0d95b57e": "Inne wpisy w tym zgrupowanym projekcie pozostają bez zmian.",
   "0e54bead1984a4c7": "Tej akcji nie można cofnąć.",
   "fc2ffe5f298d89fa": "Ta sesja środowiska nie jest już ważna (invalid_credential). Odśwież stronę albo wyjdź i otwórz ponownie T3 Code.",
@@ -8819,6 +8820,8 @@
     "."
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
+  "4984b069e93dc2f7": "Serwer nie odpowiedział, więc nie został uruchomiony ponownie.",
+  "c75197998c328a75": "Serwer nie wrócił. Sprawdź T3 Code na tym komputerze.",
   "806f44c2bf6a1aa6": "Narzędzia T3 Code",
   "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
@@ -8909,7 +8912,21 @@
   "0a4087a49999bc9d": "Wbudowany czat",
   "a7cf1b9a8ae7570b": "Rozpoczyna nowe wątki jako zwykłe czaty.",
   "e924b08b4c9577cc": "Domyślna dystrybucji",
-  "d491007c7a99a079": "Domyślna dystrybucji (nie zadeklarowana przez ten serwer)",
+  "245d86d821ce389b": [
+    "Domyślna dystrybucji nie może działać w: ",
+    ["environments"],
+    ". Nowe wątki, które jej używają, są tam odrzucane."
+  ],
+  "f4e0ab0625ab5237": [
+    "Domyślna dystrybucji nie jest zadeklarowana w: ",
+    ["environments"],
+    ". Nowe wątki, które jej używają, są tam odrzucane."
+  ],
+  "c16414475330f80b": [
+    "Nie wiadomo, czy domyślna dystrybucji jest zadeklarowana w: ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Uruchamianie",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " w ", ["elapsed"]],
@@ -11517,6 +11534,8 @@
   ],
   "691c08f08800a319": "Dostawca niedozwolony",
   "7f6dda27bd0ba283": [["message"], " Wybierz inny model."],
+  "57cd4c3d3a5351c0": "Połączenie dostawcy",
+  "1e0d054bedd42ec0": "Wybierz dostępne połączenie lub wróć do połączenia bezpośredniego.",
   "06e3ce911dc8cc02": "Model wyłączony dla tego projektu",
   "daa3a3fe99993cdb": "Włącz go ponownie z poziomu webu albo desktopa, albo wybierz inny model.",
   "95893f3af79e8bf9": ["Model ", ["provider"], " niedostępny"],
@@ -13170,7 +13189,6 @@
   "cf9c7762c7a980e2": "Dzienny limit wywołań",
   "4e75e24839ff0af8": ["Usuń ", ["name"], " z projektu"],
   "37e80263a4e725ab": "Usuń",
-  "592a06e022fdeaaa": "Wybierz dostępne przygotowanie lub wróć do połączenia bezpośredniego.",
   "fb3e47fd490abb12": "Wyczyść wyszukiwanie wątków",
   "73c444d8a301d049": "Najpierw otwórz formularz zaplanowanego zadania.",
   "82d19e72f239570e": "Brak pasujących wątków",
@@ -13267,8 +13285,8 @@
   "ae211d5b43d0bd29": "Ukrywa projekt w listach wyboru projektów. Wątki i pliki są zachowywane.",
   "fbc4eeaff3065c7c": "Niebezpieczeństwo",
   "728196a992e71c49": "Usuń ten projekt wszędzie",
-  "d58cd2a76b084587": "Usuwa wpisy checkoutu wybranej maszyny i ich wątki. Inne maszyny i pliki na dysku pozostają nietknięte.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Usuwa wpisy checkoutu wybranej maszyny, ich wątki i zapisane dane wtyczek. Inne maszyny i pliki na dysku pozostają nietknięte.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
@@ -13276,22 +13294,22 @@
         "few": [
           "Usuwa wszystkie ",
           ["count"],
-          " wpisy checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."
+          " wpisy checkoutów, ich wątki i zapisane dane wtyczek na każdej maszynie. Pliki na dysku pozostają nietknięte."
         ],
         "many": [
           "Usuwa wszystkie ",
           ["count"],
-          " wpisów checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."
+          " wpisów checkoutów, ich wątki i zapisane dane wtyczek na każdej maszynie. Pliki na dysku pozostają nietknięte."
         ],
         "other": [
           "Usuwa wszystkie ",
           ["count"],
-          " wpisów checkoutów i ich wątki na każdej maszynie. Pliki na dysku pozostają nietknięte."
+          " wpisów checkoutów, ich wątki i zapisane dane wtyczek na każdej maszynie. Pliki na dysku pozostają nietknięte."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Usuwa wpis projektu i jego wątki. Pliki na dysku pozostają nietknięte.",
+  "e02c97ba72a92cc5": "Usuwa wpis projektu, jego wątki i zapisane dane wtyczek. Pliki na dysku pozostają nietknięte.",
   "f6847180c0cc3391": ["Usuń checkout ", ["path"]],
   "82c158f932fbb0db": "Wybierz projekt filtrem powyżej, aby zarządzać jego nazwą, checkoutami i usuwaniem.",
   "fa38c677c3af4f00": "Ten projekt nie ma checkoutu na wybranych połączonych środowiskach. Zmień filtr powyżej.",
@@ -15769,14 +15787,8 @@
   "6d9e35f578d63286": "User",
   "9e7efc7aa9e65225": "Assistant",
   "15166c1be00d83be": "Unavailable",
-  "f6b7991d8ed034de": [
-    "Punkt końcowy ",
-    ["number"],
-    " · Katalog przy uruchomieniu (",
-    ["count"],
-    ")"
-  ],
-  "6c458125e4d8f377": "Nie udało się zapisać przygotowania dostawcy.",
+  "d8798672f3fb2cf2": ["Używany adres: ", ["number"], ". Modele: ", ["count"]],
+  "b413ee25ac506f75": "Nie udało się zapisać połączenia.",
   "19b5de43dfdebc14": "Tool",
   "1c8d815da2ff7a15": ["Summary ", ["id"]],
   "062c8ac9b4b2c90f": [

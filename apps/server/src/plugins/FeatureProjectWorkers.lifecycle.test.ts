@@ -182,6 +182,17 @@ const createProject = Effect.fn("FeatureProjectWorkersLifecycleTest.createProjec
   });
 });
 
+const archive = (id: ProjectId, archivedAt: string | null) =>
+  publish({
+    ...eventBase(id, `${id}:archived:${archivedAt}`, later),
+    type: "project.meta-updated",
+    payload: { projectId: id, archivedAt, updatedAt: later },
+  });
+
+type RepositoriesWrapper = (
+  real: ProjectRepositories.FeatureProjectRepositories["Service"],
+) => ProjectRepositories.FeatureProjectRepositories["Service"];
+
 type PrepareWrapper = (
   real: WorkerResources.FeatureWorkerResources["Service"],
 ) => WorkerResources.FeatureWorkerResources["Service"];
@@ -189,6 +200,7 @@ type PrepareWrapper = (
 /** Creates the project and a supervisor whose resource preparation may be wrapped. */
 const setup = Effect.fn("FeatureProjectWorkersLifecycleTest.setup")(function* (
   wrap: PrepareWrapper = (real) => real,
+  wrapRepositories: RepositoriesWrapper = (real) => real,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -198,9 +210,16 @@ const setup = Effect.fn("FeatureProjectWorkersLifecycleTest.setup")(function* (
   const root = path.join(tmp, "project");
   yield* createProject(projectId, root);
   const real = yield* WorkerResources.FeatureWorkerResources;
+  const repositories = yield* ProjectRepositories.FeatureProjectRepositories;
   const context = yield* Layer.build(
     ProjectWorkers.layerFromCacheRoot(path.join(tmp, "cache")).pipe(
       Layer.provide(Layer.succeed(WorkerResources.FeatureWorkerResources, wrap(real))),
+      Layer.provide(
+        Layer.succeed(
+          ProjectRepositories.FeatureProjectRepositories,
+          wrapRepositories(repositories),
+        ),
+      ),
     ),
   );
   const service = Context.get(context, ProjectWorkers.FeatureProjectWorkers);
@@ -210,6 +229,7 @@ const setup = Effect.fn("FeatureProjectWorkersLifecycleTest.setup")(function* (
     options: {
       readonly resourceRoot?: string;
       readonly loggers?: ReadonlySet<Logger.Logger<unknown, unknown>>;
+      readonly awaitReady?: Effect.Effect<void>;
     } = {},
   ) =>
     service
@@ -218,6 +238,7 @@ const setup = Effect.fn("FeatureProjectWorkersLifecycleTest.setup")(function* (
         workers,
         resourceRoot: options.resourceRoot,
         state,
+        ...(options.awaitReady && { awaitReady: options.awaitReady }),
         isCurrent: () => true,
       })
       .pipe(
@@ -818,6 +839,73 @@ it.live("deleting the project stops its worker fiber and process and removes its
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
+it.live("deleting a project removes the caches of plugins that are not loaded", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tmp = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-worker-unloaded-" }),
+    );
+    const cache = path.join(tmp, "cache");
+    const earlier = ProjectId.make("project:deleted-while-stopped");
+    // Long ids span nested directories, so this project's cache sits inside the deleted one's.
+    const longer = ProjectId.make(`${"l".repeat(125)}-kept`);
+    const prefix = ProjectId.make("l".repeat(125));
+    // The first plugin id is a complete directory prefix of the second.
+    const pluginIds = ["p".repeat(125), `${"p".repeat(125)}/nested`, "test/disabled"];
+    const cacheFile = (pluginId: string, id: ProjectId) =>
+      path.join(cache, featureResourceDirectory(pluginId, id), "plugin", "worker", "map.json");
+    const remaining = Effect.fnUntraced(function* (id: ProjectId) {
+      const found = yield* Effect.forEach(pluginIds, (pluginId) =>
+        fs.exists(cacheFile(pluginId, id)),
+      );
+      return found.filter(Boolean).length;
+    });
+    for (const id of [earlier, projectId, prefix, longer]) {
+      yield* createProject(id, path.join(tmp, `root-${id.slice(-12).replaceAll(":", "-")}`));
+      for (const pluginId of pluginIds) {
+        const file = cacheFile(pluginId, id);
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "{}");
+      }
+    }
+    const remove = (id: ProjectId) =>
+      publish({
+        ...eventBase(id, `deleted:${id}`, later),
+        type: "project.deleted",
+        payload: { projectId: id, deletedAt: later },
+      });
+    const removed = yield* Queue.unbounded<string>();
+    const files = FileSystem.FileSystem.of({
+      ...fs,
+      remove: (target, options) =>
+        fs.remove(target, options).pipe(Effect.tap(() => Queue.offer(removed, target))),
+    });
+    /** Waits until each plugin has dropped the project. */
+    const gone = Effect.fnUntraced(function* (id: ProjectId) {
+      const waiting = new Set(
+        pluginIds.map((pluginId) =>
+          path.join(cache, featureResourceDirectory(pluginId, id), "plugin"),
+        ),
+      );
+      while (waiting.size > 0) waiting.delete(yield* Queue.take(removed));
+      assert.equal(yield* remaining(id), 0);
+    });
+
+    yield* remove(earlier);
+    yield* Layer.build(ProjectWorkers.layerFromCacheRoot(cache)).pipe(
+      Effect.provideService(FileSystem.FileSystem, files),
+    );
+    yield* gone(earlier);
+    assert.equal(yield* remaining(projectId), pluginIds.length);
+
+    yield* remove(prefix);
+    yield* gone(prefix);
+    assert.equal(yield* remaining(projectId), pluginIds.length);
+    assert.equal(yield* remaining(longer), pluginIds.length);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
 it.live(
   "archiving the project stops a worker that excludes archives, and unarchiving resumes",
   () =>
@@ -858,4 +946,297 @@ it.live(
       assert.notStrictEqual(resumed?.generation, running?.generation);
       yield* Scope.close(registration, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+/** Workers that wait for the others inside their own run, and what each of them was told. */
+const waitingWorker = Effect.fn("FeatureProjectWorkersLifecycleTest.waitingWorker")(function* (
+  declaration: Partial<FeatureProjectWorkerDeclaration> = {},
+  failing: () => ProjectId | undefined = () => undefined,
+) {
+  const begun: Array<string> = [];
+  const waiting = yield* Queue.unbounded<string>();
+  const told = yield* Queue.unbounded<{ readonly outcome: string; readonly begun: number }>();
+  const worker: FeatureProjectWorkerImplementation = {
+    declaration: { localId: "project", version: 1, ...declaration },
+    run: Effect.gen(function* () {
+      const { project, projectsStarted } = yield* FeatureProjectWorker;
+      if (project.projectId === failing()) return yield* new RunFailed({ run: 1 });
+      begun.push(project.projectId);
+      yield* Queue.offer(waiting, project.projectId).pipe(
+        Effect.andThen(projectsStarted ?? Effect.die("missing")),
+        Effect.as("everyone"),
+        Effect.catch((error) => Effect.succeed(error.reason)),
+        Effect.flatMap((outcome) => Queue.offer(told, { outcome, begun: begun.length })),
+        // A plugin may not let itself be interrupted here, and must not hold up a shutdown.
+        Effect.uninterruptible,
+      );
+      return yield* Effect.never;
+    }),
+  };
+  return { worker, begun, told, waiting: (count: number) => Queue.takeN(waiting, count) };
+});
+
+const startupProjects = Effect.fn("FeatureProjectWorkersLifecycleTest.startupProjects")(function* (
+  tmp: string,
+  ...names: ReadonlyArray<string>
+) {
+  const path = yield* Path.Path;
+  const ids = names.map((name) => ProjectId.make(`project:startup-${name}`));
+  for (const [index, id] of ids.entries()) yield* createProject(id, path.join(tmp, names[index]!));
+  return ids;
+});
+
+/** Holds a project's inventory, which T3 reads before it starts that project's worker. */
+const heldInventory = Effect.fn("FeatureProjectWorkersLifecycleTest.heldInventory")(function* () {
+  const reached = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  let held: ProjectId | undefined;
+  const wrapRepositories: RepositoriesWrapper = (real) => ({
+    ...real,
+    projectInventory: (project) =>
+      project.projectId === held
+        ? Deferred.succeed(reached, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(real.projectInventory(project)),
+          )
+        : real.projectInventory(project),
+  });
+  return { reached, release, wrapRepositories, hold: (id: ProjectId) => void (held = id) };
+});
+
+it.live("tells waiting workers when every existing project's worker has begun", () =>
+  Effect.gen(function* () {
+    const held = yield* heldInventory();
+    const { tmp, register } = yield* setup(undefined, held.wrapRepositories);
+    const [archived, slow] = yield* startupProjects(tmp, "archived", "slow");
+    yield* archive(slow!, later);
+    yield* archive(archived!, later);
+    held.hold(slow!);
+    const { worker, begun, told, waiting } = yield* waitingWorker({ includeArchived: true });
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    yield* register([worker], registration);
+    yield* Deferred.await(held.reached);
+    // The others wait in their own run, and the last one is not here yet.
+    yield* waiting(2);
+    assert.notInclude(begun, slow!);
+    assert.strictEqual(yield* Queue.size(told), 0);
+    yield* Deferred.succeed(held.release, undefined);
+    for (const answer of yield* Queue.takeN(told, 3))
+      assert.deepEqual(answer, { outcome: "everyone", begun: 3 });
+
+    // It stays completed for a project added later.
+    yield* startupProjects(tmp, "later");
+    assert.deepEqual(yield* Queue.take(told), { outcome: "everyone", begun: 4 });
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("waits for no worker T3 will not start", () =>
+  Effect.gen(function* () {
+    const held = yield* heldInventory();
+    const { tmp, register } = yield* setup(undefined, held.wrapRepositories);
+    const [archived, deleted, slow] = yield* startupProjects(tmp, "archived", "deleted", "slow");
+    yield* archive(archived!, later);
+    yield* publish({
+      ...eventBase(deleted!, "startup:deleted", later),
+      type: "project.deleted",
+      payload: { projectId: deleted!, deletedAt: later },
+    });
+    held.hold(slow!);
+    const { worker, told } = yield* waitingWorker();
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    yield* register([worker], registration);
+    yield* Deferred.await(held.reached);
+    yield* Deferred.succeed(held.release, undefined);
+    for (const answer of yield* Queue.takeN(told, 2))
+      assert.deepEqual(answer, { outcome: "everyone", begun: 2 });
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+/** Fails to bind one project's resources, so its run never begins, however often it is retried. */
+const unbindable =
+  (refused: () => ProjectId | undefined, attempts: () => void): PrepareWrapper =>
+  (real) => ({
+    ...real,
+    prepare: (...input) =>
+      real.prepare(...input).pipe(
+        Effect.map((prepared) => ({
+          ...prepared,
+          bind: (...bound: Parameters<typeof prepared.bind>) => {
+            if (bound[0].project.projectId === refused()) {
+              attempts();
+              throw new Error("Resources could not be bound.");
+            }
+            return prepared.bind(...bound);
+          },
+        })),
+      ),
+  });
+
+it.live("does not call everyone here when a worker could never begin", () =>
+  Effect.gen(function* () {
+    let refused: ProjectId | undefined;
+    let attempts = 0;
+    const { tmp, register } = yield* setup(
+      unbindable(
+        () => refused,
+        () => void (attempts += 1),
+      ),
+    );
+    [refused] = yield* startupProjects(tmp, "unbindable");
+    const { worker, told } = yield* waitingWorker({ restart: { attempts: 1, delayMs: 100 } });
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    yield* register([worker], registration);
+    // Told only once it has been given up, and nothing about which project it was.
+    assert.deepEqual(yield* Queue.take(told), { outcome: "unavailable", begun: 1 });
+    assert.strictEqual(attempts, 2);
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("stops waiting for a deleted project, and waits for a moved one's new worker", () =>
+  Effect.gen(function* () {
+    for (const how of ["deleted", "moved"] as const) {
+      yield* Effect.gen(function* () {
+        let refused: ProjectId | undefined;
+        const attempted = yield* Deferred.make<void>();
+        const held = yield* heldInventory();
+        const { tmp, register } = yield* setup(
+          unbindable(
+            () => refused,
+            () => Deferred.doneUnsafe(attempted, Exit.void),
+          ),
+          held.wrapRepositories,
+        );
+        const [id] = yield* startupProjects(tmp, "unbindable");
+        refused = id;
+        // It would be tried again long after this test.
+        const { worker, told, waiting } = yield* waitingWorker({
+          restart: { attempts: 1, delayMs: 30_000 },
+        });
+        const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+        yield* register([worker], registration);
+        yield* Deferred.await(attempted);
+        yield* waiting(1);
+        assert.strictEqual(yield* Queue.size(told), 0);
+        if (how === "deleted") {
+          yield* publish({
+            ...eventBase(id!, "startup:deleted-later", later),
+            type: "project.deleted",
+            payload: { projectId: id!, deletedAt: later },
+          });
+        } else {
+          const path = yield* Path.Path;
+          const root = path.join(tmp, "moved");
+          yield* repository(root);
+          refused = undefined;
+          held.hold(id!);
+          yield* publish({
+            ...eventBase(id!, "startup:moved", later),
+            type: "project.meta-updated",
+            payload: { projectId: id!, workspaceRoot: root, updatedAt: later },
+          });
+          yield* Deferred.await(held.reached);
+          assert.strictEqual(yield* Queue.size(told), 0);
+          yield* Deferred.succeed(held.release, undefined);
+        }
+        assert.deepEqual(yield* Queue.take(told), {
+          outcome: "everyone",
+          begun: how === "deleted" ? 1 : 2,
+        });
+        yield* Scope.close(registration, Exit.void);
+      }).pipe(Effect.scoped, Effect.provide(services));
+    }
+  }),
+);
+
+it.live("does not wait for a project deleted while T3 is still preparing it", () =>
+  Effect.gen(function* () {
+    let refused: ProjectId | undefined;
+    const held = yield* heldInventory();
+    const { tmp, register } = yield* setup(
+      unbindable(
+        () => refused,
+        () => undefined,
+      ),
+      held.wrapRepositories,
+    );
+    const [id] = yield* startupProjects(tmp, "leaving");
+    held.hold(id!);
+    // Even with a worker that can never begin and would be tried again long after this test.
+    refused = id;
+    const { worker, told } = yield* waitingWorker({ restart: { attempts: 1, delayMs: 30_000 } });
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    yield* register([worker], registration);
+    yield* Deferred.await(held.reached);
+    yield* publish({
+      ...eventBase(id!, "startup:deleted-while-held", later),
+      type: "project.deleted",
+      payload: { projectId: id!, deletedAt: later },
+    });
+    yield* Deferred.succeed(held.release, undefined);
+    assert.deepEqual(yield* Queue.take(told), { outcome: "everyone", begun: 1 });
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("counts a worker that began and then failed", () =>
+  Effect.gen(function* () {
+    const { tmp, register } = yield* setup();
+    const [failing] = yield* startupProjects(tmp, "failing");
+    const { worker, told } = yield* waitingWorker(
+      { restart: { attempts: 0, delayMs: 100 } },
+      () => failing,
+    );
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    yield* register([worker], registration);
+    assert.deepEqual(yield* Queue.take(told), { outcome: "everyone", begun: 1 });
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live.each(["start-up fails", "the plugin is taken back"] as const)(
+  "ends the wait when %s",
+  (how) =>
+    Effect.gen(function* () {
+      const held = yield* heldInventory();
+      const broken: RepositoriesWrapper = (real) => {
+        const wrapped = held.wrapRepositories(real);
+        return {
+          ...wrapped,
+          projectRepositories: (project, ...rest) =>
+            how === "start-up fails" && project.projectId.includes("slow")
+              ? Effect.die("The inventory broke.")
+              : wrapped.projectRepositories(project, ...rest),
+        };
+      };
+      yield* Effect.gen(function* () {
+        const { tmp, service, register } = yield* setup(undefined, broken);
+        const [slow] = yield* startupProjects(tmp, "slow");
+        held.hold(slow!);
+        const { worker, told, waiting } = yield* waitingWorker();
+        const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+        yield* register([worker], registration);
+        yield* Deferred.await(held.reached);
+        yield* waiting(1);
+        assert.strictEqual(yield* Queue.size(told), 0);
+        if (how === "the plugin is taken back") yield* Scope.close(registration, Exit.void);
+        else yield* Deferred.succeed(held.release, undefined);
+        assert.deepEqual(yield* Queue.take(told), { outcome: "unavailable", begun: 1 });
+        yield* Scope.close(registration, Exit.void);
+        assert.deepEqual(service.statuses(), []);
+      }).pipe(Effect.scoped, Effect.provide(services));
+    }),
+);
+
+it.live("starts no worker and leaves nobody waiting when the plugin is never published", () =>
+  Effect.gen(function* () {
+    const { register, service } = yield* setup();
+    const { worker, begun } = yield* waitingWorker();
+    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+    yield* register([worker], registration, { awaitReady: Effect.never });
+    yield* Scope.close(registration, Exit.void);
+    assert.deepEqual([begun, service.statuses()], [[], []]);
+  }).pipe(Effect.scoped, Effect.provide(services)),
 );
