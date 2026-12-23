@@ -1,6 +1,6 @@
 import type { PluginCatalog, PluginCatalogEntry, PluginKind } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { InfoIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { BotIcon, InfoIcon, PuzzleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -33,7 +33,11 @@ export function PluginNotices({
             </T>
           </AlertTitle>
           <AlertDescription>
-            <T>Plugin changes start after the restart. Restarting stops running agents.</T>
+            <T>
+              Plugin changes start after the restart. Quit and reopen the T3 Code app on that
+              machine, or restart its server if it runs without the app. Restarting stops running
+              agents.
+            </T>
           </AlertDescription>
         </Alert>
       ) : null}
@@ -75,14 +79,24 @@ export function PluginNotices({
   );
 }
 
+/** Releases carry no icon, so this shows where the plugin works: with providers or in the app. */
+export function PluginIcon({ kind }: { readonly kind: PluginKind }) {
+  const Glyph = kind === "provider" ? BotIcon : PuzzleIcon;
+  return <Glyph aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
+}
+
 export function PluginStateBadge({ plugin }: { readonly plugin: PluginCatalogEntry }) {
   const gt = useGT();
   if (!plugin.installed) return null;
   if (plugin.installed.unavailable) return <Badge variant="error">{gt`Unavailable`}</Badge>;
-  if (!plugin.installed.enabled) return <Badge variant="outline">{gt`Disabled`}</Badge>;
-  if (plugin.update === "digest-changed")
-    return <Badge variant="warning">{gt`Files changed`}</Badge>;
-  return null;
+  return (
+    <>
+      {!plugin.installed.enabled ? <Badge variant="outline">{gt`Disabled`}</Badge> : null}
+      {plugin.update === "digest-changed" ? (
+        <Badge variant="warning">{gt`Files changed`}</Badge>
+      ) : null}
+    </>
+  );
 }
 
 export function OfficialBadge() {
