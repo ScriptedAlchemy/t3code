@@ -1666,6 +1666,64 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { end: "completed", version: "0.155.0", receipt: "none", outcome: ["next"] },
+    { end: "failed", version: "0.180.0", receipt: "none", outcome: ["next"] },
+    { end: "completed", version: "0.179.0", receipt: "event", outcome: ["read"] },
+    { end: "completed", version: "0.180.0", receipt: "snapshot", outcome: ["read"] },
+    { end: "interrupted", version: "0.180.0", receipt: "none", outcome: [] },
+    { end: "completed", version: "0.154.0", receipt: "none", outcome: [] },
+    { end: "completed", version: "unknown", receipt: "none", outcome: [] },
+    { end: "completed", version: "0.180.0", receipt: "wrong target", outcome: [] },
+  ] as const)(
+    "uses the Codex $version receipt guarantee only for the accepted turn ($end, $receipt)",
+    ({ end, version, receipt, outcome }) =>
+      Effect.gen(function* () {
+        const steerMessageId = MessageId.make("message-steer-506");
+        const release = yield* Deferred.make<void>();
+        const item = {
+          type: "userMessage",
+          id: "steer-506-item",
+          clientId: steerMessageId,
+          content: [{ type: "text", text: "Use the smaller change.", text_elements: [] }],
+        };
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `steer-506-${end}-${version}`,
+          client: {
+            userAgent: `T3 Code/${version}`,
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* Deferred.await(release);
+                if (receipt === "event") {
+                  for (const phase of ["started", "completed"] as const)
+                    yield* controller.emitItem({ phase, threadId, turnId, item });
+                }
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId,
+                  status: end,
+                  ...(receipt === "snapshot" ? { items: [item] } : {}),
+                });
+              }),
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "turn/steer" && receipt === "wrong target"
+                ? Effect.succeed({ turnId: "other-turn" })
+                : fallback(),
+          },
+        });
+        const turn = yield* thread.startTurn("Work.");
+        yield* turn.awaitStarted();
+        yield* turn.steer("Use the smaller change.", { messageId: steerMessageId });
+        yield* Deferred.succeed(release, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, end);
+        const outcomes = harness
+          .eventsOf("steer.updated")
+          .filter((e) => e.messageId === steerMessageId && (e.status !== "pending" || e.declined))
+          .map((e) => (e.status === "completed" ? "read" : e.declined ? "next" : e.status));
+        assert.deepEqual(outcomes, [...outcome]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({

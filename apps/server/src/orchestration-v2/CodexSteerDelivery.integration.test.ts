@@ -193,6 +193,13 @@ const cases = [
     sent: false,
     notices: 1,
   },
+  {
+    name: "accepts it without recording it before a clean end",
+    ends: null,
+    fails: "unrecorded",
+    sent: true,
+    notices: 0,
+  },
   { name: "refuses it", ends: "handled", fails: "refusal", sent: true, notices: 0 },
 ] as const;
 
@@ -225,6 +232,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
             if (scenario.ends === "reported") yield* completeTurn;
             yield* Deferred.succeed(steered, undefined);
             if (scenario.ends !== "reported") yield* Deferred.await(fail);
+            if (scenario.fails === "unrecorded") return yield* fallback();
             if (scenario.fails === "undecodable") return yield* undecodable;
             if (scenario.fails === "refusal")
               return yield* codexRpcError(method, -32600, "no active turn to steer");
@@ -278,7 +286,7 @@ it.live.each(cases)("agrees with its notice about a steer when Codex $name", (sc
         yield* outbox.listUnsettledSteerEffectIds(threadId, steer.messageId),
         outbox.awaitSettled,
       );
-      if (scenario.fails === "undecodable") yield* completeTurn;
+      if (scenario.fails === "undecodable" || scenario.fails === "unrecorded") yield* completeTurn;
       if (scenario.fails === "request-then-exit") yield* live.controller.crash(exited);
 
       // The next message queues behind anything the host sends again, so its start ends the wait.

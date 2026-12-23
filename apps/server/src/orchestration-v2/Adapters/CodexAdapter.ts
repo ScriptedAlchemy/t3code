@@ -2521,6 +2521,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
         let supportsRestartSteerReceipts = false;
+        let recordsSteersBeforeCompletion = false;
         let supportsCompactionThreshold = false;
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
@@ -2614,6 +2615,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
                 parsedVersion.major > 0 || parsedVersion.minor >= 171;
+              recordsSteersBeforeCompletion =
+                parsedVersion.major > 0 ||
+                parsedVersion.minor > 155 ||
+                (parsedVersion.minor === 155 && parsedVersion.prerelease.length === 0);
               supportsRestartSteerReceipts = parsedVersion.major > 0 || parsedVersion.minor >= 166;
               // The first 0.163 prereleases still take only a boolean.
               supportsCompactionThreshold =
@@ -8831,6 +8836,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (yield* Ref.get(interruptingNativeTurns)).has(payload.turn.id)
                 ? "interrupted"
                 : nativeStatus;
+            // Only this client's own turn/completed closes the receipt stream. Since 0.155
+            // Codex records even leftover steers before a non-interrupted turn ends.
+            if (
+              context.pendingSteers?.size &&
+              context.providerThread.nativeThreadRef?.nativeId === payload.threadId
+            ) {
+              for (const item of payload.turn.items) {
+                if (item.type === "userMessage") yield* markSteerRecorded(context, item.clientId);
+              }
+              if (
+                recordsSteersBeforeCompletion &&
+                (status === "completed" || status === "failed")
+              ) {
+                for (const { event, accepted } of context.pendingSteers.values()) {
+                  if (accepted) yield* emitProviderEvent({ ...event, declined: true });
+                }
+              }
+            }
             // Codex can acknowledge turn/start before recording the user message.
             const promptDropped =
               nativeStatus === "interrupted" &&
@@ -10356,9 +10379,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 messageId: turnInput.message.messageId,
                 status: "pending",
               } satisfies CodexSteerUpdate;
-              pendingSteers.set(clientUserMessageId, pendingSteer);
+              const offer = { event: pendingSteer, accepted: false };
+              pendingSteers.set(clientUserMessageId, offer);
               yield* emitProviderEvent(pendingSteer);
-              yield* client
+              const reply = yield* client
                 .request("turn/steer", {
                   clientUserMessageId,
                   expectedTurnId: activeTurn.nativeTurnId,
@@ -10390,6 +10414,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         });
                   }),
                 );
+              offer.accepted = reply.turnId === activeTurn.nativeTurnId;
               if (unsentNotes.length > 0) {
                 yield* Ref.update(additionalContextByThread, (current) => {
                   const next = new Map(current);
