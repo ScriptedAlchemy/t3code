@@ -1336,6 +1336,42 @@ describe("durable domain tasks", () => {
     );
   });
 
+  it.effect.each(["host action", "related thread"] as const)(
+    "keeps the %s guard when a model answer can outlive its own thread revision",
+    (guard) =>
+      Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* (yield* TaskRegistry.TaskRegistry).register(yield* register());
+        yield* seedThreads;
+        yield* commits.execute(command("pending"), principal);
+        const claim = yield* claimTask();
+        const preparation = yield* commits.prepareTask(claim);
+        const changed = guard === "related thread" ? relatedThreadId : threadId;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("after-delivery"),
+              type: "thread.metadata-updated",
+              threadId: changed,
+              occurredAt: now,
+              payload: { ...thread(changed), title: "Changed after delivery" },
+            },
+          ],
+        });
+        const plan = completionPlan(preparation.snapshot, "Should not appear");
+        const complete = commits.completeTask({
+          ...preparation,
+          claim,
+          allowThreadAdvance: true,
+          plan: guard === "host action" ? plan : { ...plan, intents: [] },
+        });
+        if (guard === "host action") expect(yield* complete).toBe(false);
+        else expect(yield* complete.pipe(Effect.flip)).toMatchObject({ reason: "conflict" });
+        expect((yield* commits.snapshot({ pluginId, domainId, scope })).revision).toBe(1);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
   it.effect.each([
     "new-event",
     "later-event",

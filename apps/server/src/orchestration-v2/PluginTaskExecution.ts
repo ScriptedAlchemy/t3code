@@ -277,17 +277,14 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                       // A thread refresh for settlement cannot authorize a new paid request.
                       sourcesCurrent: (phase) =>
                         commits.prepareTask(claim).pipe(
-                          Effect.map((current) => {
-                            const matches = matchesTaskInputs(
-                              original,
-                              current,
-                              phase === "delivery",
-                            );
-                            if (matches && phase === "delivery") answerDelivered = true;
-                            return matches;
-                          }),
+                          Effect.map((current) =>
+                            matchesTaskInputs(original, current, phase === "delivery"),
+                          ),
                           Effect.orElseSucceed(() => false),
                         ),
+                      onDelivered: () => {
+                        answerDelivered = true;
+                      },
                       onRefused: () => {
                         generationRefused = true;
                       },
@@ -434,21 +431,6 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               );
               if (Option.isNone(outcome)) return "settled" as const;
               const plan = outcome.value;
-              // A reply in the same thread must not discard a model answer that was already paid for.
-              if (answerDelivered && settlement === original) {
-                const current = yield* commits.prepareTask(claim).pipe(Effect.option);
-                if (
-                  Option.isSome(current) &&
-                  matchesTaskInputs(original, current.value, true) &&
-                  !matchesTaskInputs(original, current.value, false)
-                ) {
-                  settlement = {
-                    ...original,
-                    commandScopeFence: current.value.commandScopeFence,
-                    coreRevisions: current.value.coreRevisions,
-                  };
-                }
-              }
               if (settlement !== original && (plan.intents.length > 0 || plan.jobs.length > 0)) {
                 return yield* new OrchestrationEffectExecutionError({
                   effectId: effect.id,
@@ -457,12 +439,20 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     "A task that refreshed its thread evidence cannot request host actions or jobs.",
                 });
               }
-              const completed = yield* commits.completeTask({ claim, plan, ...settlement }).pipe(
-                Effect.catchIf(
-                  (error) => error.operation === "task-sources" && error.reason === "stale",
-                  () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
-                ),
-              );
+              const completed = yield* commits
+                .completeTask({
+                  claim,
+                  plan,
+                  ...settlement,
+                  // An explicit revalidation pins the evidence the plugin chose to reread.
+                  allowThreadAdvance: answerDelivered && !used,
+                })
+                .pipe(
+                  Effect.catchIf(
+                    (error) => error.operation === "task-sources" && error.reason === "stale",
+                    () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
+                  ),
+                );
               if (!completed && (yield* outbox.isClaimCurrent(fence))) {
                 return yield* new OrchestrationEffectExecutionError({
                   effectId: effect.id,
