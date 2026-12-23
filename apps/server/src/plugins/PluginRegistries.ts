@@ -101,7 +101,14 @@ const loadSaved = Effect.fn("PluginRegistries.loadSaved")(function* (file: strin
             })
           : Effect.fail(error),
     }),
-    Effect.mapError((cause) => fail(`Cannot read the saved plugin registries in ${file}.`, cause)),
+    Effect.mapError((cause) =>
+      fail(
+        cause._tag === "SchemaError"
+          ? "The server’s plugin-registries.json file is invalid. Repair it or restore a backup and try again."
+          : "Cannot read plugin-registries.json. Check file permissions on the server and try again.",
+        cause,
+      ),
+    ),
   );
 });
 
