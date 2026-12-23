@@ -45,6 +45,7 @@ import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 
+import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
@@ -195,7 +196,14 @@ const runtimeLayer = (directory: string, indexOnly = false) =>
       if (!installation)
         return yield* new DomainProofError({ stage: "installation", cause: "missing" });
       const selection = installation.selection;
+      const layerConfig = Layer.effect(
+        ServerConfig.ServerConfig,
+        Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, stateDir: directory })),
+      ).pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "index-runtime-config-" })),
+      );
       const runtime = FeatureRuntime.layer.pipe(
+        Layer.provide(layerConfig),
         Layer.provide(
           Layer.succeed(FeatureRuntime.InstalledFeatures, {
             ...installation,

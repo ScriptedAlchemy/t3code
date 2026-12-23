@@ -4,7 +4,6 @@ import {
   PeekabooAccessError,
   PeekabooAccessLevel,
   PeekabooExecutionHostId,
-  type FeatureCompanionManagementInput,
   type PeekabooAccessInput,
   type PeekabooAccessStatus,
 } from "@t3tools/contracts";
@@ -420,7 +419,7 @@ export const manage = Effect.fn("PeekabooAccess.manage")(function* (
 
 /** Selection changes take effect on restart, but the old native runtime must stop now. */
 export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(function* (
-  input: FeatureCompanionManagementInput,
+  input: FeaturePluginInstaller.FeatureSelectionInput,
   services: {
     readonly installer: Pick<
       FeaturePluginInstaller.FeaturePluginInstaller["Service"],

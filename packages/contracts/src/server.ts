@@ -1687,6 +1687,8 @@ export const FeatureCompanionManagementInput = Schema.Union([
   /** Send only to hosts whose status says canUninstall. */
   Schema.Struct({ action: Schema.Literal("uninstall"), pluginId: FeaturePluginId }),
   Schema.Struct({ action: Schema.Literal("rollback") }),
+  /** Starts a plugin again. Only for one whose catalog entry says `startup.canRetry`. */
+  Schema.Struct({ action: Schema.Literal("retry"), pluginId: FeaturePluginId }),
 ]);
 export type FeatureCompanionManagementInput = typeof FeatureCompanionManagementInput.Type;
 
