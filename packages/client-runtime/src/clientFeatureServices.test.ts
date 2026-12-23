@@ -924,4 +924,31 @@ describe("client service startup", () => {
     expect(events).toEqual([]);
     expect(container.blocked(owner)).toBeNull();
   });
+
+  it("closes a view and tells every listener when one of them throws", async () => {
+    const cleaning = gate();
+    const { container, events, published, release, log } = compose({
+      dependency: {},
+      dependent: { requires: "dependency", cleanup: cleaning.start },
+    });
+    await advance();
+    container.subscribe(() => {
+      throw new TypeError("listener crashed");
+    });
+    let told = 0;
+    container.subscribe(() => told++);
+    published.length = 0;
+    release();
+    let disposed = false;
+    void container.dispose().then(() => (disposed = true));
+    await advance();
+    expect([published, told]).toEqual([[-1], 1]);
+    expect(disposed).toBe(false);
+    cleaning.open();
+    await advance();
+    expect(stops(events)).toEqual(["stop:dependent", "stop:dependency"]);
+    expect(disposed).toBe(true);
+    expect(reports(log, "listener crashed")).toEqual([]);
+    expect(reports(log, "TypeError")).toHaveLength(1);
+  });
 });

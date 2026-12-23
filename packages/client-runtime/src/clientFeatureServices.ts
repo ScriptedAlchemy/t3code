@@ -136,6 +136,8 @@ const sanitize =
 
 /** Built-in errors a crash may be logged as. A plugin can put anything in an error's own name. */
 const crashTypes = [TypeError, RangeError, ReferenceError, SyntaxError, Error];
+const crashType = (error: unknown) =>
+  crashTypes.find((type) => error instanceof type)?.name ?? typeof error;
 
 /** A crash while a plugin stops must not keep others from closing, or fail whoever closed them. */
 const reportCrash =
@@ -144,10 +146,9 @@ const reportCrash =
     cleanup.pipe(
       Effect.asVoid,
       Effect.catchCause((cause) => {
-        const error = Cause.squash(cause);
         return Effect.logWarning("Client service provider did not close cleanly", {
           pluginId,
-          errorType: crashTypes.find((type) => error instanceof type)?.name ?? typeof error,
+          errorType: crashType(Cause.squash(cause)),
         });
       }),
     );
@@ -221,7 +222,16 @@ export function createClientServiceContainer(
     );
   const listeners = new Set<() => void>();
   const publish = () => {
-    for (const listener of listeners) listener();
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (error) {
+        // It must not keep other listeners from hearing, or the caller from closing its view.
+        Effect.runSync(
+          Effect.logWarning("Client service listener failed", { errorType: crashType(error) }),
+        );
+      }
+    }
   };
   let disposed = false;
   const isRetained = (scoped: ScopedClientServices) =>
