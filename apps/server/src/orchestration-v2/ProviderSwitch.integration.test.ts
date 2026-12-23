@@ -2712,6 +2712,8 @@ describe("orchestration v2 provider switching", () => {
             "the thread was never abandoned, so its native session must be resumed",
           );
         }).pipe(
+          // Stops the effect worker before the layer removes the workspace it writes to.
+          Effect.scoped,
           Effect.provide(
             ProviderRuntimeRecoveryService.layer.pipe(
               Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
