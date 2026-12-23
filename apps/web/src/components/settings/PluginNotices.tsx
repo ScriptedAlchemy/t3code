@@ -1,6 +1,6 @@
 import type { PluginCatalog, PluginCatalogEntry, PluginKind } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { InfoIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { BotIcon, InfoIcon, PuzzleIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -73,6 +73,12 @@ export function PluginNotices({
       )}
     </>
   );
+}
+
+/** Releases carry no icon, so this shows where the plugin works: with providers or in the app. */
+export function PluginIcon({ kind }: { readonly kind: PluginKind }) {
+  const Glyph = kind === "provider" ? BotIcon : PuzzleIcon;
+  return <Glyph aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
 }
 
 export function PluginStateBadge({ plugin }: { readonly plugin: PluginCatalogEntry }) {
