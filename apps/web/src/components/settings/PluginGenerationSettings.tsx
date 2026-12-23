@@ -13,10 +13,12 @@ import {
   resolvePluginGeneration,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { Link } from "@tanstack/react-router";
+import { T, useGT, useMessages } from "gt-react";
 
 import { pluginGeneration } from "../../state/pluginGeneration";
 import { useEnvironmentQuery } from "../../state/query";
+import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
@@ -76,7 +78,55 @@ export function PluginGenerationSettings() {
   );
 }
 
-function PluginGenerationRow({ pluginId }: { readonly pluginId: string }) {
+/** One plugin's own limits, on its page. The pause for every plugin stays in Labs. */
+export function PluginModelUse({
+  pluginId,
+  environmentId,
+}: {
+  readonly pluginId: string;
+  readonly environmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  return (
+    <SettingsSection
+      id="plugin-models"
+      title={gt`Model use`}
+      description={gt`Agent runs the plugin starts in threads are not limited or counted here.`}
+      headerAction={
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          render={
+            <Link
+              to="/settings/labs"
+              search={{ machine: environmentId, project: undefined, checkout: undefined }}
+              hash="plugin-model-use"
+            />
+          }
+        >
+          <T>Limits for all plugins</T>
+        </Button>
+      }
+    >
+      <PluginGenerationRow
+        pluginId={pluginId}
+        title={gt`Background model calls`}
+        pausedLabel={gt`Paused for all plugins.`}
+      />
+    </SettingsSection>
+  );
+}
+
+function PluginGenerationRow({
+  pluginId,
+  title = pluginId,
+  pausedLabel,
+}: {
+  readonly pluginId: string;
+  readonly title?: string;
+  /** Replaces the text that points to the pause switch, where that switch is not on the page. */
+  readonly pausedLabel?: string;
+}) {
   const gt = useGT();
   const m = useMessages();
   const updateSettings = useUpdateScopedSettings();
@@ -91,7 +141,8 @@ function PluginGenerationRow({ pluginId }: { readonly pluginId: string }) {
     installed.map((environment) => environment.settings),
     pluginId,
   );
-  const paused = pluginGenerationPausedLabel(installed, m);
+  const pausedBySwitch = pluginGenerationPausedLabel(installed, m);
+  const paused = pausedBySwitch === null ? null : (pausedLabel ?? pausedBySwitch);
   const update = (patch: { enabled?: boolean; dailyCallLimit?: number }) =>
     updateSettings({ pluginGeneration: { [pluginId]: patch } });
   return (
@@ -99,7 +150,7 @@ function PluginGenerationRow({ pluginId }: { readonly pluginId: string }) {
       serverScoped
       settingKeys={["pluginGeneration"]}
       mixed={enabled === null || dailyCallLimit === null}
-      title={pluginId}
+      title={title}
       description={gt`Let this plugin call a model, up to a daily number of calls.`}
       status={
         <>

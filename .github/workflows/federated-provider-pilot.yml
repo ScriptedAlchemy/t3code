@@ -113,6 +113,7 @@ on:
       - apps/server/src/scheduledTasks/**
       - apps/server/testkit/**
       - apps/server/src/terminal/Manager.ts
+      - apps/web/test/uiReleases.ts
       - apps/web/package.json
       - apps/web/tsconfig.json
       - apps/web/vite.config.ts
@@ -175,15 +176,8 @@ on:
       - examples/secret-provider-fixture/**
       - packages/secret-provider-*/**
       - packages/plugin-api/**
-      - packages/plugin-composer-layout/**
-      - packages/plugin-draft-action/**
-      - packages/plugin-follow/**
-      - packages/plugin-memory-plan/**
       - apps/server/src/project/knowledge/ProjectKnowledge*.ts
       - apps/server/src/project/knowledge/recall*.ts
-      - packages/plugin-peekaboo/**
-      - packages/plugin-tla-ts/**
-      - packages/plugin-tracedecay-search/**
       - examples/plugin-thread-context/**
       - examples/plugin-browser-action/**
       - packages/provider-core/**
@@ -193,6 +187,8 @@ on:
       - packages/contracts/**
       - packages/shared/src/HostProcess.ts
       - packages/shared/src/nodeSqliteClient.ts
+      - scripts/tla.test.ts
+      - tla/**
       - scripts/package.json
       - scripts/tsconfig.json
       - scripts/lib/**
@@ -250,28 +246,28 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/evals... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-memory-plan... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-peekaboo... --filter=@t3tools/plugin-tla-ts... --filter=@t3tools/plugin-tracedecay-search... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/evals... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
 
       - name: Check the affected packages
         run: >-
           vp exec effect-tsgo vp check --no-fmt
           apps/server apps/web packages/client-runtime packages/provider-cursor examples/provider-fixture examples/secret-provider-fixture packages/secret-provider-onepassword packages/plugin-api
-          packages/plugin-composer-layout packages/plugin-draft-action packages/plugin-follow packages/plugin-peekaboo packages/plugin-memory-plan packages/plugin-tla-ts packages/plugin-tracedecay-search examples/plugin-thread-context examples/plugin-browser-action packages/contracts
+          examples/plugin-thread-context examples/plugin-browser-action packages/contracts
           evals/mcp-tool-use
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts scripts/lib/featureTransactionSmokeEvidence.ts
           scripts/pack-feature-plugin.ts scripts/pack-provider-plugin.ts scripts/provider-plugin-smoke-selection.ts scripts/smoke-policy-recovery.ts
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-memory-plan --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-peekaboo --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-thread-context build:federation
 
-      - name: Run automatic recall through the built Node container
-        env:
-          T3CODE_TEST_KEEP_PROVIDER_ENV: "1"
-          T3CODE_PROJECT_MEMORY_PLAN: ${{ github.workspace }}/packages/plugin-memory-plan/dist/federation/remoteEntry.cjs
+      - name: Check the repository models and their counterexamples
+        run: vp test run scripts/tla.test.ts
+
+      - name: Verify the default server recall planner
         run: >-
           vp test run apps/server/src/project/knowledge/ProjectKnowledge.test.ts
-          -t 'recall does not score with the holographic kernel|recall preserves trust order|automatic recall requires human support'
+          -t 'recall does not score with the holographic kernel|recall preserves trust order|automatic recall requires human support|a selected recall planner'
 
       - name: Verify provider context from two independent Node plugins
         run: |
@@ -285,16 +281,10 @@ jobs:
           cases=mcp-tool-use/cases/federated-features.ndjson
           node mcp-tool-use/run.ts --cases "$cases" --dry-run > /dev/null
           node mcp-tool-use/run.ts --cases "$cases" --model gpt-6.3-astra --dry-run > /dev/null
+          node mcp-tool-use/run.ts --cases mcp-tool-use/cases/peekaboo.ndjson --model gpt-6.3-astra --dry-run > /dev/null
 
       - name: Verify the installed Peekaboo companion with an isolated CLI fixture
         run: node apps/server/scripts/check-peekaboo-companion.ts
-
-      - name: Package Peekaboo for the feature companion installer
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: peekaboo-darwin-${{ github.sha }}
-          path: packages/plugin-peekaboo/dist/
-          if-no-files-found: error
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
@@ -330,9 +320,6 @@ jobs:
       - name: Test the 1Password CLI driver and reference validation
         working-directory: packages/secret-provider-onepassword
         run: vp test run --config ../../vite.config.ts --dir . --maxWorkers=1
-
-      - name: Test the feature plugin workers
-        run: vp test run packages/plugin-peekaboo/src/peekaboo.test.ts packages/plugin-tracedecay-search/src/worker.test.ts packages/plugin-tla-ts/src/worker.test.ts
 
       - name: Test server catalog, hydration, installation, and usage
         working-directory: apps/server
@@ -693,7 +680,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -725,7 +712,7 @@ jobs:
       - name: Build and stage the federation artifacts
         if: matrix.variant == 'packaged'
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context build:federation
+          vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-thread-context build:federation
           vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
           node scripts/stage-composer-federation.ts
           node scripts/stage-feature-federation.ts

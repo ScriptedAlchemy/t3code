@@ -34,20 +34,27 @@ export const readRemotePluginFile = Effect.fn("PluginInstaller.readRemoteFile")(
       return yield* failure(`Invalid remote ${what} size.`);
     }
     if (exactSize !== undefined && exactSize > maxBytes) {
-      return yield* failure(`Remote ${what} exceeds its size limit.`);
+      return yield* failure(`The ${what} is larger than allowed.`);
     }
     const limit = exactSize ?? maxBytes;
     const overLimit =
       exactSize === undefined
-        ? failure(`Remote ${what} exceeds its size limit.`)
+        ? failure(`The ${what} is larger than allowed.`)
         : failure(`Remote ${what} does not match its declared size.`);
 
     const http = HttpClient.withScope(yield* HttpClient.HttpClient);
     const response = yield* http
       .get(url.href, { headers: { "accept-encoding": "identity" } })
-      .pipe(Effect.mapError((cause) => failure(`Cannot fetch remote ${what}.`, cause.reason._tag)));
+      .pipe(
+        Effect.mapError((cause) =>
+          failure(
+            `Cannot download the ${what}. Check the address and the network.`,
+            cause.reason._tag,
+          ),
+        ),
+      );
     if (response.status < 200 || response.status >= 300) {
-      return yield* failure(`Remote ${what} returned HTTP ${response.status}.`);
+      return yield* failure(`The address of the ${what} returned HTTP ${response.status}.`);
     }
     // Content-Length counts encoded bytes, so it only predicts the body when nothing decodes it.
     const encoding = response.headers["content-encoding"]?.trim().toLowerCase() ?? "identity";
@@ -62,7 +69,9 @@ export const readRemotePluginFile = Effect.fn("PluginInstaller.readRemoteFile")(
     const chunks: Array<Uint8Array> = [];
     let size = 0;
     yield* response.stream.pipe(
-      Stream.mapError((cause) => failure(`Cannot read remote ${what}.`, cause.reason._tag)),
+      Stream.mapError((cause) =>
+        failure(`The ${what} download was interrupted.`, cause.reason._tag),
+      ),
       Stream.runForEach((chunk) => {
         size += chunk.byteLength;
         if (size > limit) return Effect.fail(overLimit);
@@ -88,9 +97,9 @@ export const readRemotePluginFile = Effect.fn("PluginInstaller.readRemoteFile")(
   (effect, _url, _maxBytes, { what = "plugin file", timeout = PLUGIN_FILE_TIMEOUT } = {}) =>
     Effect.timeoutOrElse(effect, {
       duration: timeout,
-      orElse: () => Effect.fail(failure(`Remote ${what} download timed out.`)),
+      orElse: () => Effect.fail(failure(`The ${what} download timed out.`)),
     }),
 );
 
 export const readRemoteCompanionFile = (url: URL, maxBytes: number, exactSize?: number) =>
-  readRemotePluginFile(url, maxBytes, { exactSize, what: "companion file" });
+  readRemotePluginFile(url, maxBytes, { exactSize, what: "plugin file" });

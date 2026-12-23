@@ -8004,7 +8004,8 @@
   "d4c2ae84e841347e": ["Isto remove ", ["count"], " entradas de projeto agrupadas."],
   "883dcb0264d65bf1": "Essas threads e as threads arquivadas são excluídas do T3 Code. As sessões do provedor são mantidas.",
   "f8991a490732b907": "As threads arquivadas são excluídas do T3 Code. As sessões do provedor são mantidas.",
-  "bebcd316dae945d9": "Isto remove apenas as entradas do projeto, não os arquivos no disco.",
+  "f0f93e6377406b2d": "Os dados que plugins salvaram para este projeto também são excluídos. Os arquivos no disco são mantidos.",
+  "4fa595c89e45eb46": "Os dados que plugins salvaram para este checkout também são excluídos. Os arquivos no disco são mantidos.",
   "35dbd4fa0d95b57e": "As outras entradas deste projeto agrupado não são afetadas.",
   "0e54bead1984a4c7": "Esta ação não pode ser desfeita.",
   "fc2ffe5f298d89fa": "Esta sessão do ambiente não é mais válida (invalid_credential). Atualize a página ou feche e reabra o T3 Code.",
@@ -8069,6 +8070,8 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
+  "4984b069e93dc2f7": "O servidor não respondeu, então não foi reiniciado.",
+  "c75197998c328a75": "O servidor não voltou. Verifique o T3 Code nessa máquina.",
   "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
@@ -8151,7 +8154,21 @@
   "0a4087a49999bc9d": "Chat integrado",
   "a7cf1b9a8ae7570b": "Inicia novas threads como chats comuns.",
   "e924b08b4c9577cc": "Padrão da distribuição",
-  "d491007c7a99a079": "Padrão da distribuição (não declarado por este servidor)",
+  "245d86d821ce389b": [
+    "O padrão da distribuição não pode ser executado em ",
+    ["environments"],
+    ". Novas threads que o usam são recusadas lá."
+  ],
+  "f4e0ab0625ab5237": [
+    "Nenhum padrão da distribuição está declarado em ",
+    ["environments"],
+    ". Novas threads que o usam são recusadas lá."
+  ],
+  "c16414475330f80b": [
+    "Não se sabe se há um padrão da distribuição declarado em ",
+    ["environments"],
+    "."
+  ],
   "ca61934875e62c42": "Iniciando",
   "4124c529476df32b": [["label"], " ", ["elapsed"]],
   "afb937fdab286709": [["label"], " em ", ["elapsed"]],
@@ -12229,22 +12246,22 @@
   "ae211d5b43d0bd29": "Oculta o projeto nos seletores de projeto. As threads e os arquivos são mantidos.",
   "fbc4eeaff3065c7c": "Zona de perigo",
   "728196a992e71c49": "Remover este projeto de todos os lugares",
-  "d58cd2a76b084587": "Exclui as entradas de checkout da máquina selecionada e as threads delas. Outras máquinas e os arquivos no disco não são afetados.",
-  "d99a4e78be52f928": [
+  "8e3202fe7fcf0f16": "Exclui as entradas de checkout da máquina selecionada, as threads delas e os dados salvos por plugins. Outras máquinas e os arquivos no disco não são afetados.",
+  "3d2a662cee63d649": [
     [
       "count",
       "plural",
       {
-        "one": "Exclui a entrada de checkout e as threads dela em todas as máquinas. Os arquivos no disco não são afetados.",
+        "one": "Exclui a entrada de checkout, as threads dela e os dados salvos por plugins em todas as máquinas. Os arquivos no disco não são afetados.",
         "other": [
           "Exclui todas as ",
           ["count"],
-          " entradas de checkout e as threads delas em todas as máquinas. Os arquivos no disco não são afetados."
+          " entradas de checkout, as threads delas e os dados salvos por plugins em todas as máquinas. Os arquivos no disco não são afetados."
         ]
       }
     ]
   ],
-  "d179fae673996bf1": "Exclui a entrada do projeto e as threads dela. Os arquivos no disco não são afetados.",
+  "e02c97ba72a92cc5": "Exclui a entrada do projeto, as threads dela e os dados salvos por plugins. Os arquivos no disco não são afetados.",
   "f6847180c0cc3391": ["Remover o checkout ", ["path"]],
   "82c158f932fbb0db": "Escolha um projeto com o filtro acima para gerenciar o nome, os checkouts e a remoção dele.",
   "fa38c677c3af4f00": "Este projeto não tem checkout nos ambientes conectados selecionados. Altere o filtro acima.",

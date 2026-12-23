@@ -33,6 +33,7 @@ export function AddPluginSourceDialog({
 }) {
   const gt = useGT();
   const urlId = useId();
+  const errorId = useId();
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [step, setStep] = useState<Step>({ kind: "url" });
@@ -92,7 +93,7 @@ export function AddPluginSourceDialog({
               if (!busy) void submit();
             }}
           >
-            <DialogHeader>
+            <DialogHeader aria-live="polite" aria-atomic>
               <DialogTitle>
                 {step.kind === "url"
                   ? gt`Add a plugin source`
@@ -103,11 +104,12 @@ export function AddPluginSourceDialog({
               <DialogDescription>
                 {registryOnly && step.kind !== "registry" ? (
                   <T>
-                    Paste a registry address. This server sets provider plugins outside T3 Code.
+                    Paste the address of a source. Provider plugins are set outside T3 Code, so you
+                    can't install one by its address.
                   </T>
                 ) : step.kind === "url" ? (
                   <T>
-                    Paste the address of a registry to list its plugins on{" "}
+                    Paste the address of a source to list its plugins on{" "}
                     <Var>{environmentLabel}</Var>, or a <code>provider.json</code> address to
                     install one plugin.
                   </T>
@@ -125,7 +127,7 @@ export function AddPluginSourceDialog({
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <div className="grid gap-3 text-sm">
+              <div className="grid gap-3 text-sm wrap-anywhere">
                 {step.kind === "url" ? (
                   <div className="grid gap-1.5">
                     <Label htmlFor={urlId}>
@@ -141,6 +143,8 @@ export function AddPluginSourceDialog({
                       placeholder="https://example.com/registry.json"
                       value={url}
                       readOnly={busy}
+                      aria-invalid={error !== null}
+                      aria-describedby={error ? errorId : undefined}
                       onChange={(event) => {
                         setError(null);
                         setUrl(event.target.value);
@@ -166,7 +170,7 @@ export function AddPluginSourceDialog({
                   )
                 ) : null}
                 {error ? (
-                  <p role="alert" className="text-destructive">
+                  <p id={errorId} role="alert" className="text-destructive">
                     {error}
                   </p>
                 ) : null}
@@ -200,7 +204,11 @@ export function AddPluginSourceDialog({
               >
                 {step.kind === "url" ? gt`Cancel` : gt`Back`}
               </Button>
-              <Button type="submit" disabled={busy || blocked || !url.trim()}>
+              <Button
+                type="submit"
+                disabled={blocked || !url.trim()}
+                aria-disabled={busy || undefined}
+              >
                 {step.kind === "url"
                   ? busy
                     ? gt`Checking…`

@@ -36,7 +36,7 @@ export const requireExpectedRelease = (
     ? Effect.void
     : Effect.fail(
         new ProviderInstallationError({
-          problem: `The registry lists ${expected.pluginId} ${expected.releaseId}, but the download is ${release.pluginId} ${release.releaseId}.`,
+          problem: `The source lists  ${expected.pluginId} ${expected.releaseId}, but the download is ${release.pluginId} ${release.releaseId}.`,
         }),
       );
 

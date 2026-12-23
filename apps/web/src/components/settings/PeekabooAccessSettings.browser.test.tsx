@@ -10,7 +10,7 @@ import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { PeekabooAccessDetails } from "./PeekabooAccessSettings";
+import { PeekabooAccessDetails, type PeekabooPluginState } from "./PeekabooAccessSettings";
 
 const executionHost = {
   environmentId: EnvironmentId.make("env"),
@@ -141,8 +141,10 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   const details = (
     companion: PeekabooAccessStatus["companion"],
     os: PeekabooAccessStatus["os"],
+    plugin?: PeekabooPluginState,
   ) => (
     <PeekabooAccessDetails
+      plugin={plugin}
       status={{ executionHost, companion, os, access: null }}
       canGrant
       busy={false}
@@ -153,6 +155,19 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   await using screen = await render(details("absent", missing));
   await expect.element(page.getByText(/Install and enable the Peekaboo plugin/)).toBeVisible();
   await expect.element(page.getByText(/Peekaboo CLI/)).not.toBeInTheDocument();
+  // The running server reports "disabled" after an uninstall too, and "absent" until the restart.
+  const enable = page.getByRole("button", { name: /Turn on full access/ });
+  await screen.rerender(details("disabled", missing, "absent"));
+  await expect.element(page.getByText(/Install and enable the Peekaboo plugin/)).toBeVisible();
+  await expect.element(enable).not.toBeInTheDocument();
+  await screen.rerender(details("absent", missing, "absent"));
+  await expect.element(enable).not.toBeInTheDocument();
+  await screen.rerender(details("absent", missing, "disabled"));
+  await expect.element(page.getByText(/^Enable the Peekaboo plugin/)).toBeVisible();
+  await expect.element(enable).not.toBeInTheDocument();
+  await screen.rerender(details("absent", missing, "enabled"));
+  await expect.element(page.getByText(/Restart T3 Code to use/)).toBeVisible();
+  await expect.element(enable).toBeVisible();
   await screen.rerender(
     details("installed", { state: "unknown", reason: "peekaboo-companion-unavailable" }),
   );

@@ -13,6 +13,7 @@ import { memo, useState, type ReactNode } from "react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 
 import { useSettingsPages } from "../plugins/pluginPageSettings";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -28,9 +29,15 @@ import {
   PluginStateBadge,
 } from "./PluginNotices";
 import { usePluginCatalog, usePluginEnvironment } from "./pluginCatalog";
-import { isOfficialPlugin, pluginLists, pluginOrigin, pluginSource } from "./pluginCatalog.logic";
+import {
+  getsNoUpdates,
+  isOfficialPlugin,
+  pluginLists,
+  pluginOrigin,
+  pluginSource,
+} from "./pluginCatalog.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
+import { installKey, usePluginActions, waitWhile, type PluginActions } from "./usePluginActions";
 
 export function PluginsSettingsPanel() {
   const environment = usePluginEnvironment();
@@ -101,28 +108,31 @@ function PluginRow({
 }) {
   return (
     <SettingsRow
-      className="relative hover:bg-accent/30"
+      className="relative pe-9 wrap-anywhere hover:bg-accent/30 sm:pe-10"
       title={
         <span className="flex flex-wrap items-center gap-2">
-          <PluginIcon kind={kind} />
-          <Link
-            to="/settings/plugins/$"
-            params={{ _splat: pluginId }}
-            search={{ source }}
-            className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
-          >
-            {title}
-          </Link>
+          <span className="flex items-center gap-2">
+            <PluginIcon kind={kind} />
+            <Link
+              to="/settings/plugins/$"
+              params={{ _splat: pluginId }}
+              search={{ source }}
+              className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+            >
+              {title}
+              <ChevronRightIcon
+                aria-hidden
+                className="absolute end-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground sm:end-4"
+              />
+            </Link>
+          </span>
           {badge}
         </span>
       }
       description={description}
       status={status}
       control={
-        <>
-          <div className="relative flex items-center gap-2 empty:hidden">{children}</div>
-          <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        </>
+        children ? <div className="relative flex items-center gap-2">{children}</div> : undefined
       }
     />
   );
@@ -167,7 +177,9 @@ function PluginList({
       <PluginNotices
         catalog={catalog}
         canChange={api.canChange}
+        environmentId={environmentId}
         environmentLabel={environmentLabel}
+        busy={busy}
       />
       <FeatureStartupSection
         environmentId={environmentId}
@@ -195,8 +207,7 @@ function PluginList({
               <Button
                 size="xs"
                 variant="ghost-muted"
-                disabled={busy}
-                onClick={() => void actions.checkForUpdates()}
+                {...waitWhile(busy, () => void actions.checkForUpdates())}
               >
                 <RefreshIcon refreshing={api.pending === "refresh"} />
                 <T>Check for updates</T>
@@ -209,7 +220,6 @@ function PluginList({
                         size="icon-xs"
                         variant="ghost-muted"
                         aria-label={gt`More plugin actions`}
-                        disabled={busy}
                       />
                     }
                   >
@@ -217,12 +227,12 @@ function PluginList({
                   </MenuTrigger>
                   <MenuPopup align="end">
                     {canRollback.provider ? (
-                      <MenuItem onClick={() => actions.rollback("provider")}>
+                      <MenuItem disabled={busy} onClick={() => actions.rollback("provider")}>
                         <T>Roll back provider plugins</T>
                       </MenuItem>
                     ) : null}
                     {canRollback.feature ? (
-                      <MenuItem onClick={() => actions.rollback("feature")}>
+                      <MenuItem disabled={busy} onClick={() => actions.rollback("feature")}>
                         <T>Roll back app plugins</T>
                       </MenuItem>
                     ) : null}
@@ -251,7 +261,14 @@ function PluginList({
                 kind={plugin.kind}
                 source={plugin.registryId}
                 title={plugin.title}
-                badge={<PluginStateBadge plugin={plugin} />}
+                badge={
+                  <>
+                    <PluginStateBadge plugin={plugin} />
+                    {getsNoUpdates(plugin) ? (
+                      <Badge variant="outline">{gt`Gets no updates`}</Badge>
+                    ) : null}
+                  </>
+                }
                 description={plugin.description}
                 status={plugin.installed?.unavailable ?? pluginOrigin(catalog, plugin).join(" · ")}
               >
@@ -259,8 +276,13 @@ function PluginList({
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={busy || catalog.overridden[plugin.kind]}
-                    onClick={() => actions.update(plugin)}
+                    disabled={catalog.overridden[plugin.kind]}
+                    aria-label={
+                      api.pending === installKey(plugin)
+                        ? gt`Updating ${{ plugin: plugin.title }}…`
+                        : gt`Update ${{ plugin: plugin.title }}`
+                    }
+                    {...waitWhile(busy, () => actions.update(plugin))}
                   >
                     {api.pending === installKey(plugin) ? gt`Updating…` : gt`Update`}
                   </Button>
@@ -276,8 +298,8 @@ function PluginList({
         description={
           failing.length > 0 ? (
             <T>
-              Some plugins may be missing because{" "}
-              <Var>{failing.map(({ name }) => name).join(", ")}</Var> couldn't be read.
+              Some plugins may be missing because T3 Code couldn't read all of{" "}
+              <Var>{failing.map(({ name }) => name).join(", ")}</Var>.
             </T>
           ) : undefined
         }
@@ -295,7 +317,7 @@ function PluginList({
             ) : api.canChange ? (
               <T>Turn on a source below to see plugins you can install.</T>
             ) : (
-              <T>No sources are enabled.</T>
+              <T>No sources are turned on.</T>
             )}
           </p>
         ) : (
@@ -336,7 +358,7 @@ function PluginList({
                 ).length
               }
               actions={actions}
-              disabled={busy || !api.canChange}
+              disabled={!api.canChange}
               checking={api.pending === "refresh"}
               busy={busy}
               onRetry={() => void actions.checkForUpdates()}
@@ -398,13 +420,17 @@ const AvailableRow = memo(function AvailableRow({
       description={plugin.description}
       status={problem}
     >
-      {canChange ? (
+      {canChange && problem === undefined ? (
         <Button
           size="xs"
           variant="outline"
-          disabled={pending !== null || problem !== undefined || catalog.overridden[plugin.kind]}
-          aria-label={gt`Install ${{ plugin: plugin.title }}`}
-          onClick={() => actions.install(plugin)}
+          disabled={catalog.overridden[plugin.kind]}
+          aria-label={
+            pending === installKey(plugin)
+              ? gt`Installing ${{ plugin: plugin.title }}…`
+              : gt`Install ${{ plugin: plugin.title }}`
+          }
+          {...waitWhile(pending !== null, () => actions.install(plugin))}
         >
           {pending === installKey(plugin)
             ? gt`Installing…`
@@ -449,22 +475,29 @@ function SourceRow({
         </>
       ),
       confirm: gt`Remove`,
-      run: () => actions.run({ action: "removeRegistry", id }),
+      focusAfter: "plugin-sources",
+      run: () => actions.run({ action: "removeRegistry", id }, { done: gt`${{ source }} removed` }),
     });
   return (
     <SettingsRow
+      className="wrap-anywhere"
       title={
         <span className="flex flex-wrap items-center gap-1.5">
           {name}
           {registry.official ? <OfficialBadge /> : null}
         </span>
       }
-      description={url ? <span className="break-all">{url}</span> : gt`Set where T3 Code starts`}
+      description={url ? <span className="break-all">{url}</span> : gt`Set outside T3 Code`}
       status={
         registry.enabled && registry.problem ? (
           <span role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
             {registry.problem}
-            <Button size="micro" variant="ghost-muted" disabled={busy} onClick={onRetry}>
+            <Button
+              size="micro"
+              variant="ghost-muted"
+              aria-label={checking ? gt`Checking ${{ source }}…` : gt`Try again: ${{ source }}`}
+              {...waitWhile(busy, onRetry)}
+            >
               {checking ? gt`Checking…` : gt`Try again`}
             </Button>
           </span>
@@ -473,13 +506,20 @@ function SourceRow({
       control={
         <>
           {registry.readOnly || registry.official ? null : (
-            <Button size="xs" variant="ghost-muted" disabled={disabled} onClick={remove}>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={disabled}
+              aria-label={gt`Remove ${{ name: source }}`}
+              {...waitWhile(busy, remove)}
+            >
               <T>Remove</T>
             </Button>
           )}
           <Switch
             checked={registry.enabled}
             disabled={disabled || registry.readOnly}
+            readOnly={busy}
             aria-label={gt`Use ${{ source }}`}
             onCheckedChange={(enabled) =>
               void actions.run({ action: "setRegistryEnabled", id, enabled })

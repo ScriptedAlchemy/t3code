@@ -99,6 +99,13 @@ jobs:
       - name: Build JS bundle
         run: vp run build:desktop
 
+      # Only a warning. After an Effect upgrade no published plugin matches until this nightly is out,
+      # because t3-plugins builds against the newest nightly.
+      - name: Install a published plugin with the release CLI and check its worker
+        continue-on-error: true
+        timeout-minutes: 5
+        run: node apps/server/scripts/check-feature-federation.ts --release-cli apps/server/dist/bin.mjs
+
       - name: Package the T3 API
         shell: bash
         env:
