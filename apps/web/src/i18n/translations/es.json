@@ -18314,14 +18314,8 @@
   "965f8441ae89f0ab": ["Comando de actualización de ", ["provider"], " copiado"],
   "f8629709823c09c4": "Ejecútalo en una terminal cuando quieras actualizar.",
   "1dab73615bc88ab3": ["No se pudo copiar el comando de actualización de ", ["provider"]],
-  "f6b7991d8ed034de": [
-    "Punto de conexión ",
-    ["number"],
-    " · Catálogo al iniciar (",
-    ["count"],
-    ")"
-  ],
-  "c9a9af377eff09bf": "Preparación del proveedor",
+  "d8798672f3fb2cf2": ["Usando la dirección ", ["number"], ". Modelos: ", ["count"]],
+  "68f1c6fce251985a": "Conexión",
   "939fb3a63e144fe3": "Directo",
   "d756b352c0ab8b98": "Incompatible",
   "cefb1c0307768675": "No compatible",
@@ -18340,7 +18334,8 @@
   "9cd256a649ccf009": "Acceso al uso",
   "8b47a54db7cec7b7": ["Acceso al uso de ", ["provider"]],
   "35ec87449559ba42": "Configuración",
-  "592a06e022fdeaaa": "Elige una preparación disponible o vuelve a Directo.",
+  "1e0d054bedd42ec0": "Elige una conexión disponible o vuelve a Directo.",
+  "78acdd2e648a1a3f": "Elige la conexión de un plugin o deja Directo para usar el inicio de sesión de esta cuenta.",
   "7785b9c923092c58": "Entorno de ejecución",
   "245c4473a9c5c88f": "Modelos",
   "e141c49816ed7a1f": "Anulado para este proyecto",
@@ -18789,6 +18784,7 @@
   ],
   "356a351409aa54b5": ["servidor ", ["label"]],
   "7c16da895b8f6c2a": "Actualizar",
+  "645a80bd3e6aefd6": "Recarga para usar este plugin aquí",
   "b0c86b3130480d20": ["Apagar ", ["label"]],
   "84cc62623bcaa084": ["Encender ", ["label"]],
   "9e36adf4dc5897ed": "Apagar",
@@ -21489,8 +21485,9 @@
   "6cd876a197a18762": "Destello de captura",
   "5984818f07f6decd": "Animaciones de captura",
   "7d8c4fc69eb08bd8": "agentes cli codex claude cursor grok fx kiro opencode antigravity google iniciar sesión cerrar sesión instalar suscripción instancias autenticación clave de api modelos configuración binario ruta directorio de configuración codex_home shadow home endpoint argumentos variables de entorno nombre visible color de acento personalizado favorito oculto compactación automática sesiones nativas importar reanudar",
+  "57cd4c3d3a5351c0": "Conexión del proveedor",
+  "9366c706e6e4abde": "cuenta de proveedor ruta perfil punto de conexión catálogo de modelos preparación proxy",
   "000e6726bcc5cd18": "Plugins de proveedores",
-  "063c0a75b33c3277": "cuenta de proveedor ruta perfil punto de conexión catálogo de modelos",
   "c7d523a8080278d1": "Proveedores de uso",
   "5adabd515ad931c3": "fuentes de uso CLIProxyAPI proxy de CLI hub cuota suscripción límites gestión clave añadir quitar",
   "9064800223f7e641": "Generadores de texto",
@@ -25232,6 +25229,13 @@
     " se quitó o se desactivó, así que este plugin no recibe actualizaciones."
   ],
   "1d38bde35353a290": "Este plugin se instaló desde archivos locales, así que no recibe actualizaciones.",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ejecuta este plugin, pero esta app no lo ha cargado. Si recargar no funciona, instala el plugin en el equipo que sirve la app."
+  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -25323,6 +25327,7 @@
     },
     " para terminar"
   ],
+  "99d0664a2e0b92a1": "Los cambios en los plugins se aplican tras el reinicio. Cierra por completo la app de T3 Code en ese equipo y vuelve a abrirla, o reinicia su servidor si funciona sin la app. Reiniciar detiene los agentes en ejecución.",
   "2324ba2b5457fce4": "Los plugins de proveedor se definen fuera de T3 Code",
   "2517dab3e0e80993": "Los plugins de la app se definen fuera de T3 Code",
   "6bf133e5b806bd4f": [
@@ -25463,14 +25468,5 @@
       "v": "v"
     },
     ", como una instalación o una actualización. No puede restaurar un plugin desinstalado."
-  ],
-  "645a80bd3e6aefd6": "Recarga para usar este plugin aquí",
-  "cee3a225865243e6": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ejecuta este plugin, pero esta app no lo ha cargado. Si recargar no funciona, instala el plugin en el equipo que sirve la app."
-  ],
-  "99d0664a2e0b92a1": "Los cambios en los plugins se aplican tras el reinicio. Cierra por completo la app de T3 Code en ese equipo y vuelve a abrirla, o reinicia su servidor si funciona sin la app. Reiniciar detiene los agentes en ejecución."
+  ]
 }

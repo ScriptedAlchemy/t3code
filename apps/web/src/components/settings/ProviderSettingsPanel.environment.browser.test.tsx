@@ -607,7 +607,7 @@ describe("provider preparation opt-in", () => {
     };
   }
 
-  const selector = () => page.getByRole("combobox", { name: "Provider preparation" });
+  const selector = () => page.getByRole("combobox", { name: "Connection" });
   const field = () => page.getByRole("textbox", { name: "Preparation target" });
 
   function expectEnvironment(environment: ProviderInstanceEnvironment) {
@@ -650,7 +650,7 @@ describe("provider preparation opt-in", () => {
     ]);
     await screen.rerender(panel({ targetInstanceId: codexId }));
     await expect.element(selector()).toHaveTextContent("Synthetic preparation · Backup");
-    await expect.element(screen.getByText(/Startup catalog/)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(/Using address/)).not.toBeInTheDocument();
     await setProviders([
       {
         ...provider(),
@@ -663,7 +663,7 @@ describe("provider preparation opt-in", () => {
         preparationCatalog: { selection, endpoint: 2, modelCount: 3 },
       },
     ]);
-    await expect.element(screen.getByText(/Endpoint 2 · Startup catalog \(3\)/)).toBeVisible();
+    await expect.element(screen.getByText(/Using address 2\. Models: 3/)).toBeVisible();
     await expect.element(screen.getByText("Vendor/Model", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("vendor/model", { exact: true })).toBeVisible();
     await expect

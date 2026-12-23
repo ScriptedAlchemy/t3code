@@ -18402,8 +18402,8 @@
   "965f8441ae89f0ab": ["Update-Befehl für ", ["provider"], " kopiert"],
   "f8629709823c09c4": "Führe ihn in einem Terminal aus, wenn du bereit für das Update bist.",
   "1dab73615bc88ab3": ["Update-Befehl für ", ["provider"], " konnte nicht kopiert werden"],
-  "f6b7991d8ed034de": ["Endpunkt ", ["number"], " · Startkatalog (", ["count"], ")"],
-  "c9a9af377eff09bf": "Anbietervorbereitung",
+  "d8798672f3fb2cf2": ["Adresse ", ["number"], " wird verwendet. Modelle: ", ["count"]],
+  "68f1c6fce251985a": "Verbindung",
   "939fb3a63e144fe3": "Direkt",
   "d756b352c0ab8b98": "Inkompatibel",
   "cefb1c0307768675": "Nicht unterstützt",
@@ -18422,7 +18422,8 @@
   "9cd256a649ccf009": "Nutzungszugriff",
   "8b47a54db7cec7b7": ["Nutzungszugriff für ", ["provider"]],
   "35ec87449559ba42": "Einrichtung",
-  "592a06e022fdeaaa": "Wähle eine verfügbare Vorbereitung oder kehre zu „Direkt“ zurück.",
+  "1e0d054bedd42ec0": "Wähle eine verfügbare Verbindung oder kehre zu „Direkt“ zurück.",
+  "78acdd2e648a1a3f": "Wähle die Verbindung eines Plugins oder behalte „Direkt“ bei, um die eigene Anmeldung dieses Kontos zu verwenden.",
   "7785b9c923092c58": "Laufzeit",
   "245c4473a9c5c88f": "Modelle",
   "e141c49816ed7a1f": "Für dieses Projekt überschrieben",
@@ -18850,6 +18851,7 @@
   ],
   "356a351409aa54b5": ["Server ", ["label"]],
   "7c16da895b8f6c2a": "Aktualisieren",
+  "645a80bd3e6aefd6": "Neu laden, um dieses Plugin hier zu verwenden",
   "b0c86b3130480d20": [["label"], " ausschalten"],
   "84cc62623bcaa084": [["label"], " einschalten"],
   "9e36adf4dc5897ed": "Ausschalten",
@@ -21572,8 +21574,9 @@
   "6cd876a197a18762": "Aufblitzen bei Aufnahme",
   "5984818f07f6decd": "Aufnahmeanimationen",
   "7d8c4fc69eb08bd8": "agenten cli codex claude cursor grok fx kiro opencode antigravity google anmelden abmelden installieren abonnement instanzen authentifizierung api-schlüssel modelle konfiguration binärdatei pfad konfigurationsverzeichnis codex_home shadow home endpunkt argumente umgebungsvariablen anzeigename akzentfarbe benutzerdefiniert favorit ausgeblendet automatisch komprimieren native sitzungen import fortsetzen",
+  "57cd4c3d3a5351c0": "Anbieterverbindung",
+  "9366c706e6e4abde": "Anbieterkonto Route Profil Endpunkt Modellkatalog Vorbereitung Proxy",
   "000e6726bcc5cd18": "Provider-Plugins",
-  "063c0a75b33c3277": "Anbieterkonto Route Profil Endpunkt Modellkatalog",
   "c7d523a8080278d1": "Nutzungsanbieter",
   "5adabd515ad931c3": "nutzungsquellen CLIProxyAPI cli proxy hub kontingent abonnement limits verwaltung schlüssel hinzufügen entfernen",
   "9064800223f7e641": "Textgeneratoren",
@@ -25289,6 +25292,13 @@
     " wurde entfernt oder deaktiviert, daher erhält dieses Plugin keine Updates."
   ],
   "1d38bde35353a290": "Dieses Plugin wurde aus lokalen Dateien installiert und erhält daher keine Updates.",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " führt dieses Plugin aus, aber diese App hat es nicht geladen. Wenn Neuladen nicht hilft, installiere das Plugin auf dem Rechner, der die App bereitstellt."
+  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -25380,6 +25390,7 @@
     },
     " neu, um abzuschließen"
   ],
+  "99d0664a2e0b92a1": "Plugin-Änderungen gelten nach dem Neustart. Beende die T3-Code-App auf diesem Rechner und öffne sie wieder, oder starte den Server neu, wenn er ohne die App läuft. Ein Neustart stoppt laufende Agenten.",
   "2324ba2b5457fce4": "Provider-Plugins werden außerhalb von T3 Code festgelegt",
   "2517dab3e0e80993": "App-Plugins werden außerhalb von T3 Code festgelegt",
   "6bf133e5b806bd4f": [
@@ -25520,14 +25531,5 @@
       "v": "v"
     },
     " rückgängig gemacht, etwa eine Installation oder Aktualisierung. Ein deinstalliertes Plugin lässt sich so nicht wiederherstellen."
-  ],
-  "645a80bd3e6aefd6": "Neu laden, um dieses Plugin hier zu verwenden",
-  "cee3a225865243e6": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " führt dieses Plugin aus, aber diese App hat es nicht geladen. Wenn Neuladen nicht hilft, installiere das Plugin auf dem Rechner, der die App bereitstellt."
-  ],
-  "99d0664a2e0b92a1": "Plugin-Änderungen gelten nach dem Neustart. Beende die T3-Code-App auf diesem Rechner und öffne sie wieder, oder starte den Server neu, wenn er ohne die App läuft. Ein Neustart stoppt laufende Agenten."
+  ]
 }

@@ -19783,14 +19783,8 @@
   "965f8441ae89f0ab": ["Skopiowano polecenie aktualizacji ", ["provider"]],
   "f8629709823c09c4": "Uruchom je w terminalu, gdy będziesz gotowy do aktualizacji.",
   "1dab73615bc88ab3": ["Nie udało się skopiować polecenia aktualizacji ", ["provider"]],
-  "f6b7991d8ed034de": [
-    "Punkt końcowy ",
-    ["number"],
-    " · Katalog przy uruchomieniu (",
-    ["count"],
-    ")"
-  ],
-  "c9a9af377eff09bf": "Przygotowanie dostawcy",
+  "d8798672f3fb2cf2": ["Używany adres: ", ["number"], ". Modele: ", ["count"]],
+  "68f1c6fce251985a": "Połączenie",
   "939fb3a63e144fe3": "Bezpośrednio",
   "d756b352c0ab8b98": "Niekompatybilny",
   "cefb1c0307768675": "Nieobsługiwany",
@@ -19809,7 +19803,8 @@
   "9cd256a649ccf009": "Dostęp do użycia",
   "8b47a54db7cec7b7": ["Dostęp do użycia dla ", ["provider"]],
   "35ec87449559ba42": "Konfiguracja",
-  "592a06e022fdeaaa": "Wybierz dostępne przygotowanie lub wróć do połączenia bezpośredniego.",
+  "1e0d054bedd42ec0": "Wybierz dostępne połączenie lub wróć do połączenia bezpośredniego.",
+  "78acdd2e648a1a3f": "Wybierz połączenie wtyczki albo zostaw „Bezpośrednio”, aby używać własnego logowania tego konta.",
   "7785b9c923092c58": "Runtime",
   "245c4473a9c5c88f": "Modele",
   "e141c49816ed7a1f": "Nadpisane dla tego projektu",
@@ -20265,6 +20260,7 @@
   ],
   "356a351409aa54b5": ["Serwer ", ["label"]],
   "7c16da895b8f6c2a": "Zaktualizuj",
+  "645a80bd3e6aefd6": "Wczytaj ponownie, aby używać tu tej wtyczki",
   "b0c86b3130480d20": ["Wyłącz ", ["label"]],
   "84cc62623bcaa084": ["Włącz ", ["label"]],
   "9e36adf4dc5897ed": "Wyłącz",
@@ -23050,8 +23046,9 @@
   "6cd876a197a18762": "Błysk przy przechwytywaniu",
   "5984818f07f6decd": "Animacje przechwytywania",
   "7d8c4fc69eb08bd8": "agenci cli codex claude cursor grok fx kiro opencode antigravity google zaloguj się wyloguj się instalacja subskrypcja instancje uwierzytelnianie klucz api modele konfiguracja ścieżka binarna katalog konfiguracji codex_home shadow home punkt końcowy argumenty zmienne środowiskowe nazwa wyświetlana kolor akcentu własne ulubione ukryte auto compact natywne sesje import wznów",
+  "57cd4c3d3a5351c0": "Połączenie dostawcy",
+  "9366c706e6e4abde": "konto dostawcy trasa profil punkt końcowy katalog modeli przygotowanie proxy",
   "000e6726bcc5cd18": "Wtyczki dostawców",
-  "063c0a75b33c3277": "konto dostawcy trasa profil punkt końcowy katalog modeli",
   "c7d523a8080278d1": "Dostawcy użycia",
   "5adabd515ad931c3": "użycie źródła CLIProxyAPI CLI proxy hub limit subskrypcja limity zarządzanie klucz dodaj usuń",
   "9064800223f7e641": "Generatory tekstu",
@@ -26934,6 +26931,13 @@
     " usunięto lub wyłączono, więc ta wtyczka nie dostaje aktualizacji."
   ],
   "1d38bde35353a290": "Tę wtyczkę zainstalowano z plików lokalnych, więc nie dostaje aktualizacji.",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " używa tej wtyczki, ale ta aplikacja jej nie wczytała. Jeśli ponowne wczytanie nie pomoże, zainstaluj wtyczkę na komputerze, który udostępnia aplikację."
+  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -27025,6 +27029,7 @@
     },
     ", aby zakończyć"
   ],
+  "99d0664a2e0b92a1": "Zmiany wtyczek zaczną działać po ponownym uruchomieniu. Zamknij aplikację T3 Code na tym komputerze i otwórz ją ponownie albo uruchom ponownie jej serwer, jeśli działa bez aplikacji. Ponowne uruchomienie zatrzymuje działających agentów.",
   "2324ba2b5457fce4": "Wtyczki dostawców są ustawione poza T3 Code",
   "2517dab3e0e80993": "Wtyczki aplikacji są ustawione poza T3 Code",
   "6bf133e5b806bd4f": [
@@ -27165,14 +27170,5 @@
       "v": "v"
     },
     ", na przykład instalacji lub aktualizacji. Nie przywróci odinstalowanej wtyczki."
-  ],
-  "645a80bd3e6aefd6": "Wczytaj ponownie, aby używać tu tej wtyczki",
-  "cee3a225865243e6": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " używa tej wtyczki, ale ta aplikacja jej nie wczytała. Jeśli ponowne wczytanie nie pomoże, zainstaluj wtyczkę na komputerze, który udostępnia aplikację."
-  ],
-  "99d0664a2e0b92a1": "Zmiany wtyczek zaczną działać po ponownym uruchomieniu. Zamknij aplikację T3 Code na tym komputerze i otwórz ją ponownie albo uruchom ponownie jej serwer, jeśli działa bez aplikacji. Ponowne uruchomienie zatrzymuje działających agentów."
+  ]
 }

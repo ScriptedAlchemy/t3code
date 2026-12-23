@@ -18104,8 +18104,8 @@
   "965f8441ae89f0ab": [["provider"], " update command copied"],
   "f8629709823c09c4": "Run it in a terminal when you are ready to update.",
   "1dab73615bc88ab3": ["Could not copy ", ["provider"], " update command"],
-  "f6b7991d8ed034de": ["Endpoint ", ["number"], " · Startup catalog (", ["count"], ")"],
-  "c9a9af377eff09bf": "Provider preparation",
+  "d8798672f3fb2cf2": ["Using address ", ["number"], ". Models: ", ["count"]],
+  "68f1c6fce251985a": "Connection",
   "939fb3a63e144fe3": "Direct",
   "d756b352c0ab8b98": "Incompatible",
   "cefb1c0307768675": "Unsupported",
@@ -18124,7 +18124,8 @@
   "9cd256a649ccf009": "Usage access",
   "8b47a54db7cec7b7": ["Usage access for ", ["provider"]],
   "35ec87449559ba42": "Setup",
-  "592a06e022fdeaaa": "Choose an available preparation or return to Direct.",
+  "1e0d054bedd42ec0": "Choose an available connection or return to Direct.",
+  "78acdd2e648a1a3f": "Choose a plugin's connection, or keep Direct to use this account's own sign-in.",
   "7785b9c923092c58": "Runtime",
   "245c4473a9c5c88f": "Models",
   "e141c49816ed7a1f": "Overridden for this project",
@@ -18566,6 +18567,7 @@
   ],
   "356a351409aa54b5": [["label"], " server"],
   "7c16da895b8f6c2a": "Update",
+  "645a80bd3e6aefd6": "Reload to use this plugin here",
   "b0c86b3130480d20": ["Switch off ", ["label"]],
   "84cc62623bcaa084": ["Switch on ", ["label"]],
   "9e36adf4dc5897ed": "Switch off",
@@ -21240,8 +21242,9 @@
   "6cd876a197a18762": "Capture flash",
   "5984818f07f6decd": "Capture animations",
   "7d8c4fc69eb08bd8": "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
+  "57cd4c3d3a5351c0": "Provider connection",
+  "9366c706e6e4abde": "provider account route profile endpoint model catalog preparation proxy",
   "000e6726bcc5cd18": "Provider plugins",
-  "063c0a75b33c3277": "provider account route profile endpoint model catalog",
   "c7d523a8080278d1": "Usage providers",
   "5adabd515ad931c3": "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
   "9064800223f7e641": "Text generators",
@@ -24916,6 +24919,13 @@
     " was removed or turned off, so this plugin doesn't get updates."
   ],
   "1d38bde35353a290": "This plugin was installed from local files, so it doesn't get updates.",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " runs this plugin, but this app hasn't loaded it. If reloading doesn't help, install the plugin on the machine that serves the app."
+  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -25008,6 +25018,7 @@
     },
     " to finish"
   ],
+  "99d0664a2e0b92a1": "Plugin changes start after the restart. Quit and reopen the T3 Code app on that machine, or restart its server if it runs without the app. Restarting stops running agents.",
   "2324ba2b5457fce4": "Provider plugins are set outside T3 Code",
   "2517dab3e0e80993": "App plugins are set outside T3 Code",
   "6bf133e5b806bd4f": [
@@ -25149,14 +25160,5 @@
       "v": "v"
     },
     ", such as an install or an update. It can't restore an uninstalled plugin."
-  ],
-  "645a80bd3e6aefd6": "Reload to use this plugin here",
-  "cee3a225865243e6": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " runs this plugin, but this app hasn't loaded it. If reloading doesn't help, install the plugin on the machine that serves the app."
-  ],
-  "99d0664a2e0b92a1": "Plugin changes start after the restart. Quit and reopen the T3 Code app on that machine, or restart its server if it runs without the app. Restarting stops running agents."
+  ]
 }
