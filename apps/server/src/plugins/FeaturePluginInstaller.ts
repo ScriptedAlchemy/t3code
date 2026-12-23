@@ -22,6 +22,7 @@ import {
   encodeFeatureActivation,
   featureInstallationRoot,
   type FeatureCompanionUse,
+  featureCompanionPinsFile,
   featureInventoryName,
   readFeatureActivation,
   readFeatureCompanionPins,
@@ -629,6 +630,12 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
   ) {
     const use = verified?.installation.companionUses.get(pluginId);
     if (use) return use;
+    const damaged = verified?.installation.unavailable.find((entry) => entry.pluginId === pluginId);
+    if (damaged) {
+      return yield* new ProviderInstallationError({
+        problem: `Feature plugin '${pluginId}' is damaged. ${damaged.reason} Install it again first.`,
+      });
+    }
     return yield* new ProviderInstallationError({
       problem: `No enabled feature plugin '${pluginId}' uses a companion.`,
     });
@@ -643,6 +650,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       "set up a companion for",
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root);
+        const pinsFile = yield* featureCompanionPinsFile(root);
         // The same companion can also be an enabled feature whose damage makes the selection unreadable.
         const before = activation && (yield* Effect.option(inspect(activation.active)));
         if (!before || Option.isSome(before)) yield* requireCompanionUse(pluginId, before?.value);
@@ -654,9 +662,20 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             problem: `The feature requires the '${companionPluginId}' companion.`,
           });
         }
-        // Unreadable digests are unusable, so setting one up again replaces them.
         const pins = yield* readFeatureCompanionPins(root).pipe(
-          Effect.orElseSucceed(() => new Map<string, string>()),
+          Effect.catch(() => {
+            const copy = pinsFile + ".unreadable";
+            return fs
+              .copyFile(pinsFile, copy)
+              .pipe(
+                Effect.andThen(
+                  Effect.logWarning(
+                    `The saved companion digests were unreadable. They are kept in ${copy}. Set up the companion of every other feature again.`,
+                  ),
+                ),
+                Effect.as(new Map<string, string>()),
+              );
+          }),
         );
         yield* writeFeatureCompanionPins(root, new Map(pins).set(pluginId, pin));
         return yield* report(current!, activation!.previous !== undefined);

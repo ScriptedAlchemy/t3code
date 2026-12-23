@@ -295,19 +295,41 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         expect(yield* companions).toMatchObject([{ state: "invalid" }]);
         yield* service.useCompanion(pluginId, source, companion.pin);
         expect(yield* companions).toEqual(ready);
-        yield* fs.writeFileString(path.join(root, "companions.json"), "{");
+        const pins = path.join(root, "companions.json");
+        yield* fs.writeFileString(pins, "{");
         expect(yield* companions).toMatchObject([{ state: "invalid" }]);
         yield* service.useCompanion(pluginId, source, companion.pin);
         expect(yield* companions).toEqual(ready);
+        expect(yield* fs.readFileString(pins + ".unreadable")).toBe("{");
+        const target = path.join(source, "unrelated.json");
+        yield* fs.rename(pins, target);
+        yield* fs.symlink(target, pins);
+        const saved = yield* fs.readFileString(target);
+        for (const change of [
+          service.useCompanion(pluginId, source, companion.pin),
+          service.forgetCompanion(pluginId),
+        ]) {
+          expect((yield* Effect.flip(change)).message).toMatch(/must be a regular file/);
+        }
+        expect(yield* fs.readFileString(target)).toBe(saved);
+        yield* fs.remove(pins);
+        yield* fs.rename(target, pins);
         expect((yield* service.forgetCompanion(pluginId))?.companions).toEqual(added.companions);
 
         yield* service.useCompanion(pluginId, source, companion.pin);
         yield* service.uninstall(pluginId);
         expect(yield* fs.exists(engine)).toBe(false);
         // A later plugin with this ID must not inherit the approval.
-        expect((yield* service.add(update.source, update.pin)).companions).toEqual(
-          added.companions,
-        );
+        const again = yield* service.add(update.source, update.pin);
+        expect(again.companions).toEqual(added.companions);
+        const [release] = again.plugins.map((plugin) => plugin.release.artifacts.web!.entry);
+        const node = path.join(root, "installed", release!.split("/")[3]!, "files", "node");
+        yield* fs.chmod(path.join(node, "remoteEntry.js"), 0o600);
+        yield* fs.writeFileString(path.join(node, "remoteEntry.js"), "damaged");
+        const damaged = yield* service
+          .useCompanion(pluginId, source, companion.pin)
+          .pipe(Effect.flip);
+        expect(damaged.message).toMatch(/'example\/search' is damaged/);
       }).pipe(Effect.scoped),
     );
 
