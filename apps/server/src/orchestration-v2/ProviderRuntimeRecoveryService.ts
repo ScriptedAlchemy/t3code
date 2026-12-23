@@ -1236,16 +1236,7 @@ export const make = Effect.gen(function* () {
     ]).pipe(
       Effect.flatMap(([steers, open]) =>
         Effect.forEach(new Set([...steers.map((steer) => steer.threadId), ...open]), (threadId) =>
-          eventSink
-            .settleSteersAfterProcessLoss({ threadId, reason: cancelledDetail(trigger) })
-            .pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to settle steers after process loss", {
-                  threadId,
-                  cause,
-                }).pipe(Effect.as(0)),
-              ),
-            ),
+          eventSink.settleSteersAfterProcessLoss({ threadId, reason: cancelledDetail(trigger) }),
         ),
       ),
       Effect.map((counts) => counts.reduce((total, count) => total + count, 0)),

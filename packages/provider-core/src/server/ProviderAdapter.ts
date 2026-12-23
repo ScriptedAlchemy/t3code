@@ -184,8 +184,6 @@ export const ProviderAdapterEvent = Schema.Union([
     declined: Schema.optional(Schema.Literal(true)),
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
-    /** `completed` only because the steer stopped waiting here; nothing shows that the agent read it. */
-    unconfirmed: Schema.optional(Schema.Literal(true)),
     /** The session failed before it answered. The host tells the user instead of sending it again. */
     deliveryUnknown: Schema.optional(Schema.Literal(true)),
   }),

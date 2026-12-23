@@ -490,7 +490,7 @@ it.effect.each([
         Layer.mergeAll(
           fixture.layer,
           fixture.settingsLayer,
-          Layer.mock(EventSink.EventSinkV2)({}),
+          Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread: () =>
               Effect.sync(() => {
@@ -530,7 +530,10 @@ it.effect.each([
                 providerThread,
                 providerTurn: projection.providerTurns[0],
                 attempt: undefined,
-                run: { id: runId } as OrchestrationV2ThreadProjection["runs"][number],
+                run: {
+                  id: runId,
+                  activeAttemptId: attemptId,
+                } as OrchestrationV2ThreadProjection["runs"][number],
                 message: {
                   id: messageId,
                   text:
@@ -752,7 +755,7 @@ it.effect.each([
             disabledLayer,
             McpAppModelContext.layerEmpty,
             ServerSettings.layerTest(),
-            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
             ThreadPolicyRegistry.layer,
             Layer.mock(ProjectKnowledge.ProjectKnowledge)({
               nativeDeliveryEstimate: (target) =>
@@ -982,7 +985,7 @@ it.effect.each([
             })
           : control.steer(input).pipe(Effect.result);
         if (mode.includes("replaced")) {
-          assert.equal(first._tag, uncertain ? "Failure" : "Success");
+          assert.equal(first._tag, "Success");
           completed = true;
           replaced = true;
           if (mode === "uncertain-replaced-legacy") {
@@ -1016,7 +1019,7 @@ it.effect.each([
             received.every((text) => !text.includes("Selected project knowledge is unavailable")),
           );
         } else if (mode === "uncertain") {
-          assert.equal(first._tag, "Failure");
+          assert.equal(first._tag, "Success");
           assert.equal((yield* control.steer(input).pipe(Effect.result))._tag, "Success");
           assert.lengthOf(received, 1);
           assert.equal(receipts[0]?.status, "uncertain");
@@ -1086,7 +1089,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
             },
           ),
           layerSessions(sessionId, runtime),
-          Layer.mock(EventSink.EventSinkV2)({}),
+          Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
           Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
           ServerSettings.layerTest(),
           disabledLayer,
@@ -1136,6 +1139,7 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
 
 it.effect.each([
   { sent: "a user's message", wake: {}, reported: true },
+  { sent: "an obsolete attempt", wake: {}, reported: false, moved: true },
   {
     sent: "a notification",
     wake: {
@@ -1150,7 +1154,7 @@ it.effect.each([
     },
     reported: false,
   },
-])("a steer with unknown delivery is retried only for a wake: $sent", ({ wake, reported }) =>
+])("a steer with unknown delivery is retried only for a wake: $sent", ({ wake, reported, moved }) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
     const threadId = ThreadId.make("thread:steer-unknown");
@@ -1166,19 +1170,23 @@ it.effect.each([
     } as OrchestrationV2ProviderThread;
     const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
     const notices: Array<string | null> = [];
+    let writes = 0;
+    let sends = 0;
     const runtime = {
       instanceId: providerInstanceId,
       driver,
       providerSessionId: sessionId,
-      steerTurn: () =>
-        Effect.fail(
+      steerTurn: () => {
+        sends++;
+        return Effect.fail(
           new ProviderAdapter.ProviderAdapterSteerRunError({
             driver,
             providerThreadId: providerThread.id,
             providerTurnId,
             deliveryUnknown: true,
           }),
-        ),
+        );
+      },
     } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
     const layerControl = ProviderTurnControlService.layer.pipe(
       Layer.provide(
@@ -1202,7 +1210,7 @@ it.effect.each([
                 run: {
                   id: RunId.make("run:steer-unknown"),
                   status: "running",
-                  activeAttemptId: attemptId,
+                  activeAttemptId: moved ? RunAttemptId.make("replacement") : attemptId,
                   rootNodeId: null,
                   providerInstanceId,
                 } as OrchestrationV2Run,
@@ -1222,11 +1230,16 @@ it.effect.each([
           ),
           layerSessions(sessionId, runtime),
           Layer.mock(EventSink.EventSinkV2)({
-            write: ({ events }) =>
-              Effect.sync(() => {
-                for (const event of events)
-                  if (event.type === "turn-item.updated") notices.push(event.payload.title);
-                return [];
+            updateSteer: ({ signal }) =>
+              Effect.suspend(() => {
+                if (signal === "unknown") {
+                  if (++writes === 1)
+                    return Effect.fail(
+                      new EventSink.EventSinkWriteError({ eventCount: 2, cause: "busy" }),
+                    );
+                  notices.push("Steer delivery not confirmed");
+                }
+                return Effect.succeed(signal === "offer");
               }),
           }),
           Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
@@ -1250,6 +1263,9 @@ it.effect.each([
     // The outbox retries a steer that fails, so a reported one must succeed.
     assert.equal(steered._tag, reported ? "Success" : "Failure");
     assert.deepEqual(notices, reported ? ["Steer delivery not confirmed"] : []);
+    assert.equal(writes, reported ? 2 : 0);
+    assert.equal(sends, moved ? 0 : 1);
+    if (moved && steered._tag === "Failure") assert.isTrue(steered.failure.steerDeclined);
   }),
 );
 
@@ -1434,7 +1450,7 @@ it.effect.each(pluginSteerCases)(
                     ),
             }),
             layerSessions(sessionId, runtime),
-            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
             Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
             ServerSettings.layerTest(),
             disabledLayer,
@@ -1793,7 +1809,7 @@ it.effect.each([
               runtime,
               name === "no live runtime" ? undefined : { generation: runtimeGeneration },
             ),
-            Layer.mock(EventSink.EventSinkV2)({}),
+            Layer.mock(EventSink.EventSinkV2)({ updateSteer: () => Effect.succeed(true) }),
             McpAppModelContext.layerEmpty,
           ),
         ),

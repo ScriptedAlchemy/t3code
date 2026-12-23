@@ -464,7 +464,7 @@ export const layerExecutor: Layer.Layer<
                   ) {
                     return yield* error;
                   }
-                  // An error without a verdict sent nothing, so the last attempt runs the steer next.
+                  // The command rechecks the durable item. Only a proven unsent steer runs next.
                   // A steer held back by its thread's policy keeps waiting whatever its attempt count.
                   if (
                     !error.turnCompleted &&
