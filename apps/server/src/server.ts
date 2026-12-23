@@ -694,6 +694,8 @@ const layerServerEnvironment = ServerEnvironment.layer.pipe(
 );
 
 const layerAuth = EnvironmentAuth.layer.pipe(
+  // Only here, not in the CLI's layer, which runs beside a live server.
+  Layer.tap((context) => EnvironmentAuth.revokeDesktopSessions.pipe(Effect.provide(context))),
   Layer.provideMerge(layerPersistence),
   Layer.provide(layerServerEnvironment),
   Layer.provide(ServerSecretStore.layer),

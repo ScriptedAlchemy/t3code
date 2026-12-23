@@ -79,16 +79,12 @@ export type DesktopLocalEnvironmentAuthError = typeof DesktopLocalEnvironmentAut
 // The server answers 120 challenges in 10 seconds, for every client together.
 const CHALLENGE_INTERVAL_MS = 1_000;
 const CHALLENGE_GIVE_UP_MS = 15_000;
-/** Nothing tells this app when a server it did not start has stopped. */
+/**
+ * Nothing tells this app when a server it did not start has stopped, and a challenge for each of a
+ * page's requests would pass the server's limit. A token sent to another program within this time
+ * is worthless: the home's next server refuses it.
+ */
 const SHARED_HOME_PASS_MS = 1_000;
-
-interface TokenHolder {
-  readonly token: string;
-  readonly port: number;
-  /** The server process and port a passed challenge stands for. */
-  readonly server: string;
-  readonly passMs: number;
-}
 
 export class DesktopLocalEnvironmentAuth extends Context.Service<
   DesktopLocalEnvironmentAuth,
@@ -103,48 +99,65 @@ export const make = Effect.gen(function* () {
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const httpClient = yield* HttpClient.HttpClient;
   const mac = yield* Mac.Mac;
-  const tokenRef = yield* Ref.make(Option.none<string>());
   const mutex = yield* Semaphore.make(1);
 
   const services = yield* Effect.context<
     FileSystem.FileSystem | DesktopEnvironment.DesktopEnvironment | SecureRandom.SecureRandom
   >();
+  // Which server process, at which port, passed or failed the last challenge.
   const passedRef = yield* Ref.make({ server: "", until: 0 });
   const failedRef = yield* Ref.make({ server: "", since: 0, last: 0 });
 
-  const readTokenHolder = Effect.gen(function* () {
-    const attached = yield* pool.attachedHomeOwner;
-    if (Option.isSome(attached)) {
-      const { port, token } = attached.value;
-      return { token, port, server: `home:${port}`, passMs: SHARED_HOME_PASS_MS };
-    }
+  /** Challenges the owner of a shared home. Undefined when it is worth another look. */
+  const readSharedHomeToken = Effect.fn("desktop.localEnvironmentAuth.readSharedHomeToken")(
+    function* (session: DesktopHomeOwner.HomeOwnerSession) {
+      const { pid, port, token } = session;
+      const server = `${pid}:${port}`;
+      const passed = yield* Ref.get(passedRef);
+      const now = yield* Clock.currentTimeMillis;
+      if (passed.server === server && now < passed.until) return token;
+
+      const saved = yield* Ref.get(failedRef);
+      const failed =
+        saved.server === server && now - saved.last < CHALLENGE_GIVE_UP_MS ? saved : undefined;
+      const wait = failed === undefined ? 0 : failed.last + CHALLENGE_INTERVAL_MS - now;
+      if (failed !== undefined && wait > 0) {
+        if (failed.last - failed.since >= CHALLENGE_GIVE_UP_MS) {
+          return yield* new DesktopLocalEnvironmentAuthServerUnprovenError({ port });
+        }
+        yield* Effect.sleep(wait);
+        return undefined;
+      }
+
+      if (yield* pool.followHomeOwner) return undefined;
+      const signed = yield* DesktopHomeOwner.signedToken(session).pipe(
+        Effect.orElseSucceed(() => false),
+        Effect.provideContext(services),
+      );
+      const last = yield* Clock.currentTimeMillis;
+      if (signed) {
+        yield* Ref.set(passedRef, { server, until: last + SHARED_HOME_PASS_MS });
+        return token;
+      }
+      const since = failed?.since ?? last;
+      yield* Ref.set(failedRef, { server, since, last });
+      if (last - since >= CHALLENGE_GIVE_UP_MS) {
+        return yield* new DesktopLocalEnvironmentAuthServerUnprovenError({ port });
+      }
+      return undefined;
+    },
+  );
+
+  // A server refuses the tokens of the one before it, so a token belongs to one process.
+  const tokenRef = yield* Ref.make(Option.none<{ token: string; server: string }>());
+
+  /** Undefined when the server was replaced during the login. */
+  const readOwnToken = Effect.gen(function* () {
     const instances = yield* pool.list;
     const primary = instances.find((instance) => instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
     // For a saved token too: while this app's server is down, another app's may answer its port.
-    if (primary === undefined || !(yield* primary.waitForReady(Duration.infinity))) {
-      return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
-    }
-    const readServer = Effect.gen(function* () {
-      const config = yield* primary.currentConfig;
-      if (Option.isNone(config)) {
-        return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
-      }
-      const port = Number(config.value.httpBaseUrl.port);
-      const pid = Option.getOrUndefined((yield* primary.snapshot).activePid);
-      return { config: config.value, port, server: `${pid}:${port}` };
-    });
-    const cached = yield* Ref.get(tokenRef);
-    if (Option.isSome(cached)) {
-      const { config, port, server } = yield* readServer;
-      // A WSL server's address and environment id are the distro's. It proved its launch secret
-      // before it counted as ready.
-      if (config.runningDistro !== undefined)
-        yield* Ref.set(passedRef, { server, until: Infinity });
-      return { token: cached.value, port, server, passMs: Infinity };
-    }
-    const exchange = Effect.gen(function* () {
-      // Each attempt goes only to a backend that is currently ready, at its current port.
-      if (!(yield* primary.waitForReady(Duration.infinity))) {
+    const readReadyServer = Effect.gen(function* () {
+      if (primary === undefined || !(yield* primary.waitForReady(Duration.infinity))) {
         return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
       }
       const config = yield* primary.currentConfig;
@@ -152,6 +165,12 @@ export const make = Effect.gen(function* () {
         return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
       }
       const { bootstrap, httpBaseUrl } = config.value;
+      const pid = Option.getOrUndefined((yield* primary.snapshot).activePid);
+      return { bootstrap, httpBaseUrl, server: `${pid}:${httpBaseUrl.port}` };
+    });
+    const exchange = Effect.gen(function* () {
+      // Each attempt goes only to a backend that is currently ready, at its current port.
+      const { bootstrap, httpBaseUrl, server } = yield* readReadyServer;
       // Secret-authenticated backends accept the current window token; the launch token may be stale.
       const secret = bootstrap.desktopBootstrapSecret;
       const credential =
@@ -163,7 +182,7 @@ export const make = Effect.gen(function* () {
       if (!credential) {
         return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
       }
-      return yield* bootstrapRemoteBearerSession({
+      const session = yield* bootstrapRemoteBearerSession({
         httpBaseUrl: httpBaseUrl.href,
         credential,
         clientMetadata: {
@@ -171,7 +190,12 @@ export const make = Effect.gen(function* () {
           deviceType: "desktop",
         },
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+      return { token: session.access_token, server };
     });
+
+    const { server } = yield* readReadyServer;
+    const cached = yield* Ref.get(tokenRef);
+    if (Option.isSome(cached) && cached.value.server === server) return cached.value.token;
     const session = yield* exchange.pipe(
       Effect.retry({
         while: (error) =>
@@ -186,51 +210,20 @@ export const make = Effect.gen(function* () {
           : new DesktopLocalEnvironmentAuthSessionBootstrapError({ cause }),
       ),
     );
-    yield* Ref.set(tokenRef, Option.some(session.access_token));
-    const { port, server } = yield* readServer;
-    yield* Ref.set(passedRef, { server, until: Infinity });
-    return { token: session.access_token, port, server, passMs: Infinity };
-  }) satisfies Effect.Effect<TokenHolder, DesktopLocalEnvironmentAuthError, never>;
+    yield* Ref.set(tokenRef, Option.some(session));
+    return (yield* readReadyServer).server === session.server ? session.token : undefined;
+  });
 
-  // Every window waits here in turn, so they share one challenge and one pace.
+  // Every window waits here in turn, so they share one login, one challenge and one pace.
   const getBearerToken = mutex
     .withPermits(1)(
       Effect.gen(function* () {
         while (true) {
-          const { token, port, server, passMs } = yield* readTokenHolder;
-          const passed = yield* Ref.get(passedRef);
-          const now = yield* Clock.currentTimeMillis;
-          if (passed.server === server && now < passed.until) return token;
-
-          const saved = yield* Ref.get(failedRef);
-          const failed =
-            saved.server === server && now - saved.last < CHALLENGE_GIVE_UP_MS ? saved : undefined;
-          const wait = failed === undefined ? 0 : failed.last + CHALLENGE_INTERVAL_MS - now;
-          if (failed !== undefined && wait > 0) {
-            if (failed.last - failed.since >= CHALLENGE_GIVE_UP_MS) {
-              return yield* new DesktopLocalEnvironmentAuthServerUnprovenError({ port });
-            }
-            yield* Effect.sleep(wait);
-            continue;
-          }
-
-          const signed = yield* DesktopHomeOwner.readEnvironmentId().pipe(
-            Effect.flatMap((environmentId) =>
-              DesktopHomeOwner.signedToken({ port, token, environmentId }),
-            ),
-            Effect.orElseSucceed(() => false),
-            Effect.provideContext(services),
-          );
-          const last = yield* Clock.currentTimeMillis;
-          if (signed) {
-            yield* Ref.set(passedRef, { server, until: last + passMs });
-            continue;
-          }
-          const since = failed?.since ?? last;
-          yield* Ref.set(failedRef, { server, since, last });
-          if (last - since >= CHALLENGE_GIVE_UP_MS) {
-            return yield* new DesktopLocalEnvironmentAuthServerUnprovenError({ port });
-          }
+          const attached = yield* pool.attachedHomeOwner;
+          const token = yield* Option.isSome(attached)
+            ? readSharedHomeToken(attached.value)
+            : readOwnToken;
+          if (token !== undefined) return token;
         }
       }),
     )

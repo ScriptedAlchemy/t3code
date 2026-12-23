@@ -1,5 +1,13 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Answers a login challenge from a real local server.
+import * as NodeHmac from "node:crypto";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { SERVER_EXIT_CODE_PORT_IN_USE, SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
+import {
+  lanDiscoveryProofMessage,
+  SERVER_EXIT_CODE_PORT_IN_USE,
+  SERVER_EXIT_CODE_STATE_DIR_OWNED,
+} from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -592,6 +600,107 @@ describe("DesktopBackendPool", () => {
         }).pipe(Effect.provide(layer));
       }),
     ).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("logs in to the server that replaced a shared home's owner, and revokes the old", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const environmentId = "bde15824-93d9-4339-a70a-599fcbe36b27";
+        const key = Buffer.alloc(32, 1);
+        const server = NodeHttp.createServer(async (request, response) => {
+          const chunks = [];
+          for await (const chunk of request) chunks.push(chunk);
+          const { nonce } = JSON.parse(Buffer.concat(chunks).toString());
+          const { port } = server.address() as NodeNet.AddressInfo;
+          const proof = NodeHmac.createHmac("sha256", key)
+            .update(lanDiscoveryProofMessage(nonce, environmentId, "127.0.0.1", port))
+            .digest("base64url");
+          response.end(JSON.stringify({ proof }));
+        });
+        yield* Effect.acquireRelease(
+          Effect.promise(
+            () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+          ),
+          () =>
+            Effect.sync(() => {
+              server.close();
+              server.closeAllConnections();
+            }),
+        );
+        const { port } = server.address() as NodeNet.AddressInfo;
+        const sessionIds = [
+          "9f907b0c-c099-47b3-8568-eb4594cf5ef1",
+          "9f907b0c-c099-47b3-8568-eb4594cf5ef2",
+        ];
+        let ownerPid = process.pid;
+        const commands: string[] = [];
+        const layer = layerPool(Ref.makeUnsafe("Local"), {
+          fileSystem: {
+            exists: () => Effect.succeed(true),
+            readFileString: (path) =>
+              Effect.sync(() =>
+                path === runtimePath
+                  ? JSON.stringify({ pid: ownerPid, port, managedPolicy: null })
+                  : path.endsWith("environment-id")
+                    ? environmentId
+                    : "",
+              ),
+          },
+          spawner: ChildProcessSpawner.make((command) =>
+            Effect.sync(() => {
+              const args = command._tag === "StandardCommand" ? command.args : [];
+              const issued = commands.filter((entry) => entry.startsWith("issue")).length;
+              const issue = args.includes("issue");
+              commands.push(
+                issue
+                  ? `issue ${args[args.indexOf("--subject") + 1]}`
+                  : `revoke ${args[args.indexOf("revoke") + 1]}`,
+              );
+              const output = issue
+                ? JSON.stringify({
+                    sessionId: sessionIds[issued],
+                    token: `${issued}.${key.toString("base64url")}`,
+                  })
+                : "";
+              const stdout = Stream.make(new TextEncoder().encode(output));
+              const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(0));
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                stdout,
+                stderr: Stream.empty,
+                all: stdout,
+                exitCode,
+                exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+                unref: Effect.succeed(Effect.void),
+              });
+            }),
+          ),
+        });
+        yield* Effect.gen(function* () {
+          const pool = yield* DesktopBackendPool.DesktopBackendPool;
+          const readToken = pool.attachedHomeOwner.pipe(
+            Effect.map((session) => Option.getOrThrow(session).token.split(".")[0]),
+          );
+          assert.isTrue(yield* pool.connectToHomeOwner);
+          assert.isFalse(yield* pool.followHomeOwner);
+          assert.equal(yield* readToken, "0");
+          ownerPid = process.ppid;
+          assert.isTrue(yield* pool.followHomeOwner);
+          assert.equal(yield* readToken, "1");
+          assert.isFalse(yield* pool.followHomeOwner);
+          assert.deepStrictEqual(commands, [
+            "issue desktop-shared-home",
+            "issue desktop-shared-home",
+            `revoke ${sessionIds[0]}`,
+          ]);
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
   );
 
   it.effect("names the WSL distro's T3 home when a WSL primary finds it owned", () =>

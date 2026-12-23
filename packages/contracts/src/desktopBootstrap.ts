@@ -104,6 +104,9 @@ export const DesktopBackendBootstrap = Schema.Struct({
 
 export type DesktopBackendBootstrap = typeof DesktopBackendBootstrap.Type;
 
+/** Subject of the session a desktop app uses on a T3 home that another app's server owns. */
+export const DESKTOP_SHARED_HOME_SUBJECT = "desktop-shared-home";
+
 /** Written to `<t3Home>/runtime` before update shutdown so the backend retains its managed tunnel. */
 export const DESKTOP_UPDATE_RESTART_MARKER_FILE = "desktop-update-restart";
 

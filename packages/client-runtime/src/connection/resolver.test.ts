@@ -64,6 +64,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   readonly authorizeDpop?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeDpop"];
   readonly authorizeLanDpop?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeLanDpop"];
   readonly primaryBearerToken?: string;
+  readonly readPrimaryBearerToken?: () => string;
   readonly prepareSsh?: ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"];
   readonly descriptorProtocolVersion?: number | null | undefined;
 }) => {
@@ -172,7 +173,9 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
     Layer.succeed(
       ClientCapabilities.PrimaryEnvironmentAuth,
       ClientCapabilities.PrimaryEnvironmentAuth.of({
-        bearerToken: Effect.succeed(Option.fromNullishOr(options?.primaryBearerToken)),
+        bearerToken: Effect.sync(() =>
+          Option.fromNullishOr(options?.readPrimaryBearerToken?.() ?? options?.primaryBearerToken),
+        ),
       }),
     ),
     Layer.succeed(
@@ -275,6 +278,42 @@ describe("ConnectionResolver", () => {
         Result.isSuccess(prepared) ? Number(new URL(prepared.success.socketUrl).port) : undefined,
       ).toBe(testCase.reached);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("retries when the primary's server restarted and refused the old token", () =>
+    Effect.gen(function* () {
+      const attempt = (restarts: boolean) =>
+        Effect.gen(function* () {
+          let token = "old-token";
+          const layerBroker = yield* makeDependencies({
+            readPrimaryBearerToken: () => token,
+            authorizeBearer: () =>
+              Effect.suspend(() => {
+                if (restarts) token = "new-token";
+                return Effect.fail(
+                  new ConnectionBlockedError({ reason: "authentication", detail: "refused" }),
+                );
+              }),
+          });
+          const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+            Effect.provide(layerBroker),
+          );
+          return yield* broker
+            .prepare(
+              catalogEntry(
+                new PrimaryConnectionTarget({
+                  environmentId: ENVIRONMENT_ID,
+                  label: "Local",
+                  httpBaseUrl: "http://127.0.0.1:3773/",
+                  wsBaseUrl: "ws://127.0.0.1:3773/",
+                }),
+              ),
+            )
+            .pipe(Effect.flip);
+        });
+      expect((yield* attempt(true))._tag).toBe("ConnectionTransientError");
+      expect((yield* attempt(false))._tag).toBe("ConnectionBlockedError");
+    }),
   );
 
   it.effect("rechecks the discovered endpoint before every bearer authorization", () =>

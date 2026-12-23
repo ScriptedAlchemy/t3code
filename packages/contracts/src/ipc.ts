@@ -395,6 +395,8 @@ export interface DesktopEnvironmentBootstrap {
   httpBaseUrl: string | null;
   wsBaseUrl: string | null;
   bootstrapToken?: string;
+  // A restarted server refuses the sessions of the one before it, so a new pid needs a new session.
+  serverPid?: number;
   externallyManaged?: true;
 }
 
@@ -405,6 +407,7 @@ export const DesktopEnvironmentBootstrapSchema = Schema.Struct({
   httpBaseUrl: Schema.NullOr(Schema.String),
   wsBaseUrl: Schema.NullOr(Schema.String),
   bootstrapToken: Schema.optionalKey(Schema.String),
+  serverPid: Schema.optionalKey(Schema.Number),
   externallyManaged: Schema.optionalKey(Schema.Literal(true)),
 });
 

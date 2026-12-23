@@ -164,7 +164,7 @@ describe("DesktopHomeOwner.authenticateHomeOwner", () => {
         correctHome = true;
         assert.deepEqual(
           yield* Effect.scoped(attach),
-          Option.some({ port: address.port, token, environmentId }),
+          Option.some({ pid: owner.pid, port: address.port, token, environmentId }),
         );
         assert.deepEqual(
           (yield* fs.readFileString(env.path.join(env.baseDir, "commands"))).trim().split("\n"),

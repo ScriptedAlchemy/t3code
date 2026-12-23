@@ -263,6 +263,9 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
             : bootstrap.desktopBootstrapToken
               ? { bootstrapToken: bootstrap.desktopBootstrapToken }
               : {}),
+        ...(snapshot.ready && Option.isSome(snapshot.activePid)
+          ? { serverPid: snapshot.activePid.value }
+          : {}),
       });
     }
     return bootstraps;

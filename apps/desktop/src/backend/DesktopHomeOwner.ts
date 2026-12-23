@@ -4,7 +4,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 
 import { verifyLoopbackDiscoveryProof } from "@t3tools/client-runtime/connection";
-import { AuthSessionId } from "@t3tools/contracts";
+import { AuthSessionId, DESKTOP_SHARED_HOME_SUBJECT } from "@t3tools/contracts";
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Clock from "effect/Clock";
@@ -96,7 +96,7 @@ export const awaitHomeOwnershipRelease = Effect.fn("DesktopHomeOwner.awaitHomeOw
 );
 
 /** The live server recorded as owning the desktop's T3 home. Only call once the ownership lock is known held: a live PID alone may be reused. */
-const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")(function* () {
+export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
@@ -130,6 +130,7 @@ const decodeSession = Schema.decodeUnknownEffect(
 );
 
 export type HomeOwnerSession = {
+  readonly pid: number;
   readonly port: number;
   readonly token: string;
   readonly environmentId: string;
@@ -146,7 +147,7 @@ export const readEnvironmentId = Effect.fn("DesktopHomeOwner.readEnvironmentId")
  * answer covers a fresh nonce and the port, so another server cannot replay or relay one.
  */
 export const signedToken = Effect.fn("DesktopHomeOwner.signedToken")(function* (
-  session: HomeOwnerSession,
+  session: Omit<HomeOwnerSession, "pid">,
 ) {
   const nonce = Hex.encode(yield* (yield* SecureRandom.SecureRandom).randomBytes(32));
   return yield* Effect.promise((signal) =>
@@ -195,11 +196,16 @@ export const authenticateHomeOwner = Effect.fn("DesktopHomeOwner.authenticateHom
         .pipe(Effect.timeout("15 seconds"));
     const desktopScope = yield* Scope.Scope;
     return yield* Effect.acquireUseRelease(
-      sessionCommand(["issue", "--label", "T3 Code Desktop", "--json"]).pipe(
-        Effect.flatMap(decodeSession),
-      ),
+      sessionCommand([
+        "issue",
+        "--label",
+        "T3 Code Desktop",
+        "--subject",
+        DESKTOP_SHARED_HOME_SUBJECT,
+        "--json",
+      ]).pipe(Effect.flatMap(decodeSession)),
       ({ token }) => {
-        const session = { port: owner.port, token, environmentId };
+        const session = { pid: owner.pid, port: owner.port, token, environmentId };
         return signedToken(session).pipe(
           Effect.map((signed) => (signed ? Option.some(session) : Option.none<HomeOwnerSession>())),
         );

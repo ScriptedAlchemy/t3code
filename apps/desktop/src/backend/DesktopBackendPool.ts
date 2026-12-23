@@ -3,6 +3,7 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
 } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -48,6 +49,7 @@ const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-pool");
 
 const MAX_PORT_MOVES = 5;
+const HOME_OWNER_LOGIN_RETRY_MS = 15_000;
 
 const makeRecovery = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -110,6 +112,8 @@ export class DesktopBackendPool extends Context.Service<
     readonly primary: Effect.Effect<DesktopBackendInstance>;
     readonly attachedHomeOwner: Effect.Effect<Option.Option<DesktopHomeOwner.HomeOwnerSession>>;
     readonly connectToHomeOwner: Effect.Effect<boolean>;
+    /** Logs in again if another server owns the home by now. True when the session was replaced. */
+    readonly followHomeOwner: Effect.Effect<boolean>;
     readonly register: (
       spec: BackendInstanceSpec,
     ) => Effect.Effect<DesktopBackendInstance, DesktopBackendPoolInstanceAlreadyRegisteredError>;
@@ -267,11 +271,54 @@ export const layer = Layer.effect(
     );
 
     const attachedHomeOwner = yield* Ref.make(Option.none<DesktopHomeOwner.HomeOwnerSession>());
+    // Closing a session's scope revokes it.
+    let homeSessionScope: Scope.Closeable | undefined;
+    const logInToHomeOwner = Effect.fn("desktop.backendPool.logInToHomeOwner")(function* (
+      owner: DesktopHomeOwner.HomeOwner,
+    ) {
+      const previous = homeSessionScope;
+      const scope = yield* Scope.fork(layerScope);
+      const session = yield* DesktopHomeOwner.authenticateHomeOwner(owner).pipe(
+        Scope.provide(scope),
+      );
+      if (Option.isNone(session)) {
+        yield* Scope.close(scope, Exit.void);
+        return session;
+      }
+      homeSessionScope = scope;
+      yield* Ref.set(attachedHomeOwner, session);
+      if (previous !== undefined) yield* Scope.close(previous, Exit.void);
+      return session;
+    });
+    let refused = { pid: 0, until: 0 };
+    const followHomeOwner = Effect.gen(function* () {
+      const attached = yield* Ref.get(attachedHomeOwner);
+      const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
+      if (
+        Option.isNone(attached) ||
+        Option.isNone(owner) ||
+        (owner.value.pid === attached.value.pid && owner.value.port === attached.value.port)
+      ) {
+        return false;
+      }
+      // Each login starts two processes.
+      const now = yield* Clock.currentTimeMillis;
+      if (refused.pid === owner.value.pid && now < refused.until) return false;
+      const replaced = Option.isSome(yield* logInToHomeOwner(owner.value));
+      if (!replaced) {
+        refused = {
+          pid: owner.value.pid,
+          until: (yield* Clock.currentTimeMillis) + HOME_OWNER_LOGIN_RETRY_MS,
+        };
+      }
+      return replaced;
+    }).pipe(
+      Effect.provideContext(homeOwnerContext),
+      Effect.withSpan("desktop.backendPool.followHomeOwner"),
+    );
     const connectToHomeOwner = Effect.gen(function* () {
       const owner = yield* DesktopHomeOwner.awaitLiveHomeOwner();
-      const session = Option.isSome(owner)
-        ? yield* DesktopHomeOwner.authenticateHomeOwner(owner.value)
-        : Option.none();
+      const session = Option.isSome(owner) ? yield* logInToHomeOwner(owner.value) : Option.none();
       if (yield* Ref.get(quitting)) return false;
       if (Option.isNone(session)) {
         yield* electronDialog.showErrorBox(
@@ -281,13 +328,11 @@ export const layer = Layer.effect(
         yield* electronApp.quit;
         return false;
       }
-      yield* Ref.set(attachedHomeOwner, session);
       yield* reloadStaleMain;
       yield* desktopWindow.handleBackendReady(new URL(`http://127.0.0.1:${session.value.port}/`));
       yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" });
       return true;
     }).pipe(
-      Scope.provide(layerScope),
       Effect.provideContext(homeOwnerContext),
       Effect.orDie,
       Effect.withSpan("desktop.backendPool.connectToHomeOwner"),
@@ -527,6 +572,7 @@ export const layer = Layer.effect(
       primary: Effect.succeed(primary),
       attachedHomeOwner: Ref.get(attachedHomeOwner),
       connectToHomeOwner,
+      followHomeOwner,
       register,
       unregister,
     });
@@ -554,6 +600,7 @@ export const layerTest = (
         primary: Effect.succeed(primary),
         attachedHomeOwner: Effect.succeedNone,
         connectToHomeOwner: Effect.die("unexpected home owner"),
+        followHomeOwner: Effect.succeed(false),
         register: Effect.fn("DesktopBackendPool.register")(function () {
           return Effect.die("DesktopBackendPool.layerTest does not support register");
         }),

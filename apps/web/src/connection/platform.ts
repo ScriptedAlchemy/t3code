@@ -645,6 +645,7 @@ interface CachedPlatformRegistration {
   readonly expiresAtEpochMs?: number;
   readonly refreshAtEpochMs?: number;
   readonly bootstrapToken?: string;
+  readonly serverPid?: number;
 }
 
 export type PrimaryEnvironmentTargetRead =
@@ -679,9 +680,11 @@ export function canReuseCachedPlatformRegistration(
   cached: CachedPlatformRegistration,
   signature: string,
   nowEpochMs: number,
+  serverPid?: number,
 ): boolean {
   return (
     cached.signature === signature &&
+    cached.serverPid === serverPid &&
     (cached.refreshAtEpochMs === undefined || nowEpochMs < cached.refreshAtEpochMs)
   );
 }
@@ -830,13 +833,18 @@ const layerPlatformConnectionSource = Layer.effect(
         for (const bootstrap of topologyRead.secondaries) {
           // Token rotation only controls exchange retries; dropping endpoint bearers also clears drafts.
           const endpointSignature = `${bootstrap.httpBaseUrl}|${bootstrap.wsBaseUrl}`;
-          const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}`;
+          const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}|${bootstrap.serverPid ?? ""}`;
           const cached = previous.get(bootstrap.id);
           // Rotation may mean a restart; retain the old bearer if the new exchange fails.
           if (
             cached !== undefined &&
             cached.bootstrapToken === bootstrap.bootstrapToken &&
-            canReuseCachedPlatformRegistration(cached, endpointSignature, nowEpochMs)
+            canReuseCachedPlatformRegistration(
+              cached,
+              endpointSignature,
+              nowEpochMs,
+              bootstrap.serverPid,
+            )
           ) {
             next.set(bootstrap.id, cached);
             registrations.push(cached.registration);
@@ -890,6 +898,7 @@ const layerPlatformConnectionSource = Layer.effect(
               ...(bootstrap.bootstrapToken === undefined
                 ? {}
                 : { bootstrapToken: bootstrap.bootstrapToken }),
+              ...(bootstrap.serverPid === undefined ? {} : { serverPid: bootstrap.serverPid }),
               ...built.value,
             };
             next.set(bootstrap.id, cacheEntry);

@@ -19,6 +19,7 @@ import {
   type AuthSessionId,
   type AuthSessionState,
   authScopeResponse,
+  DESKTOP_SHARED_HOME_SUBJECT,
   type ServerAuthDescriptor,
   type ServerAuthSessionMethod,
   type AuthWebSocketTicketResult,
@@ -99,6 +100,7 @@ const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
 const PAIRING_LINK_SUBJECT = "one-time-token";
+const DESKTOP_BOOTSTRAP_SUBJECT = "desktop-bootstrap";
 
 export interface McpClientSession {
   readonly sessionId: AuthSessionId;
@@ -1932,6 +1934,21 @@ const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {
 };
 
 /** Subjects of sessions and links a pairing link created, keyed by how the client paired. */
+/**
+ * Ends the desktop apps' own sessions when a server starts. While the server before it was down,
+ * another program could listen on its port and receive such a token. Each app logs in again.
+ */
+export const revokeDesktopSessions = Effect.gen(function* () {
+  const sessions = yield* SessionStore.SessionStore;
+  const stale = (yield* sessions.listActive()).filter(
+    (session) =>
+      session.method === "bearer-access-token" &&
+      (session.subject === DESKTOP_BOOTSTRAP_SUBJECT ||
+        session.subject === DESKTOP_SHARED_HOME_SUBJECT),
+  );
+  yield* Effect.forEach(stale, (session) => sessions.revoke(session.sessionId), { discard: true });
+}).pipe(Effect.withSpan("EnvironmentAuth.revokeDesktopSessions"));
+
 const LINK_PAIRED_SUBJECTS = { link: "one-time-token", connect: CLOUD_CONNECT_SUBJECT } as const;
 
 /**

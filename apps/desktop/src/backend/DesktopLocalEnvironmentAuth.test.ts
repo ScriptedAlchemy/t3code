@@ -12,7 +12,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
@@ -50,12 +49,9 @@ const config = {
   captureOutput: true,
 };
 
-const layerEnvironment = (
-  environmentId = "",
-  files = FileSystem.layerNoop({ readFileString: () => Effect.succeed(environmentId) }),
-) =>
+const layerEnvironment = (environmentId = "") =>
   Layer.merge(
-    files,
+    FileSystem.layerNoop({ readFileString: () => Effect.succeed(environmentId) }),
     Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
       stateDir: "/home",
       path: { join: (...parts: ReadonlyArray<string>) => parts.join("/") },
@@ -397,7 +393,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  describe("challenges the server before it hands out a saved token", () => {
+  describe("hands out a token only for the current server", () => {
     const environmentId = "bde15824-93d9-4339-a70a-599fcbe36b27";
     const key = Buffer.alloc(32, 1);
     const token = `YQ.${key.toString("base64url")}`;
@@ -429,17 +425,22 @@ describe("DesktopLocalEnvironmentAuth", () => {
     });
 
     /** `home` is a T3 home another app's server owns; otherwise this app runs its own server. */
-    const makeAuth = (input: {
-      readonly home: boolean;
-      readonly port: () => number;
-      readonly files?: Layer.Layer<FileSystem.FileSystem>;
-    }) =>
+    const makeAuth = (input: { readonly home: boolean; readonly port: () => number }) =>
       Effect.gen(function* () {
         let pid = 1;
+        let logins = 0;
+        let looks = 0;
+        let onLogin = () => {};
         const layerPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
           attachedHomeOwner: Effect.sync(() =>
-            input.home ? Option.some({ port: input.port(), token, environmentId }) : Option.none(),
+            input.home
+              ? Option.some({ pid, port: input.port(), token, environmentId })
+              : Option.none(),
           ),
+          followHomeOwner: Effect.sync(() => {
+            looks += 1;
+            return false;
+          }),
           list: Effect.succeed([
             {
               id: PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -457,7 +458,13 @@ describe("DesktopLocalEnvironmentAuth", () => {
         } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
         const layerLogin = Layer.succeed(
           HttpClient.HttpClient,
-          HttpClient.make((request) => Effect.succeed(tokenResponse(request, token))),
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              logins += 1;
+              onLogin();
+              return tokenResponse(request, `${logins}.${key.toString("base64url")}`);
+            }),
+          ),
         );
         const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
           Effect.provide(
@@ -467,31 +474,44 @@ describe("DesktopLocalEnvironmentAuth", () => {
                   layerPool,
                   layerLogin,
                   NodeCryptoServices.layer,
-                  layerEnvironment(environmentId, input.files),
+                  layerEnvironment(environmentId),
                 ),
               ),
             ),
           ),
         );
-        return { auth, restart: () => (pid += 1) };
+        const restart = () => {
+          pid += 1;
+        };
+        return {
+          auth,
+          looks: () => looks,
+          restart,
+          onNextLogin: (run: () => void) => {
+            onLogin = () => {
+              onLogin = () => {};
+              run();
+            };
+          },
+        };
       });
 
-    it.effect("once per process of its own server, however many windows ask", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const server = yield* startServer;
-          const { auth, restart } = yield* makeAuth({ home: false, port: () => server.port });
-          const ask = Effect.all(Array.from({ length: 200 }, () => auth.getBearerToken));
-          assert.deepStrictEqual([...new Set(yield* ask)], [token]);
-          const afterLogin = server.challenges.length;
-          restart();
-          yield* ask;
-          assert.strictEqual(server.challenges.length - afterLogin, 1);
-        }),
-      ),
+    it.effect("logs in once per process of its own server", () =>
+      Effect.gen(function* () {
+        const { auth, restart, onNextLogin } = yield* makeAuth({ home: false, port: () => 3773 });
+        const signature = key.toString("base64url");
+        const ask = Effect.all(Array.from({ length: 200 }, () => auth.getBearerToken));
+        assert.deepStrictEqual([...new Set(yield* ask)], [`1.${signature}`]);
+        restart();
+        assert.deepStrictEqual([...new Set(yield* ask)], [`2.${signature}`]);
+        restart();
+        // Dies while it answers the login, so its token is already refused.
+        onNextLogin(restart);
+        assert.deepStrictEqual([...new Set(yield* ask)], [`4.${signature}`]);
+      }),
     );
 
-    it.effect("again after a second, or at another port, for a shared home", () =>
+    it.effect("challenges a shared home's server again after a second, or at another port", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const first = yield* startServer;
@@ -511,40 +531,28 @@ describe("DesktopLocalEnvironmentAuth", () => {
       ),
     );
 
-    it.effect("and says so after 15 seconds, at one try a second for all windows", () =>
-      Effect.gen(function* () {
-        let tries = 0;
-        // Fails before anything is sent, which counts as a failed challenge.
-        const files = FileSystem.layerNoop({
-          readFileString: () =>
-            Effect.suspend(() => {
-              tries += 1;
-              return Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "FileSystem",
-                  method: "readFileString",
-                }),
-              );
-            }),
-        });
-        const { auth } = yield* makeAuth({ home: true, port: () => 3773, files });
-        const windows = yield* Effect.all(
-          Array.from({ length: 5 }, () => Effect.flip(auth.getBearerToken)),
-          { concurrency: "unbounded" },
-        ).pipe(Effect.forkChild);
-        yield* TestClock.adjust(Duration.seconds(14));
-        assert.isUndefined(windows.pollUnsafe());
-        yield* TestClock.adjust(Duration.seconds(1));
-        for (const error of yield* Fiber.join(windows)) assert.include(error.message, "port 3773");
-        assert.strictEqual(tries, 16);
-        // Later requests hear it at once, and keep the pace.
-        yield* Effect.flip(auth.getBearerToken);
-        assert.strictEqual(tries, 16);
-        yield* TestClock.adjust(Duration.seconds(1));
-        yield* Effect.all([Effect.flip(auth.getBearerToken), Effect.flip(auth.getBearerToken)]);
-        assert.strictEqual(tries, 17);
-      }),
+    it.effect(
+      "gives up on a shared home after 15 seconds, at one try a second for all windows",
+      () =>
+        Effect.gen(function* () {
+          // Nothing listens there.
+          const { auth, looks } = yield* makeAuth({ home: true, port: () => 1 });
+          const windows = yield* Effect.all(
+            Array.from({ length: 5 }, () => Effect.flip(auth.getBearerToken)),
+            { concurrency: "unbounded" },
+          ).pipe(Effect.forkChild);
+          yield* TestClock.adjust(Duration.seconds(14));
+          assert.isUndefined(windows.pollUnsafe());
+          yield* TestClock.adjust(Duration.seconds(1));
+          for (const error of yield* Fiber.join(windows)) assert.include(error.message, "port 1");
+          assert.strictEqual(looks(), 16);
+          // Later requests hear it at once, and keep the pace.
+          yield* Effect.flip(auth.getBearerToken);
+          assert.strictEqual(looks(), 16);
+          yield* TestClock.adjust(Duration.seconds(1));
+          yield* Effect.all([Effect.flip(auth.getBearerToken), Effect.flip(auth.getBearerToken)]);
+          assert.strictEqual(looks(), 17);
+        }),
     );
   });
 
