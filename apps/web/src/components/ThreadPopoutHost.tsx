@@ -176,6 +176,9 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   );
 }
 
+// Outside the component, as React Compiler skips one that contains import().
+const loadThreadPopoutChat = () => import("./threadPopoutChat");
+
 /** Draws each popped-out thread into its window. */
 export function ThreadPopoutHost() {
   const popouts = useThreadPopoutStore((state) => state.popouts);
@@ -183,7 +186,7 @@ export function ThreadPopoutHost() {
   useEffect(() => {
     for (const threadRef of takePopoutsToReopen()) {
       // A thread whose window does not open stays in the main window.
-      void openThreadPopout(threadRef, () => import("./threadPopoutChat")).catch(() => {});
+      void openThreadPopout(threadRef, loadThreadPopoutChat).catch(() => {});
     }
     return closeAllThreadPopouts;
   }, []);

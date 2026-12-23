@@ -39,10 +39,6 @@ on:
       label:
         required: true
         type: string
-      use_intel_mac:
-        required: false
-        default: false
-        type: boolean
       platform:
         required: true
         type: string
@@ -134,10 +130,9 @@ jobs:
   build:
     name: Build ${{ inputs.label }}
     # Only literal pools can be selected. Windows cross-compiles on Linux. The owner's MacBook Pro
-    # builds Apple silicon for the owner's own code; check-runner-labels.py keeps that condition.
+    # builds both Mac apps for the owner's own code; check-runner-labels.py keeps that condition.
     runs-on: >-
-      ${{ inputs.platform == 'mac' && (inputs.use_intel_mac && 'macos-26-intel' ||
-          github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest') ||
+      ${{ inputs.platform == 'mac' && (github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest') ||
           inputs.platform == 'linux' && inputs.arch == 'arm64' && 'ubuntu-24.04-arm' ||
           'ubuntu-24.04' }}
     # Windows waits for the Linux CLI archive inside its own budget (see
@@ -798,6 +793,8 @@ jobs:
           set -euo pipefail
           check=(node scripts/smoke-desktop-app.ts --artifacts-dir "$RUNNER_TEMP/desktop-launch-check")
           if [[ "${{ inputs.platform }}" == "mac" ]]; then
+            # The owner's Mac has T3 Code installed, and nobody is there to answer a keychain prompt.
+            check+=(--isolated)
             mount="$RUNNER_TEMP/desktop-launch-dmg"
             hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$(ls "$GITHUB_WORKSPACE"/release/*.dmg)"
             trap 'hdiutil detach "$mount" -force >/dev/null || true' EXIT

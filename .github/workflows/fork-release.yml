@@ -195,7 +195,6 @@ jobs:
       clerk_cli_oauth_client_id: ${{ needs.bundle.outputs.clerk_cli_oauth_client_id }}
       relay_url: ${{ needs.bundle.outputs.relay_url }}
       label: ${{ matrix.label }}
-      use_intel_mac: ${{ matrix.platform == 'mac' && matrix.arch == 'x64' }}
       platform: ${{ matrix.platform }}
       target: ${{ matrix.target }}
       arch: ${{ matrix.arch }}

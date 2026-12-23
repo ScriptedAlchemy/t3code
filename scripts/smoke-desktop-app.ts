@@ -218,7 +218,10 @@ let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefi
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
 const rendererErrors: string[] = [];
 const scoringScope = checksScoring ? await Effect.runPromise(Scope.make()) : undefined;
-const isolatedHome = values.isolated || stockFixture ? { HOME: home, CFFIXED_USER_HOME: home } : {};
+const isolatedHome =
+  values.isolated || stockFixture
+    ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
+    : { args: [], env: {} };
 try {
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
   const scoringModel = scoringScope
@@ -315,7 +318,7 @@ try {
           timeout: STEP_TIMEOUT_MS,
           env: {
             ...process.env,
-            ...isolatedHome,
+            ...isolatedHome.env,
             ELECTRON_RUN_AS_NODE: "1",
             T3CODE_HOME: t3Home,
             T3CODE_PROVIDER_PLUGINS: undefined,
@@ -359,8 +362,7 @@ try {
       ...(values.app ? [NodePath.resolve(values.app)] : []),
       // Linux CI runners do not allow the Chromium sandbox's user namespaces.
       "--no-sandbox",
-      // On a Mac with T3 Code installed, macOS asks before another build may read its keychain entry.
-      "--use-mock-keychain",
+      ...isolatedHome.args,
       "--remote-debugging-port=0",
     ],
     {
@@ -368,7 +370,7 @@ try {
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: undefined,
-        ...isolatedHome,
+        ...isolatedHome.env,
         XDG_CONFIG_HOME: NodePath.join(home, ".config"),
         XDG_DATA_HOME: NodePath.join(home, ".local/share"),
         T3CODE_HOME: t3Home,

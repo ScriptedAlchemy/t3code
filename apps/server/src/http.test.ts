@@ -568,6 +568,7 @@ it.layer(
           }),
           Effect.provideService(ProviderPluginSource, {
             waiting: [],
+            rememberAccounts: Effect.void,
             selection,
             installation: {
               selection,
@@ -677,6 +678,7 @@ it.layer(
         }),
         Effect.provideService(ProviderPluginSource, {
           waiting: [],
+          rememberAccounts: Effect.void,
           selection,
           installation: { selection, unavailable: [], webFiles: new Map(), nodeFiles: new Map() },
         }),
