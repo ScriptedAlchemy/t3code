@@ -6716,15 +6716,16 @@ describe("orchestration v2 provider switching", () => {
   );
 
   it.live.each([
-    ["the first turn of a fork", false, 1],
-    ["a later turn of a fork", false, 3],
-    ["a later turn of a side chat", true, 3],
-  ] as const)("moves %s with the history it inherited", ([, sideChat, turn]) =>
+    ["the first turn of a fork", false, 1, false],
+    ["a later turn of a fork", false, 3, false],
+    ["a later turn of a side chat", true, 3, false],
+    ["a later turn of a cleared fork", false, 3, true],
+  ] as const)("moves %s with the history it inherited or kept", ([, sideChat, turn, cleared]) =>
     Effect.gen(function* () {
       const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
-      const name = `moved-inherited-${sideChat ? "side" : "fork"}-${turn}`;
+      const name = `moved-inherited-${sideChat ? "side" : cleared ? "cleared" : "fork"}-${turn}`;
       const forkId = ThreadId.make(`thread:${name}`);
       yield* unverifiedReplacementHarness(
         name,
@@ -6794,6 +6795,7 @@ describe("orchestration v2 provider switching", () => {
                 text: `Own ${ordinal}`,
                 attachments: [],
                 modelSelection,
+                ...(cleared && ordinal === 2 ? { freshContext: true } : {}),
                 dispatchMode:
                   targetRunId === undefined
                     ? { type: "start_immediately" }
@@ -6821,7 +6823,7 @@ describe("orchestration v2 provider switching", () => {
               yield* settle(forkId);
               yield* send(2, CODEX_MODEL_SELECTION);
               yield* settle(forkId);
-              if (!sideChat) yield* rollbackToFirst(forkId);
+              if (!sideChat && !cleared) yield* rollbackToFirst(forkId);
             }
             yield* send(turn, CODEX_MODEL_SELECTION);
             // The turn can only be moved once its provider turn is stored.
@@ -6839,10 +6841,15 @@ describe("orchestration v2 provider switching", () => {
 
             const moved = (yield* Ref.get(capturedTurns)).at(-1)!;
             assert.equal(moved.driver, CLAUDE_DRIVER);
-            const own = turn === 1 ? [1, 4] : sideChat ? [1, 2, 3, 4] : [1, 3, 4];
+            const own = cleared
+              ? [2, 3, 4]
+              : turn === 1
+                ? [1, 4]
+                : sideChat
+                  ? [1, 2, 3, 4]
+                  : [1, 3, 4];
             assert.deepEqual(moved.text.match(/^(?:Request|Own) \d$/gm), [
-              "Request 1",
-              "Request 2",
+              ...(cleared ? [] : ["Request 1", "Request 2"]),
               ...own.map((ordinal) => `Own ${ordinal}`),
             ]);
           }),

@@ -714,7 +714,10 @@ it.live("a thread moves without the messages it rolled back or never ran", () =>
         runId: queued.find(({ userMessageId }) => userMessageId === "message:ASK_4")!.id,
       });
       // A message still waiting keeps the thread here, so the move cannot tell, lose or repeat it.
-      expect(yield* Effect.flip(move)).toMatchObject({ reason: "refused" });
+      expect(yield* Effect.flip(move)).toMatchObject({
+        reason: "refused",
+        message: "The thread is running a turn. Stop it, then move it.",
+      });
       yield* releaseTurn;
       yield* releaseTurn;
       yield* idle(a.orchestrator, threadId);
@@ -794,6 +797,18 @@ it.live("a fork moves with the history it inherited, and a cleared thread withou
       });
       yield* until(a.orchestrator, threadId, ({ runs }) => runs[1]?.status === "rolled_back");
       yield* send(forkId, "FORK_1");
+      const clearedForkId = ThreadId.make("thread:laptop-cleared-fork");
+      yield* a.orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("command:fork-to-clear"),
+        sourceThreadId: threadId,
+        targetThreadId: clearedForkId,
+        sourcePoint: { type: "run", runId: source.runs[0]!.id },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* send(clearedForkId, "CLEARED_IN_FORK");
+      yield* send(clearedForkId, "FORK_AFTER_CLEAR", true);
       yield* send(threadId, "KEPT_AFTER_CLEAR", true);
 
       const story = (id: ThreadId) =>
@@ -807,9 +822,14 @@ it.live("a fork moves with the history it inherited, and a cleared thread withou
           return storyThere(there).flatMap(requestsIn);
         });
       expect(yield* story(forkId)).toEqual(["SOURCE_1", "SOURCE_2", "FORK_1"]);
+      expect(yield* story(clearedForkId)).toEqual(["FORK_AFTER_CLEAR"]);
       expect(yield* story(threadId)).toEqual(["KEPT_AFTER_CLEAR"]);
       const told = (yield* Ref.get(boxTurns)).map(({ text }) => requestsIn(text));
-      expect(told).toEqual([["SOURCE_1", "SOURCE_2", "FORK_1"], ["KEPT_AFTER_CLEAR"]]);
+      expect(told).toEqual([
+        ["SOURCE_1", "SOURCE_2", "FORK_1"],
+        ["FORK_AFTER_CLEAR"],
+        ["KEPT_AFTER_CLEAR"],
+      ]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -837,7 +857,12 @@ it.live("messages that never ran do not use up the room a move has for history",
               text: "KEPT_IMPORTED",
               createdAt: DateTime.formatIso(at(0)),
             },
-          }),
+          }).map((event) =>
+            // Later bookkeeping on a message does not change when it was sent.
+            event.type === "turn-item.updated"
+              ? { ...event, payload: { ...event.payload, updatedAt: at(5_000) } }
+              : event,
+          ),
           ...Array.from({ length: 2_000 }, (_, index) => {
             const id = `deleted-${index}`;
             return {
@@ -867,6 +892,7 @@ it.live("messages that never ran do not use up the room a move has for history",
       if (moved.state !== "departed") return yield* Effect.die("not departed");
       const there = yield* idle(b.orchestrator, moved.threadId);
       expect(storyThere(there)).toEqual(["KEPT_IMPORTED"]);
+      expect(there.messages[0]!.createdAt).toEqual(at(0));
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
