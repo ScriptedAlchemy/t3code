@@ -118,8 +118,11 @@ function canonical(tool: string, input: Record<string, unknown>, environment: st
     params.stop ??= false;
     delete params.reason;
   }
+  if (tool === "task_cancel") delete params.reason;
   if (tool === "t3_thread_launch" && Predicate.isObject(params.delegatedFrom)) {
-    const { title: _title, ...delegatedFrom } = params.delegatedFrom;
+    const { title, ...delegatedFrom } = params.delegatedFrom;
+    // A launch without a title of its own carries its parent's.
+    if (params.title === title) delete params.title;
     params.delegatedFrom = delegatedFrom;
   }
   return stableStringify(params);

@@ -12903,21 +12903,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
     if (task.result !== null) {
+      const owesStop =
+        task.remoteChild?.stoppedThere === false ||
+        (task.remoteChild?.stoppedThere !== true &&
+          (task.status === "cancelled" || task.status === "interrupted"));
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
+        // One already owed covers a cancel. It may have arrived, so it keeps its key; a new one
+        // would end newer work. A parent Stop is always a stop of its own.
+        if (owesStop && command.cancelStop !== undefined) return;
         return yield* emitRemoteStopOwed(
           events,
           command,
           task,
           task.remoteChild!,
-          // An unsent Stop already owed there is newer than this cancel and keeps its own key.
-          task.remoteChild?.stoppedThere === true ? command.cancelStop : undefined,
+          command.cancelStop,
         );
       }
-      const owesStop =
-        task.status === "cancelled" ||
-        task.status === "interrupted" ||
-        task.remoteChild?.stoppedThere === false;
       if (
         task.remoteChild?.stoppedThere === true ||
         (owesStop && command.stoppedThere !== "stopped")

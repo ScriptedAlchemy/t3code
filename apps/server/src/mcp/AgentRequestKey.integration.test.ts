@@ -689,6 +689,31 @@ describe("an agent's request key", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect("a launch named after its parent replays once the parent is renamed", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const launch = (title: string, parentTitle: string, clientRequestId: string) =>
+        call("t3_thread_launch", {
+          title,
+          clientRequestId,
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("environment-laptop"),
+            threadId: ThreadId.make("thread:parent"),
+            title: parentTitle,
+          },
+        });
+      const first = yield* launch("Before", "Before", "inherited");
+      accepted(first);
+      const renamed = yield* launch("After", "After", "inherited");
+      replayed(renamed);
+      assert.equal(renamed.value.threadId, first.value.threadId);
+      refused(yield* launch("Chosen", "After", "inherited"), different);
+      accepted(yield* launch("Chosen", "Before", "own"));
+      replayed(yield* launch("Chosen", "After", "own"));
+      refused(yield* launch("Other", "After", "own"), different);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("a replay does not rename the thread again", () =>
     Effect.gen(function* () {
       const { call, uiRename, state } = yield* setup();
