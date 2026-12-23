@@ -18,11 +18,11 @@ import type { FeatureProjectStorageError } from "@t3tools/plugin-api/feature-pro
 import * as Schema from "effect/Schema";
 
 import type * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
-import { canonicalJson, stableId } from "./canonicalIdentity.ts";
+import { canonicalJson, isStableId, stableId } from "./canonicalIdentity.ts";
 import type * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 
-export { canonicalJson, stableId };
+export { canonicalJson, isStableId, stableId };
 export const workerCheckout = (fence: DomainStore.CommandScopeFence) =>
   stableId("worker-checkout", canonicalJson({ ...fence, threadRevision: 0 }));
 export const allocateIds = (seed: string): ReadonlyArray<string> =>

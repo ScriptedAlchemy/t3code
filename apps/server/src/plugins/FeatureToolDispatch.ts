@@ -330,7 +330,10 @@ export function makeToolDispatch(
     }).pipe(Effect.mapError(() => failure("invalid-input")));
     const commits = yield* DomainCommit.DomainCommit;
     const outcome = yield* Effect.result(
-      commits.execute(request, caller, { effects: tool.declaration.effects }),
+      commits.execute(request, caller, {
+        effects: tool.declaration.effects,
+        derivedCommandId: true,
+      }),
     );
     const latest = yield* resolve;
     if (

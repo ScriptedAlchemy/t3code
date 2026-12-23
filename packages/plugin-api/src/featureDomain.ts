@@ -222,6 +222,10 @@ export interface FeatureDomainDecisionInput<Input = unknown> {
   readonly principal?: { readonly sessionId: string };
   readonly snapshot: FeatureDomainSnapshot;
   readonly logicalTime: string;
+  /**
+   * IDs for what this decision creates. They have the form T3 reserves for its own command IDs, so a
+   * client that sends one back as a `commandId` is refused.
+   */
   readonly allocatedIds: ReadonlyArray<string>;
 }
 

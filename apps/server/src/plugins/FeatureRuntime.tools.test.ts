@@ -68,6 +68,7 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { stableId } from "./canonicalIdentity.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
@@ -1038,7 +1039,47 @@ const serveCommandTools = Effect.fn("test.serveCommandTools")(function* () {
     sql`UPDATE orchestration_v2_projection_threads
       SET runtime_mode = ${mode}, payload_json = json_set(payload_json, '$.runtimeMode', ${mode})
       WHERE thread_id = ${threadId}`.pipe(Effect.orDie, Effect.asVoid);
-  return { call, visible, nameOf, count, revision, revisionOf, setRuntimeMode, hooks, state };
+  /** The ID a caller's command is stored under, which receipts saved by earlier versions share. */
+  const derivedId = (
+    caller: readonly ["mcp" | "mcp-thread", string],
+    localId: "save" | "queue",
+    commandId: string,
+  ) =>
+    CommandId.make(
+      stableId(...caller, nameOf(localId), localId === "save" ? "data" : "host", commandId),
+    );
+  /** Sends a command as `plugins.command` does for a signed-in UI session. */
+  const callFromUi = (commandId: string) =>
+    commits
+      .execute(
+        {
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          generation,
+          domainId: "ledger",
+          commandName: "save",
+          commandVersion: "1",
+          requestId: "ui-request",
+          commandId: CommandId.make(commandId),
+          scope: { environmentId, projectId, threadId },
+          input: { queue: false },
+        },
+        { sessionId: "ui-session", scopes: [AuthOrchestrationOperateScope] },
+      )
+      .pipe(Effect.match({ onFailure: ({ code }) => ({ code }), onSuccess: (result) => result }));
+  return {
+    call,
+    callFromUi,
+    derivedId,
+    visible,
+    nameOf,
+    count,
+    revision,
+    revisionOf,
+    setRuntimeMode,
+    hooks,
+    state,
+  };
 });
 
 describe("feature command tools over MCP", () => {
@@ -1354,6 +1395,57 @@ describe("feature command retries from a T3 thread", () => {
       ]);
       expect(yield* revision).toBe(5);
       expect(yield* revisionOf(unrelated.id)).toBe(2);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("refuses a UI command that takes an ID derived for an agent or MCP client", () =>
+    Effect.gen(function* () {
+      const { call, callFromUi, derivedId, count } = yield* serveCommandTools();
+      const owner = yield* threadAgent(yield* makeRegistry);
+      const threadCommand = derivedId(["mcp-thread", threadId], "save", "guess");
+      for (const taken of [
+        threadCommand,
+        ` ${threadCommand} `,
+        derivedId(["mcp", "client:agent"], "save", "guess"),
+      ])
+        expect(yield* callFromUi(taken)).toEqual({ code: "command-conflict" });
+      expect(yield* count("plugin_domain_commands")).toBe(0);
+      expect(yield* call("save", { commandId: "guess" }, owner)).toMatchObject({
+        revision: 1,
+        replayed: false,
+      });
+      expect(yield* call("save", { commandId: "guess" }, agent)).toMatchObject({
+        revision: 2,
+        replayed: false,
+      });
+      // The refusal is the same once the agent has used the ID.
+      expect(yield* callFromUi(threadCommand)).toEqual({ code: "command-conflict" });
+      const ordinary = "0b9c2f1e-5d0a-4f7e-9a51-3f1d2c4b6a78";
+      expect(yield* callFromUi(ordinary)).toMatchObject({ revision: 3, replayed: false });
+      expect(yield* callFromUi(ordinary)).toMatchObject({ revision: 3, replayed: true });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("stores each command under its caller, tool and effect class", () =>
+    Effect.gen(function* () {
+      const { call, derivedId } = yield* serveCommandTools();
+      const sql = yield* SqlClient.SqlClient;
+      const owner = yield* threadAgent(yield* makeRegistry);
+      const client = agent.client!;
+      for (const localId of ["save", "queue"] as const) {
+        yield* call(localId, { commandId: "note" }, owner);
+        // A credential that names both a client and a thread acts as the client.
+        yield* call(localId, { commandId: "note" }, { ...owner, client });
+      }
+      const rows = yield* sql<{ readonly id: string }>`
+        SELECT command_id AS id FROM plugin_domain_commands ORDER BY rowid`;
+      // Changing any part would rerun retries of commands that are already saved.
+      expect(rows.map((row) => row.id)).toEqual(
+        (["save", "queue"] as const).flatMap((localId) => [
+          derivedId(["mcp-thread", threadId], localId, "note"),
+          derivedId(["mcp", client.sessionId], localId, "note"),
+        ]),
+      );
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

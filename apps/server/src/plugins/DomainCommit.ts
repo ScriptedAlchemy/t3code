@@ -58,7 +58,11 @@ export class DomainCommit extends Context.Service<
     readonly execute: (
       input: PluginCommandInput,
       principal: FeaturePrincipal,
-      options?: { readonly effects: "data" | "host" },
+      options?: {
+        readonly effects: "data" | "host";
+        /** Set only by the host when it derived `commandId` itself. */
+        readonly derivedCommandId?: boolean;
+      },
     ) => Effect.Effect<PluginCommandResult, PluginCommandError>;
     readonly snapshot: (
       identity: DomainStore.DomainIdentity,
@@ -372,6 +376,10 @@ export const layer = Layer.effect(
         const request = yield* decodeRequest(input).pipe(
           Effect.mapError(() => wireError("invalid-input")),
         );
+        // A tool caller's ID is a hash of parts another session can see. Taking it first would
+        // block that caller, and refusing it before the lookup does not reveal whether it is used.
+        if (options?.derivedCommandId !== true && DomainPlanner.isStableId(request.commandId))
+          return yield* wireError("command-conflict");
         const operation = Effect.gen(function* () {
           yield* validateScope(request.scope);
           const wireInput = yield* Effect.try({
