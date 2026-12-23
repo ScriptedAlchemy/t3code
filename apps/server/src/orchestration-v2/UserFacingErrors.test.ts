@@ -1,8 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ThreadId, ThreadPolicyRefusal } from "@t3tools/contracts";
+import {
+  CommandId,
+  OrchestrationV2DispatchCommandError,
+  ThreadId,
+  ThreadPolicyRefusal,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
+import {
+  OrchestratorCommandIdConflictError,
+  OrchestratorCommandPreviouslyRejectedError,
+} from "./Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 
 describe("userFacingDispatchErrorMessage", () => {
@@ -56,5 +66,30 @@ describe("userFacingDispatchErrorMessage", () => {
     assert.include(message, "server could not complete this database request");
     assert.include(message, "server logs");
     assert.notInclude(message, "private-query-data");
+  });
+});
+
+describe("OrchestrationV2DispatchCommandError", () => {
+  // Clients keep a message's ids after any other failure, which can follow an accepted message.
+  it("tells a client over the wire what a command's receipt says", () => {
+    const wire = Schema.toCodecJson(OrchestrationV2DispatchCommandError);
+    const command = { commandId: CommandId.make("command"), commandType: "message.dispatch" };
+    const names = [
+      new OrchestratorCommandPreviouslyRejectedError({ ...command, detail: "No." }),
+      new OrchestratorCommandIdConflictError({
+        ...command,
+        receiptThreadId: ThreadId.make("thread:one"),
+        commandThreadId: ThreadId.make("thread:two"),
+      }),
+    ].map((cause) => {
+      const error = new OrchestrationV2DispatchCommandError({ ...command, message: "No.", cause });
+      const sent = JSON.stringify(Schema.encodeUnknownSync(wire)(error));
+      const received = Schema.decodeUnknownSync(wire)(JSON.parse(sent));
+      return received.cause instanceof Error ? received.cause.name : null;
+    });
+    assert.deepEqual(names, [
+      "OrchestratorCommandPreviouslyRejectedError",
+      "OrchestratorCommandIdConflictError",
+    ]);
   });
 });

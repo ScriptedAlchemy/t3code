@@ -1679,32 +1679,40 @@ export function applyToProjection(
           (session) => session.id !== event.payload.providerSessionId,
         ),
       };
-    case "provider-thread.updated":
+    case "provider-thread.updated": {
+      const previous = base.providerThreads.find((thread) => thread.id === event.payload.id);
+      // Only the server sets `nativeHistory`; an event without it keeps the stored marker.
+      const payload =
+        event.payload.nativeHistory === undefined && previous !== undefined
+          ? {
+              ...event.payload,
+              ...(previous.nativeHistory === undefined
+                ? {}
+                : { nativeHistory: previous.nativeHistory }),
+            }
+          : event.payload;
       return {
         ...base,
         thread:
-          event.payload.appThreadId === base.thread.id &&
+          payload.appThreadId === base.thread.id &&
           canActivateProviderThread(
-            event.payload,
+            payload,
             base.thread.activeProviderThreadId,
             base.providerThreads.find((thread) => thread.id === base.thread.activeProviderThreadId)
               ?.lastRunOrdinal,
-            base.providerThreads.find((thread) => thread.id === event.payload.id),
+            previous,
           )
             ? {
                 ...base.thread,
-                activeProviderThreadId: event.payload.id,
+                activeProviderThreadId: payload.id,
               }
             : base.thread,
         providerThreads: upsertById(
           base.providerThreads,
-          attributePendingBackgroundTasks(
-            event.payload,
-            base.providerThreads.find((thread) => thread.id === event.payload.id),
-            event,
-          ),
+          attributePendingBackgroundTasks(payload, previous, event),
         ),
       };
+    }
     case "provider-turn.updated":
       return {
         ...base,
@@ -4074,7 +4082,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 first_run_ordinal = excluded.first_run_ordinal,
                 last_run_ordinal = excluded.last_run_ordinal,
                 updated_at = excluded.updated_at,
-                payload_json = excluded.payload_json
+                payload_json = CASE
+                  WHEN json_type(excluded.payload_json, '$.nativeHistory') IS NULL
+                    AND json_type(orchestration_v2_projection_provider_threads.payload_json, '$.nativeHistory') IS NOT NULL
+                  THEN json_set(
+                    excluded.payload_json,
+                    '$.nativeHistory',
+                    json(orchestration_v2_projection_provider_threads.payload_json -> '$.nativeHistory')
+                  )
+                  ELSE excluded.payload_json
+                END
             `);
               const threadRow = threadRows[0];
               if (threadRow !== undefined) {
@@ -4757,13 +4774,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           )
                         )
                       )
-                      -- Read the intent through a second cursor. Naming item.payload_json in this
+                      -- Read the message through a second cursor. Naming item.payload_json in this
                       -- filter stops the window index of migration 139 from covering a scan.
                       AND (
-                        SELECT json_extract(input.payload_json, '$.inputIntent')
+                        SELECT json_extract(input.payload_json, '$.inputIntent') = 'queued_turn'
+                          AND json_extract(input.payload_json, '$.messageId')
+                            = json_extract(run.payload_json, '$.userMessageId')
                         FROM orchestration_v2_projection_turn_items AS input
                         WHERE input.rowid = item.rowid
-                      ) = 'queued_turn'
+                      )
                       AND (run.status = 'queued' OR json_extract(run.payload_json, '$.startedAt') IS NULL)
                     )
                     AND (
@@ -10788,8 +10807,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       if (inheritsHistory && !allowInherited) return null;
       // Only these runs and attempts can hide rows, and their columns are all visibility reads.
       const [hidingRuns, superseded] = yield* Effect.all([
-        sql<{ id: RunId; status: OrchestrationV2Run["status"] }>`
-          SELECT run_id AS id, status FROM orchestration_v2_projection_runs
+        sql<Pick<OrchestrationV2Run, "id" | "status" | "userMessageId">>`
+          SELECT run_id AS id, status, json_extract(payload_json, '$.userMessageId') AS userMessageId
+          FROM orchestration_v2_projection_runs
             INDEXED BY orchestration_v2_projection_runs_hidden_items_idx
           WHERE thread_id = ${threadId} AND status IN ('rolled_back', 'queued', 'cancelled')
             AND (status <> 'cancelled' OR json_extract(payload_json, '$.startedAt') IS NULL)`,
@@ -10831,10 +10851,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         type: OrchestrationV2TurnItem["type"];
         ordinal: number;
         input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
+        message_id: MessageId | null;
       };
       const candidateColumns = sql`item.turn_item_id, item.run_id, item.node_id, item.type,
         item.ordinal, CASE WHEN item.type = 'user_message'
-          THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent`;
+          THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
+        CASE WHEN item.type = 'user_message'
+          THEN json_extract(item.payload_json, '$.messageId') END AS message_id`;
       const [rolledBackRows, conversationRows] = yield* Effect.all([
         rolledBack.length === 0
           ? Effect.succeed([])
@@ -10868,6 +10891,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             runId: RunId.make(row.run_id),
             nodeId: row.node_id === null ? null : NodeId.make(row.node_id),
             ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
+            ...(row.message_id === null ? {} : { messageId: row.message_id }),
           }),
       );
       /** Counts the visible rows that sort before the given ordinal and item id. */
@@ -10908,9 +10932,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         run_id: string | null;
         node_id: string | null;
         input_intent: NonNullable<TimelineIndexItem["inputIntent"]>;
+        message_id: MessageId;
       }>`
         SELECT item.run_id, item.node_id,
-          json_extract(item.payload_json, '$.inputIntent') AS input_intent
+          json_extract(item.payload_json, '$.inputIntent') AS input_intent,
+          json_extract(item.payload_json, '$.messageId') AS message_id
         FROM orchestration_v2_projection_turn_items AS item
           INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
         WHERE item.thread_id = ${local.records.thread.id} AND item.type = 'user_message'
@@ -10926,6 +10952,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               runId: row.run_id === null ? null : RunId.make(row.run_id),
               nodeId: row.node_id === null ? null : NodeId.make(row.node_id),
               inputIntent: row.input_intent,
+              messageId: row.message_id,
             }),
           ),
         ),
@@ -12288,6 +12315,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${row}.type = 'user_message'
           AND COALESCE(${run}.status IN ('queued', 'cancelled'), 0)
           AND json_extract(${row}.payload_json, '$.inputIntent') = 'queued_turn'
+          AND json_extract(${row}.payload_json, '$.messageId')
+            = json_extract(${run}.payload_json, '$.userMessageId')
           AND (${run}.status = 'queued' OR json_extract(${run}.payload_json, '$.startedAt') IS NULL)
         )`;
       // The prompt must start the turn the window is inside. A later turn start, such as a
@@ -12958,10 +12987,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND json_valid(held.payload_json)
         AND json_extract(held.payload_json, '$.inputIntent') = 'queued_turn'
         AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runs AS started
-          WHERE started.run_id = held.run_id
-            AND started.status <> 'queued'
-            AND json_extract(started.payload_json, '$.startedAt') IS NOT NULL
+          SELECT 1 FROM orchestration_v2_projection_runs AS delivered
+          WHERE delivered.run_id = held.run_id
+            AND (
+              (delivered.status <> 'queued'
+                AND json_extract(delivered.payload_json, '$.startedAt') IS NOT NULL)
+              OR json_extract(held.payload_json, '$.messageId')
+                <> json_extract(delivered.payload_json, '$.userMessageId')
+            )
         )
     )`;
 

@@ -1948,6 +1948,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       );
       const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
         Effect.succeed({
+          providerSession: {
+            capabilities: { checkpointing: { providerCanRollbackConversation: true } },
+          },
           rollbackThread,
         } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
       );

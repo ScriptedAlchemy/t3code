@@ -1,4 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  isRuntimeModeAbove,
+  type MessageId,
+  type RuntimeMode,
+} from "@t3tools/contracts";
 import * as Hash from "effect/Hash";
 import { create } from "zustand";
 
@@ -40,11 +45,41 @@ export const useDraftVersionStore = create<{
   readonly refreshed: { readonly key: string; readonly prompt: string } | null;
 }>(() => ({ offered: {}, unsaved: new Set(), refreshed: null }));
 
-/** What the user wrote or attached. An image that was encoded or a file that was uploaded is not. */
+/**
+ * What the user wrote or attached, and as which message. An image that was encoded, a file that was
+ * uploaded or a setting is not.
+ */
 function writtenDraftText(content: Content | undefined): string {
   if (!content) return "";
-  const { restoredMessages: _restoredMessages, attachments, files, ...written } = content;
-  return JSON.stringify([written, [...attachments, ...(files ?? [])].map(({ id }) => id)]);
+  const { restoredMessages: _restoredMessages, attachments, files, sent, ...written } = content;
+  const messageId = sent?.deliveries[0].messageId;
+  return JSON.stringify([
+    written,
+    messageId,
+    [...attachments, ...(files ?? [])].map(({ id }) => id),
+  ]);
+}
+
+const sentId = ({ content }: SavedDraftVersion) => content.sent?.deliveries[0].messageId;
+
+/**
+ * The version of each sent message. Two pages that change one at the same moment each save it: the
+ * newest counts, with the narrower permission.
+ */
+function sentVersions(versions: ReadonlyArray<SavedDraftVersion>) {
+  const replaced = new Set(versions.flatMap((version) => version.replaces));
+  const sent = new Map<MessageId, SavedDraftVersion>();
+  const oldestFirst = versions.toSorted((a, b) => a.savedAt - b.savedAt || (a.id < b.id ? -1 : 1));
+  for (const version of oldestFirst) {
+    const id = sentId(version);
+    if (!id || replaced.has(version.id)) continue;
+    const other = sent.get(id)?.content.sent;
+    const own = version.content.sent!;
+    const isWider = other && isRuntimeModeAbove(own.runtimeMode, other.runtimeMode);
+    const content = { ...version.content, sent: { ...own, runtimeMode: other?.runtimeMode } };
+    sent.set(id, isWider ? ({ ...version, content } as SavedDraftVersion) : version);
+  }
+  return sent;
 }
 
 /** Keeps the drafts of this page and the versions in the browser's storage in step. */
@@ -57,7 +92,21 @@ export function createDraftSync(host: {
   readonly readOldContents: () => Drafts;
   /** Has the shared record written again, without the old content that is a version now. */
   readonly dropOldContents: () => void;
-  readonly isBeingSent: (key: string) => boolean;
+  /** The sent messages this page knows of, with the draft each belongs to. */
+  readonly readSends: () => ReadonlyMap<
+    MessageId,
+    {
+      readonly key: string;
+      readonly isShown: boolean;
+      readonly hasReturned: boolean;
+      readonly runtimeMode: RuntimeMode | null;
+      readonly attempt: string;
+    }
+  >;
+  readonly readSent: (key: string, id: MessageId) => Content;
+  /** Takes over a sent message, or what another page changed of it. */
+  readonly adoptSent: (version: SavedDraftVersion) => void;
+  readonly forgetSent: (id: MessageId) => void;
   /** Whether it has attachments that are only in this page until they are encoded or uploaded. */
   readonly hasLocalAttachments: (key: string) => boolean;
   readonly belongsToEnvironment: (key: string, environmentId: EnvironmentId) => boolean;
@@ -68,13 +117,47 @@ export function createDraftSync(host: {
   const shownDrafts = new Map<string, ShownDraft<Content>>();
   /** The id for a draft's next version, when it must be the same in every page. */
   const nextIds = new Map<string, string>();
-  /** What was last sent from here, to offer again if that failed after the user typed on. */
-  const sentContents = new Map<string, Content | undefined>();
+  /** The version this page last saw of each sent message. One that could not be saved has none. */
+  const knownSent = new Map<MessageId, string>();
+  /**
+   * The attempts at sending a message that the user changed here. What takes their place is saved a
+   * little later. If another page sends the message again, that attempt stays.
+   */
+  const retired = new Set<string>();
+  /** Messages that go back to an empty composer, and whether they do not wait for the user. */
+  const returning = new Map<MessageId, boolean>();
   let seenMarks = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const readVersions = () => readDraftVersions(storage) as SavedDraftVersion[];
-  const visibleOf = (key: string) => visibleDraftVersions(readVersions(), key);
+  /** The versions this page can show: of the sent messages only those that did not arrive. */
+  const visibleIn = (
+    versions: ReadonlyArray<SavedDraftVersion>,
+    key: string,
+    sent = sentVersions(versions),
+  ) => {
+    const visible = visibleDraftVersions(versions, key);
+    if (sent.size === 0) return visible;
+    const sends = host.readSends();
+    return visible.flatMap((version) => {
+      const id = sentId(version);
+      if (!id) return version;
+      const current = sent.get(id);
+      if (current?.id !== version.id || !sends.get(id)?.hasReturned) return [];
+      const { sending: _sending, ...rest } = current;
+      return rest;
+    });
+  };
+  const visibleOf = (key: string) => visibleIn(readVersions(), key);
+  /** What a draft's next version takes the place of. */
+  const replacedIn = (key: string) => {
+    const { id, after } = shownDrafts.get(key) ?? {};
+    const last = id ?? after;
+    const old = readVersions().filter(
+      ({ draftKey, content: { sent } }) => draftKey === key && sent && retired.has(sent.attempt),
+    );
+    return [...(last ? [last] : []), ...old.map((version) => version.id)];
+  };
   const savedContents = (): Drafts =>
     Object.fromEntries(
       [...shownDrafts].flatMap(([key, { content }]) => (content ? [[key, content]] : [])),
@@ -108,6 +191,101 @@ export function createDraftSync(host: {
       ? version.content
       : host.readContents({ [key]: version.content })[key];
     setShown(key, { id, startedAt, content });
+  };
+
+  /** A sent message has one version, so this takes the place of any other it has. */
+  const versionsOf = (id: MessageId | undefined) =>
+    id === undefined ? [] : readVersions().filter((version) => sentId(version) === id);
+  const write = (
+    key: string,
+    content: Content,
+    after: ReadonlyArray<string>,
+    options: { readonly id?: string | undefined; readonly startedAt?: number | undefined } = {},
+  ) => {
+    const old = versionsOf(content.sent?.deliveries[0].messageId);
+    const session = host.readSessions()[key];
+    return saveDraftVersion(storage, {
+      draftKey: key,
+      content,
+      startedAt: options.startedAt,
+      after: [...after, ...old.map((version) => version.id)],
+      ...(options.id !== undefined && { id: options.id }),
+      ...(session && { session }),
+      ...(content.sent && { sending: true }),
+    });
+  };
+  /** Notes the version a sent message has now, also where the composer shows the message. */
+  const setKnown = (id: MessageId, { id: versionId, draftKey }: DraftVersion) => {
+    const last = knownSent.get(id);
+    knownSent.set(id, versionId);
+    const isShown = ([, shown]: [string, ShownDraft<Content>]) => last && shown.id === last;
+    for (const [key, shown] of [...shownDrafts].filter(isShown)) {
+      shownDrafts.delete(key);
+      setShown(draftKey, { ...shown, id: versionId, content: readContents()[draftKey] });
+    }
+  };
+
+  /** Takes over what other pages did with sent messages, and forgets those that are settled. */
+  const followSent = (versions: ReadonlyArray<SavedDraftVersion>) => {
+    const sent = sentVersions(versions);
+    for (const [id, { isShown }] of host.readSends()) {
+      // What is shown leaves the composer like any text that is gone.
+      if (sent.has(id) || !knownSent.has(id) || isShown) continue;
+      knownSent.delete(id);
+      host.forgetSent(id);
+    }
+    for (const [id, version] of sent) {
+      const { attempt, runtimeMode } = version.content.sent!;
+      const send = host.readSends().get(id);
+      const isKnown = knownSent.get(id) === version.id && send?.runtimeMode === runtimeMode;
+      if (retired.has(attempt) || isKnown) continue;
+      host.adoptSent(version);
+      // Another page sends it again, so what is shown here is gone like any text that was sent.
+      if (send && send.attempt !== attempt) knownSent.set(id, version.id);
+      else setKnown(id, version);
+    }
+  };
+  /** Saves a sent message again after a change. Not when another page settled it. */
+  const saveSent = (id: MessageId) => {
+    const key = host.readSends().get(id)?.key;
+    try {
+      if (key === undefined || (knownSent.has(id) && versionsOf(id).length === 0)) return;
+      setKnown(id, write(key, host.readSent(key, id), []));
+    } catch {
+      // This page still has it, and it still goes out.
+    }
+  };
+  /** Shows the messages that came back, each in an empty composer. Otherwise the card has them. */
+  const placeReturned = () => {
+    for (const [id, isNow] of returning) {
+      if (!knownSent.has(id)) saveSent(id);
+      const key = host.readSends().get(id)?.key;
+      const isEmpty = key !== undefined && !readContents()[key];
+      // Without room for it the card cannot have it, so it waits here for an empty composer.
+      if (key !== undefined && !isEmpty && !knownSent.has(id)) continue;
+      if (isEmpty) {
+        if (!isNow && isComposerInUse()) {
+          later();
+          continue;
+        }
+        let saved: SavedDraftVersion | undefined;
+        try {
+          saved = sentVersions(readVersions()).get(id);
+        } catch {
+          // As without room for it: this page has the only copy.
+        }
+        if (saved) show(key, saved);
+        else {
+          host.show(key, { content: host.readSent(key, id) } as SavedDraftVersion);
+          setShown(key, { id: null, startedAt: Date.now() });
+        }
+      }
+      returning.delete(id);
+    }
+  };
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => sync(), 500);
   };
 
   /**
@@ -160,16 +338,19 @@ export function createDraftSync(host: {
       if (id) removeDraftVersion(storage, id);
       host.show(key, undefined);
       shownDrafts.delete(key);
-      sentContents.delete(key);
     }
   };
 
   const versionsToOffer = () => {
     const versions = readVersions();
+    const sent = sentVersions(versions);
     const offered: Record<string, SavedDraftVersion> = {};
     for (const key of keysOf(versions)) {
-      const visible = visibleDraftVersions(versions, key);
-      const version = versionToOffer(visible, shownDrafts.get(key)?.id, Date.now());
+      const version = versionToOffer(
+        visibleIn(versions, key, sent),
+        shownDrafts.get(key)?.id,
+        Date.now(),
+      );
       if (version) offered[key] = version;
     }
     return offered;
@@ -177,22 +358,11 @@ export function createDraftSync(host: {
 
   /** Saves one draft as a version of its own. */
   const save = (key: string, content: Content) => {
-    const shown = shownDrafts.get(key);
-    const session = host.readSessions()[key];
-    const id = nextIds.get(key);
-    const after = shown?.id ?? shown?.after;
-    const sending = host.isBeingSent(key);
-    const version = saveDraftVersion(storage, {
-      draftKey: key,
-      content,
-      startedAt: shown?.startedAt,
-      after: after ? [after] : [],
-      ...(id !== undefined && { id }),
-      ...(session && { session }),
-      ...(sending && { sending }),
-    });
+    const { startedAt } = shownDrafts.get(key) ?? {};
+    const version = write(key, content, replacedIn(key), { id: nextIds.get(key), startedAt });
     nextIds.delete(key);
-    setShown(key, { id: version.id, startedAt: version.startedAt, content, sending });
+    if (content.sent) knownSent.set(content.sent.deliveries[0].messageId, version.id);
+    setShown(key, { id: version.id, startedAt: version.startedAt, content });
   };
 
   /**
@@ -211,15 +381,18 @@ export function createDraftSync(host: {
       old = host.readOldContents();
       kept = importOld(old);
       versions = readVersions();
+      followSent(versions);
     } catch {
       for (const [key, content] of Object.entries(readContents())) {
         if (writtenDraftText(content) !== writtenDraftText(shownDrafts.get(key)?.content))
           unsaved.add(key);
       }
+      placeReturned();
       useDraftVersionStore.setState({ unsaved });
       return null;
     }
     const contents = readContents();
+    const sent = sentVersions(versions);
     const isInUse = isComposerInUse();
     for (const key of new Set([
       ...Object.keys(contents),
@@ -227,12 +400,11 @@ export function createDraftSync(host: {
       ...keysOf(versions),
     ])) {
       const content = contents[key];
-      const visible = visibleDraftVersions(versions, key);
+      const visible = visibleIn(versions, key, sent);
       const step = nextStep({
         shown: shownDrafts.get(key) ?? { id: null },
         content,
         visible,
-        isBeingSent: host.isBeingSent(key),
         written: writtenDraftText,
       });
       if (step.type === "save") {
@@ -243,28 +415,44 @@ export function createDraftSync(host: {
           setShown(key, { id: null, startedAt: Date.now(), ...shownDrafts.get(key) });
         }
       } else if (step.type === "remove") {
-        const id = shownDrafts.get(key)?.id;
-        if (id) removeDraftVersion(storage, id);
+        for (const id of replacedIn(key)) removeDraftVersion(storage, id);
         setNothingShown(key);
       } else if (step.type === "show") {
-        if (isInUse && key !== sending) {
-          clearTimeout(timer);
-          timer = setTimeout(() => sync(), 500);
-        } else {
+        if (isInUse && key !== sending) later();
+        else {
           show(key, step.version);
           hasUpdated ||= key === sending;
         }
       }
     }
+    placeReturned();
+    if (knownSent.size > 0) followSent(readVersions());
     useDraftVersionStore.setState({ offered: versionsToOffer(), unsaved });
     if (Object.keys(old).some((key) => !kept[key])) host.dropOldContents();
     return { kept, hasUpdated };
   }
 
+  /** Removes a sent message that arrived or needs nothing more, for every page. */
+  const settleSent = (id: MessageId) => {
+    try {
+      for (const version of versionsOf(id)) removeDraftVersion(storage, version.id);
+    } catch {
+      // Then it is asked about again.
+    }
+    knownSent.delete(id);
+    const send = host.readSends().get(id);
+    if (send?.isShown) {
+      host.show(send.key, undefined);
+      setNothingShown(send.key);
+    }
+    host.forgetSent(id);
+    sync();
+  };
+
   /** Whether what the composer shows is saved, so that it can show something else. */
   const canLeave = (key: string) => {
     sync();
-    if (host.hasLocalAttachments(key) || host.isBeingSent(key)) return "attachments" as const;
+    if (host.hasLocalAttachments(key)) return "attachments" as const;
     return useDraftVersionStore.getState().unsaved.has(key) ? ("unsaved" as const) : null;
   };
 
@@ -274,28 +462,75 @@ export function createDraftSync(host: {
     /** Shows what is saved: in a reloaded tab its own version, else the newest. */
     open: (loaded: Drafts) => {
       shownDrafts.clear();
+      knownSent.clear();
       try {
         seenMarks = readErasedMarks(storage);
         const kept = importOld(loaded);
         for (const key of Object.keys(loaded)) if (!kept[key]) host.show(key, undefined);
         const own = JSON.parse(sessionStorage.getItem(SHOWN_VERSIONS_KEY) ?? "{}") as object;
+        const versions = readVersions();
         for (const [key, last] of Object.entries(own)) {
-          const isEmptied = typeof last === "number";
-          shownDrafts.set(key, isEmptied ? { id: null, emptiedAt: last } : { id: last });
+          // A sent message comes back only once the server was asked about it.
+          const isSent = versions.some((version) => version.id === last && sentId(version));
+          const emptiedAt = isSent ? Date.now() : last;
+          const isEmptied = typeof emptiedAt === "number";
+          shownDrafts.set(key, isEmptied ? { id: null, emptiedAt } : { id: last });
         }
       } catch {
         // Without session storage the page shows the newest versions, without any storage none.
       }
       sync();
     },
-    /** Removes the version of a draft that was sent or cleared, unless it is still being sent. */
-    clear: (key: string, isNew = false) => {
+    /** Removes the version of a draft that was cleared, or sent by a command. */
+    clear: (key: string) => {
       const shown = shownDrafts.get(key);
-      const content = readContents()[key] ?? shown?.content;
-      if (isNew) sentContents.set(key, content);
       // Never saved, so there is nothing to remove. The composer still stays empty from now on.
-      if (!content) setNothingShown(key, shown?.after);
+      if (!readContents()[key] && !shown?.content) setNothingShown(key, shown?.after);
       sync();
+    },
+    /**
+     * Saves a draft as the message it is sent as, in one write that takes its place. Without room
+     * for it the draft goes all the same, or another page could send it too.
+     */
+    send: (key: string, content: Content) => {
+      const id = content.sent!.deliveries[0].messageId;
+      let replaced: ReadonlyArray<string> = [];
+      try {
+        replaced = replacedIn(key);
+        knownSent.set(id, write(key, content, replaced).id);
+      } catch {
+        knownSent.delete(id);
+        for (const each of replaced) removeDraftVersion(storage, each);
+      }
+      nextIds.delete(key);
+      setNothingShown(key);
+    },
+    saveSent,
+    /** Whether the browser has the message, so that the card can offer it. */
+    hasSent: (id: MessageId) => {
+      try {
+        return versionsOf(id).length > 0;
+      } catch {
+        return false;
+      }
+    },
+    /** A message that did not arrive goes back to its composer, or on the card beside other text. */
+    returnSent: (id: MessageId, isNow: boolean) => {
+      returning.set(id, isNow);
+      sync();
+    },
+    /** The user changed a message that came back to this draft, which makes it a new one. */
+    retireSent: (id: MessageId, key: string) => {
+      knownSent.delete(id);
+      // As it is shown: another page can be sending it again already.
+      const attempt = shownDrafts.get(key)?.content?.sent?.attempt;
+      if (attempt !== undefined) retired.add(attempt);
+    },
+    settleSent,
+    /** Settles the messages this page no longer has, because their draft was removed. */
+    settleRemoved: () => {
+      const left = host.readSends();
+      for (const id of knownSent.keys()) if (!left.has(id)) settleSent(id);
     },
     /** Removes every page's versions of some drafts, or of an environment's. */
     erase: (keys: ReadonlyArray<string>, environmentId?: EnvironmentId) => {
@@ -309,10 +544,7 @@ export function createDraftSync(host: {
                 host.belongsToEnvironment(draftKey, environmentId))),
         );
         for (const { id } of erased) removeDraftVersion(storage, id);
-        for (const key of [...keys, ...keysOf(erased)]) {
-          shownDrafts.delete(key);
-          sentContents.delete(key);
-        }
+        for (const key of [...keys, ...keysOf(erased)]) shownDrafts.delete(key);
         const scopes = environmentId ? [environmentScope(environmentId)] : keys;
         for (const scope of new Set(scopes)) markDraftsErased(storage, scope);
         seenMarks = readErasedMarks(storage);
@@ -348,18 +580,6 @@ export function createDraftSync(host: {
     },
     discard: (key: string, id: string) => {
       if (visibleOf(key).some((version) => version.id === id)) removeDraftVersion(storage, id);
-      sync();
-    },
-    /** Offers a message that could not be sent beside what the user typed since. Once. */
-    offerSent: (key: string) => {
-      sync();
-      const content = sentContents.get(key);
-      if (!content || !sentContents.delete(key)) return;
-      try {
-        saveDraftVersion(storage, { draftKey: key, content, after: [] });
-      } catch {
-        // The notice about the failed message still has its text.
-      }
       sync();
     },
     /** Whether a version other than those shown here has this uploaded file. */

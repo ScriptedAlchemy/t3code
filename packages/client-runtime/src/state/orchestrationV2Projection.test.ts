@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 
 import { mergeOlderHistoryIntoProjection, oldestHistorySeam } from "./threadHistoryMerge.ts";
 import {
+  restoreCachedProjectionVisibility,
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
   getProjectionArrayReplacementIndex,
@@ -692,12 +693,107 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     });
   });
 
+  it("keeps a delivered message while the one that restarted its turn waits or is deleted", () => {
+    const message = (
+      name: string,
+      ordinal: number,
+      state: {
+        readonly inputIntent: "queued_turn" | "steer";
+        readonly status: "completed" | "pending";
+      },
+    ) =>
+      ({
+        id: TurnItemId.make(name),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "user_message",
+        messageId: MessageId.make(name),
+        text: name,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        ...state,
+      }) satisfies OrchestrationV2TurnItem;
+    const apply = (
+      projection: OrchestrationV2ThreadProjection | null,
+      type: "run.updated" | "turn-item.updated",
+      payload: unknown,
+    ) =>
+      applyOrchestrationV2ProjectionEvent(projection, {
+        id: `event-${type}`,
+        type,
+        threadId,
+        occurredAt: now,
+        payload,
+      } as OrchestrationV2DomainEvent);
+    const shown = (projection: OrchestrationV2ThreadProjection | null) =>
+      projection?.visibleTurnItems.map((row) => row.item.id);
+
+    const queued = { ...run, userMessageId: MessageId.make("delivered") };
+    const restarted = { ...run, userMessageId: MessageId.make("replacement") };
+    const delivered = message("delivered", 101, {
+      inputIntent: "queued_turn",
+      status: "completed",
+    });
+    let projection = apply(emptyProjection, "run.updated", {
+      ...queued,
+      status: "queued",
+      startedAt: null,
+    });
+    projection = apply(projection, "turn-item.updated", delivered);
+    expect(shown(projection)).toEqual([]);
+    projection = apply(projection, "run.updated", { ...queued, status: "running" });
+    expect(shown(projection)).toEqual(["delivered"]);
+    projection = apply(projection, "run.updated", { ...restarted, status: "starting" });
+    projection = apply(
+      projection,
+      "turn-item.updated",
+      message("replacement", 102, { inputIntent: "steer", status: "completed" }),
+    );
+    expect(shown(projection)).toEqual(["delivered", "replacement"]);
+    // The server restarts before it sends the replacement, which goes back to the queue.
+    projection = apply(
+      projection,
+      "turn-item.updated",
+      message("replacement", 102, { inputIntent: "queued_turn", status: "pending" }),
+    );
+    projection = apply(projection, "run.updated", {
+      ...restarted,
+      status: "queued",
+      startedAt: null,
+    });
+    expect(shown(projection)).toEqual(["delivered"]);
+    projection = apply(projection, "run.updated", {
+      ...restarted,
+      status: "cancelled",
+      startedAt: null,
+    });
+    expect(shown(projection)).toEqual(["delivered"]);
+    // An older server leaves the delivered message out of its timeline rows, but still sends it.
+    expect(
+      shown(restoreCachedProjectionVisibility({ ...projection!, visibleTurnItems: [] })),
+    ).toEqual(["delivered"]);
+    projection = apply(projection, "run.updated", { ...restarted, status: "rolled_back" });
+    expect(shown(projection)).toEqual([]);
+  });
+
   it("hides a steer that fell back to the queue until its run starts", () => {
     const queuedRunId = RunId.make("run-requeued-steer");
     const queuedRun = {
       ...run,
       id: queuedRunId,
       ordinal: 2,
+      userMessageId: MessageId.make("message-steer"),
       status: "queued",
       startedAt: null,
     } as const;

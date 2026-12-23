@@ -61,6 +61,9 @@ const intent = (): ComposerIntent => ({
     canSubmit: true,
     disabledReason: null,
     isRunning: false,
+    interactionMode: "default",
+    modelSelection: null,
+    availableModels: [],
   },
 });
 
@@ -536,6 +539,8 @@ describe("retained composer controller", () => {
         text = next;
       },
       requestSubmit: () => true,
+      requestInteractionMode: () => true,
+      requestModelSelection: () => true,
     });
     const firstSnapshot = owner.controller.getSnapshot();
     let changes = 0;

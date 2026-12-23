@@ -715,11 +715,12 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "provider_thread.updated": {
-              const threadId = input.event.providerThread.appThreadId ?? input.threadId;
+              const providerThread = EventSink.withoutNativeHistory(input.event.providerThread);
+              const threadId = providerThread.appThreadId ?? input.threadId;
               const updated = yield* makeDomainEvent(input, {
                 type: "provider-thread.updated",
                 threadId,
-                payload: input.event.providerThread,
+                payload: providerThread,
               });
               return input.event.retainedNativeTurnIds === undefined
                 ? [updated]
@@ -727,7 +728,7 @@ export const layer: Layer.Layer<
                     updated,
                     ...(yield* rollBackRewoundRuns(input, {
                       threadId,
-                      providerThreadId: input.event.providerThread.id,
+                      providerThreadId: providerThread.id,
                       retainedNativeTurnIds: new Set(input.event.retainedNativeTurnIds),
                     })),
                   ];

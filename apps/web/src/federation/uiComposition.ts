@@ -3,7 +3,7 @@ import { createContext, useSyncExternalStore } from "react";
 
 import { createWebServiceContainer, type WebServiceContainer } from "./webServices";
 
-/** Null while disconnected or awaiting the mounted owner’s providers. */
+/** Plugins the mounted owner cannot show: a required provider is starting or unavailable. Null while disconnected. */
 export const WebServiceAdmission = createContext<ReadonlySet<string> | null>(null);
 
 const emptyComposition = createComposerUiRegistry({ format: 1, plugins: [] });

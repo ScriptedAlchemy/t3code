@@ -20,3 +20,7 @@ export const featureToolName = (pluginId: string, localId: string): string =>
   `t3_plugin_${stableId(pluginId, localId).slice("feature-".length, "feature-".length + 16)}_${localId}`;
 export const stableId = (...parts: ReadonlyArray<string>): string =>
   `feature-${NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex")}`;
+
+const stableIdPattern = /^feature-[0-9a-f]{64}$/;
+/** Whether an ID has the exact form `stableId` returns. Callers must not supply one of their own. */
+export const isStableId = (id: string): boolean => stableIdPattern.test(id);

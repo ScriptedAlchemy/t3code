@@ -38,6 +38,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import { resolveCodexRollbackTurnCount } from "./Adapters/CodexAdapter.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -1063,6 +1064,7 @@ const seedRollbackHistory = Effect.fn(function* (
             Effect.sync(() => {
               openedContinuationKeys.push(input.expectedContinuationKey);
               return {
+                providerSession: { capabilities: CodexProviderCapabilities },
                 rollbackThread: (input: ProviderAdapter.ProviderAdapterRollbackThreadInput) =>
                   Effect.gen(function* () {
                     rollbackCounts.push(yield* resolveCodexRollbackTurnCount(input));
@@ -1463,6 +1465,28 @@ it.layer(layerRollbackHistory.pipe(Layer.provideMerge(SqlitePersistence.layerMem
           records.providerThreads[0]?.nativeThreadRef?.nativeId,
           "native-before-restart",
         );
+      }),
+    );
+
+    it.effect("keeps the origin of the session a rollback rewinds before a restart", () =>
+      Effect.gen(function* () {
+        const history = yield* seedRollbackHistory({ restartedAtRun: 4 });
+        const row = (yield* history.store.getThreadRecords(history.threadId, ["providerThreads"]))
+          .providerThreads[0]!;
+        yield* history.store.apply({
+          id: EventId.make("rollback-origin-before"),
+          type: "provider-thread.updated",
+          threadId: history.threadId,
+          driver: row.driver,
+          providerInstanceId: row.providerInstanceId,
+          occurredAt: history.now,
+          payload: { ...row, nativeHistory: { origin: "native-after-restart" } },
+        });
+        yield* history.rollback(2);
+        const after = (yield* history.store.getThreadRecords(history.threadId, ["providerThreads"]))
+          .providerThreads[0]!;
+        assert.equal(after.nativeThreadRef?.nativeId, "native-before-restart");
+        assert.deepEqual(after.nativeHistory, { origin: "native-before-restart" });
       }),
     );
 

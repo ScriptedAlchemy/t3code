@@ -11614,6 +11614,7 @@
   "8165e9cbb12d15bc": "Abrir",
   "2fc7da2ccaeffac9": "Puede que el mensaje no se haya enviado",
   "28846ef77c2a6f87": "Mensaje no enviado",
+  "46c80aa534167fcc": "Se conservó tu borrador nuevo. Si el mensaje no llegó, se ofrecerá encima del cuadro de mensaje.",
   "8ffd6203ffaceda4": "Se conservó tu borrador nuevo. Copia el mensaje fallido para volver a enviarlo.",
   "c069c56a37d2e044": "Se conservó tu borrador nuevo.",
   "39ca71ea767d048c": "La API del portapapeles no está disponible al copiar el mensaje fallido.",
