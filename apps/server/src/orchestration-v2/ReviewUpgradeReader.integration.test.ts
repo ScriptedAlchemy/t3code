@@ -1,7 +1,7 @@
 // Review probe: first start of this version on a database main 0ce5dcafcc wrote.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { CommandId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { CommandId, MessageId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -17,11 +17,11 @@ import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryServic
 const threadId = ThreadId.make("upgrade-typed");
 const dir = process.env.UPGRADE_DB_DIR ?? "/tmp/upgrade-db";
 
-it.live.each(["quit", "crash"] as const)("first start after main %s", (how) =>
+it.live.each(["quit", "crash", "quit-before", "crash-before", "starting", "crash-badevent", "crash-next"] as const)("first start after main %s", (how) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const tmp = yield* fs.makeTempDirectoryScoped();
-    yield* fs.copyFile(`${dir}/${how}.sqlite`, `${tmp}/state.sqlite`);
+    yield* fs.copyFile(`${dir}/${how === "crash-next" ? "crash" : how}.sqlite`, `${tmp}/state.sqlite`);
     const database = SqlitePersistence.layerFromPath(`${tmp}/state.sqlite`).pipe(
       Layer.provide(NodeServices.layer),
       Layer.orDie,
@@ -44,6 +44,24 @@ it.live.each(["quit", "crash"] as const)("first start after main %s", (how) =>
       yield* orchestrator.dispatch({ type: "queue.resume", commandId: CommandId.make("resume"), threadId });
       yield* worker.drain();
       const sends = started.filter((i) => i.message.messageId === "message:first").length;
+      if (how === "crash-next") {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("second"),
+          threadId,
+          messageId: MessageId.make("message:second"),
+          text: "second",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        const next = started.find((i) => i.message.messageId === "message:second");
+        const raw = JSON.stringify(next ?? null);
+        console.log("NEXT-INPUT", JSON.stringify({ found: next !== undefined, containsCutPrompt: /"first"|\\bfirst\\b/.test(raw.replace(/message:first/g, "")), containsReason: /not confirm|Message delivery/.test(raw), keys: next ? Object.keys(next) : [] }));
+        console.log("NEXT-RAW", raw.slice(0, 3000));
+      }
       console.log(`READ-${how}`, JSON.stringify({ runs, notices, sendsAfterResume: sends }));
     }).pipe(
       Effect.provide(

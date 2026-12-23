@@ -29,7 +29,7 @@ const modelSelection: ModelSelection = {
 };
 const dir = process.env.UPGRADE_DB_DIR ?? "/tmp/upgrade-db";
 
-it.live.each(["quit", "crash"] as const)("main writes a handed-over typed prompt, then %s", (how) =>
+it.live.each(["quit", "crash", "quit-before", "crash-before"] as const)("main writes a handed-over typed prompt, then %s", (how) =>
   Effect.gen(function* () {
     const database = SqlitePersistence.layerFromPath(`${dir}/${how}.sqlite`).pipe(
       Layer.provide(NodeServices.layer),
@@ -67,15 +67,16 @@ it.live.each(["quit", "crash"] as const)("main writes a handed-over typed prompt
         createdBy: "user",
         creationSource: "web",
       });
-      const delivery = yield* worker.drain().pipe(Effect.forkChild);
-      yield* Deferred.await(handingOver);
-      if (how === "quit") {
+      const before = how.endsWith("-before");
+      const delivery = before ? undefined : yield* worker.drain().pipe(Effect.forkChild);
+      if (!before) yield* Deferred.await(handingOver);
+      if (how.startsWith("quit")) {
         const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
         const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
         yield* recovery.prepareForShutdown.pipe(Effect.ensuring(sessions.shutdown));
         yield* recovery.reconcile("shutdown");
       }
-      yield* Fiber.interrupt(delivery);
+      if (delivery) yield* Fiber.interrupt(delivery);
       const { runs } = yield* orchestrator.getThreadProjection(threadId);
       console.log(`MAIN-${how}`, JSON.stringify(runs.map((r) => ({ status: r.status, startedAt: r.startedAt, queueHeld: r.queueHeld }))));
     }).pipe(
