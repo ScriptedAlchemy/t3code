@@ -103,8 +103,7 @@ export function readOpenPullRequests(
       Effect.timeout("30 seconds"),
       Effect.mapError(unavailable),
     );
-    if (page.providers.length === 0 && proven.complete !== false && !proven.restrictedRoot)
-      return yield* unavailable();
+    if (page.providers.length === 0 && proven.complete !== false) return yield* unavailable();
 
     const failures = new Set<FeatureOpenPullRequests["failures"][number]>(
       page.errors.map((error) => error.reason ?? "failed"),
@@ -112,10 +111,8 @@ export function readOpenPullRequests(
     if (failures.size === 0 && page.providers.some((provider) => !provider.configured)) {
       failures.add("unsupported");
     }
-    if (proven.restrictedRoot) failures.add("project-folder-restricted");
     const still = yield* look(before);
     if (
-      proven.restrictedRoot !== still.restrictedRoot ||
       proven.complete !== still.complete ||
       proven.folders.size !== still.folders.size ||
       [...proven.folders].some(([folder, proof]) => proof.key !== still.folders.get(folder)?.key)

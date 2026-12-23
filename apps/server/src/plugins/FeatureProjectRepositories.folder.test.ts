@@ -14,7 +14,9 @@ import { PullRequestProviderError } from "@t3tools/source-control-core/server/Pu
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -267,6 +269,29 @@ it.live("refuses checkouts, folders inside one, and any .git it cannot rule out"
       // The reads that existing plugins use still take a checkout and nothing else.
       expect(yield* Effect.isFailure(checkouts.capture(root))).toBe(true);
       expect(yield* Effect.isSuccess(checkouts.capture(path.join(root, "alpha")))).toBe(true);
+    }),
+  ),
+);
+
+it.live("a slow folder listing does not delay a different project's listing", () =>
+  withFixture(({ fs, hook, path, root, read, inside }) =>
+    Effect.gen(function* () {
+      const other = inside("home", "other");
+      yield* fs.makeDirectory(other);
+      const a = yield* makeProject(root);
+      const b = yield* makeProject(other, ProjectId.make("project:other"));
+      const started = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      hook.path = path.join(root, "notes.md");
+      hook.run = Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(resume)));
+      const pending = yield* read(a).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const result = yield* read(b).pipe(
+        Effect.timeout("2 seconds"),
+        Effect.ensuring(Deferred.succeed(resume, undefined)),
+      );
+      expect(result.files).toEqual([]);
+      yield* Fiber.join(pending);
     }),
   ),
 );
@@ -757,6 +782,7 @@ const readPullRequests = Effect.fn("ProjectFolderTest.readPullRequests")(functio
   project: ProjectStore.ProjectRow,
   broken: ReadonlyArray<string> = [],
   warm = false,
+  primaryRemote?: string,
 ) {
   const github = SourceControlProviderKind.make("github");
   const asked: string[] = [];
@@ -774,8 +800,8 @@ const readPullRequests = Effect.fn("ProjectFolderTest.readPullRequests")(functio
       },
     ],
     resolveRepositoryIdentity: (cwd) => {
-      if (cwd === project.workspaceRoot) return Effect.succeed(null);
-      const name = `acme/${path.basename(cwd)}`;
+      if (cwd === project.workspaceRoot && !primaryRemote) return Effect.succeed(null);
+      const name = `acme/${primaryRemote ?? path.basename(cwd)}`;
       return Effect.succeed({
         canonicalKey: `github.com/${name}`,
         locator: {
@@ -861,7 +887,7 @@ it.live("shares the app's cached pull requests only for the same proven sources"
 );
 
 it.live.each(["linked", "subfolder"])(
-  "explains a restricted %s primary folder on a PR list",
+  "reads the own %s primary folder's pull requests with another project at the root",
   (kind) =>
     withFixture((built) =>
       Effect.gen(function* () {
@@ -882,14 +908,14 @@ it.live.each(["linked", "subfolder"])(
             "initial",
           );
           yield* git(main, "worktree", "add", "-b", "topic", folder);
-        } else yield* fs.makeDirectory(folder);
+        } else {
+          yield* fs.makeDirectory(folder);
+          yield* fs.writeFileString(built.path.join(folder, "tracked"), "yes");
+          yield* git(main, "add", "src/tracked");
+        }
         yield* makeProject(main, ProjectId.make("project:owner"));
         const project = yield* makeProject(folder);
-        expect(yield* readPullRequests(built, project)).toMatchObject({
-          listed: [],
-          asked: [],
-          failures: ["project-folder-restricted"],
-        });
+        expect(yield* readPullRequests(built, project, [], false, "alpha")).toEqual(onlyAlpha);
       }),
     ),
 );

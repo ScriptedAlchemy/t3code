@@ -207,12 +207,136 @@ const fixture = Effect.gen(function* () {
   return { fs, path, repositories, at, root, names };
 });
 
+it.live("a withheld discovery does not take one of the 128 discovery slots", () =>
+  Effect.gen(function* () {
+    const { at, fs, repositories } = yield* fixture;
+    const workspace = at("plain");
+    yield* fs.makeDirectory(workspace, { recursive: true });
+    const hidden = at("plain", "a-hidden");
+    yield* init(hidden);
+    const visible = Array.from({ length: 128 }, (_, i) =>
+      at("plain", `b-${String(i).padStart(3, "0")}`),
+    );
+    yield* Effect.forEach(
+      visible,
+      (folder) =>
+        fs
+          .makeDirectory(folder, { recursive: true })
+          .pipe(Effect.andThen(git(folder, "init", "--template=", "-q"))),
+      { concurrency: 4, discard: true },
+    );
+    const project = yield* makeProject(workspace);
+    yield* makeProject(hidden, [], otherProjectId);
+    const listed = yield* repositories.projectRepositories(project, undefined, true);
+    expect(listed.length).toBe(128);
+    expect(listed.some(({ root }) => root === hidden)).toBe(false);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live(
+  "a workspace grant stops verifying once the worktree is replaced by another of its repository",
+  () =>
+    Effect.gen(function* () {
+      const { at, root, repositories } = yield* fixture;
+      const worktree = at("topic");
+      yield* git(root, "worktree", "add", "-b", "topic", worktree);
+      yield* makeProject(root);
+      yield* threadReads(primaryProjectId, root, worktree);
+      const grant = yield* repositories.workspaceAccess(primaryProjectId, worktree);
+      yield* git(root, "worktree", "remove", "--force", worktree);
+      yield* git(root, "worktree", "add", "-b", "replacement", worktree);
+      expect(
+        yield* Effect.isSuccess(repositories.workspaceAccess(primaryProjectId, worktree)),
+      ).toBe(true);
+      expect(yield* Effect.isSuccess(grant.verify)).toBe(false);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("this project's worktree placed inside another project's folder is withheld", () =>
+  Effect.gen(function* () {
+    const { at, root, fs, repositories } = yield* fixture;
+    const other = at("other-plain");
+    yield* fs.makeDirectory(other, { recursive: true });
+    yield* makeProject(other, [], otherProjectId);
+    const worktree = at("other-plain", "wt");
+    yield* git(root, "worktree", "add", "-b", "wt", worktree);
+    yield* makeProject(root);
+    yield* threadReads(primaryProjectId, root, worktree);
+    expect(yield* Effect.isSuccess(repositories.workspaceAccess(primaryProjectId, worktree))).toBe(
+      false,
+    );
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.live.each(["empty", "clone", "symlink"] as const)(
+  "opens a separate Git directory without core.worktree for a %s checkout",
+  (kind) =>
+    Effect.gen(function* () {
+      const { at, root, fs, repositories } = yield* fixture;
+      const folder = at("separate");
+      const store = at("store.git");
+      if (kind === "empty") {
+        yield* git(root, "init", "--template=", "--separate-git-dir", store, folder);
+      } else {
+        yield* fs.writeFileString(at("primary", "tracked"), "local");
+        yield* git(root, "add", "tracked");
+        yield* commit(root);
+        yield* git(root, "clone", "--template=", "--separate-git-dir", store, root, folder);
+        if (kind === "symlink") {
+          yield* fs.remove(at("separate", ".git"));
+          yield* fs.symlink(store, at("separate", ".git"));
+        }
+      }
+      const project = yield* makeProject(folder);
+      for (const scoped of [false, true]) {
+        const listed = yield* repositories.projectRepositories(project, undefined, scoped);
+        expect(listed.map((item) => item.root)).toEqual([folder]);
+        expect(yield* threadReads(primaryProjectId, folder, null, scoped)).toEqual({
+          root: true,
+          repositories: [folder],
+        });
+      }
+      if (kind !== "empty") {
+        const wrong = at("unrelated");
+        yield* fs.makeDirectory(wrong);
+        yield* fs.writeFileString(at("unrelated", "tracked"), "local");
+        yield* fs.writeFileString(at("unrelated", ".git"), "gitdir: " + store + "\n");
+        const checkouts = yield* FeatureCheckoutIdentity.FeatureCheckoutIdentity;
+        expect(yield* Effect.isFailure(checkouts.capture(wrong))).toBe(true);
+      }
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.live("a surrounding checkout grants remote reads only for a tracked subfolder", () =>
+  Effect.gen(function* () {
+    const { at, root, fs, repositories } = yield* fixture;
+    yield* makeProject(root, [], otherProjectId);
+    const sub = at("primary", "sub");
+    yield* fs.makeDirectory(sub);
+    const project = yield* makeProject(sub);
+    yield* fs.writeFileString(at("primary", "sub", "file"), "tracked");
+    for (const scoped of [true, false]) {
+      const plain = yield* repositories.readableFolders(project, true, scoped);
+      expect(plain.folders.get(sub)).toEqual({ key: expect.any(String), gitDirectory: undefined });
+      expect(plain.complete).toBe(true);
+    }
+    yield* git(root, "add", "sub/file");
+    yield* commit(root);
+    for (const scoped of [true, false]) {
+      const current = yield* repositories.readableFolders(project, true, scoped);
+      expect(current.folders.get(sub)?.gitDirectory).toBe(at("primary", ".git"));
+    }
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.live("proves the enclosing checkout for a subfolder and binds its Git directory", () =>
   Effect.gen(function* () {
     const { at, root, fs, repositories } = yield* fixture;
     const sub = at("primary", "src");
     yield* fs.makeDirectory(sub);
     const project = yield* makeProject(sub);
+    yield* fs.writeFileString(at("primary", "src", "file"), "tracked");
+    yield* git(root, "add", "src/file");
     const read = repositories.readableFolders(project);
     const first = (yield* read).folders.get(sub);
     expect(first?.gitDirectory).toBe(at("primary", ".git"));
@@ -223,6 +347,7 @@ it.live("proves the enclosing checkout for a subfolder and binds its Git directo
     expect((yield* read).folders.has(sub)).toBe(false);
     yield* fs.remove(at("primary", ".git"));
     yield* git(root, "init", "--template=", "-b", "main");
+    yield* git(root, "add", "src/file");
     const repaired = (yield* read).folders.get(sub);
     expect(repaired?.gitDirectory).toBe(first?.gitDirectory);
     expect(repaired?.key).not.toBe(first?.key);
@@ -248,6 +373,9 @@ it.live("filters thread bindings, worker inventory and checkout paths together",
     yield* init(hidden);
     const project = yield* makeProject(root, [], primaryProjectId, [hidden]);
     yield* makeProject(hidden, [], otherProjectId);
+    expect(
+      (yield* repositories.projectInventory(project)).repositories.map(({ root }) => root),
+    ).toEqual([root, hidden]);
     const inventory = yield* repositories.projectInventory(project, true);
     const paths = (yield* inventory.checkouts([null])).get(null);
     const scoped = yield* threadReads(primaryProjectId, root, null, true);
@@ -761,18 +889,17 @@ it.live("accepts linked checkouts, submodules and separate Git directories that 
     yield* git(root, "worktree", "add", "-b", "sibling", at("sibling"));
 
     const project = yield* makeProject(opened, [submodule, separate]);
-    // Git records no folder for a separate directory, so nothing proves this one yet.
     expect(yield* names(project)).toMatchObject({
-      names: ["from-submodule", "sibling"],
-      partial: true,
+      names: ["from-separate", "from-submodule", "sibling"],
+      partial: false,
     });
     const linkedRoots = [opened, submodule].toSorted();
     expect(yield* threadReads(primaryProjectId, opened)).toEqual({
       root: true,
-      repositories: linkedRoots,
+      repositories: [...linkedRoots, separate].toSorted(),
     });
     expect((yield* threadReads(primaryProjectId, submodule, submodule)).root).toBe(true);
-    expect((yield* threadReads(primaryProjectId, separate, separate)).root).toBe(false);
+    expect((yield* threadReads(primaryProjectId, separate, separate)).root).toBe(true);
     yield* git(separate, "config", "core.worktree", separate);
     expect(yield* names(project)).toMatchObject({
       names: ["from-separate", "from-submodule", "sibling"],
@@ -1091,7 +1218,7 @@ it.live("tells an unreadable repository from a folder without one", () =>
     yield* fs.writeFileString(config, intact);
     // Git reads this one, but it is another folder's repository.
     yield* fs.rename(at("tracked", ".git"), at("store"));
-    yield* fs.writeFileString(at("tracked", ".git"), `gitdir: ${at("store")}\n`);
+    yield* fs.writeFileString(at("tracked", ".git"), `gitdir: ${at("primary", ".git")}\n`);
     expect(yield* read(project)).toEqual([true, true]);
     yield* fs.rename(tracked, at("unmounted"));
     expect(yield* read(project)).toEqual([true, true]);
@@ -1369,6 +1496,7 @@ it.live("calls a folder unproven only when its check finished and said no", () =
     const separate = at("separate");
     yield* fs.makeDirectory(separate);
     yield* git(separate, "init", "--template=", "--separate-git-dir", at("store"));
+    yield* git(separate, "config", "core.worktree", root);
     yield* git(root, "worktree", "add", "-b", "before", at("before"));
     yield* fs.rename(at("before"), at("moved"));
     // Git reads this worktree, but the repository names a file that is not its link.

@@ -139,7 +139,6 @@ export class FeatureProjectRepositories extends Context.Service<
           { readonly key: string; readonly gitDirectory: string | undefined }
         >;
         readonly complete: boolean;
-        readonly restrictedRoot?: string;
       },
       FeatureProjectRepositoryError
     >;
@@ -252,9 +251,7 @@ const make = Effect.gen(function* () {
     stillRefused,
   } = yield* CheckoutOwnership.CheckoutOwnership;
   const worktreeGit = yield* Semaphore.make(WORKTREE_GIT_CONCURRENCY);
-  const checkoutGit = yield* Semaphore.make(4);
   const plainFolder = yield* makeProjectFolderListing(directory);
-  const folderReads = yield* Semaphore.make(1);
 
   const listLinkedWorktrees = Effect.fn("FeatureProjectRepositories.listLinkedWorktrees")(
     function* (source: Checkout) {
@@ -754,6 +751,43 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => undefined),
   );
 
+  // Git walks up from an untracked folder too. Only entries in the enclosing
+  // checkout's index can give the main folder that repository's remote.
+  const tracksFolder = Effect.fn("FeatureProjectRepositories.tracksFolder")(function* (
+    checkout: Checkout,
+    folder: string,
+  ) {
+    const relative = path.relative(checkout.root.path, folder);
+    if (!relative || !isWithinRoot(path, folder, checkout.root.path)) return false;
+    const result = yield* git
+      .run({
+        operation: "FeatureProjectRepositories.tracksFolder",
+        command: "git",
+        cwd: checkout.root.path,
+        spawnCwd,
+        env: gitEnv,
+        args: [
+          "--no-optional-locks",
+          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "--literal-pathspecs",
+          "--git-dir",
+          checkout.gitDirectory.path,
+          "--work-tree",
+          checkout.root.path,
+          "ls-files",
+          "--cached",
+          "-z",
+          "--",
+          relative.split(path.sep).join("/") + "/",
+        ],
+        timeoutMs: 5_000,
+        maxOutputBytes: 16384,
+        outputMode: "truncate",
+      })
+      .pipe(Effect.mapError(asUnavailable));
+    return result.stdout.length > 0;
+  });
+
   type Proof = { checkout: Checkout; digest: string };
   const projectAccess = Effect.fn("FeatureProjectRepositories.projectAccess")(function* (
     project: ProjectStore.ProjectRow,
@@ -763,6 +797,8 @@ const make = Effect.gen(function* () {
       readonly enclosing?: boolean;
       readonly select?: string;
       readonly worktrees?: boolean;
+      readonly remotes?: boolean;
+      readonly inside?: string;
     } = {},
     previous?: ReadonlyMap<string, Proof>,
   ) {
@@ -838,6 +874,7 @@ const make = Effect.gen(function* () {
         const root = yield* directory(original).pipe(Effect.option);
         if (Option.isNone(root)) return { ...empty, missed: true };
         if (root.value.identity !== identity) return yield* unavailable();
+        if (options.inside && !isWithinRoot(path, root.value.path, options.inside)) return empty;
         const enclosing = options.enclosing
           ? yield* plainFolder.enclosingRepository(root.value.path)
           : (yield* shouldHaveRepository(original))
@@ -860,20 +897,20 @@ const make = Effect.gen(function* () {
             return yield* unavailable();
           return { ...empty, source: prior.checkout, enclosing: prior.checkout };
         }
-        const proof = yield* checkoutGit
-          .withPermit(resolveOwnCheckout(enclosing))
-          .pipe(Effect.result);
+        const proof = yield* resolveOwnCheckout(enclosing).pipe(Effect.result);
         if (proof._tag === "Failure")
           return { ...empty, missed: true, unproven: proof.failure.reason === "unproven-checkout" };
         const source = proof.success;
         if (own && source.root.identity !== identity) return yield* unavailable();
+        if (options.remotes && !own && !(yield* tracksFolder(source, root.value.path)))
+          return empty;
         const linked = source.common.identity !== source.gitDirectory.identity;
         if (stamp && !linked && stamp.git.identity === source.common.identity)
           proofs.set(enclosing, { checkout: source, digest: stamp.digest });
         const foreignCommon = !!(
           others &&
           entry.primary &&
-          (linked || !own) &&
+          linked &&
           (yield* others.contains(source.common.path))
         );
         return { ...empty, source: own ? source : undefined, enclosing: source, foreignCommon };
@@ -945,7 +982,8 @@ const make = Effect.gen(function* () {
   )(
     function* (project) {
       const root = yield* plainFolder.capture(project.workspaceRoot);
-      const decision = yield* projectAccess(project, true);
+      const options = { inside: root.path };
+      const decision = yield* projectAccess(project, true, options);
       const visible = new Map(listedRepositories(decision).map(({ id, root }) => [root, id]));
       const met = new Map<string, boolean>();
       const listing = yield* plainFolder.list(
@@ -958,7 +996,7 @@ const make = Effect.gen(function* () {
         decision.withheldCount,
       );
       yield* plainFolder.verify(project.workspaceRoot, root);
-      const now = yield* verifyAccess(project, decision);
+      const now = yield* verifyAccess(project, decision, options);
       for (const [folder, theirs] of met) {
         if (now.startsAt(folder) !== theirs) {
           return yield* new FeatureProjectRepositoryError({ reason: "unavailable" });
@@ -977,7 +1015,6 @@ const make = Effect.gen(function* () {
           .toSorted((a, b) => (a.path < b.path ? -1 : 1)),
       };
     },
-    (read) => folderReads.withPermit(read),
     Effect.timeoutOrElse({
       duration: FOLDER_READ_TIMEOUT,
       orElse: () => Effect.fail(new FeatureProjectRepositoryError({ reason: "unavailable" })),
@@ -992,16 +1029,11 @@ const make = Effect.gen(function* () {
     const { visible } = yield* projectAccess(project, withholdOthers, {
       primaryOnly,
       enclosing: true,
+      remotes: true,
     });
     const folders = new Map<string, { key: string; gitDirectory: string | undefined }>();
     let complete = true;
-    let restrictedRoot: string | undefined;
-    for (const { entry, identity, enclosing, missed, restricted } of visible) {
-      if (restricted) {
-        if (entry.primary && identity && enclosing)
-          restrictedRoot = checkoutId(identity, enclosing, enclosing);
-        continue;
-      }
+    for (const { entry, identity, enclosing, missed } of visible) {
       if (missed || !identity) {
         complete = false;
         continue;
@@ -1011,7 +1043,7 @@ const make = Effect.gen(function* () {
         gitDirectory: enclosing?.gitDirectory.path,
       });
     }
-    return { folders, complete, ...(restrictedRoot && { restrictedRoot }) };
+    return { folders, complete };
   });
 
   const usedWorktrees = Effect.fn("FeatureProjectRepositories.usedWorktrees")(function* (

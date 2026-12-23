@@ -203,10 +203,68 @@ const make = Effect.gen(function* () {
     return path.join(repository.slice(0, at), place);
   };
 
-  /**
-   * A folder's `.git` can name any repository on disk, so it proves nothing by itself. The
-   * repository has to sit inside the folder, or name the folder back.
-   */
+  // A separate Git directory has no backlink by default. Its index records the low
+  // 32 bits of each checked-out file's device and inode. A second copy of the same
+  // contents is not the checkout that populated that index.
+  const separateCheckout = Effect.fn("CheckoutOwnership.separateCheckout")(function* (
+    source: Checkout,
+  ) {
+    if (source.common.path.split(path.sep).some((part) => part.toLowerCase() === ".git"))
+      return false;
+    const result = yield* git
+      .run({
+        operation: "CheckoutOwnership.separateCheckout",
+        command: "git",
+        cwd: source.root.path,
+        spawnCwd,
+        args: [
+          "--no-optional-locks",
+          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "--git-dir",
+          source.common.path,
+          "--work-tree",
+          source.root.path,
+          "ls-files",
+          "--cached",
+          "--debug",
+          "-z",
+        ],
+        env: gitEnv,
+        timeoutMs: 5_000,
+        maxOutputBytes: 65536,
+        outputMode: "truncate",
+      })
+      .pipe(Effect.mapError(asUnavailable));
+    if (!result.stdout && !result.stdoutTruncated) {
+      // A new, empty checkout has no index entries to compare.
+      const entries = yield* fs
+        .readDirectory(source.root.path)
+        .pipe(Effect.mapError(asUnavailable));
+      return entries.length === 1 && entries[0] === ".git";
+    }
+    const entry =
+      /([^\0]+)\0  ctime: [^\n]*\n  mtime: [^\n]*\n  dev: (\d+)\s+ino: (\d+)\n  uid: [^\n]*\n  size: [^\n]*\n/y;
+    for (let checked = 0; checked < 16; checked++) {
+      const match = entry.exec(result.stdout);
+      if (!match) break;
+      const [, name, dev, ino] = match;
+      if (!name || !dev || !ino || path.isAbsolute(name) || name.split("/").includes(".."))
+        continue;
+      const file = path.join(source.root.path, name);
+      const stat = yield* fs.lstat(file).pipe(Effect.option);
+      if (Option.isNone(stat) || stat.value.type !== "File" || Option.isNone(stat.value.ino))
+        continue;
+      if (
+        BigInt.asUintN(32, stat.value.dev) === BigInt(dev) &&
+        BigInt.asUintN(32, stat.value.ino.value) === BigInt(ino) &&
+        (yield* fs.realPath(file).pipe(Effect.orElseSucceed(() => undefined))) === file
+      )
+        return true;
+    }
+    return false;
+  });
+
+  /** A link to a repository is insufficient unless the repository also identifies this checkout. */
   const ownsRepository = Effect.fn("CheckoutOwnership.ownsRepository")(function* (
     source: Checkout,
   ) {
@@ -248,7 +306,9 @@ const make = Effect.gen(function* () {
         outputMode: "error",
       })
       .pipe(Effect.mapError(asUnavailable));
-    return (yield* directory(named.stdout.replace(/\n$/, ""))).identity === source.root.identity;
+    const folder = yield* directory(named.stdout.replace(/\n$/, ""));
+    if (folder.identity === source.root.identity) return true;
+    return folder.identity === source.common.identity && (yield* separateCheckout(source));
   });
 
   const requireOwnRepository = Effect.fn("CheckoutOwnership.requireOwnRepository")(function* (
