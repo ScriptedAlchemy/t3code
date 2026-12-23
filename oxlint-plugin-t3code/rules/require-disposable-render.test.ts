@@ -1,4 +1,4 @@
-import { assert, describe } from "@effect/vitest";
+import { assert, describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -34,7 +34,7 @@ describe("t3code/require-disposable-render", () => {
   );
   browserTest.invalid(
     "rejects stubbing the act environment",
-    'vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);',
+    'rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);',
   );
   browserTest.invalid(
     "rejects userEvent wrapped in the render helper's act",
@@ -84,7 +84,7 @@ describe("t3code/require-disposable-render", () => {
   );
   browserTest.invalid(
     "rejects importing lifecycle hooks from the test runner",
-    'import { beforeEach, it } from "vite-plus/test";',
+    'import { beforeEach, it } from "@rstest/core";',
   );
   browserTest.invalid("rejects afterEach", "afterEach(async () => {});");
   unitTest.valid("allows lifecycle hooks outside browser tests", "beforeEach(() => {});");

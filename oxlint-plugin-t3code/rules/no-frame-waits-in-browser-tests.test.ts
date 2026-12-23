@@ -1,4 +1,4 @@
-import { describe } from "@effect/vitest";
+import { describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -16,21 +16,21 @@ describe("t3code/no-frame-waits-in-browser-tests", () => {
       'it("debounces", async () => {',
       "  await using screen = await render(null);",
       "  using _timers = fakeTimers();",
-      "  vi.advanceTimersByTime(200);",
+      "  rs.advanceTimersByTime(200);",
       '  await expect.element(screen.getByRole("button")).toBeVisible();',
-      "  await vi.waitFor(() => expect(onSave).toHaveBeenCalled());",
+      "  await rs.waitFor(() => expect(onSave).toHaveBeenCalled());",
       "});",
     ].join("\n"),
   );
   browserTest.valid(
     "allows requestAnimationFrame inside mocks",
     [
-      'vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {',
+      'rs.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {',
       "  callback(0);",
       "  return 0;",
       "});",
-      "const frame = vi.fn((callback) => requestAnimationFrame(callback));",
-      'vi.stubGlobal("requestAnimationFrame", (callback) => window.requestAnimationFrame(callback));',
+      "const frame = rs.fn((callback) => requestAnimationFrame(callback));",
+      'rs.stubGlobal("requestAnimationFrame", (callback) => window.requestAnimationFrame(callback));',
       'stubGlobal("requestAnimationFrame", (callback) => requestAnimationFrame(callback));',
     ].join("\n"),
   );
@@ -57,7 +57,7 @@ describe("t3code/no-frame-waits-in-browser-tests", () => {
   );
   browserTest.valid(
     "allows a pass-through frame executor inside a mock implementation",
-    "const paint = vi.fn(() => new Promise(requestAnimationFrame));",
+    "const paint = rs.fn(() => new Promise(requestAnimationFrame));",
   );
   browserTest.invalid(
     "rejects setTimeout inside a promise executor",
@@ -67,7 +67,7 @@ describe("t3code/no-frame-waits-in-browser-tests", () => {
     "rejects transitionend listeners",
     'panel.addEventListener("transitionend", () => resolve(), { once: true });',
   );
-  browserTest.invalid("rejects vi.useFakeTimers", "vi.useFakeTimers();");
+  browserTest.invalid("rejects rs.useFakeTimers", "rs.useFakeTimers();");
   browserTest.invalid(
     "rejects a partial fakeTimers set",
     'const timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });',
@@ -75,6 +75,6 @@ describe("t3code/no-frame-waits-in-browser-tests", () => {
 
   unitTest.valid(
     "ignores files that are not browser tests",
-    ["vi.useFakeTimers();", "await new Promise(requestAnimationFrame);"].join("\n"),
+    ["rs.useFakeTimers();", "await new Promise(requestAnimationFrame);"].join("\n"),
   );
 });

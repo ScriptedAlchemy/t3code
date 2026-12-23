@@ -1,4 +1,4 @@
-import { assert, describe } from "@effect/vitest";
+import { assert, describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -14,7 +14,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   rule.valid(
     "allows TestClock-driven sleeps and timeout safety nets",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
       import * as TestClock from "effect/testing/TestClock";
 
@@ -33,7 +33,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   rule.valid(
     "ignores shared helpers in files that drive the TestClock",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
       import * as TestClock from "effect/testing/TestClock";
 
@@ -49,7 +49,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   rule.valid(
     "ignores bare setTimeout callbacks outside promise executors",
     `
-      import { it } from "vitest";
+      import { it } from "@rstest/core";
 
       it("schedules work", () => {
         const handle = setTimeout(() => {}, 1000);
@@ -61,7 +61,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   rule.invalid(
     "reports Effect.sleep under it.live",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
 
       it.live("waits", () => Effect.sleep("50 millis"));
@@ -74,7 +74,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   rule.invalid(
     "reports retry schedules under curried testers",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
       import * as Schedule from "effect/Schedule";
 
@@ -90,7 +90,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   rule.invalid(
     "reports it.effect inside an excludeTestServices layer as a real-clock wait",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
       import * as Layer from "effect/Layer";
       import * as TestClock from "effect/testing/TestClock";
@@ -109,7 +109,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   rule.invalid(
     "reports it.effect sleeps in files that never adjust the TestClock",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
 
       it.effect("hangs", () => Effect.sleep("200 millis"));
@@ -122,7 +122,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
   rule.invalid(
     "reports polling helpers even when the file drives the TestClock",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
       import * as TestClock from "effect/testing/TestClock";
 
@@ -145,7 +145,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
     "reports timers hidden in module-level helpers",
     `
       import { setTimeout as delay } from "node:timers/promises";
-      import { it } from "vitest";
+      import { it } from "@rstest/core";
 
       const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       const pause = () => delay(10);
@@ -166,7 +166,7 @@ describe("t3code/no-real-time-wait-in-tests", () => {
     `
       import * as NodeTimers from "node:timers/promises";
       import { setTimeout as sleep } from "node:timers/promises";
-      import { it } from "vitest";
+      import { it } from "@rstest/core";
 
       it("waits", async () => {
         await NodeTimers.setTimeout(10);

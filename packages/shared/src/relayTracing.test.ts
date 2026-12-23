@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
 import { FetchHttpClient } from "effect/http";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import {
   layer,
@@ -96,7 +96,7 @@ describe("nonInterferingTracer", () => {
 });
 
 it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtFlush) => {
-  const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
+  const fetchFn = rs.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
   let enabled = true;
   return Effect.logWarning("private error detail").pipe(
     Effect.withSpan("relay.request", {

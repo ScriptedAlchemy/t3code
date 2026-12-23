@@ -10,7 +10,7 @@ const WALL_CLOCK_CALLS = new Set([
   "process.hrtime",
   "process.hrtime.bigint",
 ]);
-const VI_MOCKING_FUNCTIONS = new Set(["fn", "mock", "setSystemTime", "spyOn"]);
+const RS_MOCKING_FUNCTIONS = new Set(["fn", "mock", "setSystemTime", "spyOn"]);
 const MOCK_METHODS = new Set([
   "mockImplementation",
   "mockImplementationOnce",
@@ -21,7 +21,7 @@ const MOCK_METHODS = new Set([
 ]);
 
 const MESSAGE =
-  "Wall-clock reading in a test; elapsed-time assertions pass or fail with runner load. Use TestClock/`Clock` under `it.effect`, `vi.setSystemTime`, or a fixed epoch. Benchmarks live behind an env gate.";
+  "Wall-clock reading in a test; elapsed-time assertions pass or fail with runner load. Use TestClock/`Clock` under `it.effect`, `rs.setSystemTime`, or a fixed epoch. Benchmarks live behind an env gate.";
 
 const isStringLiteral = (node: unknown) =>
   Option.exists(
@@ -55,12 +55,12 @@ const isMockingCall = (callee: unknown): boolean => {
   if (Option.isNone(property)) return false;
   if (MOCK_METHODS.has(property.value)) return true;
   return (
-    VI_MOCKING_FUNCTIONS.has(property.value) &&
-    isIdentifier(unwrapExpression(expression.value.object), "vi")
+    RS_MOCKING_FUNCTIONS.has(property.value) &&
+    isIdentifier(unwrapExpression(expression.value.object), "rs")
   );
 };
 
-// Readings that feed a mock (or live in a vi.mock factory) seed fake time
+// Readings that feed a mock (or live in an rs.mock factory) seed fake time
 // rather than measure the runner, so they stay allowed.
 const isMockArgument = (node: ESTree.Node): boolean => {
   let child: ESTree.Node = node;

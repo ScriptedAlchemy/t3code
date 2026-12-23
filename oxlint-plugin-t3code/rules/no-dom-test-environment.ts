@@ -25,7 +25,8 @@ export default defineRule({
 
     return {
       Program() {
-        const index = context.sourceCode.text.indexOf("@vitest-environment");
+        // Rstest still honors the Vitest spelling.
+        const index = context.sourceCode.text.search(/@(?:rstest|vitest)-environment/u);
         if (index !== -1) {
           context.report({ loc: context.sourceCode.getLocFromIndex(index), message: MESSAGE });
         }

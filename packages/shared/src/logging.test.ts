@@ -2,9 +2,9 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, expect } from "vite-plus/test";
+import { afterEach, expect } from "@rstest/core";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it as effectIt } from "@effect/vitest";
+import { it as effectIt } from "effect-rstest";
 import * as Effect from "effect/Effect";
 
 import { makeAsyncRotatingFileSink } from "./logging.ts";
