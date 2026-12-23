@@ -165,14 +165,14 @@ function ProviderPreparationRow({
       : providerPreparationPresetChoices(serverConfig.providerPlugins, instance)),
   ];
   const catalog = provider.preparationCatalog;
-  const label = m(msg("Provider preparation"));
+  const label = m(msg({ context: "how a provider account connects" })`Connection`);
   const selected = choices.find(({ value }) => value === selection)?.label;
   const status =
     selection !== undefined && (selection === null || provider.availability === "unavailable")
       ? (provider.unavailableReason ?? m(msg("Unavailable")))
       : catalog && catalog.selection === selection
         ? m(
-            msg`Endpoint ${{ number: catalog.endpoint }} · Startup catalog (${{ count: catalog.modelCount }})`,
+            msg`Using address ${{ number: catalog.endpoint }}. Models: ${{ count: catalog.modelCount }}`,
           )
         : (selected ?? selection ?? m(msg("Unavailable")));
 
@@ -207,10 +207,7 @@ function ProviderPreparationRow({
       );
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        showAlert(
-          label,
-          errorDisplayMessage(error, m) ?? m(msg("Could not save the provider preparation.")),
-        );
+        showAlert(label, errorDisplayMessage(error, m) ?? m(msg("Could not save the connection.")));
       }
     } finally {
       busy.current = false;

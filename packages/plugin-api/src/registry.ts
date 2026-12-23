@@ -53,6 +53,8 @@ const Registry = Schema.Struct({
 export interface PluginRegistry {
   readonly name: string;
   readonly plugins: ReadonlyArray<PluginRegistryEntry>;
+  /** Set when some entries could not be read. The others are still listed. */
+  readonly problem?: string;
 }
 
 const decodeRegistry = Schema.decodeUnknownSync(Registry);
@@ -74,8 +76,8 @@ export function parsePluginRegistry(bytes: Uint8Array, source: string): PluginRe
   }
   const seen = new Set<string>();
   // An unknown kind belongs to a newer T3 Code, so it must not hide the others.
-  const plugins = registry.plugins.filter(hasKnownKind).map((input, index) => {
-    let entry: PluginRegistryEntry;
+  const known = registry.plugins.filter(hasKnownKind);
+  const plugins = known.flatMap((input) => {
     try {
       const decoded = decodeEntry(input);
       const url = new URL(validateRemoteProviderUrl(new URL(decoded.url, base).href));
@@ -89,17 +91,18 @@ export function parsePluginRegistry(bytes: Uint8Array, source: string): PluginRe
       ) {
         throw new Error("Expected the address of a release lock.");
       }
-      entry = { ...decoded, url: url.href };
-    } catch (cause) {
-      throw new Error(`Plugin ${index + 1} in this registry is not valid.`, { cause });
+      if (seen.has(decoded.pluginId)) throw new Error("Duplicate plugin.");
+      seen.add(decoded.pluginId);
+      return [{ ...decoded, url: url.href }];
+    } catch {
+      return [];
     }
-    if (seen.has(entry.pluginId)) {
-      throw new Error(`This registry lists '${entry.pluginId}' more than once.`);
-    }
-    seen.add(entry.pluginId);
-    return entry;
   });
-  return { name: registry.name, plugins };
+  const unreadable = known.length - plugins.length;
+  if (unreadable === 0) return { name: registry.name, plugins };
+  const problem = `T3 Code cannot read ${unreadable} of the ${known.length} plugins this source lists.`;
+  if (plugins.length === 0) throw new Error(problem);
+  return { name: registry.name, plugins, problem };
 }
 
 const platformNames = { darwin: "macOS", linux: "Linux", win32: "Windows" } as const;

@@ -21,7 +21,9 @@ import {
   FEATURE_PLUGIN_API_VERSION,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import {
+  FeatureCompanion,
   FeatureDomainReadError,
   FeatureInvocation,
   implementFeatureOperation,
@@ -63,6 +65,8 @@ import { ContextRegistry, layer as layerContextRegistry } from "./ContextRegistr
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
+  type FeatureCompanionLookup,
+  FeatureCompanions,
   FeatureSelectionCheck,
   FeatureRuntime,
   layerFromSelection,
@@ -1278,6 +1282,63 @@ describe("feature activation and operations", () => {
         title: "Canonical thread",
         project: "Canonical project",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("finds a companion set up since the failed start and names what was wrong", () =>
+    Effect.gen(function* () {
+      const files = {
+        manifestPath: "/approved/lock.json",
+        directory: "/approved/files",
+        manifestSha256: "a".repeat(64),
+      };
+      const logs = captureLogs();
+      const asked: string[] = [];
+      let companion: FeatureCompanionLookup = { problem: "Set it up.", repair: "Repair it." };
+      let damaged = true;
+      const runtime = yield* build(
+        fixture({
+          activate: Effect.gen(function* () {
+            const received = yield* FeatureCompanion;
+            if (!received) return yield* Effect.die("No companion.");
+            expect(received).toEqual(files);
+            if (damaged)
+              return yield* Effect.fail(new FeatureResourceError({ code: "integrity" }) as never);
+            return [readContext];
+          }),
+        }).pipe(
+          Layer.provide(
+            Layer.succeed(FeatureCompanions, (pluginId) =>
+              Effect.sync(() => {
+                asked.push(pluginId);
+                return companion;
+              }),
+            ),
+          ),
+          Layer.provide(logs.layer),
+        ),
+      );
+      const settled = (available: boolean) =>
+        runtime.catalogChanges.pipe(
+          Stream.filter(([plugin]) =>
+            available ? plugin!.available : plugin!.startup?.canRetry === true,
+          ),
+          Stream.runHead,
+        );
+      yield* settled(false);
+      companion = { files, repair: "Repair it." };
+      yield* runtime.retry(release.pluginId);
+      yield* settled(false);
+      damaged = false;
+      yield* runtime.retry(release.pluginId);
+      yield* settled(true);
+      expect(new Set(asked)).toEqual(new Set([release.pluginId]));
+      const problems = logs.logged.flatMap((entry) =>
+        Array.isArray(entry) && entry[0] === "Feature plugin is unavailable"
+          ? [entry[1].problem]
+          : [],
+      );
+      expect(problems).toEqual(["Set it up.", "Repair it."]);
     }).pipe(Effect.scoped),
   );
 

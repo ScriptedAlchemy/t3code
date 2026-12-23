@@ -1,3 +1,4 @@
+import * as NodeProcess from "node:process";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import { canonicalizeJson } from "@t3tools/contracts";
@@ -163,7 +164,9 @@ export const makeChecker = Effect.gen(function* () {
 
   const readModel = Effect.fn("TlaChecker.readModel")(
     function* (file: string) {
-      const handle = yield* fs.open(file, { flag: "r", noFollow: true });
+      // Windows has no such flag; the scan lists only regular files.
+      const noFollow = NodeProcess.platform !== "win32";
+      const handle = yield* fs.open(file, { flag: "r", noFollow });
       if ((yield* handle.stat).type !== "File") return undefined;
       const buffer = new Uint8Array(MAX_MODEL_BYTES + 1);
       let length = 0;

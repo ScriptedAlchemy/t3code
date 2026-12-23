@@ -824,10 +824,9 @@ it("registers extension settings pages, palette commands and sidebar collections
   await vi.waitFor(() => expect(executed).toHaveBeenCalledTimes(2));
 
   await act(() => router.navigate({ to: "/settings" }));
-  const extensions = page.getByRole("group", { name: "Extensions" });
-  await extensions.getByRole("button", { name: "Draft preferences" }).click();
+  await page.getByRole("button", { name: "Plugins", exact: true }).click();
+  await page.getByRole("link", { name: "Draft preferences" }).click();
   await expect.element(page.getByRole("heading", { name: "Draft preferences page" })).toBeVisible();
-  await expect.element(extensions).toBeVisible();
   const settings = presented.mock.lastCall![0].settings!;
   expect(presented.mock.lastCall![0].scope).toEqual({ environmentId: ENVIRONMENT_ID });
   expect(settings.get("strict")).toEqual({ value: false, source: "default" });

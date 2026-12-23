@@ -58,17 +58,14 @@ import {
   SidebarInput,
 } from "../ui/sidebar";
 import type { RegisteredSettingsPage } from "@t3tools/plugin-api/ui-registry";
-import {
-  pluginSettingsPageLink,
-  pluginSettingsPagePath,
-  useSettingsPages,
-} from "../plugins/pluginPageSettings";
+import { pluginSettingsPageLink, useSettingsPages } from "../plugins/pluginPageSettings";
 import { scrollToSettingsTarget } from "./settingsLayout";
 import { useSettingsSectionPrefetch } from "./useSettingsSectionPrefetch";
 import {
   searchSettings,
   revealSettingsSearchTarget,
   settingsNavGroups,
+  settingsSearchItemLocation,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
   type SettingsPath,
@@ -78,6 +75,7 @@ import {
   useAvailableSettingsSearchItems,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
+import { useWithPluginSearchItems } from "./usePluginSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
@@ -117,6 +115,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
   "/settings/providers": BotIcon,
+  "/settings/plugins": PuzzleIcon,
   "/settings/tools": PlugIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,
@@ -179,7 +178,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const settingsPages = useSettingsPages();
   const isSearching = query.trim().length > 0;
   const results: ReadonlyArray<SettingsSearchItem | RegisteredSettingsPage> = [
-    ...searchSettings(query, searchableItems, m),
+    ...searchSettings(query, useWithPluginSearchItems(searchableItems, isSearching), m),
     ...(isSearching ? settingsPages.filter((page) => matchesSettingsPage(page, query)) : []),
   ];
   const hasResults = results.length > 0;
@@ -264,12 +263,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setCompactSearchOpen(false);
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
-    if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
+    if (!item.pluginId && pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
       scrollToSettingsTarget(targetId);
       return;
     }
     void navigate({
-      to: item.to,
+      ...settingsSearchItemLocation(item),
       hash: targetId,
       replace: true,
       hashScrollIntoView: false,
@@ -467,7 +466,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                         }
                         description={
                           <span className="truncate text-2xs text-sidebar-muted-foreground/75">
-                            {"to" in item ? m(SETTINGS_SECTION_LABELS[item.to]) : gt`Extensions`}
+                            {"to" in item
+                              ? m(SETTINGS_SECTION_LABELS[item.to])
+                              : m(SETTINGS_SECTION_LABELS["/settings/plugins"])}
                           </span>
                         }
                       />
@@ -589,46 +590,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       </div>
                     </div>
                   ))}
-                  {settingsPages.length > 0 ? (
-                    <div className="flex flex-col gap-1 max-md:border-t max-md:border-sidebar-border max-md:pt-4">
-                      <h3
-                        id="settings-nav-group-extensions"
-                        className={cn(
-                          "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
-                          !compactSearchOpen && "max-md:sr-only",
-                        )}
-                      >
-                        <T>Extensions</T>
-                      </h3>
-                      <div role="group" aria-labelledby="settings-nav-group-extensions">
-                        <SidebarMenu>
-                          {settingsPages.map((page) => {
-                            const isActive = pathname === pluginSettingsPagePath(page);
-                            return (
-                              <SidebarMenuItem key={page.id}>
-                                <SidebarMenuButton
-                                  data-settings-section={page.id}
-                                  aria-current={isActive ? "page" : undefined}
-                                  isActive={isActive}
-                                  onClick={() => openSettingsPage(page)}
-                                >
-                                  <PuzzleIcon />
-                                  <span
-                                    className={cn(
-                                      "truncate",
-                                      !compactSearchOpen && "max-md:sr-only",
-                                    )}
-                                  >
-                                    {page.title}
-                                  </span>
-                                </SidebarMenuButton>
-                              </SidebarMenuItem>
-                            );
-                          })}
-                        </SidebarMenu>
-                      </div>
-                    </div>
-                  ) : null}
                 </div>
               </div>
             )}

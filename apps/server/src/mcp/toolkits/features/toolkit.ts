@@ -67,7 +67,7 @@ const linkedThreadRequired = new OrchestratorMcpFailure({
 const peekabooAccessOff = new OrchestratorMcpFailure({
   code: "capability_denied",
   message:
-    "Peekaboo access is off on this Mac. Tell the user they can turn it on in Settings > Tools > Peekaboo. Do not switch backends.",
+    "Peekaboo access is off on this Mac. Tell the user they can turn it on in Settings > Plugins > Peekaboo. Do not switch backends.",
 });
 
 const featureUnavailableToLink = new OrchestratorMcpFailure({
