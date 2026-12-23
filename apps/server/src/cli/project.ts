@@ -194,7 +194,7 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
   },
 ) {
   override get message(): string {
-    return `Project ${this.projectId} (${this.title}) is not empty. Pass --force to remove it and its threads.`;
+    return `Project ${this.projectId} (${this.title}) is not empty. Pass --force to remove it, its threads, and any data plugins saved for it.`;
   }
 }
 
@@ -620,11 +620,15 @@ const projectRemoveCommand = Command.make("remove", {
     Argument.withDescription("Project id or workspace root to remove."),
   ),
   force: Flag.Boolean("force").pipe(
-    Flag.withDescription("Delete the project and all of its threads."),
+    Flag.withDescription(
+      "Delete the project, all of its threads, and any data plugins saved for it.",
+    ),
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withDescription("Remove a project."),
+  Command.withDescription(
+    "Remove a project and any data plugins saved for it. Files on disk are kept.",
+  ),
   Command.withHandler((flags) =>
     runProjectMutation(
       flags,
@@ -641,6 +645,9 @@ const projectRemoveCommand = Command.make("remove", {
           snapshot,
           identifier: flags.project,
         });
+        yield* Console.error(
+          "Removing a project also deletes any data plugins saved for it. Files on disk are kept.",
+        );
         yield* dispatch({
           type: "project.delete",
           commandId: CommandId.make(yield* projectCommandUuid),

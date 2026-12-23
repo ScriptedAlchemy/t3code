@@ -36,8 +36,6 @@ import { Suspense, lazy, useLayoutEffect, useState, type ComponentType } from "r
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
-import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { AppRoot } from "~/AppRoot";
 // Transform the real composer before the test's timeout starts.
 import "~/components/ChatView";
@@ -77,6 +75,7 @@ import {
   withRequest,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
+import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
 
 function acceptAttachmentUploads(): Disposable {
@@ -121,7 +120,7 @@ it("contains a suspended contribution and resumes it against the retained compos
   const LazyFooter = lazy(() => pending.promise);
   const Footer = (props: ComposerSurfaceProps) => <LazyFooter {...props} />;
   const release: UiPluginRelease = {
-    ...composerLayoutRelease(),
+    ...composerLayoutRelease,
     contributions: [
       { localId: "pending", kind: "replacement", order: 0, slots: ["controls", "toolbar"] },
     ],
@@ -242,7 +241,7 @@ it("uses the built-in editor for structured drafts and when the selected editor 
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     selectedEditor: "t3/composer-layout/plain-editor",
-    plugins: [{ enabled: true, release: composerLayoutRelease() }],
+    plugins: [{ enabled: true, release: composerLayoutRelease }],
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   const thread = threadWithHistory("composer-editor-replacement", 1);
@@ -294,8 +293,8 @@ it("composes independent UI artifacts around the real composer without replacing
     format: 1,
     selectedReplacement: "t3/composer-layout/compact",
     plugins: [
-      { enabled: true, release: composerLayoutRelease() },
-      { enabled: true, release: draftActionRelease() },
+      { enabled: true, release: composerLayoutRelease },
+      { enabled: true, release: draftActionRelease },
     ],
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
@@ -868,7 +867,7 @@ it.each(["send", "validation refusal", "unload"] as const)(
 /** Mounts a toolbar contribution and hands back the leased controller it was given. */
 function installChoicePlugin() {
   const release: UiPluginRelease = {
-    ...composerLayoutRelease(),
+    ...composerLayoutRelease,
     pluginId: "example/composer-choices",
     contributions: [{ localId: "choices", kind: "toolbar", order: 0 }],
   };

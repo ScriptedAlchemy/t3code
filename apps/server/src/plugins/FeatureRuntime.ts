@@ -201,6 +201,11 @@ export class FeatureRuntime extends Context.Service<
     readonly catalogChanges: Stream.Stream<ReadonlyArray<ServerFeaturePlugin>>;
     /** Starts a plugin whose attempt failed once more. The host never does so by itself. */
     readonly retry: (pluginId: string) => Effect.Effect<"started" | "changed" | "unavailable">;
+    /**
+     * Whether a new thread can use the declared default now. Undefined while its plugin is still
+     * starting. It changes only with the plugin's catalog entry, so read it on `catalogChanges`.
+     */
+    readonly distributionThreadPolicyDefaultAvailable: Effect.Effect<boolean | undefined>;
     readonly invoke: (
       input: PluginOperationInput,
       principal: FeaturePrincipal,
@@ -1081,6 +1086,22 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   if (Option.isSome(continuations)) yield* continuations.value.notifyAvailable;
   // A provider that settled after its consumers were passed over releases them here.
   yield* startWaiting;
+  /** A waiting plugin still starts when its services are ready or another plugin may provide them. */
+  const isStarting = (pluginId: string) => {
+    const status = starts.get(pluginId)?.status;
+    return (
+      status === "starting" ||
+      (status === "waiting" &&
+        (readyServices(planStarts(), pluginId) !== undefined ||
+          [...starts.values()].some((start) => start.status === "starting")))
+    );
+  };
+  const distributionDefault = selected.defaultThreadPolicySelection?.kind;
+  const distributionThreadPolicyDefaultAvailable = Effect.gen(function* () {
+    if (distributionDefault === undefined || Option.isNone(threadPolicies)) return false;
+    if (yield* Effect.isSuccess(threadPolicies.value.resolveDistributionDefault)) return true;
+    return isStarting(distributionDefault.pluginId) ? undefined : false;
+  });
   const retry: FeatureRuntime["Service"]["retry"] = Effect.fn("FeatureRuntime.retry")(
     function* (pluginId) {
       const start = starts.get(pluginId);
@@ -1183,9 +1204,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     },
     catalogChanges: SubscriptionRef.changes(catalog),
     retry,
-    ...(selected.defaultThreadPolicySelection && {
-      distributionThreadPolicyDefault: selected.defaultThreadPolicySelection.kind,
-    }),
+    ...(distributionDefault && { distributionThreadPolicyDefault: distributionDefault }),
+    distributionThreadPolicyDefaultAvailable,
     subscribe,
   });
 });
@@ -1986,6 +2006,7 @@ export const layerEmpty = Layer.succeed(FeatureRuntime, {
   catalog: [],
   catalogChanges: Stream.empty,
   retry: Effect.fn("FeatureRuntime.retry")(() => Effect.succeed("unavailable" as const)),
+  distributionThreadPolicyDefaultAvailable: Effect.succeed(false),
   tools: [],
   invokeTool: Effect.fn("FeatureRuntime.invokeTool")(({ requestId }: FeatureToolInput) =>
     Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false })),

@@ -550,6 +550,10 @@ export function publishFeaturePlugins(featurePlugins: NonNullable<ServerConfig["
   baseServerConfig = { ...baseServerConfig, featurePlugins };
   publishConfigSnapshot();
 }
+export function publishServerConfig(patch: Partial<ServerConfig>) {
+  baseServerConfig = { ...baseServerConfig, ...patch };
+  publishConfigSnapshot();
+}
 const publishSnapshots = () => {
   publishConfigSnapshot();
   if (shellSubscriber !== null) {
@@ -809,6 +813,7 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
     readonly distributionThreadPolicyDefault?: ServerConfig["distributionThreadPolicyDefault"];
+    readonly distributionThreadPolicyDefaultAvailable?: boolean;
     readonly voiceTranscription?: boolean;
     /** Lets a draft start several models, each in its own worktree. */
     readonly requiredWorktreeBootstrap?: boolean;
@@ -828,6 +833,9 @@ export function installFakeEnvironment(
     ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
     ...(options?.distributionThreadPolicyDefault && {
       distributionThreadPolicyDefault: options.distributionThreadPolicyDefault,
+    }),
+    ...(options?.distributionThreadPolicyDefaultAvailable !== undefined && {
+      distributionThreadPolicyDefaultAvailable: options.distributionThreadPolicyDefaultAvailable,
     }),
   };
   dispatched = [];

@@ -11,6 +11,7 @@ import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { PluginRestartNotice } from "./PluginRestartNotice";
+import { waitWhile } from "./usePluginActions";
 
 /** What holds for every plugin on the environment, or for one kind on a details page. */
 export function PluginNotices({
@@ -121,7 +122,7 @@ export function PluginLoadError({
       <p role="alert" className="text-sm text-destructive">
         {message}
       </p>
-      <Button size="xs" variant="outline" disabled={retrying} onClick={onRetry}>
+      <Button size="xs" variant="outline" {...waitWhile(retrying, onRetry)}>
         <T>Try again</T>
       </Button>
     </div>
