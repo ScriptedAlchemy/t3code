@@ -14,6 +14,7 @@ import {
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import type { usePluginCatalog } from "./pluginCatalog";
+import { isOfficialPlugin, pluginSource } from "./pluginCatalog.logic";
 
 interface Confirmation {
   readonly title: string;
@@ -69,8 +70,6 @@ export function usePluginActions(
       });
     }
   };
-  const sourceName = (plugin: PluginCatalogEntry) =>
-    api.catalog?.registries.find(({ id }) => id === plugin.registryId)?.name ?? null;
   const fetchRelease = async (plugin: PluginCatalogEntry) => {
     if (!plugin.registryId) return false;
     const { registryId, pluginId } = plugin;
@@ -93,15 +92,25 @@ export function usePluginActions(
     );
 
   const install = (plugin: PluginCatalogEntry) => {
-    const source = sourceName(plugin);
+    const source = pluginSource(api.catalog, plugin);
     ask({
       title: gt`Install ${{ plugin: plugin.title }}?`,
-      description: (
-        <T>
-          Published by <Var>{plugin.publisher ?? plugin.pluginId}</Var>. Source: <Var>{source}</Var>
-          . The plugin runs with full access to <Var>{environmentLabel}</Var>.
-        </T>
-      ),
+      description:
+        api.catalog && !isOfficialPlugin(api.catalog, plugin) ? (
+          <>
+            <p>{gt`By ${{ publisher: plugin.publisher ?? plugin.pluginId }}`}</p>
+            <p className="mb-2 font-medium text-foreground">{source}</p>
+            <T>
+              T3 Code does not review this plugin. It runs with full access to{" "}
+              <Var>{environmentLabel}</Var>, so install it only if you trust the publisher.
+            </T>
+          </>
+        ) : (
+          <T>
+            Published by <Var>{plugin.publisher ?? plugin.pluginId}</Var>. Source:{" "}
+            <Var>{source}</Var>. The plugin runs with full access to <Var>{environmentLabel}</Var>.
+          </T>
+        ),
       confirm: gt({ context: "verb, installs a plugin" })`Install`,
       run: async () => {
         if ((await fetchRelease(plugin)) && mounted.current) onInstalled?.(plugin);
@@ -117,9 +126,9 @@ export function usePluginActions(
       title: gt`Replace ${{ plugin: plugin.title }}?`,
       description: (
         <T>
-          <Var>{sourceName(plugin)}</Var> changed the files of a release you already installed.
-          Publishers normally release a new version instead. Continue only if you know why they
-          changed.
+          <Var>{pluginSource(api.catalog, plugin)}</Var> changed the files of a release you already
+          installed. Publishers normally release a new version instead. Continue only if you know
+          why they changed.
         </T>
       ),
       confirm: gt`Replace files`,

@@ -37,15 +37,20 @@ export function pluginLists(catalog: PluginCatalog, query: string) {
   };
 }
 
+/** A registry can choose any name, including the name of the official source. */
+export function pluginSource(catalog: PluginCatalog | null, plugin: PluginCatalogEntry) {
+  const source = plugin.installed?.source;
+  if (source?.type === "url") return source.url;
+  const registry = catalog?.registries.find(({ id }) => id === plugin.registryId);
+  if (registry) return registry.official || !registry.url ? registry.name : registry.url;
+  return source?.type === "registry" ? source.url || source.name : undefined;
+}
+
 /** A plugin's version and where it came from. */
 export function pluginOrigin(catalog: PluginCatalog, plugin: PluginCatalogEntry) {
-  const source = plugin.installed?.source;
   return [
     plugin.installed?.releaseId ?? plugin.available?.releaseId,
-    source?.type === "url"
-      ? source.url
-      : (catalog.registries.find(({ id }) => id === plugin.registryId)?.name ??
-        (source?.type === "registry" ? source.name : undefined)),
+    pluginSource(catalog, plugin),
   ].filter((part) => part !== undefined);
 }
 

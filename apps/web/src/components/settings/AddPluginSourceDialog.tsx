@@ -50,7 +50,7 @@ export function AddPluginSourceDialog({
       const result = await api.change({ action: "previewRegistry", url: address });
       if (!result.ok) setError(result.message);
       else if (result.value.preview)
-        setStep({ kind: "registry", url: address, preview: result.value.preview });
+        setStep({ kind: "registry", url: result.value.preview.url, preview: result.value.preview });
       return;
     }
     const result = await api.change(

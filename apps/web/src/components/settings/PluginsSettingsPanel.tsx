@@ -21,7 +21,7 @@ import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
 import { usePluginCatalog } from "./pluginCatalog";
-import { isOfficialPlugin, pluginLists, pluginOrigin } from "./pluginCatalog.logic";
+import { isOfficialPlugin, pluginLists, pluginOrigin, pluginSource } from "./pluginCatalog.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
@@ -357,7 +357,7 @@ function AvailableRow({
 }) {
   const gt = useGT();
   const official = isOfficialPlugin(catalog, plugin);
-  const source = catalog.registries.find(({ id }) => id === plugin.registryId)?.name;
+  const source = pluginSource(catalog, plugin);
   const problem = plugin.available?.problem;
   return (
     <PluginRow
@@ -410,15 +410,20 @@ function SourceRow({
 }) {
   const gt = useGT();
   const { id, name, url } = registry;
+  const source = registry.official || !url ? name : `${name} · ${url}`;
   const remove = () =>
     actions.ask({
       title: gt`Remove ${{ source: name }}?`,
-      description:
-        installedCount > 0 ? (
-          <T>Plugins you installed from it keep working, but they stop getting updates.</T>
-        ) : (
-          <T>Its plugins no longer appear here. You can add it again later.</T>
-        ),
+      description: (
+        <>
+          <p className="mb-2">{url}</p>
+          {installedCount > 0 ? (
+            <T>Plugins you installed from it keep working, but they stop getting updates.</T>
+          ) : (
+            <T>Its plugins no longer appear here. You can add it again later.</T>
+          )}
+        </>
+      ),
       confirm: gt`Remove`,
       run: () => actions.run({ action: "removeRegistry", id }),
     });
@@ -451,7 +456,7 @@ function SourceRow({
           <Switch
             checked={registry.enabled}
             disabled={disabled || registry.readOnly}
-            aria-label={gt`Use ${{ source: name }}`}
+            aria-label={gt`Use ${{ source }}`}
             onCheckedChange={(enabled) =>
               void actions.run({ action: "setRegistryEnabled", id, enabled })
             }
