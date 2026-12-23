@@ -62,11 +62,18 @@ interface Installed {
   readonly artifact: string | undefined;
   readonly url: string | undefined;
   readonly provider: ProviderPluginRelease | undefined;
+  /** The plugin API and Effect versions the release was built for. */
+  readonly builtFor: string;
   readonly editors: ReadonlyArray<string>;
 }
 
 const fail = (problem: string) => new ProviderInstallationError({ problem });
 const unknownSelection = "unreadable" as const;
+
+const builtFor = (release: {
+  readonly hostApiVersion: string;
+  readonly effectVersion?: string | undefined;
+}) => `${release.hostApiVersion} ${release.effectVersion}`;
 
 const incompatible = (release: ProviderPluginRelease) => {
   try {
@@ -155,6 +162,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             : undefined,
           url: provider!.remotes.find(({ pluginId }) => pluginId === release.pluginId)?.source,
           provider: release,
+          builtFor: builtFor(release),
           editors: [],
         };
       }),
@@ -171,6 +179,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           artifact: lockSha256,
           url: undefined,
           provider: undefined,
+          builtFor: builtFor(release),
           editors:
             enabled && unavailable === undefined
               ? (release.contributions ?? [])
@@ -270,7 +279,8 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       const update =
         !listing || listing.sha256 === digest
           ? ("none" as const)
-          : listing.releaseId === plugin.releaseId
+          : // The same release rebuilt for another T3 Code version is an update, not tampering.
+            listing.releaseId === plugin.releaseId && builtFor(listing) === plugin.builtFor
             ? ("digest-changed" as const)
             : listing.problem === undefined
               ? ("available" as const)

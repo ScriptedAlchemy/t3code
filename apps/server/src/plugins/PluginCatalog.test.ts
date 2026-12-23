@@ -121,6 +121,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
       publish(official, [{ ...listing(first, "v1"), sha256: "0".repeat(64) }]);
       expect(row(yield* list(true), "official")?.update).toBe("digest-changed");
       yield* refuse("official", "SHA-256 differs");
+      publish(official, [
+        { ...listing(first, "v1"), sha256: "0".repeat(64), effectVersion: "0.0.0" },
+      ]);
+      // A rebuild for another T3 Code version keeps its release ID and is not tampering.
+      expect(row(yield* list(true), "official")?.update).toBe("none");
       publish(official, [{ ...listing(first, "v2"), sha256: second.pin }]);
       yield* list(true);
       yield* refuse("official", "but the download is");
