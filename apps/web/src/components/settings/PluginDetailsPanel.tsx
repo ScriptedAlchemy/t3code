@@ -145,7 +145,12 @@ function PluginDetails(props: ScopedProps) {
         actions={actions}
         environmentLabel={label}
       />
-      <FeatureStartupSection environmentId={environmentId} catalog={catalog} pluginId={pluginId} />
+      <FeatureStartupSection
+        environmentId={environmentId}
+        catalog={catalog}
+        pluginId={pluginId}
+        onError={actions.reportError}
+      />
       {plugin.installed ? (
         <InstalledPluginOptions
           {...props}

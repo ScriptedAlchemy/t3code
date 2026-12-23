@@ -159,7 +159,11 @@ function PluginList({
         canChange={api.canChange}
         environmentLabel={environmentLabel}
       />
-      <FeatureStartupSection environmentId={environmentId} catalog={catalog} />
+      <FeatureStartupSection
+        environmentId={environmentId}
+        catalog={catalog}
+        onError={actions.reportError}
+      />
       <InputGroup>
         <InputGroupAddon>
           <SearchIcon aria-hidden />

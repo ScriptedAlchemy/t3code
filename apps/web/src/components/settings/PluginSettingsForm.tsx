@@ -28,7 +28,6 @@ import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import { toastManager } from "../ui/toast";
 import type { PluginSettingsEdit, usePluginSettings } from "./pluginCatalog";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -116,12 +115,7 @@ export function PluginSettingsForm({
   };
   const save = async (edit: PluginSettingsEdit) => {
     const result = await change(edit);
-    if (!result.ok)
-      toastManager.add({
-        type: "error",
-        title: gt`Could not save this option`,
-        description: result.message,
-      });
+    if (!result.ok) actions.reportError(gt`Could not save this option`, result.message);
     return result.ok;
   };
   const canEdit = active;
