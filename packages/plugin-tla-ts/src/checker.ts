@@ -1,3 +1,4 @@
+import * as NodeProcess from "node:process";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import { canonicalizeJson } from "@t3tools/contracts";
@@ -29,6 +30,8 @@ const CACHED_RESULTS = MAX_CHECKOUTS * MAX_MODELS;
 const GRACE = "300 millis";
 /** Lets later models run after one that cannot finish within the host's two-minute silence limit. */
 const CHECK_LIMIT_MS = 45_000;
+/** Stands in for the content of a model that cannot be read, which still needs a revision. */
+const UNREADABLE = "unreadable";
 const StoredResults = Schema.fromJsonString(
   Schema.Struct({ checker: Schema.String, results: Schema.Array(ModelResult) }),
 );
@@ -43,8 +46,8 @@ export const makeChecker = Effect.gen(function* () {
   const sha256 = (bytes: Uint8Array) => digest.digestHex(Digest.sha256, bytes);
   const threadFile = path.join(import.meta.dirname, `thread${path.extname(import.meta.filename)}`);
   const cache = new Map<string, ModelResult>();
-  /** Models an earlier worker gave up on. They run last, so they cannot starve the others. */
-  const slow = new Set<string>();
+  /** Models earlier workers gave up on, oldest first. They run last and in turn, so none starves another. */
+  const slow = new Map<string, ModelResult>();
   /** The models each checkout needs a result for, as its latest request read them. */
   const wanted = new Map<string, ReadonlyArray<Source>>();
   const finished = yield* Queue.unbounded<void>();
@@ -65,6 +68,7 @@ export const makeChecker = Effect.gen(function* () {
     clearTimeout(running?.limit);
     running = undefined;
     cache.set(result.revision, result);
+    slow.delete(result.revision);
     const kept = new Set([...wanted.values()].flat().map(({ revision }) => revision));
     for (const stale of cache.keys()) {
       if (cache.size <= CACHED_RESULTS) break;
@@ -103,7 +107,10 @@ export const makeChecker = Effect.gen(function* () {
       if (sources.some((source) => source.revision === revision)) return;
       void stopThread();
     }
-    const source = sources.find(({ revision }) => !slow.has(revision)) ?? sources[0];
+    const tried = [...slow.keys()];
+    const [source] = sources.toSorted(
+      (a, b) => tried.indexOf(a.revision) - tried.indexOf(b.revision),
+    );
     if (!source) return;
     // oxlint-disable-next-line effecttsgo/global-timers -- Thread events drive this outside any fiber.
     running = { source, limit: setTimeout(() => giveUp("timeout"), CHECK_LIMIT_MS) };
@@ -120,16 +127,18 @@ export const makeChecker = Effect.gen(function* () {
     if (stored.checker !== checker) return;
     for (const result of stored.results) {
       if (isVerdict(result)) cache.set(result.revision, result);
-      else slow.add(result.revision);
+      else slow.set(result.revision, result);
     }
   }, Effect.ignore());
 
   const save = Effect.fn("TlaChecker.save")(function* () {
     if (!store) return;
-    const results = [...cache.values()].filter(
-      (result) =>
-        isVerdict(result) || (result.status === "inconclusive" && result.reason === "timeout"),
-    );
+    const results = [...slow.values(), ...cache.values()]
+      .filter(
+        (result) =>
+          isVerdict(result) || (result.status === "inconclusive" && result.reason === "timeout"),
+      )
+      .slice(-CACHED_RESULTS);
     const contents = yield* encodeStored({ checker: store.checker, results });
     yield* fs.writeFileString(`${store.file}.tmp`, contents, { mode: 0o600 });
     yield* fs.rename(`${store.file}.tmp`, store.file);
@@ -155,7 +164,9 @@ export const makeChecker = Effect.gen(function* () {
 
   const readModel = Effect.fn("TlaChecker.readModel")(
     function* (file: string) {
-      const handle = yield* fs.open(file, { flag: "r", noFollow: true });
+      // Windows has no such flag; the scan lists only regular files.
+      const noFollow = NodeProcess.platform !== "win32";
+      const handle = yield* fs.open(file, { flag: "r", noFollow });
       if ((yield* handle.stat).type !== "File") return undefined;
       const buffer = new Uint8Array(MAX_MODEL_BYTES + 1);
       let length = 0;
@@ -177,19 +188,18 @@ export const makeChecker = Effect.gen(function* () {
       Option.isSome(info) && info.value.type === "Directory"
         ? yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []))
         : [];
-    const names = entries
-      .filter((entry) => entry.type === "File" && MODEL_FILE.test(entry.name))
-      .map((entry) => entry.name)
-      .toSorted();
-    const sources: Source[] = [];
-    for (const name of names.slice(0, MAX_MODELS)) {
-      const bytes = yield* readModel(path.join(directory, name));
-      if (bytes) sources.push({ name, bytes, revision: yield* sha256(bytes) });
+    const named = entries
+      .filter((entry) => MODEL_FILE.test(entry.name))
+      .toSorted((a, b) => (a.name < b.name ? -1 : 1));
+    const files: { name: string; revision: string; bytes: Uint8Array | undefined }[] = [];
+    for (const { name, type } of named.slice(0, MAX_MODELS)) {
+      const bytes = type === "File" ? yield* readModel(path.join(directory, name)) : undefined;
+      files.push({ name, bytes, revision: yield* sha256(bytes ?? encoder.encode(UNREADABLE)) });
     }
-    const omitted = Math.max(0, names.length - MAX_MODELS);
-    const listing = sources.map(({ name, revision }) => [name, revision]);
+    const omitted = Math.max(0, named.length - MAX_MODELS);
+    const listing = files.map(({ name, revision }) => [name, revision]);
     const revision = yield* sha256(encoder.encode(canonicalizeJson([omitted, listing])));
-    return { sources, omitted, revision };
+    return { files, omitted, revision };
   });
 
   return {
@@ -197,7 +207,8 @@ export const makeChecker = Effect.gen(function* () {
     restore,
     /** Reports what is known after at most `GRACE`. Unfinished models are `pending` and keep running. */
     check: Effect.fn("TlaChecker.check")(function* (root: string) {
-      const { sources, omitted, revision } = yield* scan(root);
+      const { files, omitted, revision } = yield* scan(root);
+      const sources = files.flatMap(({ bytes, ...file }) => (bytes ? [{ ...file, bytes }] : []));
       const unfinished = () => sources.filter((source) => !cache.has(source.revision));
       wanted.delete(root);
       wanted.set(root, sources);
@@ -211,15 +222,16 @@ export const makeChecker = Effect.gen(function* () {
         Effect.when(Effect.sync(() => unfinished().length > 0)),
         Effect.timeoutOption(GRACE),
       );
-      const models = sources.map(({ name, revision }): ModelResult => {
+      const models = files.map(({ name, revision, bytes }): ModelResult => {
+        if (!bytes) return { name, revision, status: "invalid", reason: "unreadable" };
         const result = cache.get(revision);
         return result ? { ...result, name } : { name, revision, status: "pending" };
       });
       return { revision, models, omitted } satisfies TlaReport;
     }),
     revalidate: Effect.fn("TlaChecker.revalidate")(function* (root: string) {
-      const { sources, omitted, revision } = yield* scan(root);
-      const models = sources.map(({ name, revision }) => ({ name, revision }));
+      const { files, omitted, revision } = yield* scan(root);
+      const models = files.map(({ name, revision }) => ({ name, revision }));
       return { revision, models, omitted } satisfies TlaSnapshot;
     }),
   };

@@ -244,13 +244,12 @@ const make = Effect.gen(function* () {
         // look like a charge.
         yield* dispatches.admit(claim.pluginId);
         const check = yield* DispatchAdmission;
-        if (check) {
-          yield* check;
-          // Evidence reads may suspend while the user withdraws consent or cancels the task.
-          yield* checkSources("dispatch");
-        }
-        yield* assertCurrent();
+        if (check) yield* check;
       });
+      // Evidence reads and the ledger may suspend while the user withdraws consent or cancels.
+      const stillAllowed = Effect.suspend(() =>
+        checkSources("dispatch").pipe(Effect.andThen(assertCurrent())),
+      );
 
       const { projectId, threadId } = claim.scope;
       // One read snapshot keeps the workspace and the history revision from disagreeing.
@@ -351,6 +350,19 @@ const make = Effect.gen(function* () {
               if (code === "background-off" || code === "daily-limit") onRefused?.();
             }),
           ),
+          Effect.catch((error) =>
+            Effect.flatMap(dispatches.nothingSent(claim), (notSent) =>
+              Effect.fail(
+                notSent
+                  ? new FeatureGenerationError({
+                      code: error.code,
+                      retryable: error.retryable,
+                      notSent,
+                    })
+                  : error,
+              ),
+            ),
+          ),
         );
         return yield* Effect.acquireUseRelease(
           Effect.forkIn(request, scope),
@@ -383,6 +395,7 @@ const make = Effect.gen(function* () {
                 outputSchema: Schema.toEncoded(request.output),
                 assertCurrent,
                 beforeDispatch,
+                stillAllowed,
               }),
               request.output,
               input.timeoutMs,
@@ -396,7 +409,7 @@ const make = Effect.gen(function* () {
           yield* assertCurrent();
           const runner =
             Object.keys(selected.options ?? {}).length === 0
-              ? yield* generators.featureRunner(selected.instanceId, { admit: Effect.void })
+              ? yield* generators.featureRunner(selected.instanceId)
               : undefined;
           if (runner === undefined) return yield* unsupported();
           yield* assertCurrent();
@@ -428,29 +441,28 @@ const make = Effect.gen(function* () {
           const operation = Effect.gen(function* () {
             let source: Source | undefined;
             let historyRevision: number | undefined;
-            const runner = yield* generators.featureRunner(modelSelection.instanceId, {
-              admit: assertCurrent().pipe(
-                Effect.andThen(beforeDispatch),
-                Effect.mapError(generationAdmissionError),
-              ),
-              beforeSend: Effect.suspend(() =>
-                source === undefined
-                  ? Effect.void
-                  : sourceUnchanged(source, policy.history, historyRevision),
-              ).pipe(Effect.mapError(generationAdmissionError)),
-            });
+            const runner = yield* generators.featureRunner(modelSelection.instanceId);
             if (runner === undefined) return yield* unsupported();
+            const checks = Effect.gen(function* () {
+              yield* runner.checkConfig;
+              yield* assertCurrent();
+              yield* beforeDispatch;
+            });
+            const recheck = Effect.gen(function* () {
+              yield* stillAllowed;
+              yield* runner.checkConfig;
+              if (source !== undefined)
+                yield* sourceUnchanged(source, policy.history, historyRevision);
+            });
+            const dispatch = yield* dispatches.open(claim, route, assertCurrent());
             const send = <S extends Schema.Top>(
               prompt: string,
               outputSchema: S,
               maxOutputTokens: number,
               step?: FeatureProviderDispatches.DispatchStep,
             ) =>
-              dispatches.run(
-                claim,
-                route,
-                assertCurrent(),
-                Effect.suspend(() =>
+              dispatch(
+                (gate) =>
                   runner({
                     operation: "generateFeature",
                     cwd: "",
@@ -458,8 +470,14 @@ const make = Effect.gen(function* () {
                     prompt,
                     outputSchema,
                     maxOutputTokens,
+                    beforeDispatch: gate(checks, recheck).pipe(
+                      Effect.mapError((error) =>
+                        error._tag === "FeatureGenerationError"
+                          ? generationAdmissionError(error)
+                          : error,
+                      ),
+                    ),
                   }),
-                ),
                 step,
               );
 
@@ -510,7 +528,7 @@ const make = Effect.gen(function* () {
               prompt += yield* readHistory(maxPromptBytes - promptBytes(prompt));
             }
             return yield* send(prompt, PluginOperationJson, answerTokens);
-          });
+          }).pipe(Effect.scoped);
           return yield* execute(operation, request.output, input.timeoutMs);
         }),
       } satisfies TaskGenerationService;

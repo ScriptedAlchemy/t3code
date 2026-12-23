@@ -1,0 +1,494 @@
+import type {
+  EnvironmentId,
+  PluginCatalog,
+  PluginCatalogEntry,
+  PluginKind,
+  PluginRegistryStatus,
+} from "@t3tools/contracts";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { T, useGT, Var } from "gt-react";
+import { ChevronRightIcon, EllipsisIcon, SearchIcon } from "lucide-react";
+import { memo, useState, type ReactNode } from "react";
+
+import { RefreshIcon } from "~/components/ui/refresh-icon";
+
+import { useSettingsPages } from "../plugins/pluginPageSettings";
+import { Button } from "../ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Skeleton } from "../ui/skeleton";
+import { Switch } from "../ui/switch";
+import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
+import { FeatureStartupSection } from "./FeatureStartupRows";
+import {
+  OfficialBadge,
+  PluginIcon,
+  PluginLoadError,
+  PluginNotices,
+  PluginStateBadge,
+} from "./PluginNotices";
+import { usePluginCatalog, usePluginEnvironment } from "./pluginCatalog";
+import { isOfficialPlugin, pluginLists, pluginOrigin, pluginSource } from "./pluginCatalog.logic";
+import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
+
+export function PluginsSettingsPanel() {
+  const environment = usePluginEnvironment();
+  if (!environment) {
+    return (
+      <SettingsPageContainer>
+        <p className="px-3 text-sm text-muted-foreground sm:px-4">
+          <T>Connect an environment to see its plugins.</T>
+        </p>
+      </SettingsPageContainer>
+    );
+  }
+  return (
+    <SettingsPageContainer>
+      {environment.serverConfig?.environment.capabilities.pluginCatalog === true ? (
+        <PluginList
+          environmentId={environment.environmentId}
+          environmentLabel={environment.label}
+        />
+      ) : (
+        <UnmanagedPlugins environmentLabel={environment.label} />
+      )}
+    </SettingsPageContainer>
+  );
+}
+
+/** A server that can't list plugins can still have loaded some with settings of their own. */
+function UnmanagedPlugins({ environmentLabel }: { readonly environmentLabel: string }) {
+  const gt = useGT();
+  const pages = useSettingsPages();
+  return (
+    <>
+      <p className="px-3 text-sm text-muted-foreground sm:px-4">
+        <T>
+          Update T3 Code on <Var>{environmentLabel}</Var> to manage its plugins here.
+        </T>
+      </p>
+      {pages.length > 0 ? (
+        <SettingsSection title={gt`Installed`}>
+          {pages.map((page) => (
+            <PluginRow key={page.id} pluginId={page.pluginId} kind="feature" title={page.title} />
+          ))}
+        </SettingsSection>
+      ) : null}
+    </>
+  );
+}
+
+function PluginRow({
+  pluginId,
+  kind,
+  source,
+  title,
+  badge,
+  description,
+  status,
+  children,
+}: {
+  readonly pluginId: string;
+  readonly kind: PluginKind;
+  /** The registry of this listing. An installed plugin keeps it for when it is uninstalled. */
+  readonly source?: string | undefined;
+  readonly title: string;
+  readonly badge?: ReactNode;
+  readonly description?: string;
+  readonly status?: ReactNode;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <SettingsRow
+      className="relative hover:bg-accent/30"
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <PluginIcon kind={kind} />
+          <Link
+            to="/settings/plugins/$"
+            params={{ _splat: pluginId }}
+            search={{ source }}
+            className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+          >
+            {title}
+          </Link>
+          {badge}
+        </span>
+      }
+      description={description}
+      status={status}
+      control={
+        <>
+          <div className="relative flex items-center gap-2 empty:hidden">{children}</div>
+          <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        </>
+      }
+    />
+  );
+}
+
+function PluginList({
+  environmentId,
+  environmentLabel,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const api = usePluginCatalog(environmentId);
+  const actions = usePluginActions(api, environmentLabel, (plugin) => {
+    void navigate({
+      to: "/settings/plugins/$",
+      params: { _splat: plugin.pluginId },
+      search: { source: plugin.registryId },
+    });
+  });
+  const { catalog } = api;
+  if (!catalog) {
+    return api.error ? (
+      <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
+    ) : (
+      <LoadingRows />
+    );
+  }
+  const { installed, available } = pluginLists(catalog, query);
+  const searching = query.trim().length > 0;
+  const failing = catalog.registries.filter((registry) => registry.enabled && registry.problem);
+  const canRollback = {
+    provider: catalog.canRollback.provider && !catalog.overridden.provider,
+    feature: catalog.canRollback.feature && !catalog.overridden.feature,
+  };
+  const busy = api.pending !== null;
+  return (
+    <>
+      <PluginNotices
+        catalog={catalog}
+        canChange={api.canChange}
+        environmentId={environmentId}
+        environmentLabel={environmentLabel}
+        busy={busy}
+      />
+      <FeatureStartupSection
+        environmentId={environmentId}
+        catalog={catalog}
+        onError={actions.reportError}
+      />
+      <InputGroup>
+        <InputGroupAddon>
+          <SearchIcon aria-hidden />
+        </InputGroupAddon>
+        <InputGroupInput
+          type="search"
+          value={query}
+          placeholder={gt`Search plugins`}
+          aria-label={gt`Search plugins`}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </InputGroup>
+      {searching && installed.length === 0 ? null : (
+        <SettingsSection
+          id="plugins"
+          title={gt`Installed`}
+          headerAction={
+            <div className="-me-2 flex items-center gap-1">
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={busy}
+                onClick={() => void actions.checkForUpdates()}
+              >
+                <RefreshIcon refreshing={api.pending === "refresh"} />
+                <T>Check for updates</T>
+              </Button>
+              {api.canChange && (canRollback.provider || canRollback.feature) ? (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={gt`More plugin actions`}
+                        disabled={busy}
+                      />
+                    }
+                  >
+                    <EllipsisIcon />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    {canRollback.provider ? (
+                      <MenuItem onClick={() => actions.rollback("provider")}>
+                        <T>Roll back provider plugins</T>
+                      </MenuItem>
+                    ) : null}
+                    {canRollback.feature ? (
+                      <MenuItem onClick={() => actions.rollback("feature")}>
+                        <T>Roll back app plugins</T>
+                      </MenuItem>
+                    ) : null}
+                  </MenuPopup>
+                </Menu>
+              ) : null}
+            </div>
+          }
+        >
+          {installed.length === 0 ? (
+            <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
+              {api.canChange &&
+              available.some(
+                (plugin) => !catalog.overridden[plugin.kind] && !plugin.available?.problem,
+              ) ? (
+                <T>No plugins yet. Install one from the list below.</T>
+              ) : (
+                <T>No plugins installed.</T>
+              )}
+            </p>
+          ) : (
+            installed.map((plugin) => (
+              <PluginRow
+                key={plugin.pluginId}
+                pluginId={plugin.pluginId}
+                kind={plugin.kind}
+                source={plugin.registryId}
+                title={plugin.title}
+                badge={<PluginStateBadge plugin={plugin} />}
+                description={plugin.description}
+                status={plugin.installed?.unavailable ?? pluginOrigin(catalog, plugin).join(" · ")}
+              >
+                {plugin.update === "available" && api.canChange ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy || catalog.overridden[plugin.kind]}
+                    onClick={() => actions.update(plugin)}
+                  >
+                    {api.pending === installKey(plugin) ? gt`Updating…` : gt`Update`}
+                  </Button>
+                ) : null}
+              </PluginRow>
+            ))
+          )}
+        </SettingsSection>
+      )}
+      <SettingsSection
+        id="plugins-available"
+        title={gt({ context: "plugins you can install" })`Available`}
+        description={
+          failing.length > 0 ? (
+            <T>
+              Some plugins may be missing because{" "}
+              <Var>{failing.map(({ name }) => name).join(", ")}</Var> couldn't be read.
+            </T>
+          ) : undefined
+        }
+      >
+        {available.length === 0 ? (
+          <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
+            {searching ? (
+              installed.length > 0 ? (
+                <T>No other plugins match your search.</T>
+              ) : (
+                <T>No plugins match your search.</T>
+              )
+            ) : catalog.registries.some((registry) => registry.enabled) ? (
+              <T>Nothing else to install from your sources.</T>
+            ) : api.canChange ? (
+              <T>Turn on a source below to see plugins you can install.</T>
+            ) : (
+              <T>No sources are enabled.</T>
+            )}
+          </p>
+        ) : (
+          available.map((plugin) => (
+            <AvailableRow
+              key={`${plugin.registryId}:${plugin.pluginId}`}
+              catalog={catalog}
+              plugin={plugin}
+              actions={actions}
+              pending={api.pending}
+              canChange={api.canChange}
+            />
+          ))
+        )}
+      </SettingsSection>
+      {searching ? null : (
+        <SettingsSection
+          id="plugin-sources"
+          title={gt`Sources`}
+          description={
+            <T>
+              Where <Var>{environmentLabel}</Var> finds plugins and updates.
+            </T>
+          }
+          headerAction={
+            api.canChange ? (
+              <AddPluginSourceDialog api={api} environmentLabel={environmentLabel} />
+            ) : null
+          }
+        >
+          {catalog.registries.map((registry) => (
+            <SourceRow
+              key={registry.id}
+              registry={registry}
+              installedCount={
+                catalog.plugins.filter(
+                  (plugin) => plugin.installed && plugin.registryId === registry.id,
+                ).length
+              }
+              actions={actions}
+              disabled={busy || !api.canChange}
+              checking={api.pending === "refresh"}
+              busy={busy}
+              onRetry={() => void actions.checkForUpdates()}
+            />
+          ))}
+        </SettingsSection>
+      )}
+      {actions.dialog}
+    </>
+  );
+}
+
+function LoadingRows() {
+  const gt = useGT();
+  return (
+    <div role="status" aria-label={gt`Loading plugins`}>
+      <SettingsSection title={gt`Installed`}>
+        {[0, 1, 2].map((row) => (
+          <div key={row} className="space-y-2 px-3 py-3.5 sm:px-4">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-3 w-72 max-w-full" />
+          </div>
+        ))}
+      </SettingsSection>
+    </div>
+  );
+}
+
+const AvailableRow = memo(function AvailableRow({
+  catalog,
+  plugin,
+  actions,
+  pending,
+  canChange,
+}: {
+  readonly catalog: PluginCatalog;
+  readonly plugin: PluginCatalogEntry;
+  readonly actions: PluginActions;
+  readonly pending: string | null;
+  readonly canChange: boolean;
+}) {
+  const gt = useGT();
+  const official = isOfficialPlugin(catalog, plugin);
+  const source = pluginSource(catalog, plugin);
+  const problem = plugin.available?.problem;
+  return (
+    <PluginRow
+      pluginId={plugin.pluginId}
+      kind={plugin.kind}
+      source={plugin.registryId}
+      title={plugin.title}
+      badge={
+        official ? (
+          <OfficialBadge />
+        ) : source ? (
+          <span className="text-xs font-normal text-muted-foreground">{source}</span>
+        ) : null
+      }
+      description={plugin.description}
+      status={problem}
+    >
+      {canChange && problem === undefined ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={pending !== null || catalog.overridden[plugin.kind]}
+          aria-label={gt`Install ${{ plugin: plugin.title }}`}
+          onClick={() => actions.install(plugin)}
+        >
+          {pending === installKey(plugin)
+            ? gt`Installing…`
+            : gt({ context: "verb, installs a plugin" })`Install`}
+        </Button>
+      ) : null}
+    </PluginRow>
+  );
+});
+
+function SourceRow({
+  registry,
+  installedCount,
+  actions,
+  disabled,
+  checking,
+  busy,
+  onRetry,
+}: {
+  readonly registry: PluginRegistryStatus;
+  readonly installedCount: number;
+  readonly actions: PluginActions;
+  readonly disabled: boolean;
+  readonly checking: boolean;
+  readonly busy: boolean;
+  readonly onRetry: () => void;
+}) {
+  const gt = useGT();
+  const { id, name, url } = registry;
+  const source = registry.official || !url ? name : `${name} · ${url}`;
+  const remove = () =>
+    actions.ask({
+      title: gt`Remove ${{ source: name }}?`,
+      description: (
+        <>
+          <p className="mb-2">{url}</p>
+          {installedCount > 0 ? (
+            <T>Plugins you installed from it keep working, but they stop getting updates.</T>
+          ) : (
+            <T>Its plugins no longer appear here. You can add it again later.</T>
+          )}
+        </>
+      ),
+      confirm: gt`Remove`,
+      run: () => actions.run({ action: "removeRegistry", id }),
+    });
+  return (
+    <SettingsRow
+      title={
+        <span className="flex flex-wrap items-center gap-1.5">
+          {name}
+          {registry.official ? <OfficialBadge /> : null}
+        </span>
+      }
+      description={url ? <span className="break-all">{url}</span> : gt`Set where T3 Code starts`}
+      status={
+        registry.enabled && registry.problem ? (
+          <span role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
+            {registry.problem}
+            <Button size="micro" variant="ghost-muted" disabled={busy} onClick={onRetry}>
+              {checking ? gt`Checking…` : gt`Try again`}
+            </Button>
+          </span>
+        ) : null
+      }
+      control={
+        <>
+          {registry.readOnly || registry.official ? null : (
+            <Button size="xs" variant="ghost-muted" disabled={disabled} onClick={remove}>
+              <T>Remove</T>
+            </Button>
+          )}
+          <Switch
+            checked={registry.enabled}
+            disabled={disabled || registry.readOnly}
+            aria-label={gt`Use ${{ source }}`}
+            onCheckedChange={(enabled) =>
+              void actions.run({ action: "setRegistryEnabled", id, enabled })
+            }
+          />
+        </>
+      }
+    />
+  );
+}

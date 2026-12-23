@@ -6,6 +6,8 @@ import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { FeatureCompanion } from "@t3tools/plugin-api/feature-server";
+import { FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -283,27 +285,58 @@ it.effect("requires both the companion package directory and its manifest pin", 
   }).pipe(Effect.provide(layers)),
 );
 
+const damaged = new FeatureResourceError({ code: "integrity" });
+
+it.live("uses the host's approved companion unless the environment overrides it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, target, inventoryPath, manifestPath, manifestPin } = yield* writePackage();
+    if (target.platform !== NodeProcess.platform || target.architecture !== NodeProcess.arch)
+      return;
+    const companion = {
+      manifestPath,
+      directory: path.dirname(inventoryPath),
+      manifestSha256: manifestPin,
+    };
+    const stage = (files: typeof companion) =>
+      Effect.scoped(stageWorker().pipe(Effect.as("staged"))).pipe(
+        Effect.catch(Effect.succeed),
+        Effect.provideService(FeatureCompanion, files),
+      );
+    const wrongPin = { ...companion, manifestSha256: placeholder.sha256 };
+    expect(yield* stage(wrongPin)).toBe("staged");
+    vi.stubEnv("T3_TRACEDECAY_PACKAGE_SHA256", undefined);
+    expect(yield* stage(companion)).toBe("unavailable");
+    vi.stubEnv("T3_TRACEDECAY_PACKAGE_DIR", undefined);
+    expect(yield* stage(companion)).toBe("staged");
+    expect(yield* stage(wrongPin)).toEqual(damaged);
+    yield* fs.remove(root, { recursive: true });
+    expect(yield* stage(companion)).toEqual(damaged);
+  }).pipe(Effect.scoped, Effect.provide(layers)),
+);
+
 it.effect("refuses tampered metadata, compressed bytes and expanded bytes", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const { configure, gzip, manifestPath, inventoryPath, addonPath } = yield* writePackage();
     const reject = () => Effect.scoped(Effect.flip(stageWorker()));
     yield* configure({ ...gzip, size: gzip.size - 1 });
-    expect(yield* reject()).toBe("unavailable");
+    expect(yield* reject()).toEqual(damaged);
     yield* configure({ ...gzip, sha256: placeholder.sha256 });
-    expect(yield* reject()).toBe("unavailable");
+    expect(yield* reject()).toEqual(damaged);
     yield* configure();
     for (const file of [manifestPath, inventoryPath]) {
       const original = yield* fs.readFile(file);
       yield* fs.writeFile(file, Buffer.concat([original, Buffer.from(" ")]));
-      expect(yield* reject()).toBe("unavailable");
+      expect(yield* reject()).toEqual(damaged);
       yield* fs.writeFile(file, original);
     }
     const archive = Buffer.from(packed);
     archive.writeUInt32LE(1, 4);
     expect(NodeZlib.gunzipSync(archive)).toEqual(expanded);
     yield* fs.writeFile(addonPath, archive);
-    expect(yield* reject()).toBe("unavailable");
+    expect(yield* reject()).toEqual(damaged);
   }).pipe(Effect.provide(layers)),
 );
 

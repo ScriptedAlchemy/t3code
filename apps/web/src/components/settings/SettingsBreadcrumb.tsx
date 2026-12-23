@@ -1,3 +1,4 @@
+import { Link, useSearch } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
 
 import {
@@ -5,10 +6,13 @@ import {
   WorkspaceBreadcrumbItem,
   WorkspaceBreadcrumbSeparator,
 } from "../WorkspaceBreadcrumb";
-import { pluginSettingsPagePath, useSettingsPages } from "../plugins/pluginPageSettings";
+import { usePluginTitle } from "./pluginCatalog";
+import { useSettingsScope } from "./SettingsScopeContext";
 import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 
 const SETTINGS_LABEL = msg("Settings");
+
+const PLUGIN_PAGE_PREFIX = "/settings/plugins/";
 
 const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
   ...SETTINGS_SECTION_LABELS,
@@ -25,21 +29,49 @@ export function SettingsBreadcrumb({ pathname }: { pathname: string }) {
   const gt = useGT();
   const m = useMessages();
   const sectionLabel = settingsBreadcrumbLabel(pathname);
-  const pluginTitle = useSettingsPages().find(
-    (page) => pathname === pluginSettingsPagePath(page),
-  )?.title;
+  const pluginDetails = pathname.startsWith(PLUGIN_PAGE_PREFIX);
 
   return (
     <WorkspaceBreadcrumb ariaLabel={gt`Settings breadcrumb`}>
-      {sectionLabel || pluginTitle ? (
+      {sectionLabel || pluginDetails ? (
         <>
           <WorkspaceBreadcrumbItem>{m(SETTINGS_LABEL)}</WorkspaceBreadcrumbItem>
           <WorkspaceBreadcrumbSeparator />
         </>
       ) : null}
-      <WorkspaceBreadcrumbItem current className="truncate">
-        {pluginTitle ?? m(sectionLabel ?? SETTINGS_LABEL)}
+      <WorkspaceBreadcrumbItem current={!pluginDetails} className="truncate">
+        {pluginDetails ? (
+          <Link
+            to="/settings/plugins"
+            className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {m(SETTINGS_SECTION_LABELS["/settings/plugins"])}
+          </Link>
+        ) : (
+          m(sectionLabel ?? SETTINGS_LABEL)
+        )}
       </WorkspaceBreadcrumbItem>
+      {pluginDetails ? (
+        <PluginBreadcrumbItem pluginId={pathname.slice(PLUGIN_PAGE_PREFIX.length)} />
+      ) : null}
     </WorkspaceBreadcrumb>
+  );
+}
+
+function PluginBreadcrumbItem({ pluginId }: { readonly pluginId: string }) {
+  const { environment } = useSettingsScope();
+  const source = useSearch({
+    strict: false,
+    select: (search) => (typeof search.source === "string" ? search.source : undefined),
+  });
+  const title = usePluginTitle(environment, pluginId, source);
+  if (!title) return null;
+  return (
+    <>
+      <WorkspaceBreadcrumbSeparator />
+      <WorkspaceBreadcrumbItem current>
+        <span className="truncate">{title}</span>
+      </WorkspaceBreadcrumbItem>
+    </>
   );
 }
