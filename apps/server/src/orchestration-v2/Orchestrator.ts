@@ -22417,13 +22417,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 message.delegatedCompletion === undefined &&
                 !isBufferedProviderNotification(message) &&
                 (ofTask || message.senderThreadId === input.parentThreadId)
-                ? [{ run, persons: queuedMessageOwner(message) === "user" }]
+                ? [{ run, ofTask, persons: queuedMessageOwner(message) === "user" }]
                 : [];
             });
             const removed = queued.flatMap(({ run, persons }) => (persons ? [] : [run]));
-            // A person's message stays queued, but no longer as part of the task.
-            const kept = queued.flatMap(({ run, persons }) =>
-              persons && run.policyWork === undefined ? [run] : [],
+            // A person's message stays queued, but no longer as part of this task. One that belongs to
+            // another task, or to none, is left alone.
+            const kept = queued.flatMap(({ run, ofTask, persons }) =>
+              persons && ofTask && run.policyWork === undefined ? [run] : [],
             );
             const removal = yield* projectionStore
               .getThreadRecords(command.threadId, ["nodes", "attempts"], {
