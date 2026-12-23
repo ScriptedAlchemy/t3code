@@ -11,12 +11,13 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run"
+    "test": "rs test run"
   },
   "dependencies": {
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@rstest/core": "catalog:",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }
