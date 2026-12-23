@@ -124,14 +124,50 @@ it.each([
 const cacheScript = (body: string) => `
 import * as NodeModule from "node:module";
 import * as Cache from ${JSON.stringify(new URL("./cliCompileCache.ts", import.meta.url).href)};
-const cli = ${JSON.stringify(new URL("./bin.ts", import.meta.url).href)};
-const load = () => import(${JSON.stringify(new URL("./cliVersion.ts", import.meta.url).href)});
+const cli = ${JSON.stringify(new URL("./binMain.ts", import.meta.url).href)};
+// The CLI also loads this before it chooses a cache.
+const { loadUndici } = await import(${JSON.stringify(new URL("./outboundHttp.ts", import.meta.url).href)});
+// TypeScript, and undici's CommonJS files.
+const load = () => Promise.all([
+  import(${JSON.stringify(new URL("./cli/consoleStdin.ts", import.meta.url).href)}),
+  loadUndici(),
+]);
 ${body}
 `;
 
 const warmUp = "await Cache.writeServerCompileCache(cli, load);";
 
+const desktopFolder = `
+globalThis[Symbol.for("t3code.serverCacheDirectory")] = process.env.XDG_CACHE_HOME + "/server";`;
+
+const otherEntryNames = `
+import * as NodeZlib from "node:zlib";
+const { crc32 } = NodeZlib.default;
+NodeZlib.default.crc32 = (data, value) => (crc32(data, value) ^ 1) >>> 0;
+NodeModule.syncBuiltinESMExports();`;
+
+// CI also runs these on Windows, where nothing else shows that Node's entry names are predicted.
 it.each([
+  {
+    name: "the server's own warm-up is trusted",
+    steps: [{ args: [source("./bin.ts"), "__warm-compile-cache"], env: {} }],
+    warmUpNeeded: "false",
+  },
+  {
+    name: "a warm-up in the desktop's folder is trusted",
+    setup: desktopFolder,
+    steps: [{ body: warmUp, env: {} }],
+    warmUpNeeded: "false",
+  },
+  {
+    name: "a warm-up is not repeated for ever when Node names entries differently",
+    setup: otherEntryNames,
+    steps: [
+      { body: warmUp, env: {} },
+      { body: warmUp, env: {} },
+    ],
+    warmUpNeeded: "false",
+  },
   {
     name: "a T3 AppImage's clean-up leaves another install's cache alone",
     steps: [
@@ -147,11 +183,12 @@ it.each([
         body: `
 NodeModule.default.flushCompileCache = () => {};
 NodeModule.syncBuiltinESMExports();
-${warmUp}
-process.kill(process.pid, "SIGKILL");`,
+${warmUp}`,
         env: {},
       },
     ],
+    // Node writes on exit too.
+    lost: Infinity,
     warmUpNeeded: "true",
   },
   {
@@ -160,10 +197,12 @@ process.kill(process.pid, "SIGKILL");`,
     lost: 1,
     warmUpNeeded: "true",
   },
-])("$name, and the next server writes nothing", async ({ steps, lost = 0, warmUpNeeded }) => {
+])("$name, and the next server writes nothing", async (testCase) => {
+  const { setup = "", steps, lost = 0, warmUpNeeded } = testCase;
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-compile-cache-"));
-  const run = (body: string, env: NodeJS.ProcessEnv = {}) =>
-    NodeChildProcess.spawnSync(process.execPath, ["--input-type=module", "-e", cacheScript(body)], {
+  const script = (body: string) => ["--input-type=module", "-e", cacheScript(setup + body)];
+  const run = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) =>
+    NodeChildProcess.spawnSync(process.execPath, args, {
       encoding: "utf8",
       env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home, XDG_CACHE_HOME: home, ...env },
     });
@@ -172,13 +211,15 @@ process.kill(process.pid, "SIGKILL");`,
       .filter((file) => /[\\/][0-9a-f]{8}$/.test(file))
       .sort();
   try {
-    for (const { body, env } of steps) run(body, env);
+    for (const step of steps) run("args" in step ? step.args : script(step.body), step.env);
     for (const entry of (await entries()).slice(0, lost)) {
       await NodeFSP.rm(NodePath.join(home, entry));
     }
     const before = await entries();
     const server = run(
-      "Cache.enableServerCompileCache(cli); await load(); console.log(Cache.compileCacheNeedsWarmUp());",
+      script(
+        "Cache.enableServerCompileCache(cli); await load(); console.log(Cache.compileCacheMarker() !== undefined);",
+      ),
     );
     assert.strictEqual(server.stdout.trim(), warmUpNeeded, server.stderr);
     assert.deepStrictEqual(await entries(), before);

@@ -73,6 +73,11 @@ export class ThreadPolicyApprovalStore extends Context.Service<
     readonly getThreadAttachmentIds: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<ChatAttachmentId>, ApprovalStoreError>;
+    /** Whether the thread holds a proposal the user can still answer. */
+    readonly hasPending: (
+      threadId: ThreadId,
+      now: string,
+    ) => Effect.Effect<boolean, ApprovalStoreError>;
     /** Whether an approval has a message the user neither got sent nor chose to drop. */
     readonly holdsMessage: (threadId: ThreadId) => Effect.Effect<boolean, ApprovalStoreError>;
     readonly list: (
@@ -90,6 +95,11 @@ export class ThreadPolicyApprovalStore extends Context.Service<
       now: string,
       resultSequence?: number,
     ) => Effect.Effect<ReadonlyArray<ThreadPolicyApproval>, ApprovalStoreError>;
+    /** Every pending proposal of a live thread, overdue ones and those from its earlier project included. */
+    readonly listPending: Effect.Effect<
+      ReadonlyArray<Pick<ThreadPolicyApproval, "id" | "scope" | "expiresAt">>,
+      ApprovalStoreError
+    >;
     readonly purgeThread: (threadId: ThreadId) => Effect.Effect<void, ApprovalStoreError>;
     readonly recordResponse: (
       request: ThreadPolicyApprovalRespondRequest,
@@ -111,6 +121,7 @@ interface ApprovalRow {
 }
 
 const decodeStored = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredApproval));
+const decodeScope = Schema.decodeUnknownEffect(ThreadPolicyScope);
 const decodeAttachmentIds = Schema.decodeUnknownEffect(Schema.Array(ChatAttachmentId));
 const decodeResult = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ThreadPolicyApprovalRespondResult),
@@ -261,6 +272,21 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("get-thread-attachment-ids")),
   );
 
+  const hasPending = Effect.fn("ThreadPolicyApprovalStore.hasPending")(
+    function* (threadId: ThreadId, now: string) {
+      const id = yield* capture(ThreadId, threadId, "has-pending");
+      const rows = yield* sql<{ readonly proposal_id: string }>`
+        SELECT approval.proposal_id FROM plugin_thread_policy_approvals AS approval
+        JOIN orchestration_v2_projection_threads AS thread
+          ON thread.thread_id = approval.thread_id AND thread.project_id = approval.project_id
+        WHERE approval.thread_id = ${id} AND approval.status = 'pending'
+          AND approval.expires_at > ${now} LIMIT 1
+      `;
+      return rows.length > 0;
+    },
+    Effect.mapError(storageError("has-pending")),
+  );
+
   const holdsMessage = Effect.fn("ThreadPolicyApprovalStore.holdsMessage")(
     function* (threadId: ThreadId) {
       const id = yield* capture(ThreadId, threadId, "holds-message");
@@ -331,6 +357,33 @@ const make = Effect.gen(function* () {
       );
     },
     Effect.mapError(storageError("cancel-thread")),
+  );
+
+  const listPending = sql<{
+    readonly id: string;
+    readonly expiresAt: string;
+    readonly environmentId: string;
+    readonly projectId: string;
+    readonly threadId: string;
+  }>`
+    SELECT approval.proposal_id AS "id", approval.expires_at AS "expiresAt",
+      approval.environment_id AS "environmentId", approval.project_id AS "projectId",
+      approval.thread_id AS "threadId"
+    FROM plugin_thread_policy_approvals AS approval
+      INDEXED BY plugin_thread_policy_approvals_pending
+    JOIN orchestration_v2_projection_threads AS thread
+      ON thread.thread_id = approval.thread_id
+    JOIN projection_projects AS project ON project.project_id = thread.project_id
+    WHERE approval.status = 'pending'
+      AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
+  `.pipe(
+    Effect.flatMap(
+      Effect.forEach(({ id, expiresAt, ...scope }) =>
+        decodeScope(scope).pipe(Effect.map((scope) => ({ id, expiresAt, scope }))),
+      ),
+    ),
+    Effect.mapError(storageError("list-pending")),
+    Effect.withSpan("ThreadPolicyApprovalStore.listPending"),
   );
 
   const purgeThread = Effect.fn("ThreadPolicyApprovalStore.purgeThread")(
@@ -424,11 +477,13 @@ const make = Effect.gen(function* () {
     get,
     getBySourceCommandId,
     getThreadAttachmentIds,
+    hasPending,
     holdsMessage,
     list,
     finalize,
     expire,
     cancelThread,
+    listPending,
     purgeThread,
     recordResponse,
     recoverResponse,

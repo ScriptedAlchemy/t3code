@@ -47,6 +47,8 @@ import {
   type BrowserUiPluginRelease,
 } from "./uiMetadata.ts";
 
+export { uiContributionId } from "./uiMetadata.ts";
+
 export const FEATURE_PLUGIN_API_VERSION = "1";
 
 const releaseFields = {

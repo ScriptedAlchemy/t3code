@@ -273,6 +273,10 @@ function compileConsumerService<Input, Output, Error>(
   };
 }
 
+/**
+ * An optional service is `absent` until its provider has started, which can be after this plugin
+ * activated. Resolve it where it is used rather than keeping the answer from `activate`.
+ */
 export const resolveFeatureService: <Input, Output, Error>(
   localId: string,
   definition: FeatureServiceDefinition<Input, Output, Error>,

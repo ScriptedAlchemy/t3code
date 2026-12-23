@@ -1,15 +1,12 @@
 import { LocalProviderInstallPointer } from "@t3tools/contracts";
 import type { ProviderInstallationError } from "@t3tools/plugin-api/installation";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Argument, Command, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
-import * as ServerConfig from "../config.ts";
-import { resolveBaseDir } from "../os-jank.ts";
 import {
   bundledCompanionSource,
   listBundledCompanions,
@@ -17,6 +14,7 @@ import {
 import * as FeaturePluginInstaller from "../plugins/FeaturePluginInstaller.ts";
 import { packPluginBuild } from "../plugins/packPlugin.ts";
 import * as ProviderPluginInstaller from "../plugins/ProviderPluginInstaller.ts";
+import { pluginCatalogCommands, resolveStateDir } from "./pluginCatalog.ts";
 import { baseDirFlag } from "./serverFlags.ts";
 
 const description = "Package, install and manage locally trusted plugins.";
@@ -49,17 +47,6 @@ function formatStatus(status: Status | undefined) {
     ),
   ].join("\n");
 }
-
-const resolveStateDir = Effect.fn("plugins.resolveStateDir")(function* (
-  configuredBaseDir: Option.Option<string>,
-) {
-  const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
-  const baseDir = yield* resolveBaseDir(
-    Option.getOrUndefined(Option.orElse(configuredBaseDir, () => envHome)),
-  );
-  const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
-  return stateDir;
-});
 
 const run = Effect.fn("plugins.run")(function* (
   configuredBaseDir: Option.Option<string>,
@@ -315,7 +302,7 @@ const featureUninstall = Command.make("uninstall", {
   baseDir: baseDirFlag,
 }).pipe(
   Command.withDescription(
-    "Remove a feature plugin and its files. Rollback cannot restore it. Its saved data stays. Restart T3 Code to apply.",
+    "Remove a feature plugin, its files and its permissions. Rollback cannot restore it. Its saved data stays. Restart T3 Code to apply.",
   ),
   Command.withHandler(({ pluginId, baseDir }) =>
     runFeature(baseDir, (installer) => installer.uninstall(pluginId)),
@@ -414,5 +401,15 @@ const pack = Command.make("pack", {
 
 export const pluginsCommand = Command.make("plugins").pipe(
   Command.withDescription(description),
-  Command.withSubcommands([add, install, status, enable, disable, rollback, feature, pack]),
+  Command.withSubcommands([
+    ...pluginCatalogCommands,
+    add,
+    install,
+    status,
+    enable,
+    disable,
+    rollback,
+    feature,
+    pack,
+  ]),
 );

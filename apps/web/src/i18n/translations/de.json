@@ -17426,6 +17426,7 @@
   ],
   "fef2638aa5e797f4": "Vollständigen Fehler anzeigen",
   "81f4297940e2e3fa": "Die Funktionserweiterungen konnten nicht gelesen werden.",
+  "c69383bdc09b36ab": "Das Plugin konnte nicht gestartet werden.",
   "ffc76c9049e315ab": "Die Funktionserweiterungen konnten nicht geändert werden.",
   "3597eb24bddf2376": [
     ["pluginId"],
@@ -17436,6 +17437,12 @@
   "73c2ae7a56f0cb77": "Funktionserweiterungen",
   "f035cb826ddb9cae": "Versionen auf dem Host",
   "98ce1a5adaeaf401": "Aktivieren, deaktivieren oder deinstallieren Sie verifizierte Erweiterungen auf dieser Umgebung oder stellen Sie die vorherige Auswahl wieder her.",
+  "a4969565290fdef2": "Startet noch. Es ist hier verfügbar, sobald es bereit ist.",
+  "78945b092c503d2d": "Wartet auf ein anderes Plugin, das es benötigt.",
+  "9dddf2448abea6b7": "Nicht gestartet. Das Serverprotokoll zeigt, welcher Schritt fehlgeschlagen ist.",
+  "8629b6a1f81cbaa5": "Nicht gestartet. Starte T3 Code neu, um es erneut zu versuchen.",
+  "35f731166a75fa9f": "Während des Starts geändert. Starte T3 Code neu, um die Änderung zu übernehmen.",
+  "02219ce936e20269": "Bereit. Lade neu, um es hier zu verwenden.",
   "de0d06f057459f58": "Erweiterungen verwalten",
   "ea92a5fc43bd4333": "Funktionserweiterungen",
   "701aa1b1d2d4a0d4": [

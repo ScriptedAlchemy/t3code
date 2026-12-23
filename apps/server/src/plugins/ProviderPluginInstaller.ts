@@ -1,5 +1,6 @@
 import {
   canonicalizeJson,
+  type LocalProviderInstallPointer,
   type ProviderInstallPointer,
   type ProviderPluginManagementInput,
   type ProviderPluginManagementResult,
@@ -9,6 +10,7 @@ import {
   encodeProviderActivation,
   providerInstallationRoot,
   readProviderActivation,
+  readPluginLock,
   readProviderDistribution,
   verifyProviderArtifact,
   verifyProviderInstallation,
@@ -27,6 +29,12 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import {
+  type ExpectedRelease,
+  isPluginUrl as isUrl,
+  localDistribution,
+  requireExpectedRelease,
+} from "./pluginDistribution.ts";
 import { makePluginArtifactStore } from "./pluginArtifactStore.ts";
 import { validateProviderOwnership } from "./providerOwnership.ts";
 import { fetchRemoteRelease } from "./remoteProviderRelease.ts";
@@ -60,9 +68,6 @@ const toClientPlugins = (status: Status | undefined) =>
     };
   });
 
-// `C:\store` parses as a URL, so only an explicit `scheme://` selects a publisher.
-const isUrl = (source: string) => /^[a-z][a-z\d+.-]*:\/\//i.test(source);
-
 export class ProviderPluginInstaller extends Context.Service<
   ProviderPluginInstaller,
   {
@@ -72,6 +77,16 @@ export class ProviderPluginInstaller extends Context.Service<
       options?: { readonly keepRemotes: boolean },
     ) => Effect.Effect<Status, ProviderInstallationError>;
     readonly add: (url: string) => Effect.Effect<Status, ProviderInstallationError>;
+    /** Adds or updates one packed provider as a local copy, so its publisher cannot change it. */
+    readonly addPinned: (
+      source: string,
+      pin: string,
+      expected?: ExpectedRelease,
+    ) => Effect.Effect<Status, ProviderInstallationError>;
+    /** Undefined once the last provider is gone. Rollback cannot restore the plugin. */
+    readonly uninstall: (
+      pluginId: string,
+    ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
     readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
     readonly enable: (pluginId: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly disable: (pluginId?: string) => Effect.Effect<Status, ProviderInstallationError>;
@@ -94,7 +109,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     Context.add(HostProcess.Platform, platform),
   );
 
-  const { activate, exclusive, stageDistribution } = yield* makePluginArtifactStore(
+  const { activate, deactivate, exclusive, stageDistribution } = yield* makePluginArtifactStore(
     "provider",
     root,
     encodeProviderActivation,
@@ -103,8 +118,11 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
   const inspect = (pointer: unknown) => verifyProviderInstallation(root, pointer);
   const requireComplete = Effect.fn("ProviderPluginInstaller.requireComplete")(function* (
     verified: Pick<Verified, "installation">,
+    /** Checks one plugin, so another that this T3 Code cannot run does not block the change. */
+    pluginId?: string,
   ) {
-    const unavailable = verified.installation.unavailable[0];
+    const checked = (id: string) => pluginId === undefined || id === pluginId;
+    const unavailable = verified.installation.unavailable.find((entry) => checked(entry.pluginId));
     if (unavailable) {
       return yield* new ProviderInstallationError({ problem: unavailable.reason });
     }
@@ -112,7 +130,9 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     yield* Effect.try({
       try: () => {
         for (const { enabled, release } of verified.installation.selection.plugins) {
-          if (enabled) validateProviderReleaseCompatibility(release, providerHostCompatibility);
+          if (enabled && checked(release.pluginId)) {
+            validateProviderReleaseCompatibility(release, providerHostCompatibility);
+          }
         }
       },
       catch: (cause) =>
@@ -126,9 +146,10 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
   const replaceWith = Effect.fn("ProviderPluginInstaller.replaceWith")(function* (
     pointer: ProviderInstallPointer,
     activation: Effect.Success<ReturnType<typeof readProviderActivation>>,
+    pluginId?: string,
   ) {
     const verified = yield* inspect(pointer);
-    yield* requireComplete(verified);
+    yield* requireComplete(verified, pluginId);
     if (activation && canonicalizeJson(activation.active) === canonicalizeJson(pointer)) {
       return describe(verified, activation.previous !== undefined);
     }
@@ -227,6 +248,140 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     );
   }, Effect.provide(context));
 
+  /** Rebuilds the local part of a selection. The lock pins each plugin on its own, so entries move between locks. */
+  const composeLocal = Effect.fn("ProviderPluginInstaller.composeLocal")(function* (
+    current: Verified["local"],
+    pluginId: string,
+    added?: Effect.Success<ReturnType<typeof readProviderDistribution>>,
+  ) {
+    const others = <A>(items: ReadonlyArray<A>, id: (item: A) => string) =>
+      items.filter((item) => id(item) !== pluginId);
+    const plugins = [
+      ...others(current?.requestedSelection.plugins ?? [], ({ release }) => release.pluginId),
+      ...(added?.requestedSelection.plugins ?? []),
+    ];
+    if (plugins.length === 0) return undefined;
+    const lockBytes = new TextEncoder().encode(
+      canonicalizeJson({
+        format: 1,
+        plugins: [
+          ...others(
+            current ? readPluginLock(current.lockBytes).plugins : [],
+            (entry) => entry.pluginId,
+          ),
+          ...(added ? readPluginLock(added.lockBytes).plugins : []),
+        ],
+      }),
+    );
+    const pointer: LocalProviderInstallPointer = {
+      format: 1,
+      lockSha256: yield* digest.digestHex(Digest.sha256, lockBytes),
+      environment: { T3CODE_PROVIDER_PLUGINS: yield* encodeSelection({ format: 1, plugins }) },
+    };
+    return { pointer, lockBytes, artifacts: added?.artifacts ?? [] };
+  });
+
+  const selectionPointer = (
+    local: LocalProviderInstallPointer | undefined,
+    remotes: Verified["remotes"],
+  ): ProviderInstallPointer | undefined =>
+    remotes.length > 0 ? { format: 2, ...(local ? { local } : {}), remotes } : local;
+
+  const addPinned = Effect.fn("ProviderPluginInstaller.addPinned")(
+    function* (source: string, pin: string, expected?: ExpectedRelease) {
+      const distribution = yield* readProviderDistribution(
+        yield* localDistribution(source, pin),
+        pin,
+      );
+      const [added, ...rest] = distribution.requestedSelection.plugins;
+      if (!added?.enabled || rest.length > 0) {
+        return yield* new ProviderInstallationError({
+          problem: "Expected one enabled provider release.",
+        });
+      }
+      const { pluginId } = added.release;
+      yield* requireExpectedRelease(added.release, expected);
+      return yield* exclusive(
+        "add to",
+        Effect.gen(function* () {
+          yield* requireComplete(distribution, pluginId);
+          const activation = yield* readProviderActivation(root);
+          const current = activation && (yield* inspect(activation.active));
+          const local = yield* composeLocal(current?.local, pluginId, distribution);
+          const remotes = (current?.remotes ?? []).filter(
+            ({ release }) => release.pluginId !== pluginId,
+          );
+          const pointer = selectionPointer(local?.pointer, remotes);
+          if (!local || !pointer) return yield* Effect.die("A selection has the added plugin.");
+          yield* stageDistribution(local, verifyProviderArtifact);
+          return yield* replaceWith(pointer, activation, pluginId);
+        }),
+      );
+    },
+    Effect.scoped,
+    Effect.provide(context),
+  );
+
+  const uninstall = Effect.fn("ProviderPluginInstaller.uninstall")(function* (pluginId: string) {
+    return yield* exclusive(
+      "uninstall from",
+      Effect.gen(function* () {
+        const activation = yield* readProviderActivation(root);
+        const current = activation && (yield* inspect(activation.active));
+        if (
+          !current?.requestedSelection.plugins.some(({ release }) => release.pluginId === pluginId)
+        ) {
+          return yield* new ProviderInstallationError({
+            problem: `Provider plugin '${pluginId}' is not installed.`,
+          });
+        }
+        const removed = new Set<string>();
+        const kept = new Set<string>();
+        const without = Effect.fnUntraced(function* (selection: Verified) {
+          for (const entry of selection.local
+            ? readPluginLock(selection.local.lockBytes).plugins
+            : []) {
+            (entry.pluginId === pluginId ? removed : kept).add(entry.inventorySha256);
+          }
+          const local = yield* composeLocal(selection.local, pluginId);
+          // Only the lock is new. The other plugins keep their files, even damaged ones.
+          if (local) yield* stageDistribution(local, verifyProviderArtifact);
+          return selectionPointer(
+            local?.pointer,
+            selection.remotes.filter(({ release }) => release.pluginId !== pluginId),
+          );
+        });
+        // Rollback must not bring the plugin back, so it leaves the previous selection too.
+        const previous =
+          activation?.previous === undefined
+            ? undefined
+            : yield* inspect(activation.previous).pipe(
+                Effect.flatMap(without),
+                Effect.orElseSucceed(() => undefined),
+              );
+        const active = yield* without(current);
+        const restorable =
+          active && previous && canonicalizeJson(previous) !== canonicalizeJson(active)
+            ? previous
+            : undefined;
+        const remaining = active && (yield* inspect(active));
+        yield* active ? activate(active, restorable) : deactivate;
+        for (const inventorySha256 of removed) {
+          if (kept.has(inventorySha256)) continue;
+          // The selection no longer names these files, so a failed delete only leaves them behind.
+          yield* fs
+            .remove(path.join(root, "installed", inventorySha256), { recursive: true, force: true })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not delete uninstalled provider files", { cause }),
+              ),
+            );
+        }
+        return remaining && describe(remaining, restorable !== undefined);
+      }),
+    );
+  }, Effect.provide(context));
+
   const status = Effect.fn("ProviderPluginInstaller.status")(function* () {
     const activation = yield* readProviderActivation(root);
     return (
@@ -256,7 +411,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
             problem: `Unknown provider plugin '${pluginId}'.`,
           });
         if (selected.every((plugin) => plugin.enabled === enabled)) {
-          if (enabled) yield* requireComplete(current);
+          if (enabled) yield* requireComplete(current, pluginId);
           return describe(current, activation.previous !== undefined);
         }
         let local = current.local?.pointer;
@@ -284,7 +439,7 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
                   matches(remote) ? { ...remote, enabled } : remote,
                 ),
               };
-        if (enabled) return yield* replaceWith(pointer, activation);
+        if (enabled) return yield* replaceWith(pointer, activation, pluginId);
         const disabled = yield* inspect(pointer);
         yield* activate(pointer, current.pointer);
         return describe(disabled, true);
@@ -327,7 +482,17 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     };
   });
 
-  return ProviderPluginInstaller.of({ install, add, status, enable, disable, rollback, manage });
+  return ProviderPluginInstaller.of({
+    install,
+    add,
+    addPinned,
+    uninstall,
+    status,
+    enable,
+    disable,
+    rollback,
+    manage,
+  });
 });
 
 export const layer = (stateDir: string) => Layer.effect(ProviderPluginInstaller, make(stateDir));
