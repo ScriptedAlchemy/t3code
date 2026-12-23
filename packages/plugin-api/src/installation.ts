@@ -1017,46 +1017,52 @@ const verifyCompanionInstallation = Effect.fn("FeatureInstallation.verifyInstall
 );
 
 /** The path of the saved pins. Refuses a link, because writing would replace its target. */
-export const featureCompanionPinsFile = Effect.fn("FeatureInstallation.companionPinsFile")(
-  function* (root: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const file = path.join(root, FEATURE_COMPANION_PINS);
-    const info = yield* fs.lstat(file).pipe(
-      Effect.catchIf(
-        (error) => error.reason._tag === "NotFound",
-        () => Effect.undefined,
-      ),
-    );
-    if (info !== undefined && info.type !== "File") {
-      return yield* new ProviderInstallationError({
-        problem: `${file} must be a regular file, not a link or directory. Remove it and try again.`,
-      });
-    }
-    return file;
-  },
-);
+const featureCompanionPinsFile = Effect.fn("FeatureInstallation.companionPinsFile")(function* (
+  root: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(root, FEATURE_COMPANION_PINS);
+  const info = yield* fs.lstat(file).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.undefined,
+    ),
+  );
+  if (info !== undefined && info.type !== "File") {
+    return yield* new ProviderInstallationError({
+      problem: `${file} must be a regular file, not a link or directory. Remove it and try again.`,
+    });
+  }
+  return { file, exists: info !== undefined };
+});
 
+/** Fails unless the pins are known. Treating unreadable ones as absent would hide approvals. */
 export const readFeatureCompanionPins = Effect.fn("FeatureInstallation.readCompanionPins")(
   function* (root: string) {
-    const file = yield* featureCompanionPinsFile(root);
-    const bytes = yield* readPluginFile(file, MAX_METADATA_BYTES).pipe(
-      Effect.catchIf(
-        (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
-        () => Effect.undefined,
+    const { file, exists } = yield* featureCompanionPinsFile(root);
+    if (!exists) return new Map<string, string>();
+    return yield* readPluginFile(file, MAX_METADATA_BYTES).pipe(
+      Effect.flatMap((bytes) =>
+        decodeMetadata("Invalid saved companion digests.", () =>
+          decodeCompanionPins(parseJson(bytes), strict),
+        ),
+      ),
+      Effect.map(({ companions }) => new Map(Object.entries(companions))),
+      Effect.mapError(
+        (cause) =>
+          new ProviderInstallationError({
+            problem: `Cannot read the saved companion approvals in ${file}. Move or delete that file and try again. Every feature's companion must then be set up again.`,
+            cause,
+          }),
       ),
     );
-    if (bytes === undefined) return new Map<string, string>();
-    const { companions } = yield* decodeMetadata("The saved companion digests are damaged.", () =>
-      decodeCompanionPins(parseJson(bytes), strict),
-    );
-    return new Map(Object.entries(companions));
   },
   Effect.mapError((cause) =>
     isProviderInstallationError(cause)
       ? cause
       : new ProviderInstallationError({
-          problem: "Cannot read the saved companion digests.",
+          problem: "Cannot read the saved companion approvals.",
           cause,
         }),
   ),
@@ -1065,7 +1071,7 @@ export const readFeatureCompanionPins = Effect.fn("FeatureInstallation.readCompa
 /** Call only while holding the feature activation lock. */
 export const writeFeatureCompanionPins = Effect.fn("FeatureInstallation.writeCompanionPins")(
   function* (root: string, pins: ReadonlyMap<string, string>) {
-    const filePath = yield* featureCompanionPinsFile(root);
+    const { file: filePath } = yield* featureCompanionPinsFile(root);
     const contents = yield* encodeCompanionPins({
       format: 1,
       companions: Object.fromEntries(pins),

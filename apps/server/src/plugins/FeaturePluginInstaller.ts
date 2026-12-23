@@ -22,7 +22,6 @@ import {
   encodeFeatureActivation,
   featureInstallationRoot,
   type FeatureCompanionUse,
-  featureCompanionPinsFile,
   featureInventoryName,
   readFeatureActivation,
   readFeatureCompanionPins,
@@ -423,13 +422,11 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       ),
     );
   });
-  // Approving a companion is such a permission. Unreadable pins approve nothing.
+  // Approving a companion is such a permission. Fails when it cannot tell whether one is saved.
   const forgetCompanionPins = Effect.fn("FeaturePluginInstaller.forgetCompanionPins")(function* (
     pluginIds: ReadonlySet<string>,
   ) {
-    const pins = yield* readFeatureCompanionPins(root).pipe(
-      Effect.orElseSucceed(() => new Map<string, string>()),
-    );
+    const pins = yield* readFeatureCompanionPins(root);
     const kept = new Map([...pins].filter(([pluginId]) => !pluginIds.has(pluginId)));
     if (kept.size < pins.size) yield* writeFeatureCompanionPins(root, kept);
   });
@@ -767,7 +764,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       "set up a companion for",
       Effect.gen(function* () {
         const activation = yield* readFeatureActivation(root);
-        const pinsFile = yield* featureCompanionPinsFile(root);
+        const pins = yield* readFeatureCompanionPins(root);
         // The same companion can also be an enabled feature whose damage makes the selection unreadable.
         const before = activation && (yield* Effect.option(inspect(activation.active)));
         if (!before || Option.isSome(before)) yield* requireCompanionUse(pluginId, before?.value);
@@ -779,21 +776,6 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             problem: `The feature requires the '${companionPluginId}' companion.`,
           });
         }
-        const pins = yield* readFeatureCompanionPins(root).pipe(
-          Effect.catch(() => {
-            const copy = pinsFile + ".unreadable";
-            return fs
-              .copyFile(pinsFile, copy)
-              .pipe(
-                Effect.andThen(
-                  Effect.logWarning(
-                    `The saved companion digests were unreadable. They are kept in ${copy}. Set up the companion of every other feature again.`,
-                  ),
-                ),
-                Effect.as(new Map<string, string>()),
-              );
-          }),
-        );
         yield* writeFeatureCompanionPins(root, new Map(pins).set(pluginId, pin));
         return yield* report(current!, activation!.previous !== undefined);
       }),
@@ -955,8 +937,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           restorable !== undefined &&
           canonicalizeJson(active) !== canonicalizeJson(restorable);
         const remaining = active && (yield* inspect(active));
-        const saved = yield* Effect.option(readFeatureCompanionPins(root));
-        const pins = new Map(Option.getOrElse(saved, () => new Map<string, string>()));
+        const pins = new Map(yield* readFeatureCompanionPins(root));
         const forgotten = pins.get(pluginId);
         pins.delete(pluginId);
         if (forgotten !== undefined) {
@@ -970,8 +951,8 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         }
         yield* select(remaining, active, canRollback ? restorable : undefined, current);
         for (const [pin, inventorySha256] of removed) {
-          // Another feature runs these files, or its saved digest cannot be read to tell.
-          if (Option.isNone(saved) || retained.has(pin) || retained.has(inventorySha256)) continue;
+          // Another feature still runs these files.
+          if (retained.has(pin) || retained.has(inventorySha256)) continue;
           // The selection no longer names these files, so a failed delete only leaves them behind.
           yield* discard(pin, inventorySha256).pipe(
             Effect.catch((cause) =>

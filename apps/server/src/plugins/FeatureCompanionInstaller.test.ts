@@ -300,21 +300,27 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         yield* service.useCompanion(pluginId, source, companion.pin);
         expect(yield* companions).toEqual(ready);
         const pins = path.join(root, "companions.json");
+        const saved = yield* fs.readFileString(pins);
+        const target = path.join(source, "unrelated.json");
+        const refusesEveryChange = Effect.fnUntraced(function* (problem: RegExp) {
+          const selection = yield* fs.readFileString(activation);
+          for (const change of [
+            service.useCompanion(pluginId, source, companion.pin),
+            service.forgetCompanion(pluginId),
+            service.uninstall(pluginId),
+          ]) {
+            expect((yield* Effect.flip(change)).message).toMatch(problem);
+          }
+          expect(yield* fs.readFileString(activation)).toBe(selection);
+        });
         yield* fs.writeFileString(pins, "{");
         expect(yield* companions).toMatchObject([{ state: "invalid" }]);
-        yield* service.useCompanion(pluginId, source, companion.pin);
-        expect(yield* companions).toEqual(ready);
-        expect(yield* fs.readFileString(pins + ".unreadable")).toBe("{");
-        const target = path.join(source, "unrelated.json");
+        yield* refusesEveryChange(/companions\.json\. Move or delete that file/);
+        expect(yield* fs.readFileString(pins)).toBe("{");
+        yield* fs.writeFileString(pins, saved);
         yield* fs.rename(pins, target);
         yield* fs.symlink(target, pins);
-        const saved = yield* fs.readFileString(target);
-        for (const change of [
-          service.useCompanion(pluginId, source, companion.pin),
-          service.forgetCompanion(pluginId),
-        ]) {
-          expect((yield* Effect.flip(change)).message).toMatch(/must be a regular file/);
-        }
+        yield* refusesEveryChange(/must be a regular file/);
         expect(yield* fs.readFileString(target)).toBe(saved);
         yield* fs.remove(pins);
         yield* fs.rename(target, pins);
