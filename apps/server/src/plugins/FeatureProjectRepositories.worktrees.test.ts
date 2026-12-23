@@ -2168,3 +2168,46 @@ it.live("review553r2: a thread's workspace grant does not prove every project re
     expect(calls).toBeLessThanOrEqual(4);
   }).pipe(Effect.provide(testLayer)),
 );
+
+// Review 553 r2: no test covered the retry rule. A present project folder whose Git proof timed
+// out must fail the projectFolder inventory, so the worker retries instead of starting empty.
+// A missing folder still starts a worker with no repositories.
+it.live("review553r2: a timed-out proof of the project folder fails the scoped inventory", () =>
+  Effect.gen(function* () {
+    const { at, fs, root } = yield* fixture;
+    const project = yield* makeProject(root);
+    const vcs = yield* VcsProcess.VcsProcess;
+    let slow = true;
+    const scoped = yield* FeatureProjectRepositories.FeatureProjectRepositories.pipe(
+      Effect.provide(
+        Layer.fresh(FeatureProjectRepositories.layer).pipe(
+          Layer.provide(
+            Layer.succeed(
+              VcsProcess.VcsProcess,
+              VcsProcess.VcsProcess.of({
+                run: (input) =>
+                  slow && input.operation === "CheckoutOwnership.resolveCheckout"
+                    ? Effect.fail(
+                        new VcsProcessTimeoutError({
+                          cwd: input.cwd,
+                          operation: input.operation,
+                          command: "git",
+                          timeoutMs: 5_000,
+                        }),
+                      )
+                    : vcs.run(input),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(yield* Effect.isFailure(scoped.projectInventory(project, true))).toBe(true);
+    slow = false;
+    expect((yield* scoped.projectInventory(project, true)).repositories).toMatchObject([
+      { root },
+    ]);
+    yield* fs.rename(root, at("gone"));
+    expect((yield* scoped.projectInventory(project, true)).repositories).toEqual([]);
+  }).pipe(Effect.provide(testLayer)),
+);
