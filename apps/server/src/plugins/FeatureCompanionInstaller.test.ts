@@ -169,6 +169,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             lockSha256: editor.pin,
           });
           expect(yield* service.rollback()).toEqual(upgraded);
+          yield* service.disable("example/editor");
+          expect((yield* service.enableInstalled("example/editor")).selectedEditor).toBe(id);
         }).pipe(Effect.scoped),
     );
 

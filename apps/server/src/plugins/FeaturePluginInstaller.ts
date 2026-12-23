@@ -112,10 +112,15 @@ function peekabooState(selection: Verified | undefined) {
     : "ready";
 }
 
+/** The chosen editor, also while its plugin is off and the built-in editor is used. */
+const savedEditor = ({ pointer }: Pick<Verified, "pointer">) =>
+  pointer.format === 2 ? pointer.selectedEditor : undefined;
+
 const describe = (verified: Verified, canRollback: boolean) => ({
   canRollback,
   lockSha256: verified.entries.length === 1 ? verified.entries[0]!.lockSha256 : undefined,
   selectedEditor: verified.installation.selection.selectedEditor,
+  savedEditor: savedEditor(verified),
   plugins: Arr.zipWith(
     verified.installation.selection.plugins,
     verified.entries,
@@ -164,7 +169,7 @@ function withFeature(
   } else {
     entries[index] = entry;
   }
-  return selectionPointer(entries, current.installation.selection.selectedEditor);
+  return selectionPointer(entries, savedEditor(current));
 }
 
 export class FeaturePluginInstaller extends Context.Service<
@@ -558,10 +563,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
         : yield* inspect(pointer);
     yield* requireActivatable(installed, current, changed);
     if (!unchanged) {
-      const selected = selectionPointer(
-        installed.entries,
-        installed.installation.selection.selectedEditor,
-      );
+      const selected = selectionPointer(installed.entries, savedEditor(installed));
       yield* select(installed, selected, previous, before, { changesSource });
     }
     return describe(installed, previous !== undefined);
@@ -722,14 +724,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           if (enabled) yield* requireActivatable(current, current, pluginId);
           return describe(current, activation.previous !== undefined);
         }
-        const editor = current.pointer.format === 2 ? current.pointer.selectedEditor : undefined;
-        const owner = editor?.slice(0, editor.lastIndexOf("/"));
-        const changed = yield* inspect(
-          selectionPointer(
-            entries,
-            enabled || (pluginId && pluginId !== owner) ? editor : undefined,
-          ),
-        );
+        const changed = yield* inspect(selectionPointer(entries, savedEditor(current)));
         if (enabled) yield* requireActivatable(changed, current, pluginId);
         yield* select(changed, changed.pointer, current.pointer, current);
         return describe(changed, true);
@@ -772,8 +767,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
             return false;
           });
           if (kept.length === 0) return undefined;
-          const editor =
-            selection.pointer.format === 2 ? selection.pointer.selectedEditor : undefined;
+          const editor = savedEditor(selection);
           const owner = editor?.slice(0, editor.lastIndexOf("/"));
           return selectionPointer(kept, owner === pluginId ? undefined : editor);
         };
@@ -811,7 +805,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
           });
         }
         const current = yield* inspect(activation.active);
-        const selected = current.pointer.format === 2 ? current.pointer.selectedEditor : undefined;
+        const selected = savedEditor(current);
         if (selected === id && current.installation.selection.selectedEditor === id) {
           return describe(current, activation.previous !== undefined);
         }
