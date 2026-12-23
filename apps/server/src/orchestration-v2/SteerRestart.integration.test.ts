@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
   MessageId,
   type ModelSelection,
   ProjectId,
@@ -21,6 +22,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -242,4 +244,139 @@ it.live.each([
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// The previous version recorded a new steer as `completed` and left the outbox
+// effect to send it. An upgrade restart while that effect still waits must not drop it unseen.
+it.live.each([
+  { when: "had not sent", handedOver: false },
+  { when: "was still handing over", handedOver: true },
+] as const)(
+  "an upgrade restart neither loses nor repeats a steer an older server $when",
+  ({ handedOver }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const database = SqlitePersistence.layerFromPath(
+        `${yield* fileSystem.makeTempDirectoryScoped()}/state.sqlite`,
+      ).pipe(Layer.provide(NodeServices.layer), Layer.orDie);
+      const started: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
+      const steers: Array<ProviderAdapter.ProviderAdapterSteerInput> = [];
+      const handingOver = yield* Deferred.make<void>();
+      const provider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: (input) => Effect.sync(() => void started.push(input)),
+        leavesSteersUnread: true,
+        onSteer: (input) =>
+          Effect.sync(() => void steers.push(input)).pipe(
+            Effect.andThen(
+              handedOver
+                ? Deferred.succeed(handingOver, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+            ),
+          ),
+      });
+      const server = <A, E>(
+        use: Effect.Effect<
+          A,
+          E,
+          Layer.Success<ReturnType<typeof ProviderReplayHarness.layerWithRegistry>>
+        >,
+      ) =>
+        use.pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry({ name: "steer-upgrade" }, provider.layer, {
+              databaseLayer: database,
+              runEffectWorker: false,
+            }),
+          ),
+        );
+      yield* server(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create"),
+            threadId,
+            projectId: ProjectId.make("steer-upgrade"),
+            title: "Steer upgrade",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const running = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* send("first", "start_immediately");
+          yield* worker.drain();
+          yield* Fiber.join(running);
+          yield* send("steer", "steer_active");
+          if (handedOver) {
+            // The old worker is cut while the provider call is open; its effect stays running.
+            const delivery = yield* worker.drain().pipe(Effect.forkChild);
+            yield* Deferred.await(handingOver);
+            yield* Fiber.interrupt(delivery);
+          }
+          // Rewrite the item the way the previous version stored it: completed at creation,
+          // with no durable permission to send.
+          const item = (yield* orchestrator.getThreadProjection(threadId)).turnItems.find(
+            (candidate) =>
+              candidate.type === "user_message" && candidate.messageId === "message:steer",
+          );
+          assert(item?.type === "user_message" && item.runId !== null);
+          const { steerUnsent: _, ...legacy } = item;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("event:legacy-steer"),
+                type: "turn-item.updated",
+                threadId,
+                runId: item.runId,
+                occurredAt: item.updatedAt,
+                payload: { ...legacy, status: "completed", completedAt: item.startedAt },
+              },
+            ],
+          });
+        }),
+      );
+      yield* server(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+          yield* recovery.recover;
+          yield* orchestrator.recoverDelegatedTasks;
+          yield* orchestrator.resumeQueuedRuns;
+          yield* worker.drain();
+          const { runs, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+          const queued = runs.filter((run) => run.userMessageId === "message:steer").length;
+          const notices = turnItems.filter(
+            (candidate) =>
+              candidate.type === "system_notice" &&
+              candidate.title === "Steer delivery not confirmed",
+          ).length;
+          const outcome = { steers: steers.length, queued, notices };
+          // Either sent exactly once in total, or held to be sent, or the agent may have it and
+          // the user is told so exactly once.
+          assert.deepEqual(
+            outcome,
+            handedOver
+              ? { steers: 1, queued: 0, notices: 1 }
+              : outcome.steers === 1
+                ? { steers: 1, queued: 0, notices: 0 }
+                : { steers: 0, queued: 1, notices: 0 },
+          );
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
