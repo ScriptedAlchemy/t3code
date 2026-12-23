@@ -772,13 +772,14 @@ export const sameRunRequest = (
   );
 };
 
-/** The run a stored interrupt, stop or queue removal reached. */
-const interruptedRunId = (storedEvents: StoredEvents) =>
+/** The thread's run that a stored interrupt or queue removal reached, not a child's in its commit. */
+const interruptedRunId = (threadId: ThreadId, storedEvents: StoredEvents) =>
   storedEvents.find(
     ({ event }) =>
-      (event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request") ||
-      (event.type === "run.updated" &&
-        (event.payload.status === "interrupted" || event.payload.status === "cancelled")),
+      event.threadId === threadId &&
+      ((event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request") ||
+        (event.type === "run.updated" &&
+          (event.payload.status === "interrupted" || event.payload.status === "cancelled"))),
   )?.event.runId;
 
 const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
@@ -1865,7 +1866,7 @@ const make = Effect.gen(function* () {
     requested: OrchestrationV2Run,
   ) {
     if (dispatched.replayed !== true) return requested;
-    const reachedId = interruptedRunId(dispatched.storedEvents);
+    const reachedId = interruptedRunId(input.threadId, dispatched.storedEvents);
     const reached = runs.find((run) => run.id === reachedId);
     if (
       reached !== undefined &&

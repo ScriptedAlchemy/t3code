@@ -667,6 +667,50 @@ describe("a request key for a message that joins another run", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect.each([
+    ["busy", {}],
+    ["busy", { stop: true }],
+    ["idle", { stop: true }],
+  ] as const)(
+    "on a %s thread with a running child, interrupt %j never names the child's run",
+    ([parent, args]) =>
+      Effect.gen(function* () {
+        const { orchestrator, call, userSend } = yield* setup();
+        const sink = yield* EventSink.EventSinkV2;
+        const task = yield* call("delegate_task", { task: "One", clientRequestId: "one" }, agent);
+        accepted(task);
+        const run = (yield* orchestrator.getThreadProjection(callerId)).runs[0]!;
+        const now = yield* DateTime.now;
+        if (parent === "idle")
+          yield* sink.write({
+            events: [
+              {
+                type: "run.updated",
+                id: EventId.make("caller-ended"),
+                threadId: callerId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        const interrupt = call("t3_thread_interrupt", { threadId: callerId, ...args });
+        const first = yield* interrupt;
+        accepted(first);
+        assert.deepInclude(
+          first.value,
+          parent === "idle"
+            ? { runId: null, status: "no_active_run" }
+            : { runId: run.id, status: "interrupt_requested" },
+        );
+        // A run started since must not change whose run the retry names.
+        if (parent === "busy") yield* userSend("Again", { to: callerId });
+        const again = yield* interrupt;
+        accepted(again);
+        assert.deepEqual(again.value, first.value);
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("the key that cancelled a queued run never answers for the active one", () =>
     Effect.gen(function* () {
       const { call, userSend, state } = yield* setup();

@@ -3855,7 +3855,6 @@ const make = Effect.gen(function* () {
         // A repeat stops nothing new in the child. A run started or queued since, such as a
         // follow-up, was never reached, and neither it nor its own tasks may be touched for this key.
         const reachedTask = Effect.gen(function* () {
-          if (!repeated) return true;
           const child = yield* threadManagement.getThreadRecords(
             childThreadId,
             ["runs", "messages"],
@@ -3881,7 +3880,7 @@ const make = Effect.gen(function* () {
           );
           return turnItems.length > 0;
         }).pipe(Effect.mapError(threadManagementFailure));
-        if (!(yield* reachedTask)) return yield* requestKeyReused(commandId, "unknown");
+        if (repeated && !(yield* reachedTask)) return yield* requestKeyReused(commandId, "unknown");
         yield* threadManagement
           .cancelDelegatedTask({
             parentThreadId: scope.thread.threadId,
@@ -3903,11 +3902,6 @@ const make = Effect.gen(function* () {
                 `Unable to stop delegated task ${input.taskId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
               ),
             ),
-          );
-        if (!(yield* reachedTask))
-          return yield* failure(
-            "task_not_cancellable",
-            `A run started in task ${input.taskId} while it was being cancelled, and may still be running. Check with task_status, then cancel it with a new clientRequestId.`,
           );
       });
       // Checked above; a user raising one of these threads meanwhile is
@@ -4680,10 +4674,12 @@ const make = Effect.gen(function* () {
         const stoppedRunId = (events: ReadonlyArray<OrchestrationV2StoredEvent>) =>
           events.find(
             ({ event }) =>
-              (event.type === "run.updated" && event.payload.status === "interrupted") ||
-              (event.type === "turn-item.updated" &&
-                event.payload.type === "run_interrupt_request" &&
-                event.payload.providerTurnId !== null),
+              // One commit also stops the thread's delegated children.
+              event.threadId === input.threadId &&
+              ((event.type === "run.updated" && event.payload.status === "interrupted") ||
+                (event.type === "turn-item.updated" &&
+                  event.payload.type === "run_interrupt_request" &&
+                  event.payload.providerTurnId !== null)),
           )?.event.runId;
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
         const stopped = yield* Effect.gen(function* () {
