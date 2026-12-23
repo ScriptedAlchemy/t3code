@@ -80,7 +80,7 @@ interface Installed {
   readonly url: string | undefined;
   readonly provider: ProviderPluginRelease | undefined;
   /** The plugin API and Effect versions the release was built for. */
-  readonly builtFor: string;
+  readonly builtFor: BuiltFor;
   readonly editors: ReadonlyArray<string>;
 }
 
@@ -106,10 +106,14 @@ function selectionKey(
   return canonicalizeJson(pin);
 }
 
-const builtFor = (release: {
+interface BuiltFor {
   readonly hostApiVersion: string;
+  /** A release without its own server code can leave this out. A registry names it anyway. */
   readonly effectVersion?: string | undefined;
-}) => `${release.hostApiVersion} ${release.effectVersion}`;
+}
+const sameBuildTarget = (listing: BuiltFor, installed: BuiltFor) =>
+  listing.hostApiVersion === installed.hostApiVersion &&
+  (installed.effectVersion === undefined || listing.effectVersion === installed.effectVersion);
 
 const incompatible = (release: ProviderPluginRelease) => {
   try {
@@ -229,7 +233,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             : undefined,
           url: provider!.remotes.find(({ pluginId }) => pluginId === release.pluginId)?.source,
           provider: release,
-          builtFor: builtFor(release),
+          builtFor: release,
           editors: [],
         };
       }),
@@ -248,7 +252,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           artifact: lockSha256,
           url: undefined,
           provider: undefined,
-          builtFor: builtFor(release),
+          builtFor: release,
           editors:
             unavailable === undefined
               ? (release.contributions ?? [])
@@ -347,7 +351,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
         !listing || listing.sha256 === digest
           ? ("none" as const)
           : // The same release rebuilt for another T3 Code version is an update, not tampering.
-            listing.releaseId === plugin.releaseId && builtFor(listing) === plugin.builtFor
+            listing.releaseId === plugin.releaseId && sameBuildTarget(listing, plugin.builtFor)
             ? ("digest-changed" as const)
             : listing.problem === undefined
               ? ("available" as const)
