@@ -79,11 +79,10 @@ describe("what a page does with a draft", () => {
     shown: ShownDraft<string>,
     content: string | undefined,
     visible: ReadonlyArray<DraftVersion<string>>,
-    isBeingSent = false,
   ) => {
     // An upload that finished adds "+" and is nothing the user wrote.
     const written = (text: string | undefined) => (text ?? "").replace("+", "");
-    const next = nextStep({ shown, content, visible, isBeingSent, written });
+    const next = nextStep({ shown, content, visible, written });
     return next.type === "show" ? `show ${next.version?.id ?? "nothing"}` : next.type;
   };
   const mine = { id: "v1", content: "text" };
@@ -105,8 +104,6 @@ describe("what a page does with a draft", () => {
     ],
     ["shows the newest in an unused composer", [{ id: null }, undefined, [v1]], "show v1"],
     ["stays empty after a send", [{ id: null, emptiedAt: 1 }, undefined, [v1]], "none"],
-    ["marks its own text as being sent", [mine, "text", [v1], true], "save"],
-    ["keeps it until it was sent", [{ ...mine, sending: true }, "text", [v1], true], "none"],
   ])("%s", (_name, input, expected) => {
     expect(step(...input)).toBe(expected);
   });

@@ -601,6 +601,7 @@ function makeLocalCommandHarness(input: {
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly recreatedBeforeDispatch?: boolean;
   readonly previousNativeSession?: boolean;
+  readonly providerCanRollbackConversation?: boolean;
   readonly pendingBackgroundWork?: boolean;
   readonly previousMessages?: ReadonlyArray<string>;
   readonly createdBy?: "agent" | "system";
@@ -1256,6 +1257,12 @@ function makeLocalCommandHarness(input: {
     model: null,
     capabilities: {
       ...CodexProviderCapabilities,
+      checkpointing: {
+        ...CodexProviderCapabilities.checkpointing,
+        providerCanRollbackConversation:
+          input.providerCanRollbackConversation ??
+          CodexProviderCapabilities.checkpointing.providerCanRollbackConversation,
+      },
       threads: {
         ...CodexProviderCapabilities.threads,
         canForkWhileSourceRunning:
@@ -1311,6 +1318,7 @@ function makeLocalCommandHarness(input: {
       : (input: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
+  const readyCompaction = vi.fn(() => Effect.undefined);
   const open = vi.fn(() =>
     input.sideChat !== undefined
       ? Effect.succeed(sideChatSession as never)
@@ -1342,6 +1350,7 @@ function makeLocalCommandHarness(input: {
                       ? {}
                       : { supportsT3Tools: input.supportsT3Tools }),
                     startTurn: nativeStart,
+                    applyPreparedCompaction: () => Effect.die("No prepared copy"),
                     hasPendingBackgroundWork: Effect.succeed(input.pendingBackgroundWork ?? false),
                     getModelContextWindow: () => input.modelContextWindow,
                     ensureThread: () =>
@@ -1546,7 +1555,9 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
     Layer.provide(Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeedNone })),
-    Layer.provide(BackgroundCompactionService.layer),
+    Layer.provide(
+      Layer.mock(BackgroundCompactionService.BackgroundCompactions)({ ready: readyCompaction }),
+    ),
     Layer.provide(
       input.pstack ? Layer.succeed(PstackPack.PstackPack, input.pstack) : disabledLayer,
     ),
@@ -1740,6 +1751,7 @@ function makeLocalCommandHarness(input: {
   return {
     layer,
     interruptRun,
+    readyCompaction,
     settledRuns,
     getThreadRecords,
     getTurnStartContext,
@@ -3611,6 +3623,52 @@ effectIt.effect.each(["not_loaded"] as const)(
     }),
 );
 
+effectIt.effect("keeps the stored native history marker when signing out", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "/logout", previousNativeSession: true });
+    const initial = harness.projection();
+    const targetId = ProviderThreadId.make("new-provider-thread");
+    const oldMarker = { origin: "source-session", replacing: "source-session" };
+    const storedMarker = { origin: "source-session" };
+    harness.setProjection({
+      ...initial,
+      providerThreads: initial.providerThreads.map((thread) =>
+        thread.id === targetId
+          ? {
+              ...thread,
+              nativeThreadRef: {
+                driver: thread.driver,
+                nativeId: "replacement-session",
+                strength: "strong" as const,
+              },
+              nativeHistory: oldMarker,
+            }
+          : thread,
+      ),
+    });
+    // Another write commits the replacement while sign-out is being handled.
+    harness.tryHandlePromptCommand.mockImplementation(() => {
+      const current = harness.projection();
+      harness.setProjection({
+        ...current,
+        providerThreads: current.providerThreads.map((thread) =>
+          thread.id === targetId ? { ...thread, nativeHistory: storedMarker } : thread,
+        ),
+      });
+      return Effect.succeed(true);
+    });
+
+    yield* harness.start;
+
+    const row = harness.projection().providerThreads.find((thread) => thread.id === targetId);
+    expect(row?.nativeHistory).toEqual(storedMarker);
+    expect(
+      row?.nativeHistory?.replacing !== undefined &&
+        row.nativeHistory.replacing !== row.nativeThreadRef?.nativeId,
+    ).toBe(false);
+  }),
+);
+
 effectIt.effect.each([
   { name: "an agent", createdBy: "agent" as const },
   // A scheduled delivery keeps its task author's createdBy.
@@ -4142,7 +4200,10 @@ const pluginContextHarness = (coordinator: ReturnType<typeof fakeContextCoordina
 
 const transitionHarness = (
   pendingBackgroundWork = false,
-  options: { readonly ensureThreadFailure?: unknown } = {},
+  options: {
+    readonly ensureThreadFailure?: unknown;
+    readonly providerCanRollbackConversation?: boolean;
+  } = {},
 ) => {
   let current = true;
   const checks: Array<number | undefined> = [];
@@ -4294,11 +4355,12 @@ const expectCanonicalReplacementStart = (harness: ReturnType<typeof transitionHa
       expect(prompt.split(text)).toHaveLength(2);
     expect(JSON.stringify(harness.events)).not.toContain("PRIVATE_TRANSITION_SUMMARY");
     const handoffs = harness.projection().contextHandoffs;
-    for (const handoff of handoffs)
-      expect(handoff.delivery).toMatchObject({
-        status: "inline",
-        nativeThreadId: "replacement-native",
-      });
+    const ready = handoffs.filter((entry) => entry.status === "ready");
+    expect(ready).toHaveLength(1);
+    expect(ready[0]!.delivery).toMatchObject({
+      status: "inline",
+      nativeThreadId: "replacement-native",
+    });
     return handoffs;
   });
 
@@ -4368,7 +4430,9 @@ effectIt.effect(
 
       yield* harness.start;
       const handoffs = yield* expectCanonicalReplacementStart(harness);
-      expect(handoffs.map((handoff) => handoff.id)).toContain(abandoned.contextHandoffs[0]!.id);
+      expect(
+        handoffs.find((handoff) => handoff.id === abandoned.contextHandoffs[0]!.id)?.status,
+      ).toBe("superseded");
       expect(
         harness.nativeStart.mock.calls[0]![0].message.text.split("UNANSWERED_USER_TEXT"),
       ).toHaveLength(2);
@@ -4397,9 +4461,211 @@ effectIt.effect("resumes a native session marked broken without an abandonment s
   }),
 );
 
+effectIt.effect(
+  "keeps a continued conversation after a live native ID change without rollback support",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+        providerCanRollbackConversation: false,
+      });
+      const projection = harness.projection();
+      harness.setProjection({
+        ...projection,
+        attempts: projection.attempts.map((attempt) =>
+          attempt.providerTurnId === null && attempt.startedAt !== null
+            ? { ...attempt, nativeThreadId: "before-copy" }
+            : attempt,
+        ),
+        providerThreads: projection.providerThreads.map((thread) => ({
+          ...thread,
+          nativeHistory: { origin: "before-copy" },
+        })),
+      });
+      yield* harness.start;
+      expect(harness.startRootRun).toHaveBeenCalledOnce();
+      expect(harness.prepareProviderHandoff).not.toHaveBeenCalled();
+    }),
+);
+
+const waitingRecovery = Effect.fnUntraced(function* (providerCanRollbackConversation = true) {
+  const harness = transitionHarness(false, {
+    ensureThreadFailure: "initialize timed out",
+    providerCanRollbackConversation,
+  });
+  canonicalRecoveryHistory(harness);
+  const abandoned = yield* abandonWithoutReplacement(harness);
+  const legacyTransfer = (handoff: OrchestrationV2ContextHandoff) => ({
+    ...abandoned.contextTransfers[0]!,
+    id: handoff.transferId!,
+    sourcePoint: { threadId: abandoned.thread.id },
+    resolution: { strategy: "portable_context" as const, contextHandoffId: handoff.id },
+  });
+  return { harness, abandoned, legacyTransfer };
+});
+
+effectIt.effect.each(["dispatch", "older recovery"] as const)(
+  "ignores an open legacy %s summary when deciding whether to resume",
+  (kind) =>
+    Effect.gen(function* () {
+      const { harness, abandoned, legacyTransfer } = yield* waitingRecovery();
+      const thread = abandoned.providerThreads[0]!;
+      const handoff = abandoned.contextHandoffs[0]!;
+      const newer = {
+        ...handoff,
+        id: ContextHandoffId.make("newer"),
+        transferId: ContextTransferId.make("newer"),
+        delivery: {
+          status: "inline" as const,
+          nativeThreadId: thread.nativeThreadRef!.nativeId!,
+          itemIds: [],
+        },
+      };
+      const contextHandoffs = kind === "dispatch" ? [handoff] : [handoff, newer];
+      harness.setProjection({
+        ...abandoned,
+        providerThreads: [kind === "dispatch" ? { ...thread, handoffIds: [handoff.id] } : thread],
+        contextHandoffs,
+        contextTransfers: contextHandoffs.map(legacyTransfer),
+      });
+      yield* harness.start;
+      const start = harness.startRootRun.mock.calls[0]![0];
+      expect(start.providerThread.nativeThreadRef?.nativeId).toBe(thread.nativeThreadRef!.nativeId);
+    }),
+);
+
+effectIt.effect.each(["shared", "separate"] as const)(
+  "checks uncertain delivery across accounts with %s native history",
+  (key) =>
+    Effect.gen(function* () {
+      const { harness, abandoned } = yield* waitingRecovery();
+      const current = abandoned.providerThreads[0]!;
+      const other = {
+        ...current,
+        id: ProviderThreadId.make("other-account"),
+        providerInstanceId: ProviderInstanceId.make("other-account"),
+        nativeMetadata: { continuationKey: key },
+      };
+      harness.setProjection({
+        ...abandoned,
+        providerThreads: [{ ...current, nativeMetadata: { continuationKey: "shared" } }, other],
+        contextHandoffs: abandoned.contextHandoffs.map((handoff) => ({
+          ...handoff,
+          fromProviderThreadIds: [other.id],
+          toProviderThreadId: other.id,
+          delivery: {
+            status: "pending" as const,
+            nativeThreadId: current.nativeThreadRef!.nativeId!,
+            itemIds: [],
+          },
+        })),
+      });
+      yield* harness.start;
+      const start = harness.startRootRun.mock.calls[0]![0];
+      expect(start.providerThread.nativeThreadRef?.nativeId).toBe(
+        key === "shared" ? "replacement-native" : current.nativeThreadRef!.nativeId,
+      );
+    }),
+);
+
+effectIt.effect.each(["status", "start"] as const)(
+  "refreshes the summary when only the previous run's %s changes",
+  (change) =>
+    Effect.gen(function* () {
+      const { harness, abandoned } = yield* waitingRecovery();
+      harness.setProjection({
+        ...abandoned,
+        runs: abandoned.runs.map((source) =>
+          source.ordinal !== 1
+            ? source
+            : change === "status"
+              ? { ...source, status: "failed" as const }
+              : { ...source, startedAt: source.completedAt },
+        ),
+      });
+      yield* harness.start;
+      expect(harness.prepareProviderHandoff).toHaveBeenCalledTimes(2);
+    }),
+);
+
+effectIt.effect.each(["attempt", "delivery"] as const)(
+  "does not inject a legacy reset's prefix in place after a recorded %s",
+  (record) =>
+    Effect.gen(function* () {
+      const { harness, abandoned } = yield* waitingRecovery(false);
+      const thread = abandoned.providerThreads[0]!;
+      const nativeThreadId = thread.nativeThreadRef!.nativeId!;
+      // Another account may already have used the reset session. Its contents
+      // are uncertain even though this row has no settled coverage.
+      const other = { ...thread, id: ProviderThreadId.make("other-account") };
+      harness.setProjection({
+        ...abandoned,
+        providerThreads: [{ ...thread, status: "idle", nativeHistory: null }, other],
+        attempts: abandoned.attempts.map((attempt) => ({
+          ...attempt,
+          nativeThreadId:
+            record === "attempt" && attempt.runId === abandoned.contextHandoffs[0]!.targetRunId
+              ? nativeThreadId
+              : "before-reset",
+        })),
+        contextHandoffs:
+          record === "attempt"
+            ? []
+            : abandoned.contextHandoffs.map((handoff) => ({
+                ...handoff,
+                fromProviderThreadIds: [other.id],
+                toProviderThreadId: other.id,
+                delivery: { status: "inline" as const, nativeThreadId, itemIds: [] },
+              })),
+      });
+      yield* harness.start;
+      const start = harness.startRootRun.mock.calls[0]![0];
+      expect(start.providerThread.nativeThreadRef?.nativeId).toBe("replacement-native");
+    }),
+);
+
+effectIt.effect("resumes a non-truncating replacement with the latest owed summary", () =>
+  Effect.gen(function* () {
+    const { harness, abandoned, legacyTransfer } = yield* waitingRecovery(false);
+    const thread = abandoned.providerThreads[0]!;
+    const handoff = abandoned.contextHandoffs[0]!;
+    const newer = {
+      ...handoff,
+      id: ContextHandoffId.make("newer"),
+      transferId: ContextTransferId.make("newer"),
+    };
+    // A legacy retry could leave multiple summaries pointing to the same active attempt.
+    harness.readyCompaction.mockClear();
+    harness.setProjection({
+      ...abandoned,
+      providerThreads: [{ ...thread, status: "idle", nativeHistory: null }],
+      attempts: abandoned.attempts.map((attempt) => ({
+        ...attempt,
+        nativeThreadId:
+          attempt.runId === handoff.targetRunId ? thread.nativeThreadRef!.nativeId! : "abandoned",
+      })),
+      contextHandoffs: [handoff, newer],
+      contextTransfers: [handoff, newer].map(legacyTransfer),
+    });
+    yield* harness.start;
+    expect(harness.readyCompaction).not.toHaveBeenCalled();
+    const start = harness.startRootRun.mock.calls[0]![0];
+    expect(start.providerThread.nativeThreadRef?.nativeId).toBe(thread.nativeThreadRef!.nativeId);
+    yield* dispatchKnowledge(start);
+    expect(
+      harness
+        .projection()
+        .contextHandoffs.filter((entry) => entry.delivery)
+        .map((entry) => entry.id),
+    ).toEqual([newer.id]);
+  }),
+);
+
 // Each case differs from an abandoned session in one way, so replacing it would drop a live conversation.
 effectIt.effect.each([
   "a healthy session whose summary still waits",
+  "a different native generation on the same provider row",
   "a broken session that already received its summary",
   "a broken session summarized from another thread",
   // Switching back with a merge-back pending summarizes every provider's runs.
@@ -4424,8 +4690,22 @@ effectIt.effect.each([
       ),
       providerThreads: abandoned.providerThreads.map((thread) =>
         reason === "a healthy session whose summary still waits"
-          ? { ...thread, status: "idle" as const }
+          ? { ...thread, nativeHistory: null, status: "idle" as const }
           : thread,
+      ),
+      contextTransfers: abandoned.contextTransfers.map((transfer) =>
+        reason === "a different native generation on the same provider row"
+          ? {
+              ...transfer,
+              sourcePoint: {
+                ...transfer.sourcePoint,
+                providerThreadRef: {
+                  ...abandoned.providerThreads[0]!.nativeThreadRef!,
+                  nativeId: "previous-generation",
+                },
+              },
+            }
+          : transfer,
       ),
       contextHandoffs: abandoned.contextHandoffs.map((handoff) => ({
         ...handoff,
@@ -4452,7 +4732,7 @@ effectIt.effect.each([
             }
           : {}),
         ...(reason === "a broken session whose summary was for another thread"
-          ? { toProviderThreadId: otherThreadId }
+          ? { fromProviderThreadIds: [otherThreadId], toProviderThreadId: otherThreadId }
           : {}),
       })),
     });
@@ -5786,3 +6066,69 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
     ),
   );
 });
+
+effectIt.effect("a started replacement closes every summary that was waiting for one", () =>
+  Effect.gen(function* () {
+    const harness = transitionHarness(false, { ensureThreadFailure: "initialize timed out" });
+    canonicalRecoveryHistory(harness);
+    const abandoned = yield* abandonWithoutReplacement(harness);
+    expect(abandoned.contextTransfers.map(({ status }) => status)).toEqual(["resolved_portable"]);
+    // A new message replaces the session, so this run stores a summary of its own.
+    const abandoningRunId = RunId.make("previous-failed-run");
+    harness.setProjection({
+      ...abandoned,
+      runs: abandoned.runs.map((source) =>
+        source.id === abandoningRunId ? { ...source, status: "failed" as const } : source,
+      ),
+      contextHandoffs: abandoned.contextHandoffs.map((handoff) => ({
+        ...handoff,
+        targetRunId: abandoningRunId,
+      })),
+    });
+
+    yield* harness.start;
+    const { providerThread } = harness.startRootRun.mock.calls[0]![0];
+    expect(providerThread.nativeThreadRef?.nativeId).toBe("replacement-native");
+    expect(harness.projection().contextTransfers.map(({ status }) => status)).toEqual([
+      "consumed",
+      "consumed",
+    ]);
+  }),
+);
+
+effectIt.effect("a message sent past a held run does not resume the session that run gave up", () =>
+  Effect.gen(function* () {
+    const harness = transitionHarness(false, { ensureThreadFailure: "initialize timed out" });
+    canonicalRecoveryHistory(harness);
+    const abandoned = yield* abandonWithoutReplacement(harness);
+    // A restart held the abandoning run, so its summary waits for that run and not for this one.
+    const heldRunId = RunId.make("held-run");
+    const { completedAt: _completedAt, ...previous } = abandoned.runs[0]!;
+    harness.setProjection({
+      ...abandoned,
+      runs: [
+        ...abandoned.runs,
+        {
+          ...previous,
+          id: heldRunId,
+          ordinal: abandoned.runs.length + 1,
+          status: "queued" as const,
+          startedAt: null,
+          completedAt: null,
+        },
+      ],
+      contextHandoffs: abandoned.contextHandoffs.map((handoff) => ({
+        ...handoff,
+        targetRunId: heldRunId,
+      })),
+    });
+
+    yield* harness.start;
+    const { providerThread } = harness.startRootRun.mock.calls[0]![0];
+    expect(providerThread.nativeThreadRef?.nativeId).toBe("replacement-native");
+    expect(harness.projection().contextTransfers.map(({ status }) => status)).toEqual([
+      "consumed",
+      "consumed",
+    ]);
+  }),
+);

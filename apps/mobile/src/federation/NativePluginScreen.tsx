@@ -23,7 +23,11 @@ import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
 import { EmptyState } from "../components/ui/EmptyState";
 import { useBarOverlap } from "../components/ui/useBarInset";
 import { createNativeComposerTokenInserter } from "./composerTokens";
-import { currentNativePluginRegistry, useNativePluginPages } from "./nativePlugins";
+import {
+  currentNativePluginRegistry,
+  currentNativePluginServices,
+  useNativePluginPages,
+} from "./nativePlugins";
 import { openNativePage } from "./navigation";
 import { createNativePageSession } from "./pageController";
 import { bindNativeServerRead } from "./serverReads";
@@ -138,6 +142,7 @@ function NativePageBody(props: {
         target,
         registry,
         bindServerRead: bindNativeServerRead,
+        services: { container: currentNativePluginServices, subscribeClose },
         composer,
         isCurrent: () => currentNativePluginRegistry() === registry,
         open: (next, route) => openNativePage(next, route, route.parameters),

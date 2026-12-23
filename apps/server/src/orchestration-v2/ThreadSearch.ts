@@ -567,6 +567,7 @@ export const messageHitsQuery = (
                   AND (
                     json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
                     OR json_extract(runs.payload_json, '$.startedAt') IS NOT NULL
+                    OR json_extract(runs.payload_json, '$.userMessageId') <> messages.message_id
                   )
               )
             )

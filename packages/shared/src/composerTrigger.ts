@@ -242,3 +242,18 @@ export function parseSideChatCommand(text: string): { prompt: string } | null {
   const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
   return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }
+
+/**
+ * Splits a message at its first line that starts with `/side` or `/btw` (after spaces or tabs).
+ * Everything from that line on is the question; the lines above, without the blank lines
+ * separating them, are the note. Returns null when no question line starts a line.
+ */
+export function splitSideQuestion(
+  text: string,
+): { readonly note: string; readonly question: string } | null {
+  const match = /^[ \t]*\/(?:side|btw)(?=\s|$)/im.exec(text);
+  if (!match) return null;
+  const lines = text.slice(0, match.index).split(/\r?\n/);
+  while (lines.length > 0 && (lines.at(-1) ?? "").trim() === "") lines.pop();
+  return { note: lines.join("\n"), question: text.slice(match.index) };
+}

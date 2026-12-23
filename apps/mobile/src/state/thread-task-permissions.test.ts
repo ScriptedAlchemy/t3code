@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   MessageId,
@@ -133,6 +134,7 @@ vi.mock("../lib/attachmentUpload", async () => {
 });
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
 vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
+  registerComposerAttachmentUnusedHandler: () => {},
   retainComposerAttachmentFileForPreview: (attachment: { readonly fileUri: string }) => {
     state.fileHolds.push(attachment.fileUri);
     return () => {
@@ -215,10 +217,18 @@ vi.mock("./composer-attachment-uploads", async () => {
     uploadComposerAttachmentShared: vi.fn(),
   };
 });
-vi.mock("./use-composer-drafts", async () => {
+vi.mock("./use-composer-drafts", async (importOriginal) => {
+  const {
+    composerDraftsAtom,
+    useComposerDraftSettings,
+    sideMessageRuntimeMode,
+    resolveComposerDraftSettings,
+  } = await importOriginal<typeof import("./use-composer-drafts")>();
   const { Atom } = await import("effect/reactivity");
   return {
-    composerDraftsAtom: Atom.make({}),
+    composerDraftsAtom,
+    sideMessageRuntimeMode,
+    resolveComposerDraftSettings,
     composerContextImportsAtom: Atom.make({}),
     getComposerDraftSnapshot: () => state.draft,
     isFreshSessionPending: () => state.freshPending,
@@ -234,9 +244,14 @@ vi.mock("./use-composer-drafts", async () => {
     appendComposerDraftAttachments: state.appendAttachments,
     appendComposerDraftText: vi.fn(),
     mergeComposerDraftContent: state.mergeDraft,
+    saveSideMessage: async () => {
+      state.clearDraft();
+      return true;
+    },
+    settleSentSideMessage: () => {},
     removeComposerDraftAttachment: vi.fn(),
     useComposerDraft: () => state.draft,
-    useComposerDraftSettings: () => state.draft,
+    useComposerDraftSettings,
     questionAttachmentDraftsAtom: () => Atom.make(state.questionDrafts),
   };
 });
@@ -282,6 +297,8 @@ beforeEach(() => {
     runtimeMode: undefined,
     interactionMode: undefined,
   };
+  appAtomRegistry.set(composerDraftsAtom, {});
+  state.thread.runtimeMode = "full-access";
   state.thread.interactionMode = "default";
   state.freshPending = false;
   state.questionDrafts = {};
@@ -311,6 +328,90 @@ beforeEach(() => {
 });
 
 describe("mobile task permissions", () => {
+  it.each([
+    ["full-access", "approval-required"],
+    ["approval-required", "full-access"],
+  ] as const)(
+    "sending a side question never answers a pending approval (thread %s, saved %s)",
+    async (threadMode, savedMode) => {
+      state.grantedEnvironments.add("secondary");
+      state.thread.runtimeMode = threadMode;
+      const modelSelection = {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.5",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      };
+      const text = "typed later\n\n/side q";
+      const side = {
+        commandId: CommandId.make("command"),
+        forkCommandId: CommandId.make("fork"),
+        targetThreadId: ThreadId.make("side"),
+        messageId: MessageId.make("user"),
+        status: "shown",
+        draft: {
+          text: "/side q",
+          attachments: [],
+          modelSelection,
+          runtimeMode: savedMode,
+          interactionMode: "plan",
+        },
+      } as const;
+      Object.assign(state.draft, { text, sentSideMessages: [side] });
+      appAtomRegistry.set(composerDraftsAtom, { "secondary:thread": state.draft });
+      const composer = useThreadComposerState(NO_SIDE_CHATS);
+      const shown = { modelSelection, interactionMode: "plan", runtimeMode: "approval-required" };
+      expect(composer).toMatchObject(shown);
+      const beforeDispatch = vi.fn(async () => true);
+      expect(await composer.onSendMessage(undefined, beforeDispatch)).toBeNull();
+      expect(beforeDispatch).not.toHaveBeenCalled();
+      expect(state.approve).not.toHaveBeenCalled();
+      expect(state.enqueue).not.toHaveBeenCalled();
+      expect(state.clearDraft).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the shown provider for the plan toggle and notices a permission-only return", () => {
+    const modelSelection = { instanceId: ProviderInstanceId.make("other"), model: "other" };
+    state.serverConfig = {
+      ...state.serverConfig,
+      providers: [
+        ...state.serverConfig!.providers,
+        {
+          instanceId: modelSelection.instanceId,
+          driver: "codex",
+          showInteractionModeToggle: false,
+          models: [],
+        },
+      ],
+    } as unknown as ServerConfig;
+    state.draft.modelSelection = modelSelection;
+    appAtomRegistry.set(composerDraftsAtom, { "secondary:thread": state.draft });
+    expect(useThreadComposerState(NO_SIDE_CHATS).runtimeMode).toBe("full-access");
+    const returned = {
+      ...state.draft,
+      modelSelection: undefined,
+      text: "/side q",
+      sentSideMessages: [
+        {
+          commandId: CommandId.make("command"),
+          forkCommandId: CommandId.make("fork"),
+          targetThreadId: ThreadId.make("side"),
+          messageId: MessageId.make("user"),
+          status: "shown",
+          draft: { ...state.draft, runtimeMode: "approval-required" },
+        },
+      ],
+    } as const;
+    state.draft = returned;
+    appAtomRegistry.set(composerDraftsAtom, { "secondary:thread": returned });
+    const composer = useThreadComposerState(NO_SIDE_CHATS);
+    expect(composer.runtimeMode).toBe("approval-required");
+    composer.onUpdateInteractionMode("plan");
+    expect(state.updateSettings).toHaveBeenCalledWith("secondary:thread", {
+      interactionMode: "default",
+    });
+  });
+
   it("consumes an approval reply without queueing a parent message", async () => {
     state.grantedEnvironments.add("secondary");
     const composer = useThreadComposerState(NO_SIDE_CHATS);
@@ -453,6 +554,7 @@ describe("mobile task permissions", () => {
       { environmentId: "secondary", threadId: "thread" },
       { text: "why does this fail?", attachments: [], titleSeed: "why does this fail?" },
       { runtimeMode: "approval-required", interactionMode: "default", modelSelection: selection },
+      expect.objectContaining({ sentBefore: false }),
     );
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).toHaveBeenCalled();
@@ -488,13 +590,12 @@ describe("mobile task permissions", () => {
         context: { version: 1, records: [{ ...imageRecord, attachmentId: "uploaded-shot" }] },
       }),
       expect.objectContaining({ interactionMode: "plan" }),
+      expect.anything(),
     );
     expect(state.clearDraft).toHaveBeenCalled();
     state.draft = { ...state.draft, context: undefined };
 
-    // A failed start restores the draft: text first, since the merge caps attachments, then
-    // the uncapped attachments. The local file stays on disk meanwhile, and no send runs from
-    // the half-restored draft.
+    // The local file stays on disk until a failed send has restored the draft.
     vi.clearAllMocks();
     let heldDuringStart: string[] = [];
     startSideChat.mockImplementationOnce(async () => {
@@ -505,17 +606,7 @@ describe("mobile task permissions", () => {
     const sent = { ...state.draft, attachments: [shot] };
     state.draft = sent;
     const restoring = useThreadComposerState({ startSideChat });
-    const restoreOrder: string[] = [];
-    state.mergeDraft.mockImplementationOnce(async (_key, content) => {
-      state.draft = { ...sent, text: "new text" };
-      await restoring.onSendMessage();
-      restoreOrder.push(`merge ${content.text}`);
-    });
-    state.appendAttachments.mockImplementationOnce((_key, attachments, options) =>
-      restoreOrder.push(`append ${attachments.length} restore=${options.restore}`),
-    );
     expect(await restoring.onSendMessage()).toBeNull();
-    expect(restoreOrder).toEqual(["merge /side what is this?", "append 1 restore=true"]);
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(heldDuringStart).toEqual(["file:///shot.png"]);
     expect(state.fileHolds).toEqual([]);
@@ -859,6 +950,7 @@ describe("mobile handoff preview and submission", () => {
       },
     } as unknown as ServerConfig;
     state.draft.modelSelection = selection;
+    appAtomRegistry.set(composerDraftsAtom, { "secondary:thread": state.draft });
     const source = v2Projection.thread.modelSelection;
     state.projection = {
       ...v2Projection,

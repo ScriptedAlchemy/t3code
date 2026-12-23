@@ -1,7 +1,9 @@
 import * as React from "react";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { defineFeatureService, implementFeatureService } from "./featureServices.ts";
 import { defineNativePlugin, type NativePlugin, type NativePluginPage } from "./native.ts";
 import { createNativePluginRegistry } from "./nativeRegistry.ts";
 import type {
@@ -112,6 +114,39 @@ describe("native page registry", () => {
     }
     expect(Component).not.toHaveBeenCalled();
     expect(decodeParameters).not.toHaveBeenCalled();
+  });
+
+  it("publishes a release only when its exported services match its declarations", () => {
+    const service = implementFeatureService({
+      localId: "notes",
+      definition: defineFeatureService({
+        id: "example/notes",
+        version: "1",
+        scope: "thread",
+        target: "native",
+        input: Schema.String,
+        output: Schema.String,
+        error: Schema.Never,
+      }),
+      acquire: Effect.succeed((input: string) => Effect.succeed(input)),
+    });
+    const selected = release({
+      format: 2,
+      pages: [],
+      providedServices: [{ localId: service.localId, token: service.token }],
+    });
+    const registry = createNativePluginRegistry(selection(selected), runtime);
+    for (const services of [[], [{ ...service, localId: "other" }], [service, service]]) {
+      expect(() => registry.register(selected, moduleFor(selected, { services }))).toThrow(
+        /service/,
+      );
+      expect(registry.isActive(selected.pluginId, selected.releaseId)).toBe(false);
+    }
+    expect(registry.register(selected, moduleFor(selected, { services: [service] }))).toMatchObject(
+      [{ localId: "notes" }],
+    );
+    expect(registry.isActive(selected.pluginId, selected.releaseId)).toBe(true);
+    registry.dispose();
   });
 
   it("revokes every page once on disposal and rejects a late loading result", () => {
