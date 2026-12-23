@@ -745,6 +745,50 @@ it.live("a thread moves without the messages it rolled back or never ran", () =>
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a move kept back by a held message says so", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      // A restart holds a message it caught before its turn started.
+      const [finished] = (yield* a.orchestrator.getThreadProjection(threadId)).runs;
+      const heldId = RunId.make("run:held");
+      yield* a.sink.write({
+        events: [
+          {
+            type: "run.created",
+            id: EventId.make("event:held"),
+            threadId,
+            runId: heldId,
+            occurredAt: finished!.requestedAt,
+            payload: {
+              ...finished!,
+              id: heldId,
+              ordinal: 2,
+              status: "queued",
+              queueHeld: true,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+            },
+          },
+        ],
+      });
+      const move = a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(yield* Effect.flip(move)).toMatchObject({
+        reason: "refused",
+        message:
+          "A message is still waiting in this thread's queue. Send or remove it, then move the thread.",
+      });
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a fork moves with the history it inherited, and a cleared thread without its past", () =>
   Effect.scoped(
     Effect.gen(function* () {

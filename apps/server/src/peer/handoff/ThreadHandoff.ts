@@ -1094,14 +1094,14 @@ const make = Effect.gen(function* () {
         projectHint,
       );
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
-      const busy = records.runs.some(
+      const inTurn = records.runs.some(
         (run) =>
           run.status === "running" ||
           run.status === "starting" ||
           run.status === "waiting" ||
-          run.status === "queued" ||
           run.status === "preparing",
       );
+      const busy = inTurn || records.runs.some((run) => run.status === "queued");
       const base = {
         handoffId,
         environmentId: input.environmentId,
@@ -1118,7 +1118,9 @@ const make = Effect.gen(function* () {
           if (request === undefined) {
             return yield* new ThreadHandoffError({
               reason: "refused",
-              message: "The thread is running a turn. Stop it, then move it.",
+              message: inTurn
+                ? "The thread is running a turn. Stop it, then move it."
+                : "A message is still waiting in this thread's queue. Send or remove it, then move the thread.",
             });
           }
           const pending: OrchestrationV2ThreadHandoff = {
