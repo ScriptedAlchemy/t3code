@@ -10,7 +10,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
-import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
+import * as ServerConfig from "../config.ts";
+import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PeekabooAccess from "./PeekabooAccess.ts";
 import { boot } from "./PeekabooAccess.testkit.ts";
 
@@ -242,7 +243,7 @@ it.layer(layer)("Peekaboo access", (it) => {
                   stopped.push(id);
                 }),
             },
-            installer: { manageCompanions: () => Effect.succeed(enabled) },
+            installer: { overridden: false, manageCompanions: () => Effect.succeed(enabled) },
           };
           yield* PeekabooAccess.manageCompanions(
             { action: "disable", pluginId: "t3/other" },
@@ -253,6 +254,10 @@ it.layer(layer)("Peekaboo access", (it) => {
             services,
           );
           yield* PeekabooAccess.manageCompanions({ action: "rollback" }, services);
+          yield* PeekabooAccess.manageCompanions(
+            { action: "uninstall", pluginId: PEEKABOO_PLUGIN_ID },
+            { ...services, installer: { ...services.installer, overridden: true } },
+          );
           expect(access.current()).toEqual(restricted);
           expect(stopped).toEqual([]);
           yield* PeekabooAccess.manageCompanions(
@@ -260,11 +265,10 @@ it.layer(layer)("Peekaboo access", (it) => {
             {
               ...services,
               installer: {
+                overridden: false,
                 // The installer revokes before it saves a selection without Peekaboo.
-                manageCompanions: (_input, revocation) =>
-                  (revocation?.peekaboo ?? Effect.void).pipe(
-                    Effect.as({ ...enabled, companions: [] }),
-                  ),
+                manageCompanions: (_input, revoke) =>
+                  (revoke ?? Effect.void).pipe(Effect.as({ ...enabled, companions: [] })),
               },
             },
           );
@@ -294,11 +298,29 @@ it.layer(layer)("Peekaboo access", (it) => {
               {
                 access,
                 previews: { endPlugin: () => Effect.void },
-                installer: { manageCompanions: () => Effect.succeed(result) },
+                installer: { overridden: false, manageCompanions: () => Effect.succeed(result) },
               },
             );
         expect((yield* boot(baseDir)).current()).toBeUndefined();
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops access the command line removed before the plugin starts again", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const access = yield* boot(baseDir);
+      const { stateDir } = yield* ServerConfig.ServerConfig.pipe(
+        Effect.provide(ServerConfig.layerTest(baseDir, baseDir)),
+      );
+      yield* access.enable((yield* access.executionHost)!, Effect.void);
+      yield* access.revokeIfForgotten(Effect.void);
+      expect(access.current()?.level).toBe("full");
+      yield* fs.remove(stateDir + "/" + PEEKABOO_ACCESS_FILE);
+      yield* access.revokeIfForgotten(Effect.void);
+      expect(access.current()).toBeUndefined();
+      expect((yield* boot(baseDir)).current()).toBeUndefined();
+    }).pipe(Effect.scoped),
   );
 
   it.effect("keeps Disable effective through a failed save, installer error and retry", () =>
@@ -326,6 +348,7 @@ it.layer(layer)("Peekaboo access", (it) => {
           access,
           previews: { endPlugin: () => Effect.void },
           installer: {
+            overridden: false,
             manageCompanions: () =>
               ++attempts === 1 ? Effect.fail(error) : Effect.succeed(result),
           },

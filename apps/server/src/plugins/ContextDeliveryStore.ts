@@ -677,15 +677,18 @@ export const layer = Layer.effect(
               : undefined;
           const providerThreadId = provider?.id ?? compaction?.providerThreadId;
           const threadId = provider?.appThreadId ?? compaction?.threadId ?? rolledBack?.threadId;
-          // A rewind can keep the native thread and session. Only a run told something in the
-          // current epoch starts another, so repeats and multi-turn rewinds advance it once.
+          // A rewind can keep the native thread and session. Only a run whose delivery carried
+          // items in the current epoch starts another, so repeats and multi-turn rewinds advance
+          // it once. Contributors that returned nothing still leave a delivery, without sources.
           const affected =
             rolledBack !== undefined
               ? sql`EXISTS (SELECT 1 FROM plugin_context_deliveries d
                   WHERE d.environment_id = s.environment_id AND d.project_id = s.project_id
                     AND d.thread_id = s.thread_id AND d.native_session_id = s.session_id
                     AND d.continuity_epoch = s.continuity_epoch
-                    AND json_extract(d.request_json, '$.runId') = ${rolledBack.id})`
+                    AND json_extract(d.request_json, '$.runId') = ${rolledBack.id}
+                    AND EXISTS (SELECT 1 FROM plugin_context_sources c
+                      WHERE c.delivery_id = d.delivery_id))`
               : providerThreadId == null
                 ? undefined
                 : sql`s.provider_thread_id = ${providerThreadId}`;

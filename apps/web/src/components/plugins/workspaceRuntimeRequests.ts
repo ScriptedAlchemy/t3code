@@ -303,14 +303,9 @@ export function revealProjectRuntimeRequest(
     readThreadRequest(state, target, input.requestId, { projectId, opened });
   const current = Effect.sync(() => !signal.aborted && input.isCurrent());
   const resolve = Effect.gen(function* () {
-    const host = yield* input.session.initialConfig;
-    if (
-      workspaceRuntimeRequestGeneration(host, target, input.entry) !== input.generation ||
-      !(yield* current) ||
-      !(yield* belongsToProject) ||
-      !(yield* current)
-    )
-      return null;
+    // `isCurrent` compares generations: a plugin that starts late is missing from this config.
+    yield* input.session.initialConfig;
+    if (!(yield* current) || !(yield* belongsToProject) || !(yield* current)) return null;
     yield* holdLiveDetail;
     const known = io.ownerChanges(target).pipe(
       Stream.filter((state) => read(state).decision !== "wait"),
