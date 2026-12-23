@@ -35,6 +35,8 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
+import { RewindCopyCard } from "../chat/RewindCopyCard";
+import { useRewindCopies } from "../../rewindCopies";
 import { ProjectFavicon } from "../ProjectFavicon";
 
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -95,6 +97,26 @@ function ArchivedThreadChunk(props: {
     >
       {view.near ? props.renderRows() : null}
     </div>
+  );
+}
+
+/** Every message kept from a rewind, so one whose thread is gone can still be found and discarded. */
+function RewindCopiesSection() {
+  const gt = useGT();
+  const copies = useRewindCopies();
+  if (copies.length === 0) return null;
+  return (
+    <SettingsSection
+      title={gt`Messages from rewinds`}
+      description={gt`Kept in this browser until you put them back in their thread or discard them.`}
+      variant="plain"
+    >
+      <div className="flex flex-col gap-2">
+        {copies.map((copy) => (
+          <RewindCopyCard key={copy.commandId} copy={copy} />
+        ))}
+      </div>
+    </SettingsSection>
   );
 }
 
@@ -517,6 +539,7 @@ export function ArchivedThreadsPanel() {
           )}
         </>
       )}
+      <RewindCopiesSection />
     </SettingsPageContainer>
   );
 }

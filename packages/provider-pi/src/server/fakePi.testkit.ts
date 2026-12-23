@@ -241,6 +241,7 @@ export const makeFakePi = Effect.fn("FakePi.make")(function* (options: FakePiOpt
     deferredStateStarted: undefined as Deferred.Deferred<void> | undefined,
     deferredStateRequest: undefined as PiRpcRecord | undefined,
     failThinking: false,
+    failWrite: false,
     vetoSwitch: false,
     deferredLifecycle: undefined as string | undefined,
     sessionFile: options.initialSessionFile ?? FAKE_SESSION_FILE,
@@ -402,6 +403,8 @@ export const makeFakePi = Effect.fn("FakePi.make")(function* (options: FakePiOpt
       }
       allRequests.push(record);
       yield* Queue.offer(requests, record);
+      if (s.failWrite && record["type"] === "prompt")
+        return yield* Effect.die("Pi stdin closed after a partial write");
       if (record["type"] === "get_state" && options.hangGetState !== undefined) {
         yield* Deferred.succeed(options.hangGetState, undefined);
         continue;
@@ -508,6 +511,7 @@ export const makeFakePi = Effect.fn("FakePi.make")(function* (options: FakePiOpt
     requestsOf: (type: string) => allRequests.filter((r) => r["type"] === type),
     lastSpawn: () => s.lastSpawn,
     closeStdout: Queue.end(stdout).pipe(Effect.asVoid),
+    failPromptWrites: () => void (s.failWrite = true),
     failNextThinking: () => void (s.failThinking = true),
     vetoNextSwitch: () => void (s.vetoSwitch = true),
     omitPromptDisposition: () => void (s.promptDisposition = false),

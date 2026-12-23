@@ -191,7 +191,7 @@ const TASK_WAKE_EVENTS = [
   { thread: "child", eventType: "runtime-request.updated" },
 ] as const;
 const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
-const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
+const STEER_DELIVERY_WAIT_MS = 500;
 const MAX_LISTED_TASKS = 10;
 const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
@@ -3170,7 +3170,7 @@ const make = Effect.gen(function* () {
         // whose steer waits on tool return (ACP, Cursor) never stall.
         yield* threadManagement
           .awaitActiveSteerDelivery(threadId)
-          .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));
+          .pipe(Effect.timeoutOption(Duration.millis(STEER_DELIVERY_WAIT_MS)));
       }
       const status = Option.isSome(answered)
         ? answered.value.kind === "answered"
@@ -4385,15 +4385,41 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
+      // A turn that already ended declines the steer, which then runs as the next turn. Report that
+      // when it happens at once; the send has succeeded either way, so this must not fail it.
+      const movedTo =
+        result.delivery === "steered"
+          ? yield* threadManagement.awaitActiveSteerDelivery(input.threadId).pipe(
+              Effect.timeoutOption(Duration.millis(STEER_DELIVERY_WAIT_MS)),
+              Effect.andThen(
+                threadManagement.getThreadRecords(input.threadId, ["runs", "messages"], {
+                  messageIds: [messageId],
+                  runForMessageId: messageId,
+                }),
+              ),
+              Effect.map(({ messages, runs }) => {
+                const runId = messages.find((message) => message.id === messageId)?.runId;
+                return runId === result.run.id ? undefined : runs.find((run) => run.id === runId);
+              }),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : undefined;
+      const run = movedTo ?? result.run;
+      const delivery =
+        movedTo === undefined
+          ? result.delivery
+          : movedTo.status === "queued"
+            ? ("queued" as const)
+            : ("started" as const);
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
         messageId,
-        runId: result.run.id,
-        ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
-        status: result.run.status,
-        delivery: result.delivery,
-        ...(result.read === undefined ? {} : { read: result.read }),
+        runId: run.id,
+        ...(run.delegatedTaskId === undefined ? {} : { taskId: run.delegatedTaskId }),
+        status: run.status,
+        delivery,
+        ...(result.read === undefined || movedTo !== undefined ? {} : { read: result.read }),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {

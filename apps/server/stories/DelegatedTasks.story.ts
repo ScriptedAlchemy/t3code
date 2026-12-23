@@ -23,7 +23,7 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.when(Thread.steer(child, "check the tests too")),
       Story.call(Provider.steerTurn, { threadId: child }),
       Story.succeed(Provider.steerTurn),
-      Story.emit(Provider.steerUpdated(child, { status: "pending" })),
+      Story.emit(Provider.steerUpdated(child, { status: "pending", declined: true })),
       Story.emit(Provider.turnCompleted(child)),
       Story.turnStarts(child, "check the tests too"),
       Story.projection(parent, (p) => {

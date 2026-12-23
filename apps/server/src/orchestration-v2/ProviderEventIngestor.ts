@@ -46,7 +46,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
-import { unconfirmedSteerNotice } from "./unconfirmedSteer.ts";
+import { steerUpdates } from "./unconfirmedSteer.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -839,45 +839,56 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
-              // A steered delegated completion or notification is shown as a notification item.
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
-                item.runId !== input.event.runId ||
-                item.status === input.event.status ||
-                (item.status !== "pending" && item.status !== "completed")
-              ) {
+                item.runId !== input.event.runId
+              )
                 return [];
-              }
-              // Child results and other wakes are offered until read, so those may repeat.
-              if (input.event.deliveryUnknown && item.type === "notification") return [];
+              const event = input.event;
               const occurredAt = yield* DateTime.now;
-              return [
-                yield* makeDomainEvent(input, {
+              // Child results and other wakes are offered until read, so those may repeat.
+              if (item.type === "notification") {
+                if (
+                  event.deliveryUnknown ||
+                  event.status === item.status ||
+                  (item.status !== "pending" && item.status !== "completed")
+                )
+                  return [];
+                return [
+                  yield* makeDomainEvent(input, {
+                    type: "turn-item.updated",
+                    threadId: item.threadId,
+                    runId: item.runId,
+                    nodeId: item.nodeId,
+                    occurredAt,
+                    payload: {
+                      ...item,
+                      status: event.status,
+                      completedAt: event.status === "pending" ? null : occurredAt,
+                      updatedAt: occurredAt,
+                    },
+                  }),
+                ];
+              }
+              if (event.status === "pending" && !event.declined && !event.deliveryUnknown)
+                return [];
+              const signal = event.deliveryUnknown
+                ? "unknown"
+                : event.declined
+                  ? "refused"
+                  : event.status === "cancelled"
+                    ? "stop"
+                    : "read";
+              return yield* Effect.forEach(steerUpdates(item, signal, occurredAt), (payload) =>
+                makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: item.threadId,
-                  payload: {
-                    ...item,
-                    status: input.event.status,
-                    completedAt: input.event.status === "pending" ? null : occurredAt,
-                    updatedAt: occurredAt,
-                  },
                   runId: item.runId,
                   nodeId: item.nodeId,
                   occurredAt,
+                  payload,
                 }),
-                ...(input.event.deliveryUnknown && item.type === "user_message"
-                  ? [
-                      yield* makeDomainEvent(input, {
-                        type: "turn-item.updated",
-                        threadId: item.threadId,
-                        payload: unconfirmedSteerNotice({ ...item, now: occurredAt }),
-                        runId: item.runId,
-                        nodeId: item.nodeId,
-                        occurredAt,
-                      }),
-                    ]
-                  : []),
-              ];
+              );
             }
             case "background_work.updated":
               return [];
@@ -1015,6 +1026,23 @@ export const layer: Layer.Layer<
               const update = events[0];
               return yield* eventSink
                 .write({
+                  ...(input.event.type === "steer.updated" &&
+                  update?.type === "turn-item.updated" &&
+                  update.payload.type === "user_message"
+                    ? {
+                        onlyIf: projections
+                          .getTurnItem({ threadId: update.threadId, itemId: update.payload.id })
+                          .pipe(
+                            Effect.map(
+                              (current) =>
+                                current?.status === "pending" &&
+                                current.runId === update.payload.runId &&
+                                current.providerTurnId === update.payload.providerTurnId,
+                            ),
+                            Effect.orDie,
+                          ),
+                      }
+                    : {}),
                   ...(compareAtCommit && { skipUnchangedNode: true }),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
