@@ -943,7 +943,8 @@ it.each(["mode", "model"] as const)(
       // @ts-expect-error A separate module is a second window over the same storage.
       await import("~/composerDraftStore?window=plugin-returned");
     const [saved] = other.selectSavedSends(threadRef)(other.useComposerDraftStore.getState());
-    other.returnSavedSend(other.savedSendId(saved!));
+    // At once, also when the test before this one has just typed.
+    other.returnSavedSend(other.savedSendId(saved!), true);
     const there = other.useComposerDraftStore.getState();
     if (choice === "mode") there.setInteractionMode(threadRef, "plan");
     else there.setModelSelection(threadRef, pluginModel, { explicit: true });
