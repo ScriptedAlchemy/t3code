@@ -326,7 +326,7 @@ it.effect("ends work parked for its missing plugin with a notice when its parent
   ),
 );
 
-it.effect("ends held work with a notice when its policy withdraws it", () =>
+it.effect("leaves nothing queued and no notice when its policy withdraws the work", () =>
   scenario(
     Effect.gen(function* () {
       const { child, count, launch, parent, startup } = yield* setup();
@@ -340,6 +340,59 @@ it.effect("ends held work with a notice when its policy withdraws it", () =>
             send(parent, "approval-restart:withdraw", "withdraw"),
           );
           yield* awaitCancelled(child);
+          assert.strictEqual((yield* onlyRun(child)).status, "cancelled");
+          assert.isEmpty(yield* notices(child));
+          assert.strictEqual(count(child), 0);
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("says the work itself was stopped when the user stops it while it waits", () =>
+  scenario(
+    Effect.gen(function* () {
+      const { child, count, launch, parent, startup } = yield* setup();
+      yield* launch(
+        Effect.gen(function* () {
+          yield* startup;
+          yield* resume(child);
+          assert.deepEqual(yield* states(child), waiting);
+          yield* dispatch("thread.stop", child);
+          yield* resume(parent);
+          yield* drain;
+          yield* awaitCancelled(child);
+          assert.deepEqual(yield* notices(child), [
+            "This work did not run because it was stopped first.",
+          ]);
+          assert.deepEqual([(yield* onlyRun(parent)).status, count(child)], ["running", 0]);
+        }),
+      );
+    }),
+  ),
+);
+
+it.effect("says the request no longer allows the work when its thread was settled", () =>
+  scenario(
+    Effect.gen(function* () {
+      const { child, count, launch, parent, startup } = yield* setup();
+      yield* launch(
+        Effect.gen(function* () {
+          yield* startup;
+          const { thread } = yield* read(parent);
+          const now = yield* DateTime.now;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("approval-restart:settled"),
+                type: "thread.metadata-updated",
+                threadId: parent,
+                occurredAt: now,
+                payload: { ...thread, settledOverride: "settled", settledAt: now },
+              },
+            ],
+          });
+          yield* resume(child);
           assert.strictEqual((yield* onlyRun(child)).status, "cancelled");
           assert.deepEqual(yield* notices(child), [
             "This work did not run because the request it belongs to no longer allows it.",
@@ -451,6 +504,51 @@ it.effect.each(["cannot go on", "goes on"] as const)(
             assert.deepEqual(yield* states(child), running);
             assert.isEmpty(yield* notices(child));
             assert.strictEqual(count(child), 1);
+          }),
+        );
+      }),
+    ),
+);
+
+it.effect.each(["failed", "stopped"] as const)(
+  "names the continued turn's own end when that turn is %s before the work starts",
+  (end) =>
+    scenario(
+      Effect.gen(function* () {
+        const { child, count, launch, parent, provider, recovery, startup } = yield* setup({
+          continueThreadsAfterServerUpdate: true,
+        });
+        yield* launch(
+          Effect.gen(function* () {
+            yield* startup;
+            yield* resume(parent);
+            yield* drain;
+            yield* awaitProviderTurn(parent, (yield* onlyRun(parent)).id);
+            yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use(
+              (service) => service.prepareForShutdown,
+            ).pipe(Effect.provide(recovery));
+          }),
+        );
+        yield* launch(
+          Effect.gen(function* () {
+            yield* startup;
+            yield* drain;
+            const continued = (yield* read(parent)).runs.find(
+              (run) => run.restartContinuationOfRunId !== undefined,
+            );
+            if (continued === undefined) return yield* Effect.die("The turn did not continue.");
+            yield* awaitProviderTurn(parent, continued.id);
+            assert.deepEqual(yield* states(child), held);
+            if (end === "failed") yield* provider.finish(continued.id, "failed");
+            else {
+              yield* dispatch("thread.stop", parent);
+              yield* drain;
+            }
+            yield* awaitCancelled(child);
+            assert.deepEqual(yield* notices(child), [
+              `This work did not run because the request it belongs to ${end === "failed" ? "failed" : "was stopped"} first.`,
+            ]);
+            assert.strictEqual(count(child), 0);
           }),
         );
       }),
