@@ -127,6 +127,7 @@ import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderPluginSource from "./plugins/ProviderPluginSource.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
 import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
@@ -157,6 +158,7 @@ import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
+import * as BrowserCredentialTargets from "./preview/BrowserCredentialTargets.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
@@ -982,11 +984,20 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(SecretCheck.layer),
     Layer.provideMerge(
       Layer.unwrap(
-        Effect.map(ServerConfig.ServerConfig, ({ stateDir }) =>
-          Layer.merge(
-            ProviderPluginInstaller.layer(stateDir),
-            FeaturePluginInstaller.layer(stateDir),
-          ),
+        Effect.map(
+          ServerConfig.ServerConfig,
+          ({ stateDir, providerActivation, featureActivation }) =>
+            PluginCatalog.layer(stateDir, {
+              provider: providerActivation,
+              feature: featureActivation,
+            }).pipe(
+              Layer.provideMerge(
+                Layer.merge(
+                  ProviderPluginInstaller.layer(stateDir),
+                  FeaturePluginInstaller.layer(stateDir),
+                ),
+              ),
+            ),
         ),
       ),
     ),
@@ -1032,6 +1043,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   );
 
 const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+  // One registry for the approval broker, the browser host and the preview tools.
+  Layer.provideMerge(BrowserCredentialTargets.layer),
   Layer.provideMerge(layerPtyAdapter),
   Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
   Layer.provideMerge(

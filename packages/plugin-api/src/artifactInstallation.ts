@@ -198,7 +198,8 @@ export function validateManifest(
       if (!isNestedRemote(remote)) throw new Error("Invalid nested federation remote.");
       const { federationContainerName: container, entry, moduleName } = remote;
       if (container === appRemoteName && entry === appRemoteEntry) {
-        if (!shares.includes(appShareKey(moduleName))) {
+        // Federation writes this name when a build declares a remote but imports only its types.
+        if (moduleName !== "UNKNOWN" && !shares.includes(appShareKey(moduleName))) {
           throw new Error(`This host does not provide T3 API export './${moduleName}'.`);
         }
         continue;

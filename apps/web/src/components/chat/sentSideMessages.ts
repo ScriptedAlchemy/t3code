@@ -40,21 +40,33 @@ const readMessages = createEnvironmentRpcCommand(connectionAtomRuntime, {
 
 const isServerAnswer = Schema.is(OrchestrationV2GetThreadProjectionError);
 
-/** Whether the side chat has the message, or null when the server did not answer. */
+/**
+ * Whether the side chat has the message, or null when the server did not answer. One held for
+ * approval is only on its approval card, which can also put it back once declined.
+ */
 export async function sideChatHasMessage(
   threadRef: ScopedThreadRef,
-  { targetThreadId, messageId }: SideMessageIds,
+  { targetThreadId, commandId, messageId }: SideMessageIds,
 ): Promise<boolean | null> {
   const result = await runAtomCommand(
     appAtomRegistry,
     readMessages,
     {
       environmentId: threadRef.environmentId,
-      input: { threadId: targetThreadId, fields: ["messages"] },
+      input: { threadId: targetThreadId, fields: ["messages", "turnItems"] },
     },
     { label: readMessages.label, reportFailure: false, reportDefect: false },
   );
-  if (result._tag === "Success") return result.value.messages.some(({ id }) => id === messageId);
+  if (result._tag === "Success") {
+    const { messages, turnItems } = result.value;
+    return (
+      messages.some(({ id }) => id === messageId) ||
+      turnItems.some(
+        (item) =>
+          item.type === "system_notice" && item.policyApproval?.sourceCommandId === commandId,
+      )
+    );
+  }
   // The server has no such side chat, or could not read it.
   return isServerAnswer(squashAtomCommandFailure(result)) ? false : null;
 }
@@ -120,6 +132,9 @@ function bringBack(threadRef: ScopedThreadRef, message: SentSideMessage) {
     messageText: prompt,
     draftText: prompt,
   });
+  for (const restored of rest.restoredMessages ?? []) {
+    useComposerDraftStore.getState().addRestoredMessage(threadRef, restored);
+  }
   updateSentSideMessage(threadRef, message.messageId, null);
 }
 

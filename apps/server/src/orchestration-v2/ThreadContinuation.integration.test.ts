@@ -15,6 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   activate,
@@ -192,7 +193,7 @@ it.effect("rolls the domain, command, run and send back if the observation recei
   }).pipe(Effect.provide(layerRuntime("continuation-rollback")), Effect.scoped),
 );
 
-it.effect.each(["stop", "activation", "domain", "archive", "binding"] as const)(
+it.effect.each(["stop", "activation", "domain", "archive", "binding", "lease"] as const)(
   "rejects a decision prepared before a change to %s",
   (change) =>
     Effect.gen(function* () {
@@ -231,6 +232,15 @@ it.effect.each(["stop", "activation", "domain", "archive", "binding"] as const)(
             break;
           case "binding":
             yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.policy.revision', 2) WHERE thread_id = ${threadId}`;
+            break;
+          case "lease":
+            yield* TestClock.adjust(Store.LEASE_MS);
+            expect(
+              yield* (yield* Store.ThreadPolicyContinuationStore).claim({
+                observationId: claim.observation.observationId,
+                workerId: "next-worker",
+              }),
+            ).toMatchObject({ attempt: 2 });
             break;
         }
         yield* Deferred.succeed(resume, undefined);

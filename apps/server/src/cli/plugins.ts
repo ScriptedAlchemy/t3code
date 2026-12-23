@@ -1,23 +1,23 @@
 import { LocalProviderInstallPointer } from "@t3tools/contracts";
 import type { ProviderInstallationError } from "@t3tools/plugin-api/installation";
-import * as Config from "effect/Config";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Argument, Command, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
-import * as ServerConfig from "../config.ts";
-import { resolveBaseDir } from "../os-jank.ts";
 import {
   bundledCompanionSource,
   listBundledCompanions,
 } from "../plugins/bundledFeatureCompanions.ts";
 import * as FeaturePluginInstaller from "../plugins/FeaturePluginInstaller.ts";
+import { packPluginBuild } from "../plugins/packPlugin.ts";
 import * as ProviderPluginInstaller from "../plugins/ProviderPluginInstaller.ts";
+import { pluginCatalogCommands, resolveStateDir } from "./pluginCatalog.ts";
 import { baseDirFlag } from "./serverFlags.ts";
 
-const description = "Install and manage locally trusted plugins.";
+const description = "Package, install and manage locally trusted plugins.";
 const lockSha256Flag = Flag.String("lock-sha256").pipe(
   Flag.withSchema(LocalProviderInstallPointer.fields.lockSha256),
   Flag.withDescription("Expected SHA-256 of lock.json for a local store."),
@@ -47,17 +47,6 @@ function formatStatus(status: Status | undefined) {
     ),
   ].join("\n");
 }
-
-const resolveStateDir = Effect.fn("plugins.resolveStateDir")(function* (
-  configuredBaseDir: Option.Option<string>,
-) {
-  const envHome = yield* Config.String("T3CODE_HOME").pipe(Config.option);
-  const baseDir = yield* resolveBaseDir(
-    Option.getOrUndefined(Option.orElse(configuredBaseDir, () => envHome)),
-  );
-  const { stateDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
-  return stateDir;
-});
 
 const run = Effect.fn("plugins.run")(function* (
   configuredBaseDir: Option.Option<string>,
@@ -308,6 +297,18 @@ const featureDisable = Command.make("disable", {
   ),
 );
 
+const featureUninstall = Command.make("uninstall", {
+  pluginId: Argument.String("plugin-id").pipe(Argument.withDescription("Feature plugin ID.")),
+  baseDir: baseDirFlag,
+}).pipe(
+  Command.withDescription(
+    "Remove a feature plugin and its files. Rollback cannot restore it. Its saved data stays. Restart T3 Code to apply.",
+  ),
+  Command.withHandler(({ pluginId, baseDir }) =>
+    runFeature(baseDir, (installer) => installer.uninstall(pluginId)),
+  ),
+);
+
 const featureEditor = Command.make("editor", {
   id: Argument.String("contribution-id").pipe(
     Argument.withDescription("Installed editor ID (plugin-id/local-id) or default."),
@@ -337,12 +338,78 @@ const feature = Command.make("feature").pipe(
     featureInstall,
     featureStatus,
     featureDisable,
+    featureUninstall,
     featureEditor,
     featureRollback,
   ]),
 );
 
+const causeMessages = (cause: unknown): string[] =>
+  cause instanceof Error ? [cause.message, ...causeMessages(cause.cause)] : [];
+
+const quoteArgument = (value: string, platform: NodeJS.Platform) => {
+  if (platform === "win32") return /^[\w:.\\/-]+$/.test(value) ? value : `"${value}"`;
+  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+};
+
+const installCommands = {
+  provider: ["t3 plugins install", "--keep-remotes --lock-sha256"],
+  feature: ["t3 plugins feature add", "--lock-sha256"],
+  companion: ["t3 plugins feature enable", "--manifest-sha256"],
+} as const;
+
+const pack = Command.make("pack", {
+  build: Argument.String("build-directory").pipe(
+    Argument.withDescription("Built plugin with provider.json or feature.json beside its files."),
+  ),
+  output: Argument.String("new-output-directory").pipe(
+    Argument.withDescription("New package directory in an existing parent directory."),
+  ),
+}).pipe(
+  Command.withDescription(
+    [
+      "Package a built plugin and print the command that installs it.",
+      "The build directory holds node/ and web/ Module Federation output and one release file: provider.json for a provider, or feature.json for a feature.",
+      'For a feature with a build for each platform, feature.json is {"variants": [{"platform", "architecture", "libc", "files", "release"}]}. "files" names the subdirectory with that platform\'s node/, web/ and resources/. Only Linux needs "libc".',
+    ].join("\n\n"),
+  ),
+  Command.withHandler(({ build, output }) =>
+    Effect.gen(function* () {
+      const packed = yield* packPluginBuild(build, output).pipe(
+        Effect.mapError(
+          (cause) =>
+            new CliError.UserError({
+              cause,
+              userMessage: [...new Set(causeMessages(cause))].join("\n"),
+            }),
+        ),
+      );
+      const [command, pin] = installCommands[packed.kind];
+      const directory = quoteArgument(packed.output, yield* HostProcess.Platform);
+      yield* Console.log(
+        [
+          `Packed ${packed.pluginId} ${packed.releaseId} in ${packed.output}`,
+          `SHA-256 ${packed.sha256}`,
+          "",
+          "Install it:",
+          `${command} ${directory} ${pin} ${packed.sha256}`,
+        ].join("\n"),
+      );
+    }),
+  ),
+);
+
 export const pluginsCommand = Command.make("plugins").pipe(
   Command.withDescription(description),
-  Command.withSubcommands([add, install, status, enable, disable, rollback, feature]),
+  Command.withSubcommands([
+    ...pluginCatalogCommands,
+    add,
+    install,
+    status,
+    enable,
+    disable,
+    rollback,
+    feature,
+    pack,
+  ]),
 );

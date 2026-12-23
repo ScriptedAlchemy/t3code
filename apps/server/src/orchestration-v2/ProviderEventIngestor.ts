@@ -46,6 +46,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { unconfirmedSteerNotice } from "./unconfirmedSteer.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -847,6 +848,8 @@ export const layer: Layer.Layer<
               ) {
                 return [];
               }
+              // Child results and other wakes are offered until read, so those may repeat.
+              if (input.event.deliveryUnknown && item.type === "notification") return [];
               const occurredAt = yield* DateTime.now;
               return [
                 yield* makeDomainEvent(input, {
@@ -862,6 +865,18 @@ export const layer: Layer.Layer<
                   nodeId: item.nodeId,
                   occurredAt,
                 }),
+                ...(input.event.deliveryUnknown && item.type === "user_message"
+                  ? [
+                      yield* makeDomainEvent(input, {
+                        type: "turn-item.updated",
+                        threadId: item.threadId,
+                        payload: unconfirmedSteerNotice({ ...item, now: occurredAt }),
+                        runId: item.runId,
+                        nodeId: item.nodeId,
+                        occurredAt,
+                      }),
+                    ]
+                  : []),
               ];
             }
             case "background_work.updated":

@@ -189,7 +189,8 @@ export type CodeNode = CodeResult["nodes"][number];
 export type CodeFeatureContext = NonNullable<PullRequestCodeViewProps["featureContext"]>;
 export type CodeClient = PullRequestRead;
 
-const decodeResult = Schema.decodeUnknownSync(resultSchema, { onExcessProperty: "error" });
+// A provider may add fields within a contract version. Unknown ones are dropped.
+const decodeResult = Schema.decodeUnknownSync(resultSchema);
 const decodeQuery = Schema.decodeUnknownSync(querySchema, { onExcessProperty: "error" });
 
 export interface CodeProvider {

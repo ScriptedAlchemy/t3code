@@ -910,6 +910,45 @@ describe("composerDraftStore context persistence", () => {
         expect(savedDraft()).not.toHaveProperty("sentSideMessages");
       });
 
+      it("keeps its ids and every record of the held messages put back in the draft", async () => {
+        const restored = (approvalId: string, text: string) => ({
+          approvalId,
+          text,
+          attachmentIds: [],
+        });
+        const first = (await openModule()).useComposerDraftStore.getState();
+        first.setPrompt(threadRef, "/side why?");
+        first.addRestoredMessage(threadRef, restored("held", "/side why?"));
+        first.clearComposerContent(threadRef, { sideMessage: { ...ids, settings } });
+        await flush();
+        const { selectSentSideMessages, showSentSideMessage, useComposerDraftStore } =
+          await openModule();
+        const store = useComposerDraftStore.getState();
+        const messages = () => selectSentSideMessages(threadRef)(useComposerDraftStore.getState());
+        const records = () =>
+          useComposerDraftStore
+            .getState()
+            .getComposerDraft(threadRef)
+            ?.restoredMessages?.map(({ approvalId }) => approvalId);
+        // The user emptied a draft that held another one, which an undo can bring back.
+        store.setPrompt(threadRef, "another");
+        store.addRestoredMessage(threadRef, restored("undone", "another"));
+        store.setPrompt(threadRef, "");
+        expect(showSentSideMessage(threadRef, messages()[0]!)).toBe(true);
+        expect(records()).toEqual(["undone", "held"]);
+        // Noting where the text came from does not make it another message; adding text does.
+        store.addRestoredMessage(threadRef, restored("same words", "/side why?"));
+        expect(messages()).toMatchObject([{ ...ids, status: "shown" }]);
+        await flush();
+        expect(savedDraft()).toMatchObject({
+          sentSideMessages: [ids],
+          restoredMessages: [{ approvalId: "held" }, { approvalId: "same words" }],
+        });
+        store.setPrompt(threadRef, "/side why?\n\nanother");
+        expect(messages()).toEqual([]);
+        expect(records()).toEqual(["undone", "held", "same words"]);
+      });
+
       it("goes with its thread or environment, and never to another draft", async () => {
         const { clearComposerDraftsEnvironment, useComposerDraftStore } = await openModule();
         const store = useComposerDraftStore.getState();

@@ -73,11 +73,8 @@ export class ThreadPolicyApprovalStore extends Context.Service<
     readonly getThreadAttachmentIds: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<ChatAttachmentId>, ApprovalStoreError>;
-    /** Whether the thread holds a proposal the user can still answer. */
-    readonly hasPending: (
-      threadId: ThreadId,
-      now: string,
-    ) => Effect.Effect<boolean, ApprovalStoreError>;
+    /** Whether an approval has a message the user neither got sent nor chose to drop. */
+    readonly holdsMessage: (threadId: ThreadId) => Effect.Effect<boolean, ApprovalStoreError>;
     readonly list: (
       input: ThreadPolicyApprovalListInput,
     ) => Effect.Effect<ReadonlyArray<ThreadPolicyApproval>, ApprovalStoreError>;
@@ -264,18 +261,16 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("get-thread-attachment-ids")),
   );
 
-  const hasPending = Effect.fn("ThreadPolicyApprovalStore.hasPending")(
-    function* (threadId: ThreadId, now: string) {
-      const id = yield* capture(ThreadId, threadId, "has-pending");
-      if (!validInstant(now))
-        return yield* new ApprovalStoreError({ operation: "has-pending", reason: "invalid-input" });
+  const holdsMessage = Effect.fn("ThreadPolicyApprovalStore.holdsMessage")(
+    function* (threadId: ThreadId) {
+      const id = yield* capture(ThreadId, threadId, "holds-message");
       const rows = yield* sql<{ readonly proposal_id: string }>`
         SELECT proposal_id FROM plugin_thread_policy_approvals
-        WHERE thread_id = ${id} AND status = 'pending' AND expires_at > ${now} LIMIT 1
+        WHERE thread_id = ${id} AND status IN ('pending', 'expired', 'stale') LIMIT 1
       `;
       return rows.length > 0;
     },
-    Effect.mapError(storageError("has-pending")),
+    Effect.mapError(storageError("holds-message")),
   );
 
   const finalize = Effect.fn("ThreadPolicyApprovalStore.finalize")(
@@ -429,7 +424,7 @@ const make = Effect.gen(function* () {
     get,
     getBySourceCommandId,
     getThreadAttachmentIds,
-    hasPending,
+    holdsMessage,
     list,
     finalize,
     expire,

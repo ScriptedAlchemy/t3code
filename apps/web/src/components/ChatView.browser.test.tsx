@@ -974,7 +974,7 @@ it.each([
 ] as const)("a reload during $step brings a /side message back to send once", async ({ held }) => {
   using _uploads = acceptAttachmentUploads(held === null ? new Promise(() => {}) : undefined);
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ messages: [] }),
+    Effect.succeed({ messages: [], turnItems: [] }),
   );
   let holding = true;
   await using draft = await renderSideChatDraft(
@@ -1019,7 +1019,7 @@ it.each([
 it("a /side message that got no answer goes out again as the same message", async () => {
   using _uploads = acceptAttachmentUploads();
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ messages: [] }),
+    Effect.succeed({ messages: [], turnItems: [] }),
   );
   await using draft = await renderSideChatDraft("side-unanswered", "full-access", {
     acceptCommands: true,
@@ -1040,7 +1040,10 @@ it("a /side message that got no answer goes out again as the same message", asyn
   expect(sent()[1]).toMatchObject({ threadId, commandId, messageId });
 });
 
-it("a reload does not bring back a /side message its side chat has", async () => {
+it.each([
+  { where: "has", held: false },
+  { where: "holds for approval", held: true },
+])("a reload does not bring back a /side message its side chat $where", async ({ held }) => {
   using _uploads = acceptAttachmentUploads();
   const asked: unknown[] = [];
   using _messages = answerRpc(
@@ -1048,10 +1051,15 @@ it("a reload does not bring back a /side message its side chat has", async () =>
     (input: { readonly threadId: ThreadId }) => {
       asked.push(input.threadId);
       const message = dispatchedCommands().find((command) => command.type === "message.dispatch");
-      return Effect.succeed({ messages: [{ id: message!.messageId }] });
+      const policyApproval = { sourceCommandId: message!.commandId };
+      return Effect.succeed(
+        held
+          ? { messages: [], turnItems: [{ type: "system_notice", policyApproval }] }
+          : { messages: [{ id: message!.messageId }], turnItems: [] },
+      );
     },
   );
-  await using draft = await renderSideChatDraft("side-reload-arrived", "full-access", {
+  await using draft = await renderSideChatDraft(`side-reload-arrived-${held}`, "full-access", {
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
   });
@@ -1070,7 +1078,7 @@ it("a reload does not bring back a /side message its side chat has", async () =>
 it("a reload keeps both a /side message and what the user typed after it", async () => {
   using _uploads = acceptAttachmentUploads(new Promise(() => {}));
   using _messages = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({ messages: [] }),
+    Effect.succeed({ messages: [], turnItems: [] }),
   );
   await using draft = await renderSideChatDraft("side-reload-typed", "full-access", {
     acceptCommands: true,

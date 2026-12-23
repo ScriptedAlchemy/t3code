@@ -330,7 +330,13 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
-  Layer.provide(ApprovedSecretUse.layer.pipe(Layer.provide(layerThreadManagementProvided))),
+  Layer.provide(
+    ApprovedSecretUse.layer.pipe(
+      Layer.provide(
+        Layer.merge(layerThreadManagementProvided, layerProviderSessionManagerProvided),
+      ),
+    ),
+  ),
   Layer.provide(layerThreadManagementProvided),
   Layer.provide(ThreadCommandExecutor.layer),
 );
