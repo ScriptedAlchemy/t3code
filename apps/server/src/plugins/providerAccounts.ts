@@ -216,6 +216,21 @@ const accountsUsing = (
       : [];
   });
 
+/** The secret that holds the settings and keys a plugin manages itself. */
+export const pluginSettingsSecret = (pluginId: string) =>
+  "provider-plugin-" + encodeURIComponent(pluginId);
+
+const savesOwnKeys = Effect.fn("ProviderAccounts.savesOwnKeys")(function* (
+  stateDir: string,
+  pluginId: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fs
+    .exists(path.join(stateDir, "secrets", pluginSettingsSecret(pluginId) + ".bin"))
+    .pipe(Effect.orElseSucceed(() => true));
+});
+
 /** A source that was replaced before it had an account. It is known, but allowed nothing. */
 const formerSource = (key: string) => "former:" + key;
 
@@ -242,6 +257,7 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
     const nothingToProtect =
       instances !== undefined &&
       accounts.length === 0 &&
+      !(yield* savesOwnKeys(stateDir, pluginId)) &&
       // Another source may have used a sign-in that is kept outside T3 Code.
       (current !== undefined || own.every((item) => item.source === formerSource(source.key))) &&
       source.origin !== "unknown" &&
@@ -355,17 +371,17 @@ export const changeProviderSelection = Effect.fn("ProviderAccounts.changeSelecti
   const instances = yield* readInstances(stateDir);
   // T3 allows a source by itself while there is no account. That must not outlive the source, or
   // a rollback would hand it accounts made with its successor.
-  const unused = new Map(
-    (current?.plugins ?? []).flatMap(({ release }) => {
-      const { pluginId } = release;
-      const used =
-        instances && accountsUsing(instances, pluginId, kindsOf(release), true).length > 0;
-      const key = after?.get(pluginId)?.key;
-      return key !== undefined && before!.get(pluginId)!.key !== key && !used
-        ? [[pluginId, key] as const]
-        : [];
-    }),
-  );
+  const unused = new Map<string, string>();
+  for (const { release } of current?.plugins ?? []) {
+    const { pluginId } = release;
+    const key = after?.get(pluginId)?.key;
+    if (key === undefined || before!.get(pluginId)!.key === key) continue;
+    const used =
+      instances &&
+      (accountsUsing(instances, pluginId, kindsOf(release), true).length > 0 ||
+        (yield* savesOwnKeys(stateDir, pluginId)));
+    if (!used) unused.set(pluginId, key);
+  }
   const isUnused = ({ pluginId, source }: Allowed) =>
     unused.has(pluginId) && unused.get(pluginId) !== source && !source.startsWith(formerSource(""));
   const base = (saved: "absent" | ReadonlyArray<Allowed>) => {

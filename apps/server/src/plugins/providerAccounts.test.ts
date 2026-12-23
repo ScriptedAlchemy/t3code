@@ -375,6 +375,18 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("provider accounts",
       // Even without a saved account, the last source may have used a sign-in kept elsewhere.
       expect((yield* t.start).loaded).toEqual([]);
 
+      // Keys a plugin keeps in its own settings are saved under its id as well.
+      yield* t.change({ action: "uninstall", pluginId });
+      yield* t.fs.makeDirectory(t.state("secrets"), { recursive: true });
+      const own = t.state("secrets") + `/provider-plugin-${encodeURIComponent(pluginId)}.bin`;
+      yield* t.fs.writeFileString(own, "fake");
+      yield* t.install("official");
+      expect((yield* t.start).loaded).toEqual([]);
+      yield* t.change({ action: "uninstall", pluginId });
+      yield* t.fs.remove(own);
+      yield* t.install("official");
+      expect((yield* t.start).loaded).toEqual(["other"]);
+
       const takeover = yield* t.pack("takeover", {
         pluginId: "t3/builtin",
         localId: "codex",

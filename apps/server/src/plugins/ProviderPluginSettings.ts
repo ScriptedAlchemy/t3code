@@ -29,6 +29,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
 import * as Settings from "../serverSettings.ts";
+import { pluginSettingsSecret } from "./providerAccounts.ts";
 import { preparationMarker } from "./providerPreparationSelection.ts";
 
 // A single atomic replacement commits the values and their secrets together. Keep
@@ -201,7 +202,7 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
   const store = yield* secretStore();
   const random = yield* Effect.serviceOption(SecureRandom.SecureRandom);
   if (Option.isNone(random)) return yield* Effect.fail("Random source unavailable.");
-  const name = "provider-plugin-" + encodeURIComponent(pluginId);
+  const name = pluginSettingsSecret(pluginId);
   const lists = fields.filter((field) => field.type === "list");
   const scalar = fields.filter((field) => field.type !== "list");
   const listFor = (key: string) => lists.find((field) => field.key === key);
