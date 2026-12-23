@@ -1550,8 +1550,9 @@ const makeHostDispatch = Effect.fn("FeatureRuntime.makeDispatch")(function* (
               project,
               projects,
               issues,
-              activation.projectFolder ? Option.getOrUndefined(repositories) : undefined,
+              Option.getOrUndefined(repositories),
               invocationCurrent,
+              activation.projectFolder === true,
             ),
           }),
         ...(activation.openPullRequests &&

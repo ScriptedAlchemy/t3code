@@ -298,5 +298,5 @@ export const makeProjectFolderListing = Effect.fn("ProjectFolderListing.make")(f
       Effect.orElseSucceed(() => []),
     );
 
-  return { capture, verify, list, enclosingRepository, isPersonal, taskCheckouts };
+  return { capture, verify, list, enclosingRepository, taskCheckouts };
 });

@@ -315,6 +315,53 @@ it.live("does not read a folder that cannot prove its repository as a plain one"
   ),
 );
 
+it.live("admits a managed worktree and scratch project under the test home", () =>
+  withFixture(({ inside, repositories, init }) =>
+    Effect.gen(function* () {
+      const checkout = inside("home", ".t3", "worktrees", "topic");
+      const scratch = inside("home", ".t3", "scratch", "project");
+      const main = inside("home", "workspace", "alpha");
+      yield* git(
+        main,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "initial",
+      );
+      yield* git(main, "worktree", "add", "-b", "topic", checkout);
+      const project = yield* makeProject(main);
+      const threadId = ThreadId.make("thread:managed");
+      const thread = makeThread(threadId, DateTime.makeUnsafe(at), {
+        projectId: project.projectId,
+        worktreePath: checkout,
+      });
+      yield* (yield* ProjectionStore.ProjectionStoreV2).apply(
+        threadCreatedEvent("managed", thread),
+      );
+      const grant = yield* repositories.workspaceAccess(project.projectId, checkout);
+      expect(grant.checkout?.root).toBe(checkout);
+      yield* grant.verify;
+      expect(
+        yield* repositories.threadRepositories({
+          scope: { environmentId, projectId: project.projectId, threadId },
+          threadCheckoutOnly: true,
+          projectFolder: true,
+        }),
+      ).toMatchObject([{ root: checkout }]);
+      yield* init(scratch);
+      const other = yield* makeProject(scratch, ProjectId.make("project:scratch"));
+      expect((yield* repositories.projectInventory(other, true)).repositories).toMatchObject([
+        { root: scratch },
+      ]);
+      yield* (yield* repositories.workspaceAccess(other.projectId, null)).verify;
+    }),
+  ),
+);
+
 it.live("refuses the home folder, the folders around it and application data", () =>
   withFixture((built) =>
     Effect.gen(function* () {
@@ -323,10 +370,8 @@ it.live("refuses the home folder, the folders around it and application data", (
       for (const name of refused) {
         yield* fs.makeDirectory(inside(name), { recursive: true });
         const project = yield* makeProject(inside(name), ProjectId.make(`project:${name}`));
-        expect(yield* Effect.isFailure(repositories.projectInventory(project, true))).toBe(true);
-        expect(yield* Effect.isFailure(repositories.workspaceAccess(project.projectId, null))).toBe(
-          true,
-        );
+        yield* repositories.projectInventory(project, true);
+        yield* repositories.workspaceAccess(project.projectId, null);
         expect([name, yield* Effect.isFailure(read(project))]).toEqual([name, true]);
       }
       const around = yield* makeProject(inside(), ProjectId.make("project:around-home"));

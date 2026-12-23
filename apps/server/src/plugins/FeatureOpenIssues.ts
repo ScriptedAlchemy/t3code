@@ -45,6 +45,7 @@ export function readOpenIssues(
   /** Absent when the host reads no project folders for plugins. */
   repositories: Pick<FeatureProjectRepositories["Service"], "readableFolders"> | undefined,
   isCurrent: Effect.Effect<boolean>,
+  withholdOthers = true,
 ): NonNullable<FeatureServiceInvocation["Service"]["readOpenIssues"]> {
   const { projectId } = project;
   const verifyProject = verifyAdmittedProject(project, projects, isCurrent);
@@ -53,11 +54,11 @@ export function readOpenIssues(
     const before = yield* verifyProject;
     // Only the project's own folder names a repository here. Its issues are read for the very
     // checkout that was proven, and given out only if the folder is still that checkout.
-    const look = repositories?.readableFolders(before, true).pipe(
+    const look = repositories?.readableFolders(before, true, withholdOthers).pipe(
       Effect.map(({ folders }) => folders.get(before.workspaceRoot) ?? null),
       Effect.mapError(unavailable),
     );
-    const checkout = look && (yield* look);
+    const checkout = look ? yield* look : null;
     const page = yield* service
       .list({ projectId, state: "open", sort: "updated", limit }, checkout)
       .pipe(Effect.mapError(unavailable));

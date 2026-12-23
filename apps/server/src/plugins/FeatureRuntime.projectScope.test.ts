@@ -508,14 +508,17 @@ describe("project-scoped feature operations", () => {
           nextCursors: {},
         });
         const seen: string[][] = [];
+        const issueProofs: unknown[] = [];
         const operations = compileFeatureOperations(
           [
             projectReader(
               Effect.gen(function* () {
-                const { readOpenPullRequests, readProjectFolder } = yield* FeatureServiceInvocation;
+                const { readOpenPullRequests, readProjectFolder, readOpenIssues } =
+                  yield* FeatureServiceInvocation;
                 expect(readProjectFolder !== undefined).toBe(projectFolder);
+                yield* readOpenIssues!.pipe(Effect.orDie);
                 const read = yield* readOpenPullRequests!.pipe(Effect.orDie);
-                expect(read.failures).toEqual([]);
+                expect(read.failures).toEqual(seen.length === 2 ? ["failed"] : []);
                 seen.push(read.pullRequests.map(({ repository }) => repository));
               }),
             ),
@@ -534,12 +537,34 @@ describe("project-scoped feature operations", () => {
                 operations,
                 queryWorker: () => Effect.die("No worker is asked."),
                 openPullRequests: true,
+                openIssues: true,
                 projectFolder,
               },
             ],
           ]),
           () => false,
           {
+            issues: {
+              list: (_input, proof) => {
+                issueProofs.push(proof);
+                return Effect.succeed({
+                  entries: [],
+                  errors: [],
+                  nextCursors: {},
+                  viewers: {},
+                  trackers: [
+                    {
+                      tracker: IssueTrackerKind.make("github"),
+                      configured: true,
+                      host: "fixture",
+                      projectCount: 1,
+                      capabilities: null,
+                      detail: null,
+                    },
+                  ],
+                });
+              },
+            },
             pullRequests: {
               list: (_input, folders?: ReadonlyArray<string>) =>
                 Effect.succeed(
@@ -584,6 +609,17 @@ describe("project-scoped feature operations", () => {
         });
         yield* invoke(request(), reader);
         expect(seen).toEqual([["alpha", "beta"], ["alpha"]]);
+        // An issue-only plugin must never fall back to resolving Git from the folder path.
+        expect(issueProofs).toEqual([
+          expect.objectContaining({ key: expect.any(String) }),
+          expect.objectContaining({ key: expect.any(String) }),
+        ]);
+        yield* fs.writeFileString(
+          path.join(root, ".git"),
+          "gitdir: " + path.join(root, "beta", ".git") + "\n",
+        );
+        yield* invoke(request(), reader);
+        expect(issueProofs.at(-1)).toBeNull();
       }).pipe(
         Effect.scoped,
         Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),

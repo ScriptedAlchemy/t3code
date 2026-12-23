@@ -130,6 +130,7 @@ export class FeatureProjectRepositories extends Context.Service<
     readonly readableFolders: (
       project: ProjectStore.ProjectRow,
       primaryOnly?: boolean,
+      withholdOthers?: boolean,
     ) => Effect.Effect<
       {
         readonly folders: ReadonlyMap<
@@ -903,8 +904,12 @@ const make = Effect.gen(function* () {
   const readableFolders = Effect.fn("FeatureProjectRepositories.readableFolders")(function* (
     project: ProjectStore.ProjectRow,
     primaryOnly = false,
+    withholdOthers = true,
   ) {
-    const { visible } = yield* projectAccess(project, true, { primaryOnly, enclosing: true });
+    const { visible } = yield* projectAccess(project, withholdOthers, {
+      primaryOnly,
+      enclosing: true,
+    });
     const folders = new Map<string, { key: string; gitDirectory: string | undefined }>();
     let complete = true;
     for (const { entry, identity, enclosing, missed, restricted } of visible) {
@@ -1206,7 +1211,6 @@ const make = Effect.gen(function* () {
       const context = yield* checkoutContext(project, worktreePath);
       if (context.foreign) return yield* unavailable();
       const root = yield* directory(context.cwd);
-      if (yield* plainFolder.isPersonal(root)) return yield* unavailable();
       const options = { primaryOnly: worktreePath === null, enclosing: true };
       const access = yield* projectAccess(project, true, options);
       const direct = access.visible.find(({ identity }) => identity === root.identity);
@@ -1397,8 +1401,6 @@ const make = Effect.gen(function* () {
     project: ProjectStore.ProjectRow,
     projectFolder = false,
   ) {
-    if (projectFolder && (yield* plainFolder.isPersonal(yield* directory(project.workspaceRoot))))
-      return yield* unavailable();
     const options = { enclosing: projectFolder };
     const access = yield* projectAccess(project, projectFolder, options);
     if (projectFolder && access.visible.some(({ entry, missed }) => entry.primary && missed))
