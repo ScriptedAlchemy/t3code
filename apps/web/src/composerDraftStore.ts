@@ -22,6 +22,8 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   EnvironmentId,
+  isRuntimeModeAbove,
+  type MessageId,
   ModelSelection,
   ProjectId,
   ProviderInstanceId,
@@ -116,7 +118,12 @@ import { useShallow } from "zustand/react/shallow";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
 import { createDraftSync, type SavedDraftVersion, useDraftVersionStore } from "./composerDraftSync";
-import { type DraftVersionStorage, isDraftVersionStorageKey } from "./composerDraftVersions";
+import {
+  type DraftVersionStorage,
+  isDraftVersionStorageKey,
+  type SendDelivery,
+  SentMessage,
+} from "./composerDraftVersions";
 import { getDefaultServerModel } from "./providerModels";
 import {
   replaceComposerContextReferences,
@@ -482,6 +489,8 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
+  /** Only in versions. */
+  sent: Schema.optionalKey(SentMessage),
 });
 export type PersistedComposerThreadDraftState = typeof PersistedComposerThreadDraftState.Type;
 
@@ -611,7 +620,7 @@ export interface ComposerThreadDraftState {
   restoredMessages?: ReadonlyArray<RestoredHeldMessage> | undefined;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
-  modelSelectionExplicit?: boolean;
+  modelSelectionExplicit?: boolean | undefined;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
@@ -645,6 +654,34 @@ export function composerDraftHasUserContent(
   }
   return /\S/.test(draft.prompt) || composerDraftHasNonPromptContent(draft);
 }
+
+/** A message sent from a draft that the server has not confirmed. */
+export interface SavedSend {
+  readonly kind: "side-chat" | "thread" | "new-threads";
+  readonly deliveries: readonly [SendDelivery, ...SendDelivery[]];
+  /** The content and settings it was sent with. */
+  readonly draft: ComposerThreadDraftState;
+  /**
+   * `sending` in this page; `unconfirmed` until the server was asked; or `returned`, because it did
+   * not arrive or no answer came. Only then a user sees it, in the composer or on the card.
+   */
+  readonly status: "sending" | "unconfirmed" | "returned";
+  /** While the composer has it, unchanged. */
+  readonly shown?: {
+    /** An explicit pick in this window is valid only against the thread mode it saw. */
+    readonly pickedAgainst?: RuntimeMode | undefined;
+  };
+}
+export const savedSendId = ({ deliveries }: Pick<SavedSend, "deliveries">): MessageId =>
+  deliveries[0].messageId;
+
+/** Whether a draft has something to lose: content, or a sent message that may not have arrived. */
+export const draftHoldsMessage = (
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "savedSendsByThreadKey">,
+  draftKey: string,
+): boolean =>
+  composerDraftHasUserContent(state.draftsByThreadKey[draftKey]) ||
+  state.savedSendsByThreadKey[draftKey] !== undefined;
 
 export interface DraftSessionState {
   threadId: ThreadId;
@@ -713,8 +750,8 @@ interface ComposerDraftStoreState {
    * "Open draft" toast) after the draft is gone. In memory only, one small entry per sent draft.
    */
   promotedDraftRedirects: Record<string, ScopedThreadRef>;
-  /** Content cleared by a send that is still uploading, saved in place of an empty draft until then. */
-  sendingDraftsByThreadKey: Record<string, ComposerThreadDraftState>;
+  /** Kept apart from the draft, which holds what the user typed since. */
+  savedSendsByThreadKey: Record<string, ReadonlyArray<SavedSend>>;
   rewindingThreadKeys: ReadonlySet<string>;
   stickyModelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   stickyOptionsByModelByProvider: Partial<
@@ -833,6 +870,7 @@ interface ComposerDraftStoreState {
   setRuntimeMode: (
     threadRef: ComposerThreadTarget,
     runtimeMode: RuntimeMode | null | undefined,
+    serverMode?: RuntimeMode,
   ) => void;
   setInteractionMode: (
     threadRef: ComposerThreadTarget,
@@ -949,7 +987,18 @@ interface ComposerDraftStoreState {
   ) => Promise<boolean>;
   clearComposerContent: (
     threadRef: ComposerThreadTarget,
-    options?: { readonly keepSavedUntil?: Promise<unknown> },
+    options?: {
+      /** Saves the content as this message, at once, until `settleSavedSend`. */
+      readonly savedSend?: Pick<SavedSend, "kind" | "deliveries"> & {
+        /** What it was sent with; the draft may leave these to its thread, which can change. */
+        readonly settings: Pick<
+          ComposerThreadDraftState,
+          "runtimeMode" | "interactionMode" | "modelSelectionByProvider" | "activeProvider"
+        >;
+        /** What it says, where that is not the draft. */
+        readonly content?: Partial<ComposerThreadDraftState>;
+      };
+    },
   ) => void;
   /** Clears text and attachments, preserving terminal/element contexts, preview annotations, and review comments. */
   clearComposerPromptAndImages: (threadRef: ComposerThreadTarget) => void;
@@ -2054,6 +2103,7 @@ function removeDraftThreadReferences(
     ComposerDraftStoreState,
     | "draftThreadsByThreadKey"
     | "draftsByThreadKey"
+    | "savedSendsByThreadKey"
     | "logicalProjectDraftThreadKeyByLogicalProjectKey"
   >,
   threadKey: string,
@@ -2062,6 +2112,7 @@ function removeDraftThreadReferences(
   ComposerDraftStoreState,
   | "draftThreadsByThreadKey"
   | "draftsByThreadKey"
+  | "savedSendsByThreadKey"
   | "logicalProjectDraftThreadKeyByLogicalProjectKey"
 > {
   const nextLogicalMappings = Object.fromEntries(
@@ -2090,8 +2141,17 @@ function removeDraftThreadReferences(
   } else {
     revokeDraftThreadPreviewUrls(removedComposerDraft);
   }
+  // The thread's own page then finds out whether it has the message.
+  const { [threadKey]: sends = [], ...savedSendsByThreadKey } = state.savedSendsByThreadKey;
+  if (composerDestination && sends.length > 0) {
+    savedSendsByThreadKey[composerTargetKey(composerDestination)] = sends.map((send) => ({
+      ...send,
+      kind: "thread" as const,
+    }));
+  }
   return {
     draftsByThreadKey: restDraftsByThreadKey,
+    savedSendsByThreadKey,
     draftThreadsByThreadKey: restDraftThreadsByThreadKey,
     logicalProjectDraftThreadKeyByLogicalProjectKey: nextLogicalMappings,
   };
@@ -2638,7 +2698,7 @@ export function partializeComposerDraftStoreState(
           mappedDraftKeys.has(threadKey) ||
           isDraftThreadPromoting(draftThread) ||
           composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
-          state.sendingDraftsByThreadKey[threadKey] !== undefined ||
+          state.savedSendsByThreadKey[threadKey] !== undefined ||
           draftThreadHasOpenPreview(draftThread),
       )
       .map(([threadKey]) => threadKey),
@@ -2646,22 +2706,13 @@ export function partializeComposerDraftStoreState(
   const persistedDraftsByThreadKey: DeepMutable<
     PersistedComposerDraftStoreState["draftsByThreadKey"]
   > = {};
-  const draftKeys = new Set([
-    ...Object.keys(state.draftsByThreadKey),
-    ...Object.keys(state.sendingDraftsByThreadKey),
-  ]);
-  for (const threadKey of draftKeys) {
+  for (const threadKey of Object.keys(state.draftsByThreadKey)) {
     if (threadKey.length === 0) {
       continue;
     }
-    const live = state.draftsByThreadKey[threadKey];
-    const sending = state.sendingDraftsByThreadKey[threadKey];
-    // A reload before the upload finishes would otherwise lose the message the server never got.
-    const draft =
-      sending && !composerDraftHasUserContent(live)
-        ? { ...(live ?? sending), ...composerDraftContent(sending) }
-        : live;
+    const draft = state.draftsByThreadKey[threadKey];
     if (!draft) continue;
+    const shown = shownSend(state, threadKey);
     if (state.draftThreadsByThreadKey[threadKey] !== undefined && !keptSessionKeys.has(threadKey)) {
       continue;
     }
@@ -2792,6 +2843,7 @@ export function partializeComposerDraftStoreState(
         : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
       ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
+      ...(shown && { sent: sentMessage(shown) as DeepMutable<typeof SentMessage.Type> }),
     };
     persistedDraftsByThreadKey[threadKey] = persistedDraft;
   }
@@ -2805,8 +2857,8 @@ export function partializeComposerDraftStoreState(
     const { worktreeRepositories, ...persistedDraftThread } = draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
-      // The turn is dispatched only after its uploads finish, so a reload restores an unsent draft.
-      ...(state.sendingDraftsByThreadKey[threadKey] !== undefined && { promotedTo: null }),
+      // Its message may not have arrived, so a reload has a draft to bring it back to.
+      ...(state.savedSendsByThreadKey[threadKey] !== undefined && { promotedTo: null }),
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
     };
   }
@@ -3149,7 +3201,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         logicalProjectDraftThreadKeyByLogicalProjectKey: {},
         backgroundSubmissionThreadKeys: {},
         promotedDraftRedirects: {},
-        sendingDraftsByThreadKey: {},
+        savedSendsByThreadKey: {},
         rewindingThreadKeys: new Set<string>(),
         stickyModelSelectionByProvider: {},
         stickyOptionsByModelByProvider: {},
@@ -3323,9 +3375,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 previousThreadKeyForLogicalProject,
               ) &&
               !isDraftThreadPromoting(previousDraftThread) &&
-              !composerDraftHasUserContent(
-                state.draftsByThreadKey[previousThreadKeyForLogicalProject],
-              ) &&
+              !draftHoldsMessage(state, previousThreadKeyForLogicalProject) &&
               !draftThreadHasOpenPreview(previousDraftThread)
             ) {
               delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
@@ -3506,6 +3556,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             let nextState = {
               draftsByThreadKey: state.draftsByThreadKey,
               draftThreadsByThreadKey: state.draftThreadsByThreadKey,
+              savedSendsByThreadKey: state.savedSendsByThreadKey,
               logicalProjectDraftThreadKeyByLogicalProjectKey:
                 state.logicalProjectDraftThreadKeyByLogicalProjectKey,
             };
@@ -3514,6 +3565,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return nextState;
           });
+          draftSync.settleRemoved();
         },
         clearProjectDraftThreadById: (projectRef, threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
@@ -3531,6 +3583,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return removeDraftThreadReferences(state, threadKey);
           });
+          draftSync.settleRemoved();
         },
         markDraftThreadPromoting: (threadRef, promotedTo) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
@@ -3576,6 +3629,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               },
             };
           });
+          const thread = get().promotedDraftRedirects[threadKey];
+          if (!thread) return;
+          const destination = scopedThreadKey(thread);
+          for (const send of get().savedSendsByThreadKey[destination] ?? [])
+            draftSync.saveSent(savedSendId(send));
         },
         clearDraftThread: (threadRef, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
@@ -3590,11 +3648,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               state.logicalProjectDraftThreadKeyByLogicalProjectKey,
             ).includes(threadKey);
             const hasComposerDraft = state.draftsByThreadKey[threadKey] !== undefined;
-            if (!hasDraftThread && !hasLogicalProjectMapping && !hasComposerDraft) {
+            const hasSends = state.savedSendsByThreadKey[threadKey] !== undefined;
+            if (!hasDraftThread && !hasLogicalProjectMapping && !hasComposerDraft && !hasSends) {
               return state;
             }
             return removeDraftThreadReferences(state, threadKey);
           });
+          draftSync.settleRemoved();
           if (options?.erase) draftSync.erase([threadKey, composerTargetKey(threadRef)]);
         },
         setStickyModelSelection: (modelSelection) => {
@@ -3812,6 +3872,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
+          if (normalized && opts?.explicit) pickSavedModel(threadKey, normalized.instanceId);
         },
         releaseModelSelection: (threadRef, modelSelection) => {
           const threadKey = scopedThreadKey(threadRef);
@@ -3936,8 +3997,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : {}),
             };
           });
+          pickSavedModel(threadKey, instanceKey);
         },
-        setRuntimeMode: (threadRef, runtimeMode) => {
+        setRuntimeMode: (threadRef, runtimeMode, serverMode) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
@@ -3964,6 +4026,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
+          if (nextRuntimeMode)
+            pickSavedSettings(threadKey, { runtimeMode: nextRuntimeMode }, serverMode);
         },
         setInteractionMode: (threadRef, interactionMode) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
@@ -3993,6 +4057,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
+          if (nextInteractionMode)
+            pickSavedSettings(threadKey, { interactionMode: nextInteractionMode });
         },
         addImage: (threadRef, image) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef);
@@ -4955,7 +5021,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           }
           forgetComposerDraftEditorState(threadKey);
           forgetComposerDraftEditorState(composerTargetKey(threadRef));
-          const current = get().draftsByThreadKey[threadKey];
+          const current =
+            get().draftsByThreadKey[threadKey] ??
+            (options?.savedSend?.content && createEmptyThreadDraft());
           if (!current) {
             return;
           }
@@ -4965,6 +5033,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             extensionContext: undefined,
             knowledgeContexts: [],
           };
+          // The server can have the message at any time from now on, so it is saved before anything.
+          const send = options?.savedSend && saveSend(threadKey, current, options.savedSend);
           set((state) => {
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -4974,23 +5044,22 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return {
               draftsByThreadKey: nextDraftsByThreadKey,
-              ...(options?.keepSavedUntil && {
-                sendingDraftsByThreadKey: {
-                  ...state.sendingDraftsByThreadKey,
-                  [threadKey]: current,
+              ...(send && {
+                savedSendsByThreadKey: {
+                  ...state.savedSendsByThreadKey,
+                  [threadKey]: [
+                    // One that was shown is this message, or was sent as another one.
+                    ...(state.savedSendsByThreadKey[threadKey] ?? []).filter(
+                      (other) => !other.shown,
+                    ),
+                    send,
+                  ],
                 },
               }),
             };
           });
-          const release = () =>
-            set((state) => {
-              if (state.sendingDraftsByThreadKey[threadKey] !== current) return state;
-              const { [threadKey]: _released, ...rest } = state.sendingDraftsByThreadKey;
-              return { sendingDraftsByThreadKey: rest };
-            });
           // A sent message must not wait for the next save to leave the browser's storage.
-          draftSync.clear(threadKey, true);
-          options?.keepSavedUntil?.then(release, release).then(() => draftSync.clear(threadKey));
+          if (!send) draftSync.clear(threadKey);
         },
         clearComposerPromptAndImages: (threadRef) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
@@ -5099,6 +5168,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         return {
           ...currentState,
           draftsByThreadKey,
+          savedSendsByThreadKey: {},
           draftThreadsByThreadKey,
           logicalProjectDraftThreadKeyByLogicalProjectKey:
             normalizedPersisted.logicalProjectDraftThreadKeyByLogicalProjectKey,
@@ -5112,6 +5182,236 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 );
 
 export const useComposerDraftStore = composerDraftStore;
+
+/** The settings of a draft, which a sent message has of its own. */
+const draftSettings = (draft: ComposerThreadDraftState) => ({
+  modelSelectionByProvider: draft.modelSelectionByProvider,
+  activeProvider: draft.activeProvider,
+  modelSelectionExplicit: draft.modelSelectionExplicit,
+  runtimeMode: draft.runtimeMode,
+  interactionMode: draft.interactionMode,
+});
+
+const sentMessage = ({ kind, deliveries, draft }: SavedSend): typeof SentMessage.Type => ({
+  kind,
+  deliveries,
+  runtimeMode: draft.runtimeMode ?? "approval-required",
+  interactionMode: draft.interactionMode ?? "default",
+  modelSelectionByProvider: draft.modelSelectionByProvider as Record<string, ModelSelection>,
+  activeProvider: draft.activeProvider,
+});
+
+/** The saved send that is back in the composer; the composer takes one at a time. */
+const shownSend = (state: ComposerDraftStoreState, threadKey: string) =>
+  state.savedSendsByThreadKey[threadKey]?.find((send) => send.shown);
+
+/** What the browser saves for a sent message. */
+function sentContent(key: string, send: SavedSend): PersistedComposerThreadDraftState {
+  const state = composerDraftStore.getState();
+  const base = {
+    ...EMPTY_PERSISTED_DRAFT_STORE_STATE,
+    draftsByThreadKey: draftSync.savedContents(),
+  };
+  const alone = {
+    ...state,
+    draftsByThreadKey: { [key]: send.draft },
+    savedSendsByThreadKey: { [key]: [{ ...send, shown: {} }] },
+  };
+  return draftContents(partializeComposerDraftStoreState(alone, base, base).draftsByThreadKey)[
+    key
+  ]!;
+}
+
+/** Saves a draft as a message on its way. Implementing a plan can send without any words. */
+function saveSend(
+  key: string,
+  current: ComposerThreadDraftState,
+  { kind, deliveries, settings, content }: NonNullable<ClearOptions["savedSend"]>,
+): SavedSend | undefined {
+  const draft = { ...current, ...settings, ...content, modelSelectionExplicit: true };
+  if (!composerDraftHasUserContent(draft)) return undefined;
+  const saved = sentContent(key, { kind, deliveries, draft, status: "sending" });
+  draftSync.send(key, saved);
+  const persistedAttachments = [...saved.attachments];
+  return { kind, deliveries, draft: { ...draft, persistedAttachments }, status: "sending" };
+}
+type ClearOptions = NonNullable<Parameters<ComposerDraftStoreState["clearComposerContent"]>[1]>;
+
+const narrowerMode = (mode: RuntimeMode | null, limit?: RuntimeMode | null) =>
+  limit && (!mode || isRuntimeModeAbove(mode, limit)) ? limit : mode;
+
+/** The only settings overlay. All thread actions keep reading the ordinary draft. */
+export function shownSendSettings(
+  state: ComposerDraftStoreState,
+  target: ComposerThreadTarget,
+  serverMode?: RuntimeMode,
+) {
+  const send = shownSend(state, savedSendKey(state, target));
+  if (!send?.shown) return null;
+  const settings = draftSettings(send.draft);
+  const mode = narrowerMode(settings.runtimeMode, state.getComposerDraft(target)?.runtimeMode);
+  return {
+    ...settings,
+    runtimeMode: send.shown.pickedAgainst === serverMode ? mode : narrowerMode(mode, serverMode),
+  };
+}
+
+/** Changes a sent message in this page, or forgets it with null. */
+function updateSavedSend(id: MessageId, update: (send: SavedSend) => SavedSend | null): void {
+  composerDraftStore.setState((state) => {
+    const savedSendsByThreadKey: Record<string, ReadonlyArray<SavedSend>> = {};
+    for (const [key, sends] of Object.entries(state.savedSendsByThreadKey)) {
+      const kept = sends.flatMap((send) =>
+        savedSendId(send) === id ? (update(send) ?? []) : [send],
+      );
+      if (kept.length > 0) savedSendsByThreadKey[key] = kept;
+    }
+    return { savedSendsByThreadKey };
+  });
+}
+
+export function revokeChangedPermission(
+  target: ComposerThreadTarget,
+  serverMode: RuntimeMode | undefined,
+) {
+  const state = composerDraftStore.getState();
+  const send = shownSend(state, savedSendKey(state, target));
+  if (send?.shown?.pickedAgainst && send.shown.pickedAgainst !== serverMode)
+    updateSavedSend(savedSendId(send), (each) => ({ ...each, shown: {} }));
+}
+
+/** Changes a sent message as other windows have it by now, and saves it at once. */
+function changeSavedSend(id: MessageId, change: (send: SavedSend) => SavedSend): void {
+  draftSync.sync();
+  updateSavedSend(id, change);
+  draftSync.saveSent(id);
+}
+
+/** A pick for the draft also counts for its sent messages. On the card they keep their own. */
+function pickSavedSettings(
+  key: string,
+  pick: Partial<ReturnType<typeof draftSettings>>,
+  serverMode?: RuntimeMode,
+) {
+  const sends = composerDraftStore.getState().savedSendsByThreadKey[key] ?? [];
+  for (const picked of sends) {
+    if (picked.status === "returned" && !picked.shown) continue;
+    changeSavedSend(savedSendId(picked), ({ shown, ...send }) => ({
+      ...send,
+      draft: {
+        ...send.draft,
+        ...pick,
+        // Nobody sees the permission of a hidden message, so a pick only narrows it.
+        ...(pick.runtimeMode &&
+          !shown && { runtimeMode: narrowerMode(pick.runtimeMode, send.draft.runtimeMode) }),
+      },
+      ...(shown && { shown: pick.runtimeMode ? { pickedAgainst: serverMode } : shown }),
+    }));
+  }
+}
+
+function pickSavedModel(key: string, instanceId: ProviderInstanceId) {
+  const draft = composerDraftStore.getState().draftsByThreadKey[key];
+  const selection = draft?.modelSelectionByProvider[instanceId];
+  if (selection)
+    pickSavedSettings(key, {
+      modelSelectionByProvider: { [instanceId]: selection },
+      activeProvider: instanceId,
+      modelSelectionExplicit: true,
+    });
+}
+
+/** What a message says, without how its attachments are saved or where its text came from. */
+function sentText(draft: ComposerThreadDraftState | undefined) {
+  const {
+    images,
+    files,
+    persistedAttachments: _persisted,
+    nonPersistedImageIds: _nonPersisted,
+    restoredMessages: _restored,
+    ...said
+  } = composerDraftContent(draft ?? createEmptyThreadDraft());
+  return { ...said, attachmentIds: [...images, ...files].map(({ id }) => id) };
+}
+
+// Editing, sending or clearing a message that came back makes the draft a new one. Its ids must go
+// at once: typing the same text again later is another message, which the server would then ignore.
+// So does moving its draft to another machine, which does not know its ids.
+composerDraftStore.subscribe((state, previous) => {
+  for (const key of Object.keys(state.savedSendsByThreadKey)) {
+    const send = shownSend(state, key);
+    const draft = state.draftsByThreadKey[key];
+    if (!send) continue;
+    const machine = state.draftThreadsByThreadKey[key]?.environmentId;
+    const machineBefore = previous.draftThreadsByThreadKey[key]?.environmentId;
+    const hasMoved = machine && machineBefore && machine !== machineBefore;
+    if (!hasMoved && draft === previous.draftsByThreadKey[key]) continue;
+    const id = savedSendId(send);
+    if (hasMoved || !Equal.equals(sentText(draft), sentText(send.draft))) {
+      draftSync.retireSent(id);
+      updateSavedSend(id, () => null);
+    } else {
+      updateSavedSend(id, (each) => ({
+        ...each,
+        draft: { ...draft!, ...draftSettings(each.draft) },
+      }));
+    }
+  }
+});
+
+/** A draft that started its thread took its saved sends there. */
+const savedSendKey = (state: ComposerDraftStoreState, target: ComposerThreadTarget): string => {
+  const moved = typeof target === "string" ? state.promotedDraftRedirects[target] : undefined;
+  return resolveComposerDraftKey(state, moved ?? target) ?? composerTargetKey(moved ?? target);
+};
+
+const NO_SAVED_SENDS: ReadonlyArray<SavedSend> = [];
+export const selectSavedSends =
+  (target: ComposerThreadTarget) =>
+  (state: ComposerDraftStoreState): ReadonlyArray<SavedSend> =>
+    state.savedSendsByThreadKey[savedSendKey(state, target)] ?? NO_SAVED_SENDS;
+
+const readSends = () =>
+  new Map(
+    Object.entries(composerDraftStore.getState().savedSendsByThreadKey).flatMap(([key, sends]) =>
+      sends.map((send) => [savedSendId(send), { key, send }] as const),
+    ),
+  );
+
+/** False once its draft went away during the send, as when its machine is removed. */
+export const hasSavedSend = (id: MessageId): boolean => readSends().has(id);
+
+/** Records at once where a message goes now, or its next command id, for other windows to follow. */
+export const redirectSavedSend = (id: MessageId, deliveries: SavedSend["deliveries"]): void =>
+  changeSavedSend(id, (send) => ({ ...send, deliveries }));
+
+/** Forgets a send that needs nothing more, at once and in every window. */
+export const settleSavedSend = (id: MessageId): void => draftSync.settleSent(id);
+
+/** Leaves a send to `useSavedSends`, as if the page had reloaded. */
+const releaseSavedSend = (id: MessageId): void =>
+  updateSavedSend(id, (send) => ({ ...send, status: "unconfirmed" }));
+
+/**
+ * Gives a message back that did not arrive: to an empty composer, else on the card with its ids and
+ * settings. `isNow` is for a send that fails while its user waits for it.
+ */
+export function returnSavedSend(id: MessageId, isNow = false): void {
+  updateSavedSend(id, (send) => ({ ...send, status: "returned" }));
+  draftSync.returnSent(id, isNow);
+}
+
+/**
+ * Gives a message back whose send failed here: at once to an empty composer. Beside other text the
+ * server is asked first, because the card would offer it as one that was not sent.
+ */
+export function returnFailedSend(id: MessageId): void {
+  const { draftsByThreadKey } = composerDraftStore.getState();
+  const key = readSends().get(id)?.key;
+  if (key === undefined) return;
+  if (composerDraftHasUserContent(draftsByThreadKey[key])) releaseSavedSend(id);
+  else returnSavedSend(id, true);
+}
 
 export function subscribeComposerDraftModelReconciliation(input: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -5202,21 +5502,68 @@ export function clearBackgroundDraftSubmissionByRef(threadRef: ScopedThreadRef):
   });
 }
 
+/** The new thread of a version, where the shared record lost it because two pages saved at once. */
+const withLostSession = (
+  threads: ComposerDraftStoreState["draftThreadsByThreadKey"],
+  { draftKey, session }: Pick<SavedDraftVersion, "draftKey" | "session">,
+) =>
+  !session || threads[draftKey] || parseScopedThreadKey(draftKey)
+    ? threads
+    : { ...threads, [draftKey]: toHydratedDraftThreadState({ ...session, promotedTo: null }) };
+
+/** Takes over a sent message of another page or an earlier one, or what another page changed. */
+function adoptSent(version: SavedDraftVersion): void {
+  const { draftKey, content } = version;
+  const { kind, deliveries, ...settings } = content.sent!;
+  const id = savedSendId({ deliveries });
+  if (hasSavedSend(id)) {
+    updateSavedSend(id, (send) => ({
+      ...send,
+      deliveries,
+      draft: { ...send.draft, ...settings },
+      ...(send.shown &&
+        send.draft.runtimeMode !== settings.runtimeMode && {
+          shown: {},
+        }),
+    }));
+    return;
+  }
+  const saved = normalizePersistedDraftsByThreadId({ [draftKey]: content }, {})[draftKey];
+  if (!saved) return;
+  const draft = { ...toHydratedThreadDraft(saved), ...settings, modelSelectionExplicit: true };
+  composerDraftStore.setState((state) => ({
+    draftThreadsByThreadKey: withLostSession(state.draftThreadsByThreadKey, version),
+    savedSendsByThreadKey: {
+      ...state.savedSendsByThreadKey,
+      [draftKey]: [
+        ...(state.savedSendsByThreadKey[draftKey] ?? []),
+        { kind, deliveries, draft, status: "unconfirmed" },
+      ],
+    },
+  }));
+}
+
 /** Puts a version in the composer, or empties it, without a change of the user's own. */
 function showDraftVersion(key: string, version: SavedDraftVersion | undefined): boolean {
   let hasNewUpload = false;
+  const sentId = version?.content.sent && savedSendId(version.content.sent);
+  const own = sentId && readSends().get(sentId)?.send.draft;
   composerDraftStore.setState((state) => {
-    const { session } = version ?? {};
     const live = state.draftsByThreadKey[key] ?? createEmptyThreadDraft();
     const saved =
       version && normalizePersistedDraftsByThreadId({ [key]: version.content }, {})[key];
-    const shown = saved ? toHydratedThreadDraft(saved) : createEmptyThreadDraft();
+    const shown = own || (saved ? toHydratedThreadDraft(saved) : createEmptyThreadDraft());
     const next: ComposerThreadDraftState = {
       ...createEmptyThreadDraft(),
       ...draftFields(live, isChoiceField),
       ...composerDraftContent(shown),
       // This page may have the attachment itself, which the browser's storage does not.
-      images: shown.images.map((image) => live.images.find(({ id }) => id === image.id) ?? image),
+      images: shown.images.map(
+        (image) =>
+          live.images.find(({ id }) => id === image.id) ??
+          // The preview of a message that was sent ends with its row in the timeline.
+          (own ? { ...image, previewUrl: URL.createObjectURL(image.file) } : image),
+      ),
       files: shown.files.map((file) => {
         const own = live.files.find(({ id }) => id === file.id);
         hasNewUpload ||= Boolean(own?.uploadedAttachmentId && !file.uploadedAttachmentId);
@@ -5225,15 +5572,18 @@ function showDraftVersion(key: string, version: SavedDraftVersion | undefined): 
     };
     const draftsByThreadKey = { ...state.draftsByThreadKey, [key]: next };
     if (shouldRemoveDraft(next)) delete draftsByThreadKey[key];
-    // The shared record can lose a new thread that two pages save at once.
-    const isLost = session && !state.draftThreadsByThreadKey[key] && !parseScopedThreadKey(key);
-    const draftThreadsByThreadKey = isLost
-      ? {
-          ...state.draftThreadsByThreadKey,
-          [key]: toHydratedDraftThreadState({ ...session, promotedTo: null }),
-        }
-      : state.draftThreadsByThreadKey;
-    return { draftsByThreadKey, draftThreadsByThreadKey };
+    const sends = state.savedSendsByThreadKey[key]?.map(({ shown: _shown, ...send }) =>
+      savedSendId(send) === sentId ? { ...send, status: "returned" as const, shown: {} } : send,
+    );
+    return {
+      draftsByThreadKey,
+      ...(version && {
+        draftThreadsByThreadKey: withLostSession(state.draftThreadsByThreadKey, version),
+      }),
+      ...(sends && {
+        savedSendsByThreadKey: { ...state.savedSendsByThreadKey, [key]: sends },
+      }),
+    };
   });
   if (!version) forgetComposerDraftEditorState(key);
   return hasNewUpload;
@@ -5261,13 +5611,21 @@ export const draftSync = createDraftSync({
   readSessions: () => readPersistedDrafts().draftThreadsByThreadKey,
   readOldContents: () => draftContents(readStoredComposerDraftState()?.draftsByThreadKey ?? {}),
   dropOldContents: () => composerDraftStore.setState({}),
-  isBeingSent: (key) => {
-    const { sendingDraftsByThreadKey, draftsByThreadKey } = composerDraftStore.getState();
-    return (
-      sendingDraftsByThreadKey[key] !== undefined &&
-      !composerDraftHasUserContent(draftsByThreadKey[key])
-    );
-  },
+  readSends: () =>
+    new Map(
+      [...readSends()].map(([id, { key, send }]) => [
+        id,
+        {
+          key,
+          isShown: send.shown !== undefined,
+          hasReturned: send.status === "returned",
+          runtimeMode: send.draft.runtimeMode,
+        },
+      ]),
+    ),
+  readSent: (key, id) => sentContent(key, readSends().get(id)!.send),
+  adoptSent,
+  forgetSent: (id) => updateSavedSend(id, () => null),
   hasLocalAttachments: (key) => {
     const draft = composerDraftStore.getState().draftsByThreadKey[key];
     return Boolean(
@@ -5345,7 +5703,7 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
     }
     for (const threadKey of [
       ...Object.keys(state.draftsByThreadKey),
-      ...Object.keys(state.sendingDraftsByThreadKey),
+      ...Object.keys(state.savedSendsByThreadKey),
     ]) {
       if (draftKeyBelongsToEnvironment(threadKey, environmentId)) {
         removedThreadKeys.add(threadKey);
@@ -5381,11 +5739,6 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
         return false;
       }),
     ) as Record<string, ComposerThreadDraftState>;
-    const nextSendingDrafts = Object.fromEntries(
-      Object.entries(state.sendingDraftsByThreadKey).filter(
-        ([threadKey]) => !removedThreadKeys.has(threadKey),
-      ),
-    ) as Record<string, ComposerThreadDraftState>;
     const nextBackgroundSubmissionThreadKeys = Object.fromEntries(
       Object.entries(state.backgroundSubmissionThreadKeys).filter(
         ([threadKey]) => parseScopedThreadKey(threadKey)?.environmentId !== environmentId,
@@ -5399,7 +5752,11 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
 
     return {
       draftsByThreadKey: nextDrafts,
-      sendingDraftsByThreadKey: nextSendingDrafts,
+      savedSendsByThreadKey: Object.fromEntries(
+        Object.entries(state.savedSendsByThreadKey).filter(
+          ([threadKey]) => !removedThreadKeys.has(threadKey),
+        ),
+      ),
       draftThreadsByThreadKey: nextDraftThreads,
       logicalProjectDraftThreadKeyByLogicalProjectKey: nextLogicalMappings,
       backgroundSubmissionThreadKeys: nextBackgroundSubmissionThreadKeys,

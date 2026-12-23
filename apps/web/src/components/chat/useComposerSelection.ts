@@ -29,6 +29,7 @@ import {
   composerTargetKey,
   type DraftThreadEnvMode,
   isSameModel,
+  shownSendSettings,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { cancelHeldComposerSend } from "./preparingComposerImages";
@@ -107,7 +108,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
     if (mode === runtimeMode) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
-    setComposerDraftRuntimeMode(composerDraftTarget, mode);
+    setComposerDraftRuntimeMode(composerDraftTarget, mode, activeThread?.runtimeMode);
     if (isLocalDraftThread) {
       setDraftThreadContext(composerDraftTarget, { runtimeMode: mode });
     }
@@ -204,7 +205,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
           activeThread.modelSelection.model === model,
       },
     );
-    const storedDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const state = useComposerDraftStore.getState();
+    const returned = shownSendSettings(state, composerDraftTarget, activeThread.runtimeMode);
+    const storedDraft = returned ?? state.getComposerDraft(composerDraftTarget);
     const draft = draftModelSelectionApplies(storedDraft, threadHasStarted(activeThread))
       ? storedDraft
       : null;
@@ -221,6 +224,12 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         shownSelection.model === resolvedModel)
     ) {
       // Re-picking the shown model keeps its options and saves it again if that save failed.
+      if (returned && resolvedModel) {
+        setComposerDraftModelSelection(composerDraftTarget, shownSelection, {
+          explicit: true,
+          replaceOptions: true,
+        });
+      }
       if (resolvedModel && !isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;

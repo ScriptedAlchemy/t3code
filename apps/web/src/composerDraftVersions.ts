@@ -1,4 +1,38 @@
+import {
+  CommandId,
+  MessageId,
+  ModelSelection,
+  ProviderInstanceId,
+  ProviderInteractionMode,
+  RuntimeMode,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
 import { type DraftVersion, lineOf, replacedBy } from "./composerDraftRules";
+
+const SendDelivery = Schema.Struct({
+  threadId: ThreadId,
+  commandId: CommandId,
+  messageId: MessageId,
+  /** The command that makes `threadId`, for a side chat. */
+  forkCommandId: Schema.optionalKey(CommandId),
+});
+/** The thread a message goes to, and the ids that let the server recognize it again. */
+export type SendDelivery = typeof SendDelivery.Type;
+
+/** What makes a version a sent message that the server has not confirmed. */
+export const SentMessage = Schema.Struct({
+  /** Where it goes: a side chat of the draft's thread, that thread, or a thread it creates. */
+  kind: Schema.Literals(["side-chat", "thread", "new-threads"]),
+  /** The first one's message id also identifies the message. */
+  deliveries: Schema.NonEmptyArray(SendDelivery),
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  modelSelectionByProvider: Schema.Record(Schema.String, ModelSelection),
+  activeProvider: Schema.NullOr(ProviderInstanceId),
+});
+const isSentMessage = Schema.is(SentMessage);
 
 export type DraftVersionStorage = Pick<
   Storage,
@@ -39,8 +73,11 @@ export function readDraftVersions(storage: DraftVersionStorage): DraftVersion[] 
       continue;
     }
     try {
-      const value = JSON.parse(storage.getItem(key) ?? "null") as DraftVersion | null;
-      if (value && Array.isArray(value.replaces)) next.set(key, value);
+      const value = JSON.parse(storage.getItem(key) ?? "null") as DraftVersion<object> | null;
+      if (!value || !Array.isArray(value.replaces)) continue;
+      const { sent, ...content } = value.content as { readonly sent?: unknown };
+      // A message whose ids cannot be read is a text like any other.
+      next.set(key, sent === undefined || isSentMessage(sent) ? value : { ...value, content });
     } catch {
       // Another page removed it meanwhile, or it is not ours.
     }
