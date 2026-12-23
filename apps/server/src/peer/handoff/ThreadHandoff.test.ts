@@ -2105,3 +2105,112 @@ it.live("a moved thread keeps a prompt cut by a restart from the agent there", (
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
+
+it.live(
+  "a move applies the rollback, wake and cut-prompt rules together, also through a fork",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const a = yield* makeLaptop(laptopRepo, laptopTurns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* createThread(a, laptopRepo);
+        const send = (name: string, text: string, from: "user" | "agent" | "wake" = "user") =>
+          a.orchestrator
+            .dispatch({
+              type: "message.dispatch",
+              createdBy: from === "user" ? "user" : "agent",
+              creationSource: from === "user" ? "web" : from === "agent" ? "mcp" : "provider",
+              ...(from === "wake"
+                ? {
+                    notification: {
+                      source: { kind: "system" as const },
+                      outcome: "updated" as const,
+                      summary: "Checks finished",
+                    },
+                  }
+                : {}),
+              commandId: CommandId.make(`command:send:${name}`),
+              threadId,
+              messageId: MessageId.make(`message:${name}`),
+              text,
+              attachments: [],
+              dispatchMode: { type: from === "wake" ? "queue_after_active" : "start_immediately" },
+            })
+            .pipe(Effect.andThen(idle(a.orchestrator, threadId)));
+        yield* send("1", "ASK_1");
+        yield* send("2", "ASK_ROLLED_BACK");
+        const kept = (yield* until(a.orchestrator, threadId, ({ checkpoints }) =>
+          checkpoints.some(
+            ({ appRunOrdinal, status }) => appRunOrdinal === 1 && status === "ready",
+          ),
+        )).checkpoints.find(({ appRunOrdinal }) => appRunOrdinal === 1)!;
+        yield* a.orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("command:rollback"),
+          threadId,
+          scopeId: kept.scopeId,
+          checkpointId: kept.id,
+          restoreFiles: false,
+        });
+        yield* until(a.orchestrator, threadId, ({ runs }) => runs[1]?.status === "rolled_back");
+        const view = yield* send("cut", "Release the package.\nASK_CUT", "agent");
+        // What ProviderRuntimeRecoveryService stores for a cut prompt.
+        const run = view.runs.at(-1)!;
+        const message = view.messages.find(({ id }) => id === run.userMessageId)!;
+        const item = view.turnItems.find(
+          (row) => row.type === "user_message" && row.messageId === message.id,
+        )!;
+        const base = { threadId, runId: run.id, occurredAt: message.updatedAt };
+        yield* a.sink.write({
+          events: [
+            {
+              ...base,
+              id: EventId.make("cut:message"),
+              type: "message.updated",
+              payload: { ...message, restartCut: true },
+            },
+            {
+              ...base,
+              id: EventId.make("cut:item"),
+              type: "turn-item.updated",
+              payload: { ...item, restartCut: true } as OrchestrationV2TurnItem,
+            },
+          ],
+        });
+        const source = yield* send("wake", "ASK_WAKE", "wake");
+        const forkId = ThreadId.make("thread:laptop-cut-fork");
+        yield* a.orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("command:fork"),
+          sourceThreadId: threadId,
+          targetThreadId: forkId,
+          sourcePoint: { type: "run", runId: source.runs.at(-1)!.id },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        for (const id of [forkId, threadId]) {
+          const moved = yield* a.handoff.start({ threadId: id, environmentId: box.environmentId });
+          if (moved.state !== "departed") return yield* Effect.die("not departed");
+          const there = yield* idle(b.orchestrator, moved.threadId);
+          const imported = there.messages.filter(({ runId }) => runId === null);
+          expect(
+            imported.map(({ role, text }) => [role, text.replace(/^T3 Code restarted.*/su, "CUT")]),
+          ).toEqual([
+            ["user", "ASK_1"],
+            ["assistant", "laptop replied."],
+            ["assistant", "CUT"],
+            ["assistant", "laptop replied."],
+            ["assistant", "laptop replied."],
+          ]);
+          const told = (yield* Ref.get(boxTurns)).at(-1)!.text;
+          expect(requestsIn(told)).toEqual(["ASK_1"]);
+          expect(told.split("It was not sent again.")).toHaveLength(2);
+        }
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
