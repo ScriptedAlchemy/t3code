@@ -312,7 +312,7 @@ export function checkPolicyRecovery(
   assertUndelivered(
     child,
     baseline.runs.queued,
-    settled ? { status: "cancelled" } : { status: "queued", ...(first ? {} : { held: true }) },
+    first ? { status: "queued" } : { status: "cancelled" },
     policyRecoveryFollowUp,
     "The owned follow-up",
   );

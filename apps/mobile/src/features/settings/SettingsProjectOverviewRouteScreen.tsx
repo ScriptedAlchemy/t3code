@@ -479,15 +479,15 @@ function ProjectOverviewContent(props: {
           }
           description={
             props.hasOtherMembers
-              ? gt`Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.`
+              ? gt`Deletes the selected machine's checkout entries, their threads and any data plugins saved for them. Other machines and files on disk are not touched.`
               : props.members.length > 1
                 ? gt`${plural(
                     { count: props.members.length },
                     {
-                      other: part`Deletes all ${{ count: props.members.length }} checkout entries and their threads on every machine. Files on disk are not touched.`,
+                      other: part`Deletes all ${{ count: props.members.length }} checkout entries, their threads and any data plugins saved for them on every machine. Files on disk are not touched.`,
                     },
                   )}`
-                : gt`Deletes the project entry and its threads. Files on disk are not touched.`
+                : gt`Deletes the project entry, its threads and any data plugins saved for it. Files on disk are not touched.`
           }
           tone="danger"
           disabled={!canRemoveGroup || isRemoving}
