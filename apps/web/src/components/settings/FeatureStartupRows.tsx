@@ -13,6 +13,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { useCommandResult } from "./pluginCatalog";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
+import { waitWhile } from "./usePluginActions";
 
 const NONE_UNLOADED: ReadonlySet<string> = new Set();
 
@@ -95,8 +96,7 @@ export function FeatureStartupRows({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={busy}
-                  onClick={() => onRetry(pluginId)}
+                  {...waitWhile(busy, () => onRetry(pluginId))}
                 >
                   <T>Try again</T>
                 </Button>
