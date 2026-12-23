@@ -33,8 +33,11 @@ For thread creation, sends, metadata changes, interrupts, delegation,
 cancellation, environment link requests and schedules, a `clientRequestId`
 names one request for good within the calling environment, thread and tool.
 Use a new key for new work, even after a provider or server restart. A retry
-with changed arguments is refused. A matching retry returns the original IDs
-and a `replay` notice. Any work status shown is current. Interrupt and cancel
+with changed arguments is refused. On `delegate_task`, changing the wait mode
+or timeout still names the same task. A matching retry returns the original IDs
+and a `replay` notice. If an empty launch still lacks its requested worktree,
+the retry resumes setup on the original thread. Wait for the worktree before
+sending work. Any work status shown is current. Interrupt and cancel
 results describe what the original request did.
 
 An agent receipt stores a server-keyed fingerprint and identifiers. Keep the
@@ -42,8 +45,10 @@ server secret store with the database. Older work without a receipt retains
 its previous retry behavior. Standalone clients and calls without a key are
 unchanged. Secret requests use their own card and field checks.
 
-The origin records a linked request before sending it. If the peer's answer
-is lost, check the linked machine before trying a new key. The origin cannot
+The origin reserves a key immediately before sending a linked write. If the
+machine was offline before sending or the peer rejected the request before
+writing, the key remains available for a corrected call. If the answer is lost,
+check the linked machine before trying a new key. The origin cannot
 confirm whether the peer acted and will not repeat the write automatically.
 
 ## Transport And Authentication

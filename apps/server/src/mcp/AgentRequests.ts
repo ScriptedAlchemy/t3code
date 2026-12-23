@@ -18,22 +18,62 @@ import * as Request from "../persistence/AgentRequest.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { requestIdentity } from "./requestIdentity.ts";
 
-const tools = new Set([
-  "t3_thread_send",
-  "t3_thread_send_attachments",
-  "t3_thread_interrupt",
-  "t3_thread_update",
-  "t3_thread_launch",
-  "delegate_task",
-  "create_threads",
-  "task_cancel",
-  "schedule_task",
-  "run_scheduled_task_now",
-  "t3_environment_link",
+const replayFields = new Map<string, string[]>([
+  ["t3_thread_send", ["threadId", "messageId", "runId", "delivery"]],
+  ["t3_thread_send_attachments", ["threadId", "messageId", "runId"]],
+  ["t3_thread_interrupt", ["threadId", "runId", "status"]],
+  ["t3_thread_update", ["threadId", "commandId", "sequence"]],
+  ["t3_thread_launch", ["threadId", "runId"]],
+  ["delegate_task", ["taskId"]],
+  ["create_threads", ["threads"]],
+  ["task_cancel", ["taskId", "status"]],
+  ["schedule_task", ["scheduledTaskId"]],
+  ["run_scheduled_task_now", ["taskId", "threadId"]],
+  ["t3_environment_link", ["turnItemId"]],
 ]);
+
+// An unavailable resource has no current status. Keep the full result mandatory
+// unless a replay explicitly identifies the original work.
+export function advertisedOutput(
+  name: string,
+  schema: Readonly<Record<string, unknown>> | undefined,
+) {
+  const fields = replayFields.get(name);
+  if (
+    !fields ||
+    !schema ||
+    !Array.isArray(schema.required) ||
+    !Predicate.isObject(schema.properties)
+  )
+    return schema;
+  const { required, properties, ...base } = schema;
+  const regular = { required };
+  const replay = { required: ["replay", ...fields] };
+  const notice = { type: "string" };
+  if (name === "create_threads") {
+    const threads = {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["threadId", "runId"],
+        properties: { threadId: { type: "string" }, runId: { type: ["string", "null"] } },
+      },
+    };
+    return {
+      ...base,
+      properties: { replay: notice, threads: { type: "array" } },
+      anyOf: [
+        { ...regular, properties },
+        { ...replay, properties: { threads } },
+      ],
+    };
+  }
+  return { ...base, properties: { ...properties, replay: notice }, anyOf: [regular, replay] };
+}
+
 export interface ReplayInfo {
   note?: string;
-  ids?: Request.Outcome;
+  ids?: Request.Outcome & { status?: string };
   onlyIds?: boolean;
 }
 export const Replay = Context.Reference<ReplayInfo | undefined>("t3/mcp/AgentRequests/Replay", {
@@ -64,7 +104,8 @@ function canonical(tool: string, input: Record<string, unknown>, environment: st
   }
   if (tool === "delegate_task") {
     params.isolation ??= "shared";
-    params.mode ??= "async";
+    delete params.mode;
+    delete params.timeoutMs;
     params.runtimeMode ??= "inherit";
     params.interactionMode ??= "inherit";
   }
@@ -81,6 +122,8 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const digest = yield* Digest.Digest;
   const signer = yield* PayloadSigner.make("agent-request-fingerprints");
+  // Distinguish a replaced secret store from a changed request without retaining inputs.
+  const keyTag = signer.sign("agent-request-key-version");
   const locks = yield* KeyedLock.make<string>();
   // An independent additive table keeps older servers able to open this DB. Their
   // preflight rejects any unknown version in either migration ledger.
@@ -93,7 +136,11 @@ const make = Effect.gen(function* () {
     input: unknown,
     execute: Effect.Effect<A, E, R>,
   ) {
-    if (!tools.has(tool) || !Predicate.isObject(input) || typeof input.clientRequestId !== "string")
+    if (
+      !replayFields.has(tool) ||
+      !Predicate.isObject(input) ||
+      typeof input.clientRequestId !== "string"
+    )
       return yield* execute;
     const scope = yield* McpInvocationContext.McpInvocationContext;
     if (!scope.thread) return yield* execute;
@@ -104,9 +151,11 @@ const make = Effect.gen(function* () {
       tool === "task_cancel" && typeof input.taskId === "string"
         ? NodeId.make(input.taskId)
         : undefined;
-    const fingerprint = yield* signer
+    const version = yield* keyTag.pipe(Effect.mapError(unavailable));
+    const signature = yield* signer
       .sign(id + canonical(tool, input, scope.environmentId))
       .pipe(Effect.mapError(unavailable));
+    const fingerprint = version + "." + signature;
     const edit =
       tool === "schedule_task" ? " To edit an existing schedule, pass scheduledTaskId." : "";
     return yield* locks.withLock(
@@ -119,7 +168,14 @@ const make = Effect.gen(function* () {
         }>`SELECT fingerprint,accepted_at,outcome FROM mcp_agent_requests WHERE request_id=${id}`.pipe(
           Effect.mapError(unavailable),
         );
-        if (row && row.fingerprint !== fingerprint)
+        if (row && row.fingerprint !== signature && !row.fingerprint.startsWith(version + "."))
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message:
+              "T3 can no longer compare this key with the earlier request. Check the server secret store and the original work before using a new key." +
+              edit,
+          });
+        if (row && row.fingerprint !== fingerprint && row.fingerprint !== signature)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message:
@@ -148,7 +204,15 @@ const make = Effect.gen(function* () {
                 ? " Status describes the earlier request."
                 : " Any work status shown is current.") +
             edit;
-          replay.ids = previous;
+          const {
+            interruptStatus,
+            cancelStatus,
+            preparation: _preparation,
+            pending: _pending,
+            ...ids
+          } = previous;
+          const status = interruptStatus ?? cancelStatus;
+          replay.ids = status ? { ...ids, status } : ids;
           if (
             previous.threads &&
             Array.isArray(input.threads) &&
@@ -165,9 +229,9 @@ const make = Effect.gen(function* () {
         INSERT INTO mcp_agent_requests (request_id, fingerprint, accepted_at, outcome)
         VALUES (${id},${fingerprint},strftime('%Y-%m-%dT%H:%M:%fZ','now'),${encode({ ...ids, ...(taskId ? { taskId } : {}) })})
         ON CONFLICT(request_id) DO UPDATE SET outcome =
-          CASE WHEN mcp_agent_requests.fingerprint <> excluded.fingerprint THEN NULL
-               WHEN ${tool}='run_scheduled_task_now' OR json_extract(outcome,'$.pending')=1
-                 THEN json_patch(outcome,excluded.outcome)
+          CASE WHEN mcp_agent_requests.fingerprint <> excluded.fingerprint OR json_extract(excluded.outcome,'$.pending')=1 THEN NULL
+               WHEN json_extract(outcome,'$.pending')=1 THEN excluded.outcome
+               WHEN ${tool}='run_scheduled_task_now' THEN json_patch(outcome,excluded.outcome)
                WHEN ${tool}='create_threads' THEN json_insert(outcome, '$.threads[#]',json_extract(excluded.outcome,'$.threads[0]'))
                ELSE outcome END
       `.pipe(
@@ -197,6 +261,16 @@ const make = Effect.gen(function* () {
             tool,
             restart: input.mode === "restart",
             commit,
+            release:
+              sql`DELETE FROM mcp_agent_requests WHERE request_id=${id} AND fingerprint=${fingerprint} AND json_extract(outcome,'$.pending')=1`.pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    committed = false;
+                    forwarded = false;
+                  }),
+                ),
+                Effect.asVoid,
+              ),
             ...(previous ? { previous } : {}),
           }),
         );

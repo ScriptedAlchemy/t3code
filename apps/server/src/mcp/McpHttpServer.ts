@@ -1574,6 +1574,10 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
               tool: new McpSchema.Tool({
                 ...options.tool,
                 inputSchema: advertisedJsonSchema(tool),
+                outputSchema: AgentRequests.advertisedOutput(
+                  options.tool.name,
+                  options.tool.outputSchema,
+                ),
               }),
             },
       );

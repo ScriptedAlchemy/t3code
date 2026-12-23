@@ -54,6 +54,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AgentRequests from "../mcp/AgentRequests.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -929,6 +930,7 @@ const makeLaptop = (
       },
     };
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+      Layer.provide(AgentRequests.layer),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(
@@ -1642,7 +1644,7 @@ it.effect("preserves remote observation guards with no active parent run", () =>
 );
 
 it.effect(
-  "a lost launch acknowledgement keeps the destination identity after credential renewal",
+  "a lost launch acknowledgement blocks a second write even after provider credential renewal",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1698,15 +1700,17 @@ it.effect(
           0,
         );
 
-        const retried = yield* delegateToBox(a, {
+        const retried = yield* a.call("delegate_task", input, {
           ...parentScope,
           requestNamespace: "provider-session:after-lost-ack",
           thread: { ...parentScope.thread!, providerSessionId: "provider-session:after-lost-ack" },
         });
-        expect(retried.remoteChild.threadId).toBe(launchedThreadId);
+        expect(retried.isError).toBe(true);
+        expect(JSON.stringify(retried.content)).toContain("no confirmed outcome");
+        expect(yield* Ref.get(thread.launchCount)).toBe(1);
         expect(yield* Ref.get(thread.launched)).toBe(launchedThreadId);
         expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(
-          1,
+          0,
         );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
@@ -3282,7 +3286,7 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a follow-up is stopped there even when its cancel reuses an earlier cancel's key", () =>
+it.effect("a follow-up there requires its own cancel key", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { a, started, remoteThreadId, send } = yield* followUpsBehindEachOther(false, true);
@@ -3295,7 +3299,15 @@ it.effect("a follow-up is stopped there even when its cancel reuses an earlier c
       expect(yield* statuses).toEqual(["interrupted"]);
       const next = yield* send("Then the e2e suite.");
       expect(yield* statuses).toEqual(["interrupted", "starting"]);
-      expect((yield* cancel(next)).structuredContent).toMatchObject({ status: "cancel_requested" });
+      const refused = yield* cancel(next);
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain("different request");
+      expect(yield* statuses).toEqual(["interrupted", "starting"]);
+      const fresh = yield* a.call("task_cancel", {
+        taskId: next,
+        clientRequestId: "cancel-follow-up",
+      });
+      expect(fresh.structuredContent).toMatchObject({ status: "cancel_requested" });
       expect(yield* statuses).toEqual(["interrupted", "interrupted"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

@@ -203,18 +203,20 @@ const make = Effect.gen(function* () {
         message: "A launch in a linked environment cannot carry attachments yet.",
       });
     }
+    const request = yield* AgentRequest.Current;
+    const write =
+      request &&
+      !request.previous &&
+      typeof args.clientRequestId === "string" &&
+      (request.tool === toolName ||
+        (request.tool === "delegate_task" && toolName === "t3_thread_launch") ||
+        (request.tool === "task_cancel" && toolName === "t3_thread_interrupt"))
+        ? {
+            reserve: request.commit({ pending: true }).pipe(Effect.mapError(unavailable)),
+            release: request.release.pipe(Effect.mapError(unavailable), Effect.uninterruptible),
+          }
+        : undefined;
     if (typeof args.clientRequestId === "string") {
-      // There is no transaction spanning the peer. If its answer is lost, leave
-      // the origin bound so a retry cannot repeat even a legacy peer's write.
-      const request = yield* AgentRequest.Current;
-      if (
-        request &&
-        !request.previous &&
-        (request.tool === toolName ||
-          (request.tool === "delegate_task" && toolName === "t3_thread_launch") ||
-          (request.tool === "task_cancel" && toolName === "t3_thread_interrupt"))
-      )
-        yield* request.commit({ pending: true }).pipe(Effect.mapError(unavailable));
       // Every caller reaches the peer as one link; its own durable identity must survive forwarding.
       args.clientRequestId = `fwd:${yield* requestIdentity(
         scope,
@@ -235,6 +237,7 @@ const make = Effect.gen(function* () {
     return yield* peers.call({
       environmentId,
       tool: toolName,
+      ...(write && { write }),
       questionCursor,
       arguments: args,
       ...(admit && { admit }),

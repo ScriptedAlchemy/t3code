@@ -30,7 +30,9 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -903,6 +905,11 @@ describe("a request key for delegated work and links", () => {
         assert.lengthOf((yield* orchestrator.getThreadProjection(id)).runs, 1);
       const threads = yield* orchestrator.getShellSnapshot();
       assert.lengthOf(threads.threads, 4);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE mcp_agent_requests SET outcome = json_remove(outcome,'$.threads[1]')`;
+      const partial = yield* create(["One", "Two"]);
+      assert.match(partial.text, /Only the listed threads/);
+      assert.deepEqual(ids(partial), ids(first).slice(0, 1));
     }).pipe(Effect.provide(makeLayer())),
   );
 
@@ -922,6 +929,95 @@ describe("a request key for delegated work and links", () => {
       });
       refused(yield* create({ prompt: "Start" }), different);
       assert.deepEqual(yield* textsOf(thread!.threadId), []);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("a nested stop cannot acknowledge a failed task cancellation", () =>
+    Effect.gen(function* () {
+      const { call, orchestrator } = yield* setup();
+      const sql = yield* SqlClient.SqlClient;
+      const started = yield* call("delegate_task", { task: "Parent" });
+      const threadId = started.value.childThreadId as ThreadId;
+      const nested = yield* call(
+        "delegate_task",
+        { task: "Nested" },
+        {
+          ...session1,
+          requestNamespace: "nested-session",
+          thread: { ...session1.thread!, threadId },
+        },
+      );
+      accepted(nested);
+      const cancel = call("task_cancel", { taskId: started.value.taskId });
+      const run = (id: ThreadId) =>
+        orchestrator.getThreadProjection(id).pipe(Effect.map((p) => p.runs[0]!.status));
+      yield* sql`CREATE TEMP TABLE fail_thread AS SELECT ${threadId} AS id`;
+      yield* sql`CREATE TEMP TRIGGER fail_stop BEFORE INSERT ON orchestration_events
+        WHEN NEW.stream_id IN (SELECT id FROM fail_thread) AND NEW.event_type = 'run.updated'
+        BEGIN SELECT RAISE(ABORT,'stop failed'); END`;
+      refused(yield* cancel, /task_not_cancellable/);
+      yield* sql`DROP TRIGGER fail_stop`;
+      assert.equal(yield* run(nested.value.childThreadId as ThreadId), "interrupted");
+      assert.equal(yield* run(threadId), "starting");
+      accepted(yield* cancel);
+      assert.equal(yield* run(threadId), "interrupted");
+      replayed(yield* cancel);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("an empty worktree launch retries setup on its existing thread", () => {
+    const attempts: ThreadId[] = [];
+    return Effect.gen(function* () {
+      const { call, orchestrator } = yield* setup();
+      // Base validation succeeded, but the fixture's project root is unavailable at setup.
+      const launch = call("t3_thread_launch", {
+        workspaceStrategy: { type: "worktree", baseRef: "main" },
+      });
+      const first = yield* launch;
+      accepted(first);
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      yield* tracker.awaitWorkspaceRelease(attempts[0]!);
+      assert.isString(yield* tracker.workspaceFailure(attempts[0]!));
+      const again = yield* launch;
+      assert.deepEqual(attempts, [first.value.threadId, first.value.threadId]);
+      assert.match(again.text, /worktree.*(missing|not ready|unavailable)/i);
+      assert.lengthOf((yield* orchestrator.getShellSnapshot()).threads, 3);
+    }).pipe(
+      Effect.updateService(ThreadLaunch.ThreadLaunchService, (real) =>
+        ThreadLaunch.ThreadLaunchService.of({
+          ...real,
+          checkWorktreeBase: () => Effect.void,
+          launch: (input) => {
+            attempts.push(input.threadId!);
+            return real.launch(input);
+          },
+        }),
+      ),
+      Effect.provide(makeLayer()),
+    );
+  });
+
+  it.effect("a follow-up to a finished child replays its task ID", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const started = yield* call("delegate_task", { task: "First" });
+      accepted(yield* call("task_cancel", { taskId: started.value.taskId }));
+      const send = call("t3_thread_send", {
+        threadId: started.value.childThreadId,
+        message: "Follow up",
+      });
+      const first = yield* send;
+      assert.isString(first.value.taskId, first.text);
+      assert.equal((yield* send).value.taskId, first.value.taskId);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("delegation retries can change how long to wait", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const started = yield* call("delegate_task", { task: "First", mode: "async" });
+      accepted(yield* call("task_cancel", { taskId: started.value.taskId }));
+      replayed(yield* call("delegate_task", { task: "First", mode: "wait", timeoutMs: 1234 }));
     }).pipe(Effect.provide(makeLayer())),
   );
 
@@ -1105,6 +1201,12 @@ describe("a request key for delegated work and links", () => {
           session1,
         );
         accepted(outcome);
+        const retry = yield* call(
+          "task_cancel",
+          { taskId: follow.value.taskId, clientRequestId: "follow-cancel" },
+          session1,
+        );
+        assert.equal(retry.value.status, outcome.value.status);
         assert.equal((yield* taskOf).completionDelivery?.state, "disposed", outcome.text);
       }).pipe(Effect.provide(makeLayer())),
   );

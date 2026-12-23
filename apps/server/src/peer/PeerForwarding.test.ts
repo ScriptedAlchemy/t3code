@@ -25,6 +25,9 @@ import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -618,7 +621,12 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
+  return {
+    links: Context.get(linking, PeerLinks.PeerLinks),
+    sql: Context.get(linking, SqlClient.SqlClient),
+    call,
+    callAsClient,
+  };
 });
 
 const setupLinked = (access: AuthMcpClientAccess = "auto") =>
@@ -697,6 +705,17 @@ it.effect("an agent here works on a linked environment's threads within its own 
         clientRequestId: "stop-1",
       });
       expect(stopped.structuredContent).toMatchObject({
+        threadId: boxThread,
+        runId: boxRun,
+        status: "interrupt_requested",
+      });
+      const replay = yield* a.call("thread:laptop-full", "t3_thread_interrupt", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        stop: true,
+        clientRequestId: "stop-1",
+      });
+      expect(replay.structuredContent).toMatchObject({
         threadId: boxThread,
         runId: boxRun,
         status: "interrupt_requested",
@@ -826,6 +845,56 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       expect((yield* Ref.get(seen)).sends).toHaveLength(2);
       expect(other).not.toBe(first);
       expect(first).not.toContain("same-key");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("an offline peer leaves the key free and a write requires a durable reservation", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, b, seen } = yield* setupLinked("auto");
+      const send = a.call("thread:laptop-full", "t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "When ready",
+        clientRequestId: "offline",
+      });
+      yield* Ref.set(b.asleep, true);
+      const offline = yield* send.pipe(Effect.forkScoped);
+      yield* Queue.take(b.unanswered);
+      yield* TestClock.adjust("3 seconds");
+      expect(failureOf(yield* Fiber.join(offline)).message).toContain("did not run");
+      yield* Ref.set(b.asleep, false);
+      const sql = a.sql;
+      yield* sql`CREATE TEMP TRIGGER block_reservation BEFORE INSERT ON mcp_agent_requests
+      WHEN json_extract(NEW.outcome,'$.pending')=1 BEGIN SELECT RAISE(ABORT,'offline'); END`;
+      expect((yield* send).isError).toBe(true);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(0);
+      yield* sql`DROP TRIGGER block_reservation`;
+      const replies = yield* Effect.all([send, send], { concurrency: 2 });
+      for (const result of replies)
+        expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a definite peer refusal leaves the key free for a corrected send", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, seen } = yield* setupLinked("auto");
+      const send = (threadId: string) =>
+        a.call("thread:laptop-full", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId,
+          message: "Retry",
+          clientRequestId: "corrected",
+        });
+      const refused = yield* send("thread:missing");
+      expect(refused.isError, JSON.stringify(refused.content)).toBe(true);
+      const corrected = yield* send(boxThread);
+      expect(corrected.isError, JSON.stringify(corrected.content)).toBe(false);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

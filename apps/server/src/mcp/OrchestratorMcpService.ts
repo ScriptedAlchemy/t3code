@@ -3860,6 +3860,10 @@ const make = Effect.gen(function* () {
               }),
           })
           .pipe(
+            Effect.provideService(AgentRequest.CancelTarget, {
+              commandId,
+              status: isTerminalTaskStatus(current.status) ? current.status : "cancel_requested",
+            }),
             Effect.mapError((error) =>
               failure(
                 "task_not_cancellable",
@@ -3897,17 +3901,22 @@ const make = Effect.gen(function* () {
       const cancelOrphan = Effect.gen(function* () {
         if (parentTask?.runId == null || !isOrchestrationV2WorkActive(parentTask.status))
           return false;
-        yield* threadManagement.dispatch({
-          type: "subagent.stop",
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "cancel-task-orphan",
-          }),
-          threadId: scope.thread.threadId,
-          runId: parentTask.runId,
-          subagentId: parentTask.id,
+        const commandId = stableCommandId({
+          scope,
+          requestKey: key,
+          operation: "cancel-task-orphan",
         });
+        yield* threadManagement
+          .dispatch({
+            type: "subagent.stop",
+            commandId,
+            threadId: scope.thread.threadId,
+            runId: parentTask.runId,
+            subagentId: parentTask.id,
+          })
+          .pipe(
+            Effect.provideService(AgentRequest.CancelTarget, { commandId, status: "cancelled" }),
+          );
         const { subagents } = yield* threadManagement.getThreadRecords(
           scope.thread.threadId,
           ["subagents"],

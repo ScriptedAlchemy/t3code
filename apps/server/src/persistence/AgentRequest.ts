@@ -3,8 +3,10 @@ import {
   OrchestratorMcpTaskCancelResult,
   OrchestratorMcpThreadInterruptResult,
   EnvironmentId,
+  GitRefName,
   MessageId,
   NodeId,
+  ProjectId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -31,8 +33,15 @@ const Target = Schema.Struct({
 export const Outcome = Schema.Struct({
   ...Target.fields,
   sequence: Schema.optional(Schema.Number),
+  projectId: Schema.optional(ProjectId),
   environmentId: Schema.optional(EnvironmentId),
   pending: Schema.optional(Schema.Boolean),
+  preparation: Schema.optional(
+    Schema.Struct({
+      baseRef: GitRefName,
+      startFromOrigin: Schema.optional(Schema.Boolean),
+    }),
+  ),
   interruptStatus: Schema.optional(OrchestratorMcpThreadInterruptResult.fields.status),
   cancelStatus: Schema.optional(OrchestratorMcpTaskCancelResult.fields.status),
   threads: Schema.optional(Schema.Array(Target)),
@@ -44,15 +53,31 @@ export const Current = Context.Reference<
       readonly tool: string;
       readonly restart: boolean;
       readonly previous?: Outcome;
+      readonly release: Effect.Effect<void, SqlError.SqlError>;
       readonly commit: (result: Outcome) => Effect.Effect<void, SqlError.SqlError>;
     }
   | undefined
 >("t3/persistence/AgentRequest", { defaultValue: () => undefined });
 
+export const RemoteFollowUp = Context.Reference<Outcome | undefined>(
+  "t3/persistence/AgentRequest/RemoteFollowUp",
+  { defaultValue: () => undefined },
+);
+export const CancelTarget = Context.Reference<
+  | {
+      readonly commandId: CommandId;
+      readonly status: OrchestratorMcpTaskCancelResult["status"];
+    }
+  | undefined
+>("t3/persistence/AgentRequest/CancelTarget", { defaultValue: () => undefined });
+export const EmptyWorktree = Context.Reference<Outcome["preparation"]>(
+  "t3/persistence/AgentRequest/EmptyWorktree",
+  { defaultValue: () => undefined },
+);
 export const previous = Effect.map(Current, (current) => current?.previous);
 
-// This runs inside the command's write transaction. Keep only identifiers, never event
-// payloads, prompts, webhook URLs or tool output.
+// Inside the command's transaction, retain IDs and the facts needed to finish or
+// report the operation. Never copy prompts, webhook URLs or full tool output.
 export const recordCommand = Effect.fn("AgentRequest.recordCommand")(function* (
   command: {
     readonly resultSequence: number;
@@ -72,7 +97,16 @@ export const recordCommand = Effect.fn("AgentRequest.recordCommand")(function* (
     case "create_threads":
       if (commandType === "thread.create") {
         const target = { threadId, runId: created?.runId ?? null };
-        yield* request.commit(request.tool === "create_threads" ? { threads: [target] } : target);
+        if (request.tool === "create_threads") yield* request.commit({ threads: [target] });
+        else {
+          const preparation = yield* EmptyWorktree;
+          const thread = own.find((event) => event.type === "thread.created");
+          yield* request.commit({
+            ...target,
+            ...(preparation && { preparation }),
+            ...(thread && { projectId: thread.payload.projectId }),
+          });
+        }
       }
       break;
     case "delegate_task": {
@@ -81,6 +115,7 @@ export const recordCommand = Effect.fn("AgentRequest.recordCommand")(function* (
       );
       if (task?.type === "subagent.updated")
         yield* request.commit({
+          ...(commandType === "delegated_task.remote.request" && { pending: false }),
           taskId: task.payload.id,
           childThreadId: task.payload.childThreadId,
           childRunId:
@@ -95,14 +130,21 @@ export const recordCommand = Effect.fn("AgentRequest.recordCommand")(function* (
     }
     case "t3_thread_send":
     case "t3_thread_send_attachments": {
+      if (commandType === "delegated_task.remote.request") {
+        const follow = yield* RemoteFollowUp;
+        if (follow) yield* request.commit({ ...follow, pending: false });
+        return;
+      }
       const message = own.find(
         (event) => event.type === "message.updated" && event.payload.role === "user",
       );
       if (commandType !== "message.dispatch" || message?.type !== "message.updated") return;
       const runId = message.payload.runId;
-      const run = own.find(
+      const run = own.findLast(
         (event) =>
-          (event.type === "run.created" || event.type === "run.updated") && event.runId === runId,
+          (event.type === "run.created" || event.type === "run.updated") &&
+          event.runId === runId &&
+          event.payload.delegatedTaskId !== undefined,
       );
       const item = own.find(
         (event) =>
@@ -157,17 +199,24 @@ export const recordCommand = Effect.fn("AgentRequest.recordCommand")(function* (
               event.payload.type === "run_interrupt_request" &&
               (commandType !== "thread.stop" || event.payload.providerTurnId !== null)),
         );
-        yield* request.commit({ threadId, runId: stopped?.runId ?? null });
+        yield* request.commit({
+          threadId,
+          runId: stopped?.runId ?? null,
+          interruptStatus: stopped?.runId ? "interrupt_requested" : "no_active_run",
+        });
       }
       break;
     case "run_scheduled_task_now":
       if (commandType === "thread.create" || commandType === "message.dispatch")
         yield* request.commit({ threadId });
       break;
-    case "task_cancel":
-      if (commandType === "thread.stop" || commandType === "subagent.stop")
-        yield* request.commit({ commandId });
+    case "task_cancel": {
+      // Descendants stop first. Only the command for the requested task can acknowledge it.
+      const target = yield* CancelTarget;
+      if (target?.commandId === commandId)
+        yield* request.commit({ commandId, cancelStatus: target.status });
       break;
+    }
     case "t3_environment_link": {
       const card = own.find(
         (event) => event.type === "turn-item.updated" && event.payload.type === "link_request",

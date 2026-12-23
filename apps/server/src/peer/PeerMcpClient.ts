@@ -56,6 +56,10 @@ export class PeerMcpClient extends Context.Service<
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
       readonly success: S;
+      readonly write?: {
+        readonly reserve: Effect.Effect<void, OrchestratorMcpFailure>;
+        readonly release: Effect.Effect<void, OrchestratorMcpFailure>;
+      };
       /** Feature requests check the original pairing and caller again after the handshake. */
       readonly admit?: (pairingId: string) => Effect.Effect<boolean>;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
@@ -339,6 +343,9 @@ const make = Effect.gen(function* () {
       const requestId = yield* Ref.updateAndGet(requestIds, (previous) => previous + 1);
       const callOnce = Effect.fnUntraced(function* (sessionId: string) {
         if (input.admit && !(yield* input.admit(resolved.pairingId))) return yield* admissionDenied;
+        // Nothing before this point can have sent a tool request. Once sent,
+        // keep the reservation across a crash or any ambiguous transport error.
+        if (input.write) yield* input.write.reserve;
         return yield* post(
           resolved.url,
           resolved.token,
@@ -372,7 +379,15 @@ const make = Effect.gen(function* () {
       const sessionId =
         existing?.pairingId === resolved.pairingId ? existing.sessionId : yield* initialize;
       let response = yield* callOnce(sessionId);
-      if (response.status === 404) response = yield* callOnce(yield* initialize);
+      if (response.status === 404) {
+        if (input.write) yield* input.write.release;
+        response = yield* callOnce(yield* initialize);
+      }
+      if (
+        input.write &&
+        (response.status === 401 || response.status === 403 || response.status === 404)
+      )
+        yield* input.write.release;
       if (response.status === 401) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
@@ -407,6 +422,25 @@ const make = Effect.gen(function* () {
       if (body.result.isError === true) {
         // A refusal keeps the peer's own code, so the agent sees why it was refused.
         const refused = decodeFailure(text);
+        // Only typed admission failures prove that the peer did not write.
+        // Generic invalid_request and orchestration errors can follow a commit.
+        if (
+          input.write &&
+          Option.isSome(refused) &&
+          [
+            "capability_denied",
+            "model_unavailable",
+            "provider_unavailable",
+            "thread_not_found",
+            "runtime_mode_escalation_denied",
+            "interaction_mode_escalation_denied",
+            "delegation_denied",
+            "thread_not_sendable",
+            "parent_not_active",
+            "thread_credential_required",
+          ].includes(refused.value.code)
+        )
+          yield* input.write.release;
         return Result.fail(
           refused._tag === "Some"
             ? new OrchestratorMcpFailure({

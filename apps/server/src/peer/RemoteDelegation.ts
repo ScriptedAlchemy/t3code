@@ -54,6 +54,7 @@ import {
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -497,8 +498,7 @@ const make = Effect.gen(function* () {
                 }),
             ),
             // Nothing here follows a thread the task was never recorded for, so stop it there.
-            // A crash between the launch and this record still leaves it running there
-            // until a retry with the same clientRequestId records it.
+            // A crash before this record leaves the origin uncertain about the launch.
             Effect.tapError(() =>
               restore(stopThere(followScope(scope.thread, remoteChild), remoteChild, "stop")).pipe(
                 Effect.ignoreCause({ log: true }),
@@ -1387,6 +1387,13 @@ const make = Effect.gen(function* () {
                 ...(sent.delivery === "queued" ? { queued: true } : {}),
               })
               .pipe(
+                Effect.provideService(AgentRequest.RemoteFollowUp, {
+                  threadId: sent.threadId,
+                  runId: sent.runId,
+                  messageId: sent.messageId,
+                  delivery: sent.delivery,
+                  taskId,
+                }),
                 // A send can arrive after its parent's Stop, which then refuses its local owner.
                 Effect.tapError(() =>
                   restore(
@@ -1398,7 +1405,7 @@ const make = Effect.gen(function* () {
                     new OrchestratorMcpFailure({
                       code: "orchestration_error",
                       message:
-                        "The message was sent, but its delegated follow-up could not be recorded. Retry with the same clientRequestId.",
+                        "The message was sent, but its delegated follow-up could not be recorded. Check the linked thread before sending anything else.",
                     }),
                 ),
               );
