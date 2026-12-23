@@ -33,6 +33,7 @@
     "replay:project-memory": "node --experimental-strip-types scripts/replay-project-memory.ts",
     "generate": "graphqlgen",
     "generate:expo-schema": "node scripts/fetch-expo-schema.ts",
+    "check:federation:intelligence": "node scripts/check-installed-intelligence.ts",
     "check:federation:grok": "node scripts/check-grok-federation.ts"
   },
   "dependencies": {

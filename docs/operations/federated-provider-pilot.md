@@ -484,13 +484,24 @@ For automatic model checks, [enable the server-only TLA-ts plugin](https://githu
 
 Install and enable a feature release on the server that owns the checkout. Its read tool and thread operation must both be named `code-query`, with operation version `1`. The operation receives the [project code query](../../packages/contracts/src/projectCode.ts) and returns a `ProjectCodeQueryResult` for that operation and checkout. For TraceDecay, use a release with a matching native engine for the server platform.
 
-Set `T3CODE_THREAD_CODE_PLUGIN=tracedecay/workspace` in the server environment (or use your plugin ID) and restart the server. Run `t3_project_code_query` with a project ID, a saved thread ID and a symbols query for a known function. Check the returned checkout path and symbol. The same selection applies to WebSocket queries with a thread ID.
+For TraceDecay, [enable the paired release](#install-a-paired-release) for `tracedecay/workspace`. A companion saved for Find Symbol alone does not enable that release. T3 calls its federated services directly. No standalone TraceDecay MCP server is needed.
 
-The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use this route. Queries for archived threads or projects fail while it is selected. A failed plugin query is never retried against the built-in index. The error names the plugin and says whether it timed out (after 18 seconds), found more than fits in 64 KB, is missing or not running, lacks the tool, cannot read the thread, or failed itself. If the selected ID cannot answer queries, the server also warns once at startup. For a refused plugin call, the server log records the plugin error code under `Thread code plugin query failed`. An answer for the wrong checkout or in the wrong shape fails as `invalid-result`.
+Open the installed release in **Settings → Plugins**, turn on **Code search in drafts and threads** and restart. This selects project-wide routing. Operators can override the saved choice using either server variable below and restarting.
 
-Queries without a thread ID, including draft search, still use the built-in project index. With a plugin selected, agent runs only build or refresh that index in registered project roots. This includes a worktree added as a project. Other worktrees skip both steps even if the plugin is unavailable or a previous index exists. Normal cache cleanup, index events and checkpoint file history are unchanged.
+- `T3CODE_THREAD_CODE_PLUGIN=tracedecay/workspace` sends saved-thread queries to the plugin. Drafts and queries without a thread ID use the built-in project index. Automatic indexing only runs in registered project roots, including worktrees registered as separate projects.
+- `T3CODE_PROJECT_CODE_PLUGIN=tracedecay/workspace` also sends queries without a thread ID to the plugin. It takes precedence if both settings are present. The release must support the `project` worker's `engine` resource with a `{ projectCode: query }` request at the registered project root. T3 checks the physical checkout and project before and after the read. This mode suppresses built-in index builds, including explicit refreshes. Checkpoint file history and cache cleanup remain in T3.
 
-Unset `T3CODE_THREAD_CODE_PLUGIN` and restart the server to restore built-in queries for all threads. This switch leaves both stores intact.
+Run `t3_project_code_query` with a project ID and a symbols query for a known function. Repeat with a saved thread ID and check the returned symbol and checkout. A thread may have its own worktree. Repeat after restart. The same settings apply to WebSocket queries. [Memory and summary planning](federated-memory-recall.md) can be selected independently.
+
+The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use the plugin. A provider session can query its own thread or the root of its own active project. An archived project or thread, a missing plugin, a timeout after 18 seconds, or a reply over 64 KB fails the query. T3 rejects a mismatched checkout or operation and never retries against its built-in index. Unset both variables, turn off the switch and restart to restore built-in queries. Switching readers does not migrate or delete data.
+
+To exercise a local TraceDecay distribution before deployment, run the following command in a T3 checkout.
+
+```sh
+node apps/server/scripts/check-installed-intelligence.ts --distribution "$COMPANION" --pin "$MANIFEST_SHA256"
+```
+
+The check installs the pinned companion in a temporary profile, saves all three choices, and starts fresh processes for each phase. It checks the server RPC handlers against a project and its separate worktree, memory and summary planning, unreadable settings, disabling individual capabilities, and rollback. The RPC client runs in process. Keep the actual client and network checks above separate.
 
 ### Open a request from a project page
 

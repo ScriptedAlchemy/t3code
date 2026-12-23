@@ -7,7 +7,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 export const MAX_SOURCE_CHARS = 6_000;
-const MAX_PROMPT_CHARS = 32_000;
+export const MAX_PROMPT_CHARS = 32_000;
 const MIN_LEAF_SOURCES = 8;
 
 export interface SummarySource {

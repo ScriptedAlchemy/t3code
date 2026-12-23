@@ -551,6 +551,7 @@ function InstalledPluginOptions(
   );
   const { enabled } = plugin.installed;
   const editors = plugin.composerEditors ?? [];
+  const intelligence = plugin.intelligence ?? [];
   const { serverConfig, environmentId } = environment;
   const usesModels =
     supportsPluginGeneration(serverConfig) && usesPluginGeneration(serverConfig, plugin.pluginId);
@@ -559,6 +560,7 @@ function InstalledPluginOptions(
     usesModels ||
     plugin.hasSettings ||
     editors.length > 0 ||
+    intelligence.length > 0 ||
     plugin.pluginId === PEEKABOO_PLUGIN_ID;
   return (
     <>
@@ -588,6 +590,50 @@ function InstalledPluginOptions(
         </Alert>
       ) : null}
       {enabled ? <PluginPlaces pluginId={plugin.pluginId} /> : null}
+      {intelligence.length > 0 ? (
+        <SettingsSection
+          id="plugin-intelligence"
+          title={gt`Project intelligence`}
+          description={gt`Changes apply to all projects after restart. If this plugin is disabled, the features you select here will be unavailable.`}
+        >
+          {intelligence.map(({ capability, selected, overridden }) => {
+            const title = {
+              code: gt`Code search in drafts and threads`,
+              memory: gt`Memory recall and curation`,
+              summaries: gt`Summary planning and search`,
+            }[capability];
+            return (
+              <SettingsRow
+                key={capability}
+                title={title}
+                description={
+                  overridden ? gt`An environment variable controls this setting.` : undefined
+                }
+                control={
+                  <Switch
+                    checked={selected}
+                    disabled={
+                      disabled ||
+                      overridden ||
+                      (!selected && (!enabled || !!plugin.installed.unavailable))
+                    }
+                    readOnly={busy}
+                    aria-label={title}
+                    onCheckedChange={(next) =>
+                      void actions.run({
+                        action: "setIntelligencePlugin",
+                        pluginId: plugin.pluginId,
+                        capability,
+                        selected: next,
+                      })
+                    }
+                  />
+                }
+              />
+            );
+          })}
+        </SettingsSection>
+      ) : null}
       {editors.length > 0 ? (
         <SettingsSection
           id="plugin-composer-editor"
