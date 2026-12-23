@@ -974,6 +974,33 @@ describe("a request key for delegated work and links", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect("task_cancel never says a follow-up was cancelled while it waits in the queue", () =>
+    Effect.gen(function* () {
+      const { orchestrator, call } = yield* setup();
+      const started = yield* call("delegate_task", { task: "One" }, session1);
+      const threadId = started.value.childThreadId as ThreadId;
+      const cancel = (taskId: unknown, clientRequestId = "cancel") =>
+        call("task_cancel", { taskId, clientRequestId }, session1);
+      accepted(yield* cancel(started.value.taskId));
+      const send = (message: string, args = {}) =>
+        call("t3_thread_send", { threadId, message, clientRequestId: message, ...args }, session1);
+      accepted(yield* send("Working"));
+      const queued = yield* send("Later", { mode: "queue" });
+      assert.equal(queued.value.delivery, "queued", queued.text);
+      // Stop holds the queue, so nothing runs and the follow-up still waits.
+      accepted(yield* call("t3_thread_interrupt", { threadId, stop: true }, session1));
+      const status = orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ runs }) => runs.find(({ id }) => id === queued.value.runId)!.status));
+      assert.equal(yield* status, "queued");
+      refused(yield* cancel(queued.value.taskId), unknown);
+      assert.equal(yield* status, "queued");
+      accepted(yield* cancel(queued.value.taskId, "again"));
+      assert.equal(yield* status, "cancelled");
+      accepted(yield* cancel(queued.value.taskId, "again"));
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("task_cancel accepts a repeat while the run it reached is still stopping", () =>
     Effect.gen(function* () {
       const { orchestrator, call } = yield* setup();

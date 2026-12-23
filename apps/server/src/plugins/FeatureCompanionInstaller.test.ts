@@ -52,6 +52,49 @@ const packageEditor = Effect.fn("test.packageEditor")(function* (artifact: strin
   return { source, pin: yield* packFeaturePlugin(selection, files, source) };
 });
 
+const packageDependent = Effect.fn("test.packageDependent")(function* (
+  artifact: string,
+  releaseId = "search-v1",
+  declaration: object = {},
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped();
+  const source = path.join(root, "search");
+  const files = path.join(root, "files");
+  const selection = path.join(root, "search.json");
+  yield* fs.makeDirectory(files);
+  for (const target of ["node", "web"]) {
+    yield* fs.copy(path.join(artifact, "files", target), path.join(files, target));
+  }
+  yield* fs.writeFileString(
+    path.join(files, "node", "t3-companion.json"),
+    JSON.stringify({
+      format: 1,
+      pluginId: "example/companion",
+      environment: ["EXAMPLE_DIR", "EXAMPLE_SHA256"],
+      ...declaration,
+    }),
+  );
+  const release = {
+    format: 1,
+    pluginId: "example/search",
+    releaseId,
+    ...featureHostCompatibility,
+    operations: [{ localId: "search", version: "1", scope: "thread", access: "read" }],
+    contributions: [{ kind: "toolbar", localId: "symbols", order: 0 }],
+    artifacts: {
+      node: { entry: "node/mf-manifest.json", expose: "./feature" },
+      web: { entry: "web/mf-manifest.json", expose: "./ui" },
+    },
+  };
+  yield* fs.writeFileString(
+    selection,
+    JSON.stringify({ format: 1, plugins: [{ enabled: true, release }] }),
+  );
+  return { source, pin: yield* packFeaturePlugin(selection, files, source) };
+});
+
 const declaration = {
   localId: "service",
   token: { id: "example.service", version: "1", scope: "project", target: "node" },
@@ -169,6 +212,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
             lockSha256: editor.pin,
           });
           expect(yield* service.rollback()).toEqual(upgraded);
+          yield* service.disable("example/editor");
+          expect((yield* service.enableInstalled("example/editor")).selectedEditor).toBe(id);
         }).pipe(Effect.scoped),
     );
 
@@ -195,6 +240,152 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         }
         yield* service.disable("example/editor");
         expect((yield* service.add(editor.source, editor.pin)).plugins[0]?.enabled).toBe(true);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps an approved companion outside the activation record older versions read", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const source = yield* fs.makeTempDirectoryScoped();
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const root = path.join(stateDir, "feature-artifacts");
+        const activation = path.join(root, "activation.json");
+        const pluginId = "example/search";
+        const identity = { pluginId, companionPluginId: "example/companion" };
+        const companion = yield* writeCompanion(source, { incompatible: true });
+        const dependent = yield* packageDependent(companion.artifact);
+        const service = yield* installer(stateDir);
+        const companions = Effect.suspend(service.status).pipe(
+          Effect.map((status) => status?.companions),
+        );
+
+        const selfApproved = yield* packageDependent(companion.artifact, "search-v1", {
+          manifestSha256: companion.pin,
+        });
+        const refused = yield* service.add(selfApproved.source, selfApproved.pin).pipe(Effect.flip);
+        expect(refused.message).toBe("Invalid feature companion declaration.");
+        const added = yield* service.add(dependent.source, dependent.pin);
+        expect(added.companions).toEqual([{ ...identity, state: "missing" }]);
+        yield* service.useCompanion(pluginId, source, "0".repeat(64)).pipe(Effect.flip);
+        expect(yield* companions).toEqual(added.companions);
+
+        const before = yield* fs.readFileString(activation);
+        const linked = yield* service.useCompanion(pluginId, source, companion.pin);
+        const ready = [{ ...identity, state: "ready", manifestSha256: companion.pin }];
+        expect(linked.companions).toEqual(ready);
+        expect(yield* fs.readFileString(activation)).toBe(before);
+
+        const update = yield* packageDependent(companion.artifact, "search-v2");
+        expect((yield* service.add(update.source, update.pin)).companions).toEqual(ready);
+        expect((yield* service.disable(pluginId)).companions).toEqual([]);
+        expect((yield* service.rollback()).companions).toEqual(ready);
+
+        const partial = yield* installer(stateDir).pipe(
+          Effect.provideService(HostProcess.Environment, { EXAMPLE_DIR: source }),
+        );
+        expect((yield* partial.status())?.companions).toMatchObject([
+          { state: "partial-override" },
+        ]);
+
+        const engine = path.join(
+          root,
+          "installed",
+          companion.inventorySha256,
+          "files",
+          companion.resources,
+          "engine.mjs",
+        );
+        yield* fs.chmod(engine, 0o600);
+        yield* fs.writeFileString(engine, "damaged();");
+        expect(yield* companions).toMatchObject([{ state: "invalid" }]);
+        yield* service.useCompanion(pluginId, source, companion.pin);
+        expect(yield* companions).toEqual(ready);
+        const pins = path.join(root, "companions.json");
+        const saved = yield* fs.readFileString(pins);
+        const target = path.join(source, "unrelated.json");
+        const refusesEveryChange = Effect.fnUntraced(function* (problem: RegExp) {
+          const selection = yield* fs.readFileString(activation);
+          for (const change of [
+            service.useCompanion(pluginId, source, companion.pin),
+            service.forgetCompanion(pluginId),
+            service.uninstall(pluginId),
+          ]) {
+            expect((yield* Effect.flip(change)).message).toMatch(problem);
+          }
+          expect(yield* fs.readFileString(activation)).toBe(selection);
+        });
+        yield* fs.writeFileString(pins, "{");
+        expect(yield* companions).toMatchObject([{ state: "invalid" }]);
+        yield* refusesEveryChange(/companions\.json\. Move or delete that file/);
+        expect(yield* fs.readFileString(pins)).toBe("{");
+        yield* fs.writeFileString(pins, saved);
+        yield* fs.rename(pins, target);
+        yield* fs.symlink(target, pins);
+        yield* refusesEveryChange(/must be a regular file/);
+        expect(yield* fs.readFileString(target)).toBe(saved);
+        yield* fs.remove(pins);
+        yield* fs.rename(target, pins);
+        expect((yield* service.forgetCompanion(pluginId))?.companions).toEqual(added.companions);
+
+        yield* service.useCompanion(pluginId, source, companion.pin);
+        const editor = yield* packageEditor(companion.artifact);
+        yield* service.install(editor.source, editor.pin);
+        expect((yield* service.rollback()).companions).toEqual(added.companions);
+
+        yield* service.useCompanion(pluginId, source, companion.pin);
+        yield* service.uninstall(pluginId);
+        expect(yield* fs.exists(engine)).toBe(false);
+        // A later plugin with this ID must not inherit the approval.
+        const again = yield* service.add(update.source, update.pin);
+        expect(again.companions).toEqual(added.companions);
+        const [release] = again.plugins.map((plugin) => plugin.release.artifacts.web!.entry);
+        const node = path.join(root, "installed", release!.split("/")[3]!, "files", "node");
+        yield* fs.chmod(path.join(node, "remoteEntry.js"), 0o600);
+        yield* fs.writeFileString(path.join(node, "remoteEntry.js"), "damaged");
+        const damaged = yield* service
+          .useCompanion(pluginId, source, companion.pin)
+          .pipe(Effect.flip);
+        expect(damaged.message).toMatch(/'example\/search' is damaged/);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("shares an enabled companion with its dependent and repairs it for both", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const source = yield* fs.makeTempDirectoryScoped();
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const root = path.join(stateDir, "feature-artifacts");
+        const companion = yield* writeCompanion(source);
+        const dependent = yield* packageDependent(companion.artifact);
+        const service = yield* installer(stateDir);
+        yield* service.add(dependent.source, dependent.pin);
+        const ready = [{ state: "ready", manifestSha256: companion.pin }];
+        const enabled = yield* service.enable(source, companion.pin);
+        expect(enabled.companions).toMatchObject(ready);
+        const engine = path.join(
+          root,
+          "installed",
+          companion.inventorySha256,
+          "files",
+          companion.resources,
+          "engine.mjs",
+        );
+        const manifest = path.join(root, "locks", companion.pin + ".json");
+        for (const damaged of [engine, manifest]) {
+          yield* fs.chmod(damaged, 0o600);
+          yield* fs.writeFileString(damaged, "damaged();");
+          const repaired = yield* service.useCompanion("example/search", source, companion.pin);
+          expect(repaired.companions).toMatchObject(ready);
+          expect(repaired.plugins.map((plugin) => plugin.enabled)).toEqual([true, true]);
+        }
+        const kept = yield* service.uninstall(companion.pluginId);
+        expect(kept?.companions).toMatchObject(ready);
+        yield* service.enable(source, companion.pin);
+        yield* service.uninstall("example/search");
+        const remaining = yield* service.status();
+        expect(remaining?.plugins.map((plugin) => plugin.enabled)).toEqual([true]);
       }).pipe(Effect.scoped),
     );
 

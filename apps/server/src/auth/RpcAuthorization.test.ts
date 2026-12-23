@@ -1242,6 +1242,8 @@ it.effect("manages provider plugins only with terminal, provider and maintenance
         url: "https://plugins.example/registry.json",
       }),
     ).toEqual(all);
+    // Restarting loads what those changes selected.
+    expect(clientRpcRequiredScopes(WS_METHODS.serverRestart, {})).toEqual(all);
   }),
 );
 

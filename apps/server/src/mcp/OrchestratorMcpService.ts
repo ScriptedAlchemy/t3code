@@ -136,6 +136,7 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { queuedMessageOwner } from "../orchestration-v2/queuedMessageAuthor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { requestKeyReused, retryOwner, threadOwner } from "./requestIdentity.ts";
@@ -3851,13 +3852,27 @@ const make = Effect.gen(function* () {
           stopDelegatedTasks: false,
           reason,
         };
-        // A repeat stops nothing new in the child. A run started since, such as a follow-up, was
-        // never reached, and neither it nor its own tasks may be touched for this key.
-        const reachedActiveRun = Effect.gen(function* () {
+        // A repeat stops nothing new in the child. A run started or queued since, such as a
+        // follow-up, was never reached, and neither it nor its own tasks may be touched for this key.
+        const reachedTask = Effect.gen(function* () {
           if (!repeated) return true;
-          const active = ThreadManagementService.latestActiveRun(
-            yield* threadManagement.getThreadRecords(childThreadId, ["runs"], { messageRoles: [] }),
+          const child = yield* threadManagement.getThreadRecords(
+            childThreadId,
+            ["runs", "messages"],
+            { messageRoles: ["user"] },
           );
+          const waits = child.runs.some((run) => {
+            if (
+              run.status !== "queued" ||
+              (run.delegatedTaskId !== input.taskId && run.id !== current.childRunId)
+            )
+              return false;
+            // A cancel leaves a message that a person wrote or rewrote in the queue.
+            const message = child.messages.find(({ id }) => id === run.userMessageId);
+            return message === undefined || queuedMessageOwner(message) !== "user";
+          });
+          if (waits) return false;
+          const active = ThreadManagementService.latestActiveRun(child);
           if (active === undefined) return true;
           const { turnItems } = yield* threadManagement.getThreadRecords(
             childThreadId,
@@ -3866,11 +3881,12 @@ const make = Effect.gen(function* () {
           );
           return turnItems.length > 0;
         }).pipe(Effect.mapError(threadManagementFailure));
-        if (!(yield* reachedActiveRun)) return yield* requestKeyReused(commandId, "unknown");
+        if (!(yield* reachedTask)) return yield* requestKeyReused(commandId, "unknown");
         yield* threadManagement
           .cancelDelegatedTask({
             parentThreadId: scope.thread.threadId,
             taskId: input.taskId,
+            childRunId: current.childRunId,
             command,
             stopDescendants: (remoteDispatch) =>
               threadManagement.stopDelegatedTasks({
@@ -3888,42 +3904,11 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        const stopped = yield* threadManagement
-          .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
-          .pipe(Effect.mapError(threadManagementFailure));
-        if (!(yield* reachedActiveRun))
+        if (!(yield* reachedTask))
           return yield* failure(
             "task_not_cancellable",
             `A run started in task ${input.taskId} while it was being cancelled, and may still be running. Check with task_status, then cancel it with a new clientRequestId.`,
           );
-        const parentMessageIds = new Set(
-          stopped.messages
-            .filter((message) => message.senderThreadId === scope.thread.threadId)
-            .map((message) => message.id),
-        );
-        for (const run of stopped.runs) {
-          if (
-            run.status !== "queued" ||
-            (run.delegatedTaskId !== input.taskId &&
-              run.id !== current.childRunId &&
-              !parentMessageIds.has(run.userMessageId))
-          )
-            continue;
-          // Stop preserves the queue for Resume. Cancelling a task must also
-          // remove its queued turns, including the parent's follow-ups and held ones.
-          yield* threadManagement
-            .dispatch({
-              type: "queued-run.cancel",
-              commandId: stableCommandId({
-                scope,
-                requestKey: key,
-                operation: `cancel-task-queued-run:${run.id}`,
-              }),
-              threadId: childThreadId,
-              runId: run.id,
-            })
-            .pipe(Effect.mapError(threadManagementFailure));
-        }
       });
       // Checked above; a user raising one of these threads meanwhile is
       // caught again under that thread's lock, which leaves it running.

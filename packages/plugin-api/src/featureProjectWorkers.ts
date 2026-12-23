@@ -117,6 +117,10 @@ export class FeatureProjectWorker extends Context.Service<
       readonly revision: string;
       readonly retention: "derived";
     };
+    /** Succeeds once this plugin's worker has begun for every project T3 had at start-up, except
+     * those it will not start. A worker can wait for it in its own `run`. Fails when one could not
+     * begin, or start-up failed or ended, without saying which. Absent on an older host. */
+    readonly projectsStarted?: Effect.Effect<void, FeatureProjectWorkerError>;
     readonly worktrees: (
       query: FeatureProjectWorktreeQuery,
     ) => Effect.Effect<FeatureProjectWorktreePage, FeatureProjectWorkerError>;
