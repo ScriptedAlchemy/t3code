@@ -70,20 +70,20 @@ const guards = [
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_ACTS_PAST_LATER_WORK"],
     property: "stopReachesSource",
-    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+    steps: ["commitStop(TRUE,FALSE)", "sendLaterWork", "runCleanup"],
   },
   {
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_INTERRUPTS_SOURCE"],
     property: "stopReachesSource",
-    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+    steps: ["commitStop(TRUE,FALSE)", "sendLaterWork", "runCleanup"],
   },
   {
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_MARKS_SETTLED_SOURCE"],
     property: "stoppedSourceCannotDelegate",
     steps: [
-      "commitStop",
+      "commitStop(TRUE,FALSE)",
       "sendLaterWork",
       "completeSource",
       "reportBackgroundWork",
@@ -96,13 +96,61 @@ const guards = [
     model: "delegated-stop.tla.ts",
     off: ["STOP_MARKS_REMOTE_SOURCE", "CLEANUP_MARKS_SETTLED_SOURCE"],
     property: "stoppedSourceCannotDelegate",
-    steps: ["commitStop", "sendLaterWork", "completeSource", "runCleanup", "followUpRemotely"],
+    steps: [
+      "commitStop(TRUE,TRUE)",
+      "sendLaterWork",
+      "completeSource",
+      "runCleanup",
+      "followUpRemotely",
+    ],
   },
   {
     model: "delegated-stop.tla.ts",
     off: ["CLEANUP_REQUIRES_SCOPE"],
     property: "laterWorkIsUntouched",
-    steps: ["commitStop", "sendLaterWork", "runCleanup"],
+    steps: ["commitStop(FALSE,FALSE)", "sendLaterWork", "runCleanup"],
+  },
+  {
+    model: "delegated-stop.tla.ts",
+    off: ["INTERRUPT_SPARES_LATER_STEERS"],
+    property: "laterSteerIsKept",
+    steps: [
+      "commitStop(TRUE,FALSE)",
+      "completeSource",
+      "sendLaterWork",
+      "parkSteerForLaterWork",
+      "runCleanup",
+    ],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["STOP_MARKS_CHILD"],
+    property: "stoppedChildStaysStopped",
+    steps: ["commitStop(FALSE,FALSE)", "restartServer", "resumeSource"],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["STOP_HOLDS_QUEUE"],
+    property: "stoppedChildStaysStopped",
+    steps: ["commitStop(FALSE,TRUE)", "completeSource", "startQueued"],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["STOP_CLOSES_WAKES"],
+    property: "stoppedChildStaysStopped",
+    steps: ["commitStop(TRUE,FALSE)", "completeSource", "finishGrandchild"],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["CLEANUP_SPARES_LATER_WORK"],
+    property: "laterWorkIsUntouched",
+    steps: ["commitStop(FALSE,FALSE)", "sendLaterWork", "runCleanup"],
+  },
+  {
+    model: "stop-commit.tla.ts",
+    off: ["RETRY_REOPENS"],
+    property: "retriedRunCanDelegate",
+    steps: ["commitStop(FALSE,FALSE)", "deliverInterrupt", "retrySource"],
   },
   {
     model: "stop-retry.tla.ts",
@@ -155,13 +203,13 @@ const guards = [
     model: "summary-opt-out.tla.ts",
     off: ["CHECKS_BEFORE_CALL"],
     property: "callsOnlyWhileOn",
-    steps: ["startPass", "setSummaries", "callModel"],
+    steps: ["startPass", "setSummaries(FALSE)", "callModel"],
   },
   {
     model: "summary-opt-out.tla.ts",
     off: ["CHECKS_BEFORE_SAVE"],
     property: "savesOnlyWhileOn",
-    steps: ["startPass", "callModel", "setSummaries", "receiveReply", "saveSummary"],
+    steps: ["startPass", "callModel", "setSummaries(FALSE)", "receiveReply(TRUE)", "saveSummary"],
   },
 ];
 
@@ -260,7 +308,7 @@ it.layer(layer)("TLA-ts worker", (it) => {
   );
 
   it.effect(
-    "reads only bounded standalone files",
+    "reads only bounded standalone files and never passes over an unreadable one",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -276,19 +324,20 @@ it.layer(layer)("TLA-ts worker", (it) => {
         const report = yield* check;
         expect(report.models.map((model) => model.name)).toEqual([
           "huge.tla.ts",
+          "linked.tla.ts",
           "m0.tla.ts",
           "m1.tla.ts",
           "m2.tla.ts",
           "m3.tla.ts",
           "m4.tla.ts",
           "m5.tla.ts",
-          "m6.tla.ts",
         ]);
         expect(report.models[0]).toMatchObject({ status: "invalid", reason: "too-large" });
-        expect(report.omitted).toBe(2);
+        expect(report.models[1]).toMatchObject({ status: "invalid", reason: "unreadable" });
+        expect(report.omitted).toBe(3);
         expect(reportItems(report).at(-1)).toMatchObject({
           sourceId: "tla-ts/omitted",
-          sourceRevision: "2",
+          sourceRevision: "3",
         });
       }).pipe(Effect.scoped),
     options,
