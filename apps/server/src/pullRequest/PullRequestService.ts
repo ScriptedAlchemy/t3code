@@ -1646,19 +1646,37 @@ const make = Effect.gen(function* () {
     ).pipe(
       Effect.map((workspace) => {
         const { repositoryFolders, unresolved } = workspace;
+        const wasListed = (page: PullRequestListResult) =>
+          unresolved.length === 0 &&
+          JSON.stringify(listedFrom.get(page)) === JSON.stringify(repositoryFolders);
         return {
           repositories: repositoryFolders,
-          // Reuse the proven sources. Neither the folder cache nor a previous list can vouch for them.
+          // A miss must not start an app lookup, which may include withheld repositories.
           ...(checkouts && {
-            listOpen: provenPage(
-              projectId,
-              workspace,
-              JSON.stringify([listingsEpoch, [...checkouts], repositoryFolders, unresolved.length]),
+            listOpen: projects.topologyRevision.pipe(
+              Effect.flatMap((revision) =>
+                Cache.getSuccess(
+                  projectListCache,
+                  listKey({ projectId, state: "open" }, undefined, revision),
+                ),
+              ),
+              Effect.flatMap((cached) =>
+                Option.isSome(cached) && cached.value.errors.length === 0 && wasListed(cached.value)
+                  ? Effect.succeed(cached.value)
+                  : provenPage(
+                      projectId,
+                      workspace,
+                      JSON.stringify([
+                        listingsEpoch,
+                        [...checkouts],
+                        repositoryFolders,
+                        unresolved.length,
+                      ]),
+                    ),
+              ),
             ),
           }),
-          wasListed: (page) =>
-            unresolved.length === 0 &&
-            JSON.stringify(listedFrom.get(page)) === JSON.stringify(repositoryFolders),
+          wasListed,
         };
       }),
     );
@@ -4004,34 +4022,38 @@ const make = Effect.gen(function* () {
   const listCache = yield* makeListCache(LIST_CACHE_CAPACITY);
   // Kept apart so that polling many projects cannot evict what the user is browsing, or itself.
   const projectListCache = yield* makeListCache(PROJECT_LIST_CACHE_CAPACITY);
+  const listKey = (
+    input: PullRequestListInput,
+    folders: ReadonlyArray<string> | undefined,
+    topologyRevision: number,
+  ) =>
+    JSON.stringify([
+      // A folder the project no longer tracks must not keep serving its repository's rows.
+      [listingsEpoch, topologyRevision],
+      input.state,
+      input.involvement ?? null,
+      input.filters === undefined
+        ? null
+        : [
+            input.filters.draft ?? null,
+            input.filters.review ?? null,
+            input.filters.checks ?? null,
+            input.filters.author ?? null,
+            input.filters.labels ?? null,
+            input.filters.excludedLabels ?? null,
+          ],
+      input.projectId ?? null,
+      input.projectIds === undefined ? null : [...input.projectIds].sort(),
+      input.host ?? null,
+      input.limit ?? null,
+      // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
+      input.query?.normalize("NFC") ?? null,
+      folders ?? null,
+      input.cursors === undefined
+        ? null
+        : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
+    ]);
   const list: PullRequestService["Service"]["list"] = (input, folders) => {
-    const keyAt = (topologyRevision: number) =>
-      JSON.stringify([
-        // A folder the project no longer tracks must not keep serving its repository's rows.
-        [listingsEpoch, topologyRevision],
-        input.state,
-        input.involvement ?? null,
-        input.filters === undefined
-          ? null
-          : [
-              input.filters.draft ?? null,
-              input.filters.review ?? null,
-              input.filters.checks ?? null,
-              input.filters.author ?? null,
-              input.filters.labels ?? null,
-              input.filters.excludedLabels ?? null,
-            ],
-        input.projectId ?? null,
-        input.projectIds === undefined ? null : [...input.projectIds].sort(),
-        input.host ?? null,
-        input.limit ?? null,
-        // Hosts' search answers canonically equivalent text differently (GitHub: "café" vs NFD).
-        input.query?.normalize("NFC") ?? null,
-        folders ?? null,
-        input.cursors === undefined
-          ? null
-          : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
-      ]);
     const { projectId, state: _state, ...narrowing } = input;
     const cache =
       projectId !== undefined && Object.values(narrowing).every((value) => value === undefined)
@@ -4039,7 +4061,7 @@ const make = Effect.gen(function* () {
         : listCache;
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
     return projects.topologyRevision.pipe(
-      Effect.map(keyAt),
+      Effect.map((revision) => listKey(input, folders, revision)),
       Effect.flatMap((key) =>
         Cache.get(cache, key).pipe(
           Effect.catchCauseIf(

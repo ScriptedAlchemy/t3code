@@ -740,6 +740,7 @@ const readPullRequests = Effect.fn("ProjectFolderTest.readPullRequests")(functio
   { path, repositories }: Fixture,
   project: ProjectStore.ProjectRow,
   broken: ReadonlyArray<string> = [],
+  warm = false,
 ) {
   const github = SourceControlProviderKind.make("github");
   const asked: string[] = [];
@@ -812,6 +813,7 @@ const readPullRequests = Effect.fn("ProjectFolderTest.readPullRequests")(functio
     ],
   });
   const projects = yield* ProjectStore.ProjectStoreV2;
+  if (warm) yield* service.list({ projectId: project.projectId, state: "open" });
   const { pullRequests, failures, truncated } = yield* readOpenPullRequests(
     project,
     projects,
@@ -826,6 +828,56 @@ const readPullRequests = Effect.fn("ProjectFolderTest.readPullRequests")(functio
     truncated,
   };
 }, Effect.scoped);
+it.live("shares the app's cached pull requests only for the same proven sources", () =>
+  withFixture((built) =>
+    Effect.gen(function* () {
+      const { path, root } = built;
+      const folders = ["alpha", "beta"].map((name) => found(path.join(root, name)));
+      const project = yield* makeProject(root, primaryProjectId, folders);
+      const warm = yield* readPullRequests(built, project, [], true);
+      expect(warm.asked).toEqual(["acme/alpha", "acme/beta"]);
+      yield* makeProject(path.join(root, "beta"), ProjectId.make("project:other"));
+      const filtered = yield* readPullRequests(built, project, ["acme/beta"], true);
+      expect(filtered.listed).toEqual(["acme/alpha"]);
+      expect(filtered.failures).toEqual([]);
+    }),
+  ),
+);
+
+it.live.each(["linked", "subfolder"])(
+  "explains a restricted %s primary folder on a PR list",
+  (kind) =>
+    withFixture((built) =>
+      Effect.gen(function* () {
+        const { inside, fs } = built;
+        const main = inside("home", "workspace", "alpha");
+        const folder =
+          kind === "linked" ? inside("linked") : inside("home", "workspace", "alpha", "src");
+        if (kind === "linked") {
+          yield* git(
+            main,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+          );
+          yield* git(main, "worktree", "add", "-b", "topic", folder);
+        } else yield* fs.makeDirectory(folder);
+        yield* makeProject(main, ProjectId.make("project:owner"));
+        const project = yield* makeProject(folder);
+        expect(yield* readPullRequests(built, project)).toMatchObject({
+          listed: [],
+          asked: [],
+          failures: ["project-folder-restricted"],
+        });
+      }),
+    ),
+);
+
 const onlyAlpha = {
   listed: ["acme/alpha"],
   asked: ["acme/alpha"],

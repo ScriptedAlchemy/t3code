@@ -138,6 +138,7 @@ export class FeatureProjectRepositories extends Context.Service<
           { readonly key: string; readonly gitDirectory: string | undefined }
         >;
         readonly complete: boolean;
+        readonly restrictedRoot?: string;
       },
       FeatureProjectRepositoryError
     >;
@@ -913,8 +914,13 @@ const make = Effect.gen(function* () {
     });
     const folders = new Map<string, { key: string; gitDirectory: string | undefined }>();
     let complete = true;
+    let restrictedRoot: string | undefined;
     for (const { entry, identity, enclosing, missed, restricted } of visible) {
-      if (restricted) continue;
+      if (restricted) {
+        if (entry.primary && identity && enclosing)
+          restrictedRoot = checkoutId(identity, enclosing, enclosing);
+        continue;
+      }
       if (missed || !identity) {
         complete = false;
         continue;
@@ -924,7 +930,7 @@ const make = Effect.gen(function* () {
         gitDirectory: enclosing?.gitDirectory.path,
       });
     }
-    return { folders, complete };
+    return { folders, complete, ...(restrictedRoot && { restrictedRoot }) };
   });
 
   const usedWorktrees = Effect.fn("FeatureProjectRepositories.usedWorktrees")(function* (
