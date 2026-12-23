@@ -29,6 +29,8 @@ let cachedGlibcVersionRuntime: string | undefined;
 // Without excludeNetwork, getReport() does a synchronous reverse DNS lookup per open socket.
 function readGlibcVersionRuntime(): string | undefined {
   if (cachedGlibcVersionRuntime !== undefined) return cachedGlibcVersionRuntime;
+  // On Windows, worker threads writing their part of the report can corrupt the heap (nodejs/node#67133).
+  if (process.platform !== "linux") return undefined;
   const report = process.report as (NodeJS.ProcessReport & { excludeNetwork: boolean }) | undefined;
   if (!report) return undefined;
   const excludeNetwork = report.excludeNetwork;

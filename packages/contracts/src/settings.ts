@@ -1517,6 +1517,20 @@ export type ExtensionSettingValue = typeof ExtensionSettingValue.Type;
 const ExtensionSettingKey = TrimmedNonEmptyString.check(Schema.isMaxLength(1536));
 const ExtensionSettings = Schema.Record(ExtensionSettingKey, ExtensionSettingValue);
 
+export const DEFAULT_PLUGIN_DAILY_CALL_LIMIT = 50;
+export const MAX_PLUGIN_DAILY_CALL_LIMIT = 10_000;
+/** What the user allows one plugin to spend on models. The host enforces it; a plugin's settings page cannot write it. */
+const PluginGenerationSetting = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  dailyCallLimit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_PLUGIN_DAILY_CALL_LIMIT })),
+  ),
+});
+const PluginGenerationSettings = Schema.Record(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  PluginGenerationSetting,
+);
+
 export const ServerSettings = Schema.Struct({
   extensionSettings: Schema.optionalKey(ExtensionSettings).pipe(
     Schema.decodeTo(
@@ -1631,6 +1645,11 @@ export const ServerSettings = Schema.Struct({
   /** On by default: each settled run costs a text generation call unless its project opts out. */
   enableAssistedLearning: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   enableMemoryCuration: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Stops calls plugins make through the generation service. Agent runs and T3 Code's own text
+   * generation ignore it. */
+  pausePluginGeneration: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Keyed by plugin id. A plugin without an entry may not call a model. */
+  pluginGeneration: PluginGenerationSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Off by default: summarizing older history costs text generation calls. */
   enableConversationSummaries: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -1855,6 +1874,19 @@ export const ServerSettings = Schema.Struct({
 export type ServerSettings = typeof ServerSettings.Type;
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
+
+export function resolvePluginGeneration(
+  settings: Pick<ServerSettings, "pluginGeneration">,
+  pluginId: string,
+) {
+  const saved = Object.hasOwn(settings.pluginGeneration, pluginId)
+    ? settings.pluginGeneration[pluginId]
+    : undefined;
+  return {
+    enabled: saved?.enabled ?? false,
+    dailyCallLimit: saved?.dailyCallLimit ?? DEFAULT_PLUGIN_DAILY_CALL_LIMIT,
+  };
+}
 
 /**
  * Full settings as a server sends them. Servers older than prompt suggestions omit that key and
@@ -2300,6 +2332,25 @@ export const ServerSettingsOperation = Schema.Literals([
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
 
+/** Why a settings file was rejected. It never holds a value or a key the user chose. */
+export const SettingsFileFault = Schema.Struct({
+  reason: Schema.Literals(["unreadable", "not-an-object", "invalid-setting"]),
+  /** Dot path of the setting at fault, with each key the user chose shown as `*`. */
+  setting: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type SettingsFileFault = typeof SettingsFileFault.Type;
+
+const settingsFileFaultMessage = ({ reason, setting }: SettingsFileFault) => {
+  if (reason === "unreadable") {
+    return "T3 Code could not read settings.json, so it cannot save settings. On the computer running T3 Code, check that the file can be opened, then try again.";
+  }
+  const [fault, fix] =
+    reason === "not-an-object"
+      ? ["it is not a valid JSON object", "fix the file"]
+      : [`${setting ?? "a setting"} is not valid`, "correct that setting"];
+  return `settings.json was rejected because ${fault}, so T3 Code cannot save settings. On the computer running T3 Code, ${fix}, then try again. Running "t3 doctor" there shows where the file is.`;
+};
+
 /** Why a provider the administrator's policy leaves out cannot be used. */
 export const disallowedProviderMessage = (organization: string | undefined, label: string) =>
   `${organization === undefined ? "Your organization" : `${organization}'s`} policy does not allow the ${label} provider.`;
@@ -2316,10 +2367,13 @@ export class ServerSettingsError extends Schema.TaggedError<ServerSettingsError>
     managedBy: Schema.optional(Schema.String),
     /** For `use-disallowed-provider`: the provider's name as users know it. */
     providerLabel: Schema.optional(Schema.String),
+    /** For `read-file`: why a save was refused to protect the file. */
+    fault: Schema.optional(SettingsFileFault),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
+    if (this.fault !== undefined) return settingsFileFaultMessage(this.fault);
     if (this.operation === "write-thread-policy-default") {
       return "Changing thread policy defaults requires orchestration:operate permission.";
     }
@@ -2462,11 +2516,21 @@ export const ServerSettingsPatch = Schema.Struct({
       ),
     ),
   ),
+  /**
+   * The override keys each `projectSettingsOverrides` entry changes: a named key the entry omits is
+   * cleared, and the others keep what is stored. Send the whole entry too, because servers that
+   * predate this ignore it. Without it the entry replaces the stored one.
+   */
+  projectSettingsOverrideKeys: Schema.optionalKey(
+    Schema.Record(ProjectId, Schema.Array(Schema.String)),
+  ),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
   pstackEnabled: Schema.optionalKey(Schema.Boolean),
   skillsLibraryEnabled: Schema.optionalKey(Schema.Boolean),
   enableAssistedLearning: Schema.optionalKey(Schema.Boolean),
   enableMemoryCuration: Schema.optionalKey(Schema.Boolean),
+  pausePluginGeneration: Schema.optionalKey(Schema.Boolean),
+  pluginGeneration: Schema.optionalKey(PluginGenerationSettings),
   enableConversationSummaries: Schema.optionalKey(Schema.Boolean),
   contextRestartAboveTokens: Schema.optionalKey(Schema.NullOr(ContextRestartAboveTokens)),
   enableModelEvaluations: Schema.optionalKey(Schema.Boolean),

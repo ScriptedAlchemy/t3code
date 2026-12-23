@@ -22,7 +22,7 @@ import type {
   WorkspaceSourceResult,
 } from "@t3tools/plugin-api/ui";
 import type { RegisteredWorkspacePanel } from "@t3tools/plugin-api/ui-registry";
-import { isHostPath } from "@t3tools/shared/path";
+import { isAbsolutePath, isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -33,7 +33,7 @@ import { readProject } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
-import { isThreadPoppedOut } from "~/threadPopoutStore";
+import { threadPopoutWindow } from "~/threadPopoutStore";
 import type { AdmitProject } from "./useProjectNavigation";
 import { captureSourceOrigin, revealWorkspaceSource } from "./WorkspaceSourceDialog";
 import { workspaceRuntimeRequestGeneration } from "./workspaceRuntimeRequests";
@@ -60,6 +60,13 @@ const isThreadId = Schema.is(ThreadId);
 const refused = (reason: Extract<WorkspaceSourceResult, { status: "refused" }>["reason"]) =>
   ({ status: "refused", reason }) as const;
 
+const isCheckoutPath = (path: unknown): path is string =>
+  typeof path === "string" &&
+  !isHostPath(path) &&
+  !path.includes("\0") &&
+  !/[\\:]/.test(path) &&
+  path.split("/").every((part) => part && part !== "." && part !== "..");
+
 type WorkspaceLocation = Extract<WorkspaceSourceLocation, { kind: "workspace" }>;
 type ReviewLocation = Extract<WorkspaceSourceLocation, { kind: "review" }>;
 type ActivityFile = Extract<WorkspaceResource, { kind: "file" }>;
@@ -83,7 +90,7 @@ const appSourceIo = {
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection.thread,
   ownerDeleted: (target: ScopedThreadRef) =>
     appAtomRegistry.get(environmentThreadDetails.statusAtom(target)) === "deleted",
-  poppedOut: isThreadPoppedOut,
+  popoutWindow: threadPopoutWindow,
   readOwner: (environmentId: EnvironmentId, threadId: ThreadId) =>
     readOwner.run(appAtomRegistry, { environmentId, input: { threadId, fields: [] } }),
   readFile: (environmentId: EnvironmentId, input: ProjectReadFileInput) =>
@@ -159,7 +166,11 @@ export function createWorkspaceSourceAction(
   const open = async (
     input: WorkspaceLocation | ReviewLocation | ActivityFile,
   ): Promise<WorkspaceSourceResult> => {
-    const { threadId, path, line } = input;
+    const { threadId, line } = input;
+    // Providers record the absolute path of a file they touched. Only the owner's checkout, known
+    // once its server answers, can make it relative.
+    const absolutePath =
+      input.kind === "file" && typeof input.path === "string" && isAbsolutePath(input.path);
     const workspace = input.kind === "workspace" ? input : undefined;
     const review = input.kind === "review" ? input : undefined;
     const sha256 = input.kind === "file" ? undefined : input.sha256;
@@ -177,7 +188,7 @@ export function createWorkspaceSourceAction(
       number: review.number,
       side: review.side,
       commit: typeof review.commit === "string" ? review.commit.toLowerCase() : review.commit,
-      path,
+      path: review.path,
     };
     if (
       "revision" in input ||
@@ -188,11 +199,7 @@ export function createWorkspaceSourceAction(
       !isThreadId(threadId) ||
       (workspace && !isDigest(workspace.checkoutDigest)) ||
       (workspace && line !== undefined && sha256 === undefined) ||
-      typeof path !== "string" ||
-      isHostPath(path) ||
-      path.includes("\0") ||
-      /[\\:]/.test(path) ||
-      path.split("/").some((part) => !part || part === "." || part === "..") ||
+      (!absolutePath && !isCheckoutPath(input.path)) ||
       (line !== undefined && (!Number.isSafeInteger(line) || line < 1)) ||
       (sha256 !== undefined && !isDigest(sha256))
     )
@@ -217,7 +224,8 @@ export function createWorkspaceSourceAction(
       if (!root || io.workspaceRoot(projectRef) !== root || !host.allowed(target))
         return refused("scope-mismatch");
       // A thread's own dialog cannot show in a window that no longer shows the thread.
-      if (!host.surface && io.poppedOut(target)) return refused("unavailable");
+      const popout = io.popoutWindow(target);
+      if (!host.surface && popout && popout !== host.view) return refused("unavailable");
       return null;
     };
     const check = () => {
@@ -268,6 +276,8 @@ export function createWorkspaceSourceAction(
       const afterOwner = current();
       if (afterOwner) return afterOwner;
       if (!cwd || cwd !== checkoutPath) return refused("scope-mismatch");
+      const path = absolutePath ? workspaceRelativeFilePath(input.path, cwd) : input.path;
+      if (!isCheckoutPath(path)) return refused("unavailable");
       if (reviewInput) {
         const reviewed = yield* io.readReview(environmentId, reviewInput);
         const afterReview = current();
@@ -283,7 +293,12 @@ export function createWorkspaceSourceAction(
           return refused("source-changed");
         if ((yield* checkout) !== cwd) return refused("scope-mismatch");
         const { host, repository, number, side, commit } = reviewInput;
-        return { text: reviewed.text, cwd, review: { host, repository, number, side, commit } };
+        return {
+          text: reviewed.text,
+          cwd,
+          path,
+          review: { host, repository, number, side, commit },
+        };
       }
       const request = {
         cwd,
@@ -305,7 +320,7 @@ export function createWorkspaceSourceAction(
           return refused("source-changed");
       }
       if ((yield* checkout) !== cwd) return refused("scope-mismatch");
-      return { text: file.contents, cwd };
+      return { text: file.contents, cwd, path };
     });
     // A reviewed revision may be fetched from the code host; a checkout read is local.
     const exit = await Effect.runPromiseExit(
@@ -324,7 +339,6 @@ export function createWorkspaceSourceAction(
         ...exit.value,
         target,
         projectId,
-        path,
         line,
         view: host.view,
         parentId:

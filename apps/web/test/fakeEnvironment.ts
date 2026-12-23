@@ -251,6 +251,8 @@ export interface FakeThread {
   readonly deleted?: true;
   readonly id: ThreadId;
   readonly title: string;
+  /** Defaults to the project's own checkout. */
+  readonly worktreePath?: string;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -307,7 +309,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: "main",
-    worktreePath: null,
+    worktreePath: thread.worktreePath ?? null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
@@ -689,6 +691,7 @@ export function installFakeEnvironment(
     readonly openSession?: OpenSession;
     readonly providers?: ReadonlyArray<unknown>;
     readonly featurePlugins?: ServerConfig["featurePlugins"];
+    readonly distributionThreadPolicyDefault?: ServerConfig["distributionThreadPolicyDefault"];
     readonly voiceTranscription?: boolean;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
@@ -704,6 +707,9 @@ export function installFakeEnvironment(
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
     ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
+    ...(options?.distributionThreadPolicyDefault && {
+      distributionThreadPolicyDefault: options.distributionThreadPolicyDefault,
+    }),
   };
   dispatched = [];
   if (options?.voiceTranscription) {

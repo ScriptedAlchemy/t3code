@@ -23,11 +23,13 @@ on:
       - apps/server/package.json
       - apps/server/tsconfig.json
       - apps/server/vite.config.ts
+      - apps/server/scripts/check-live-vault.ts
       - apps/server/scripts/check-feature-services-runtime.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
       - apps/server/scripts/check-federated-onepassword.ts
+      - apps/server/scripts/check-browser-credential.ts
       - apps/server/src/binCli.ts
       - apps/server/src/cli/plugins.ts
       - apps/server/src/feedback/FeedbackReport*
@@ -76,6 +78,12 @@ on:
       - apps/server/scripts/paired-preview-proof.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
+      - apps/server/src/orchestration-v2/EffectOutbox*
+      - apps/server/src/orchestration-v2/PolicyWorkStop.ts
+      - apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService*
+      - apps/server/src/orchestration-v2/ProviderStartEvidence.ts
+      - apps/server/src/orchestration-v2/ThreadManagementService.ts
+      - apps/server/src/orchestration-v2/ThreadStop.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
       - apps/server/src/persistence/OrchestrationCommandReceipts.ts
       - apps/server/src/ws.test.ts
@@ -87,6 +95,11 @@ on:
       - apps/server/src/persistence/OrchestrationEventStore*
       - apps/server/src/persistence/Sqlite.ts
       - apps/server/src/persistence/databaseMigrationHead.ts
+      - apps/server/scripts/check-policy-composition.ts
+      - apps/server/src/orchestration-v2/EventSink.ts
+      - apps/server/src/orchestration-v2/Orchestrator.ts
+      - apps/server/src/orchestration-v2/PolicyApproval.ts
+      - apps/server/src/orchestration-v2/ThreadPolicyContinuationWorker.ts
       - apps/server/src/cloud/servicePreflight.ts
       - apps/server/src/provider/**
       - apps/server/src/pullRequest/PullRequestService.ts
@@ -108,6 +121,7 @@ on:
       - apps/web/src/bootstrap*
       - apps/web/src/main*
       - apps/web/src/federation/**
+      - apps/web/src/components/ChatView.tsx
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ComposerExtension*
@@ -129,6 +143,7 @@ on:
       - apps/web/test/federation*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/test/HostWorkspacePanel*
       - apps/web/test/browser-toolbar*
       - apps/web/src/components/preview/BrowserExtensionSurface.tsx
       - apps/web/src/components/preview/PreviewChromeRow.tsx
@@ -183,6 +198,7 @@ on:
       - scripts/lib/**
       - scripts/build-desktop-artifact.ts
       - scripts/smoke-desktop-app.ts
+      - scripts/smoke-policy-recovery.ts
       - scripts/release-smoke.ts
       - scripts/pack-feature-plugin.ts
       - scripts/pack-provider-plugin.ts
@@ -244,7 +260,7 @@ jobs:
           evals/mcp-tool-use
           scripts/composer-plugin-smoke-selection.ts scripts/stage-composer-federation.ts scripts/smoke-desktop-app.ts
           scripts/feature-plugin-smoke-selection.ts scripts/stage-feature-federation.ts scripts/lib/featureTransactionSmokeEvidence.ts
-          scripts/lib/pack-plugin.ts scripts/pack-feature-plugin.ts scripts/pack-provider-plugin.ts scripts/provider-plugin-smoke-selection.ts
+          scripts/lib/pack-plugin.ts scripts/pack-feature-plugin.ts scripts/pack-provider-plugin.ts scripts/provider-plugin-smoke-selection.ts scripts/smoke-policy-recovery.ts
 
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-memory-plan --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-peekaboo --filter @t3tools/plugin-tla-ts --filter @t3tools/plugin-tracedecay-search build:federation
@@ -328,6 +344,7 @@ jobs:
           src/secrets/SecretProviderCatalog.test.ts
           src/secrets/ApprovedSecretUse.test.ts
           src/secrets/SecretRequests.test.ts
+          src/preview/BrowserCredentialTargets.test.ts
           src/mcp/toolkits/environment/handlers.test.ts
           src/mcp/toolkits/features/toolkit.test.ts
           src/mcp/toolkits/features/peerReads.test.ts
@@ -365,6 +382,16 @@ jobs:
           vp run --filter @t3tools/plugin-thread-context build:node-services
           node apps/server/scripts/check-feature-services-runtime.ts --order forward
           node apps/server/scripts/check-feature-services-runtime.ts --order reverse
+
+      - name: Test delegated Stop and provider recovery
+        working-directory: apps/server
+        run: >-
+          vp test run --maxWorkers=1
+          src/orchestration-v2/EffectOutbox.test.ts
+          src/orchestration-v2/EffectWorker.test.ts
+          src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts
+          src/orchestration-v2/ThreadPolicyReplacement.integration.test.ts
+          src/orchestration-v2/ThreadStop.test.ts
 
       - name: Test thread policy binding and dispatch
         working-directory: apps/server
@@ -424,6 +451,13 @@ jobs:
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
 
+      - name: Fill one approved browser field without submitting or replaying it
+        timeout-minutes: 3
+        run: |
+          node apps/server/scripts/check-browser-credential.ts
+          cd apps/server
+          vp test run --maxWorkers=1 src/preview/ServerBrowser.test.ts -t "fills only the field"
+
       - name: Verify provider settings and discovery against connected environments
         working-directory: apps/web
         timeout-minutes: 5
@@ -479,6 +513,7 @@ jobs:
         run: |
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-defaults.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
@@ -539,6 +574,12 @@ jobs:
       - name: Verify 1Password release selection through T3CODE_SECRET_PROVIDER_PLUGINS
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-onepassword.ts
+
+      - name: Compose two built policy plugins and recover them after SIGKILL
+        timeout-minutes: 3
+        run: |
+          (cd examples/plugin-thread-context && vp exec rslib build --config rslib.policy-composition-node.config.ts)
+          node apps/server/scripts/check-policy-composition.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
@@ -673,6 +714,9 @@ jobs:
         if: matrix.variant == 'stock'
         run: |
           vp run --filter @t3tools/provider-fixture build:federation
+          vp run --filter @t3tools/plugin-thread-context build:policy-recovery
+          vp run --filter @t3tools/plugin-thread-context build:context
+          vp run --filter @t3tools/plugin-thread-context build:conversation
           vp run --filter @t3tools/plugin-thread-context build:index
           companion="$PWD/examples/plugin-thread-context/dist/index-companion"
           echo 'T3CODE_DESKTOP_INDEX_FIXTURE=true' >> "$GITHUB_ENV"
@@ -786,6 +830,16 @@ jobs:
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --remote-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/remote"
+
+      - name: Recover policy work across launches with and without its code
+        if: matrix.variant == 'stock'
+        timeout-minutes: 8
+        env:
+          NODE_OPTIONS: ""
+        run: |
+          xvfb-run -a node scripts/smoke-policy-recovery.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/policy-recovery"
 
       - name: Upload packaged federation evidence
         if: always()

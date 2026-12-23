@@ -14,6 +14,7 @@ import { lazy, Suspense, use, useLayoutEffect, useRef, useSyncExternalStore } fr
 import { create } from "zustand";
 import { useAtomSubscribe } from "@effect/atom-react";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { subscribeProjects } from "~/state/entities";
@@ -142,14 +143,19 @@ function originIsCurrent(source: Destination) {
 function returnToOrigin(source: Destination) {
   if (!originIsCurrent(source)) return;
   const { origin } = source;
+  const doc = origin.view.document;
+  const { invoker } = origin;
   if (origin.panel !== null && origin.surfaceId !== null) {
     const panels = useRightPanelStore.getState();
     const active = selectActiveRightPanelSurface(panels.byThreadKey, origin.panel);
-    // Not a new user action: the user is going back, and focus goes to the control below.
-    if (active?.id !== origin.surfaceId) panels.revealSurface(origin.panel, origin.surfaceId);
+    if (active?.id !== origin.surfaceId) {
+      // Not a new user action: the user is going back, and focus goes to the control below.
+      panels.revealSurface(origin.panel, origin.surfaceId);
+      // Showing the side chat unmounted the panel, so its control has to mount again first.
+      if (invoker && !invoker.isConnected && doc.hasFocus())
+        requestWorkspaceFocus({ area: "panel" }, doc);
+    }
   }
-  const doc = origin.view.document;
-  const { invoker } = origin;
   if (
     invoker?.isConnected &&
     invoker.ownerDocument === doc &&
