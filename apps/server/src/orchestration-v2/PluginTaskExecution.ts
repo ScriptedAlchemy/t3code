@@ -406,6 +406,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     // No new COMMIT can be claimed now. Turning the plugin off waits for this one.
                     Effect.andThen(
                       storageCommits.settledOrStuck(
+                        registered.domain.scope,
                         Effect.logWarning("Plugin task ended before its commit settled", {
                           pluginId: claim.pluginId,
                           taskId: claim.taskId,

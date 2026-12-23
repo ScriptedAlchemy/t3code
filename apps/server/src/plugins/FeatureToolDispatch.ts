@@ -303,13 +303,15 @@ export function makeToolDispatch(
         project.value.deletedAt !== null
       )
         return yield* failure("invalid-scope");
-      if (!tool.isCurrent() || principal.sessionId !== sessionId)
-        return yield* failure("unavailable");
+      if (principal.sessionId !== sessionId) return yield* failure("unavailable");
       if (!principal.scopes.includes(AuthOrchestrationOperateScope))
         return yield* failure("forbidden");
       return { thread, project: project.value };
     });
     const { thread, project } = yield* resolve;
+    // Checked only before the command runs. A plugin that turns off afterwards may have saved it,
+    // and an agent told "unavailable" would do the work again under a new command ID.
+    if (!tool.isCurrent()) return yield* failure("unavailable");
     const request = yield* decodeCommandRequest({
       pluginId: tool.pluginId,
       releaseId: tool.releaseId,

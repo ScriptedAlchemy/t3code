@@ -45,7 +45,7 @@ import * as EvidenceHost from "./FeatureEvidenceHost.ts";
 import * as ProjectRepositories from "./FeatureProjectRepositories.ts";
 import {
   ProjectStorageWorker,
-  trackCommits,
+  trackCommitsByOwner,
   unavailableProjectStorage,
   type ProjectStorageBinding,
 } from "./FeatureProjectStorageStore.ts";
@@ -153,9 +153,9 @@ const make = Effect.gen(function* () {
       : undefined);
   if (cacheRoot === undefined) return yield* new ProjectWorkersError({ reason: "unavailable" });
   const registrations = new Map<string, () => ReadonlyArray<ProjectWorkerStatus>>();
-  // One per worker and project. They outlive a registration, so a replacement never runs beside
-  // a predecessor's write.
-  const commits = new Map<string, ReturnType<typeof trackCommits>>();
+  // Owned here, not by a registration, so a worker of a plugin that is turned on again never runs
+  // beside its predecessor's write.
+  const commits = trackCommitsByOwner();
   // Later events start after the watermark, so no change falls between the list and the stream.
   const readProjects = sql
     .withTransaction(
@@ -320,13 +320,9 @@ const make = Effect.gen(function* () {
         workerVersion: declaration.version,
         checkoutIds: checkouts.map(({ id }) => id),
       }).pipe(Effect.provide(files));
-      const commitKey = yield* encodeIdentity([
-        input.pluginId,
-        project.projectId,
-        declaration.localId,
-      ]);
-      const ownCommits = commits.get(commitKey) ?? trackCommits();
-      commits.set(commitKey, ownCommits);
+      const ownCommits = commits.forOwner(
+        yield* encodeIdentity([input.pluginId, project.projectId, declaration.localId]),
+      );
       const scope = yield* Scope.fork(workerScope, "sequential");
       const initial = yield* random.uuidV4();
       const entry: Entry = {
@@ -527,6 +523,7 @@ const make = Effect.gen(function* () {
                   // No new COMMIT can be claimed now. One already claimed counts as before the end.
                   Effect.andThen(
                     ownCommits.settledOrStuck(
+                      owner,
                       Effect.logWarning("Project worker ended before its commit settled", {
                         pluginId: input.pluginId,
                         workerId: declaration.localId,

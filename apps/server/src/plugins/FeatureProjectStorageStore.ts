@@ -17,8 +17,10 @@ import {
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureStateMigrationDeclaration } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -62,8 +64,34 @@ export class ProjectStorageWorker extends Context.Service<
   }
 >()("t3/plugins/FeatureProjectStorageStore/ProjectStorageWorker") {}
 
-/** How long ending work waits for its own COMMIT before a stuck database stops holding it up. */
-export const COMMIT_WAIT = "5 seconds";
+const COMMIT_WAIT_NANOS = 5_000_000_000n;
+const commitWaits = new WeakMap<Scope.Scope, { readonly since: bigint; waiting: number }>();
+
+/**
+ * Lets ending work wait for its COMMIT, but not on a stuck database. A plugin's scope ends its work
+ * one after another, so overlapping waits and all waits of a closed scope share one deadline.
+ */
+export const waitForCommit = (
+  plugin: Scope.Scope,
+  settled: Effect.Effect<void>,
+  onStuck: Effect.Effect<void>,
+) =>
+  Effect.acquireUseRelease(
+    // Monotonic, so changing the computer's clock neither restarts nor cuts short the wait.
+    Effect.map(Clock.monotonicTimeNanos, (now) => {
+      const wait = commitWaits.get(plugin) ?? { since: now, waiting: 0 };
+      wait.waiting += 1;
+      commitWaits.set(plugin, wait);
+      const left = wait.since + COMMIT_WAIT_NANOS - now;
+      return { wait, left: Duration.nanos(left > 0n ? left : 0n) };
+    }),
+    ({ left }) => Effect.timeoutOrElse(settled, { duration: left, orElse: () => onStuck }),
+    ({ wait }) =>
+      Effect.sync(() => {
+        wait.waiting -= 1;
+        if (wait.waiting === 0 && plugin.state._tag !== "Closed") commitWaits.delete(plugin);
+      }),
+  );
 
 /** The latest claimed COMMIT of one owner. Only one transaction can reach COMMIT at a time. */
 export const trackCommits = () => {
@@ -83,8 +111,36 @@ export const trackCommits = () => {
     pending: () => latest !== undefined,
     settled,
     /** For an ending attempt, once it can claim nothing new. */
-    settledOrStuck: (onStuck: Effect.Effect<void>) =>
-      Effect.timeoutOrElse(settled, { duration: COMMIT_WAIT, orElse: () => onStuck }),
+    settledOrStuck: (plugin: Scope.Scope, onStuck: Effect.Effect<void>) =>
+      waitForCommit(plugin, settled, onStuck),
+  };
+};
+
+/**
+ * Hands each new attempt its predecessor's tracker while that COMMIT is pending. An ended attempt
+ * cannot claim again, so a settled tracker is dropped and the next attempt gets a new one.
+ */
+export const trackCommitsByOwner = () => {
+  const pending = new Map<string, ReturnType<typeof trackCommits>>();
+  return {
+    pendingOwners: () => [...pending.keys()],
+    forOwner: (owner: string): ReturnType<typeof trackCommits> => {
+      const existing = pending.get(owner);
+      if (existing !== undefined) return existing;
+      const commits = trackCommits();
+      const tracked = {
+        ...commits,
+        claim: () => {
+          const settle = commits.claim();
+          pending.set(owner, tracked);
+          return () => {
+            settle();
+            if (!commits.pending() && pending.get(owner) === tracked) pending.delete(owner);
+          };
+        },
+      };
+      return tracked;
+    },
   };
 };
 
