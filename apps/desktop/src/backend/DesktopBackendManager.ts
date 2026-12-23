@@ -21,6 +21,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE,
   SERVER_EXIT_CODE_MANAGED_POLICY,
+  SERVER_EXIT_CODE_RESTART_REQUESTED,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
@@ -289,6 +290,8 @@ export interface BackendInstanceSpec {
   readonly onStateDirOwned?: (
     run: Pick<DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
   ) => Effect.Effect<void>;
+  /** Someone asked this run to restart. True when the whole app relaunches instead of the backend. */
+  readonly onRestartRequested?: (run: DesktopBackendStartConfig) => Effect.Effect<boolean>;
   /** Reports refusals immediately, as well as repeated crashes and readiness timeouts. */
   readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
   readonly onMigrationProgress?: (
@@ -987,6 +990,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           ) {
             const stateDirOwned = exitCode === SERVER_EXIT_CODE_STATE_DIR_OWNED;
             const incompatibleDatabase = exitCode === SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
+            const restartRequested = exitCode === SERVER_EXIT_CODE_RESTART_REQUESTED;
             yield* mutex.withPermits(1)(
               Effect.gen(function* () {
                 const { isCurrentRun, nextState, pid, exitObserved, stopRequested, wasReady } =
@@ -1044,7 +1048,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                   yield* spec.onMigrationProgress?.(null) ?? Effect.void;
                   yield* desktopTelemetryPublisher.removeControlSource(spec.id);
                   if (Option.isSome(pid)) {
-                    if (exitObserved && !stopRequested) {
+                    if (exitObserved && !stopRequested && !restartRequested) {
                       yield* backendOutputLog.persistFailure({
                         details: `pid=${pid.value} ${reason}`,
                       });
@@ -1078,6 +1082,17 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                         "incompatible-database",
                       );
                     }
+                    return;
+                  }
+                  if (
+                    restartRequested &&
+                    !stopRequested &&
+                    (yield* spec.onRestartRequested?.(config.value) ?? Effect.succeed(false))
+                  ) {
+                    yield* SubscriptionRef.update(state, (latest) => ({
+                      ...latest,
+                      desiredRunning: false,
+                    }));
                     return;
                   }
                   yield* scheduleRestart(reason, exitCode);

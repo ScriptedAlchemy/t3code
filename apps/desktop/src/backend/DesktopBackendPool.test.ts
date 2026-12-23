@@ -1,10 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
+import {
+  SERVER_EXIT_CODE_RESTART_REQUESTED,
+  SERVER_EXIT_CODE_STATE_DIR_OWNED,
+} from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
@@ -20,6 +24,8 @@ import { vi } from "vite-plus/test";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopLifecycle from "../app/DesktopLifecycle.ts";
+import * as DesktopShutdown from "../app/DesktopShutdown.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -28,6 +34,7 @@ import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublish
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
@@ -133,6 +140,7 @@ function layerPool(
     readonly httpClient?: HttpClient.HttpClient;
     readonly onReady?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
+    readonly relaunch?: DesktopLifecycle.DesktopLifecycle["Service"]["relaunch"];
     readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
   } = {},
 ): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
@@ -213,6 +221,11 @@ function layerPool(
         DesktopManagedPolicy.layerTest(),
         NodeCrypto.layer,
         DesktopState.layer,
+        DesktopShutdown.layer,
+        Layer.mock(ElectronTheme.ElectronTheme, {}),
+        Layer.mock(DesktopLifecycle.DesktopLifecycle, {
+          relaunch: options.relaunch ?? (() => Effect.die("unexpected relaunch")),
+        }),
         DesktopWslEnvironment.layerTest(),
         Layer.succeed(ElectronDialog.ElectronDialog, {
           pickFolder: () => Effect.die("unexpected folder picker"),
@@ -238,6 +251,7 @@ function layerPool(
           dispatchMenuAction: () => Effect.die("unexpected menu action"),
           dispatchSnapShotEvent: () => Effect.void,
           zoomMain: () => Effect.die("unexpected zoom"),
+          saveForRelaunch: Effect.void,
           allowThreadPopout: () => Effect.void,
           revealThreadPopout: () => Effect.void,
           threadPopout: () => Effect.succeedNone,
@@ -437,6 +451,73 @@ describe("DesktopBackendPool", () => {
             ),
             onErrorBox: (_title, content) =>
               Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect.each([
+    { name: "relaunches the app for a requested restart", pinned: true, code: 79, next: "app" },
+    {
+      name: "keeps the pinned plugins after another exit",
+      pinned: true,
+      code: 130,
+      next: "backend",
+    },
+    {
+      name: "restarts a backend that reads its own plugins",
+      pinned: false,
+      code: 79,
+      next: "backend",
+    },
+  ])("$name", ({ pinned, code, next }) =>
+    Effect.gen(function* () {
+      assert.equal(SERVER_EXIT_CODE_RESTART_REQUESTED, 79);
+      const starts = yield* Queue.unbounded<"app" | "backend">();
+      const exit = ChildProcessSpawner.ExitCode(code);
+      yield* Effect.gen(function* () {
+        const primary = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+        yield* primary.start;
+        assert.equal(yield* Queue.take(starts), "backend");
+        const second = yield* Queue.take(starts).pipe(Effect.forkChild);
+        yield* TestClock.adjust(Duration.seconds(1));
+        assert.equal(yield* Fiber.join(second), next);
+        if (next === "app") {
+          assert.isFalse((yield* primary.snapshot).restartScheduled);
+        }
+      }).pipe(
+        Effect.provide(
+          layerPool(Ref.makeUnsafe("Local"), {
+            config: {
+              ...runningConfig,
+              bootstrap: {
+                ...runningConfig.bootstrap,
+                ...(pinned ? { featureActivation: "none", providerActivation: "none" } : {}),
+              },
+            },
+            httpClient: HttpClient.make(() => Effect.never),
+            relaunch: () => Queue.offer(starts, "app").pipe(Effect.asVoid),
+            spawner: ChildProcessSpawner.make(() =>
+              Queue.offer(starts, "backend").pipe(
+                Effect.as(
+                  ChildProcessSpawner.makeHandle({
+                    pid: ChildProcessSpawner.ProcessId(123),
+                    stdout: Stream.empty,
+                    stderr: Stream.empty,
+                    all: Stream.empty,
+                    exitCode: Effect.succeed(exit),
+                    exitStatus: Effect.succeed({ _tag: "Exited", code: exit }),
+                    isRunning: Effect.succeed(false),
+                    kill: () => Effect.void,
+                    stdin: Sink.drain,
+                    getInputFd: () => Sink.drain,
+                    getOutputFd: () => Stream.empty,
+                    unref: Effect.succeed(Effect.void),
+                  }),
+                ),
+              ),
+            ),
           }),
         ),
       );

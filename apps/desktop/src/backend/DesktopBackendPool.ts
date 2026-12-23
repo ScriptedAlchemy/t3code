@@ -30,6 +30,7 @@ import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopLifecycle from "../app/DesktopLifecycle.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -158,6 +159,9 @@ export const layer = Layer.effect(
     const electronApp = yield* ElectronApp.ElectronApp;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
+    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+    const lifecycleContext =
+      yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();
     const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
@@ -320,6 +324,14 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
+      // The window and this backend share the selections read at launch, so only a relaunch may
+      // change them. A backend that got none (WSL, development) reads its own when it starts.
+      onRestartRequested: ({ bootstrap }) =>
+        bootstrap.featureActivation === undefined && bootstrap.providerActivation === undefined
+          ? Effect.succeed(false)
+          : lifecycle
+              .relaunch("restart requested")
+              .pipe(Effect.provideContext(lifecycleContext), Effect.as(true)),
       onStateDirOwned: (run) => {
         if (run.runningDistro === undefined) {
           reloadMainOnReady = true;
