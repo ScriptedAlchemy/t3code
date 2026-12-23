@@ -56,11 +56,12 @@ import {
   PluginNotices,
   PluginStateBadge,
 } from "./PluginNotices";
-import { PluginSettingsForm } from "./PluginSettingsForm";
+import { PluginOptionNames, PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginToolApprovals } from "./PluginToolApprovals";
 import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
 import {
   findCatalogPlugin,
+  getsNoUpdates,
   isOfficialPlugin,
   PEEKABOO_PLUGIN_ID,
   pluginDisplayText,
@@ -399,7 +400,7 @@ function PluginSummary({
           <T>Added from an address. Its publisher can change the code there at any time.</T>
         </p>
       ) : null}
-      {installed && (from?.type === "registry" ? from.detached : from?.type === "local") ? (
+      {getsNoUpdates(plugin) ? (
         <p className="px-3 text-xs text-muted-foreground sm:px-4">
           {from?.type === "registry" ? (
             <T>
@@ -702,7 +703,7 @@ function ProviderPluginOptions({
   });
   return (
     <>
-      {plugin.hasSettings ? (
+      {!plugin.hasSettings ? null : settingsApi.canChange ? (
         <PluginSettingsForm
           environmentId={environmentId}
           api={settingsApi}
@@ -711,7 +712,13 @@ function ProviderPluginOptions({
           actions={actions}
           accountsUsing={accountsUsing}
         />
-      ) : null}
+      ) : (
+        <PluginOptionNames
+          environmentId={environmentId}
+          pluginId={pluginId}
+          active={plugin.installed.enabled}
+        />
+      )}
       <SettingsSection
         id="plugin-accounts"
         title={gt`Accounts`}

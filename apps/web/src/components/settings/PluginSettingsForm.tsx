@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   isSecretReference,
   MAX_PLUGIN_SETTINGS_TEXT_LENGTH,
@@ -13,6 +14,7 @@ import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useId, useState } from "react";
 
+import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -51,6 +53,70 @@ const omitKey = <Value,>(record: Readonly<Record<string, Value>>, key: string) =
   return rest;
 };
 
+/**
+ * What a connection that can't manage providers sees instead of the options: the names that every
+ * account's connection picker already lists. Being listed doesn't mean the server answers.
+ */
+export function PluginOptionNames({
+  environmentId,
+  pluginId,
+  active,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly pluginId: string;
+  readonly active: boolean;
+}) {
+  const gt = useGT();
+  const plugin = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    config?.providerPlugins?.find((entry) => entry.pluginId === pluginId),
+  );
+  // Presets repeat for each group of providers that can use them.
+  const names = new Map(
+    plugin?.preparationPresets?.flatMap(({ choices }) =>
+      choices.map(({ id, label }) => [id, label] as const),
+    ),
+  );
+  return (
+    <SettingsSection
+      id="plugin-options"
+      title={gt`Options`}
+      description={
+        names.size > 0
+          ? gt`This connection can't manage providers, so it sees names only. T3 Code hasn't checked whether they respond.`
+          : undefined
+      }
+    >
+      {names.size === 0 ? (
+        <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
+          {plugin?.available ? (
+            <T>
+              There are no names to show. This connection can't manage providers, so it can't see
+              this plugin's other options.
+            </T>
+          ) : (
+            <T>
+              This plugin isn't running, so there are no names to show. This connection can't manage
+              providers, so it can't see this plugin's other options.
+            </T>
+          )}
+        </p>
+      ) : (
+        [...names].map(([id, name]) => (
+          <SettingsRow
+            key={id}
+            title={name}
+            control={
+              <span className="text-xs text-muted-foreground">
+                {active ? gt`Available to accounts` : gt`Disabled`}
+              </span>
+            }
+          />
+        ))
+      )}
+    </SettingsSection>
+  );
+}
+
 /** The options a provider plugin declares. The host draws, saves and tests them. */
 export function PluginSettingsForm({
   environmentId,
@@ -72,15 +138,6 @@ export function PluginSettingsForm({
   const gt = useGT();
   const { settings } = api;
   const [tests, setTests] = useState<Readonly<Record<string, RowTest>>>({});
-  if (!api.canChange) {
-    return (
-      <SettingsSection id="plugin-options" title={gt`Options`}>
-        <p className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-          <T>This connection can't manage providers, so it can't see this plugin's options.</T>
-        </p>
-      </SettingsSection>
-    );
-  }
   if (!settings) {
     return (
       <SettingsSection id="plugin-options" title={gt`Options`}>
