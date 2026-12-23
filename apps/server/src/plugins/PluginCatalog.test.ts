@@ -93,6 +93,61 @@ const setup = Effect.gen(function* () {
 });
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalog", (it) => {
+  it.effect(
+    "keeps an explicit choice across disable, clears it on uninstall and refuses stale changes",
+    () =>
+      Effect.gen(function* () {
+        const { stateDir, site, change, list } = yield* setup;
+        const provider = yield* writeCompanion(site, {
+          nodeOnly: true,
+          providedServices: [
+            {
+              localId: "rank",
+              token: {
+                id: "t3/project-memory-plan",
+                version: "1",
+                target: "node",
+                scope: "project",
+              },
+            },
+          ],
+        });
+        const service = yield* installer(stateDir);
+        const { pluginId, pin } = provider;
+        yield* service.enable(site, pin);
+        const select = {
+          action: "setIntelligencePlugin",
+          pluginId,
+          capability: "memory",
+          selected: true,
+        } as const;
+        const options = (selected: boolean) => [
+          { capability: "memory", selected, overridden: false },
+        ];
+        expect((yield* list()).plugins[0]?.intelligence).toEqual(options(false));
+        yield* change({ ...select, capability: "summaries" }).pipe(Effect.flip);
+        expect((yield* change(select)).plugins[0]?.intelligence).toEqual(options(true));
+        yield* change({ ...select, pluginId: "another/plugin", selected: false }).pipe(Effect.flip);
+        yield* service.disable(pluginId);
+        expect((yield* list()).plugins[0]?.intelligence).toEqual(options(true));
+        yield* change(select).pipe(Effect.flip);
+        expect((yield* change({ ...select, selected: false })).plugins[0]?.intelligence).toEqual(
+          options(false),
+        );
+        yield* service.enableInstalled(pluginId);
+        const overridden = yield* installer(stateDir).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            T3CODE_PROJECT_MEMORY_PLUGIN: pluginId,
+          }),
+        );
+        yield* overridden.selectIntelligence(select).pipe(Effect.flip);
+        yield* change(select);
+        yield* service.uninstall(pluginId);
+        yield* service.enable(site, pin);
+        expect((yield* list()).plugins[0]?.intelligence).toEqual(options(false));
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("updates a plugin only from its own registry and only with the listed files", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

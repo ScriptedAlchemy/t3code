@@ -36,11 +36,6 @@ export const telemetryChannel: ReleaseChannel =
 
 export const DEFAULT_PORT = 3773;
 
-export const threadCodePluginId = Effect.map(
-  HostProcess.Environment,
-  (environment) => environment.T3CODE_THREAD_CODE_PLUGIN?.trim() || undefined,
-);
-
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 export type RuntimeMode = typeof RuntimeMode.Type;
 

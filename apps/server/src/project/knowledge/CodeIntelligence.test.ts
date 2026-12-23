@@ -1291,6 +1291,29 @@ it.effect("keeps plugin queries on the selected thread checkout and drafts on th
   ),
 );
 
+it.effect("never builds a second index or accepts the wrong checkout with project routing", () =>
+  withFixture(({ root }) =>
+    Effect.gen(function* () {
+      const service = yield* checkoutService(root, () => []).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_PROJECT_CODE_PLUGIN: "example/code",
+        }),
+      );
+      assert.deepEqual(yield* service.refresh(), { _tag: "Unchanged" });
+      yield* service.refreshForActiveAgent();
+      yield* service.ensureProjectIndexed();
+      yield* service.subscribe().pipe(Effect.asVoid);
+      const input = { projectId, query: { operation: "status" } } as const;
+      assert.deepInclude(yield* Effect.flip(service.query(input)), { reason: "worker-failed" });
+      assert.deepInclude(
+        yield* Effect.flip(service.query(input, () => Effect.succeed({ checkoutPath: "/wrong" }))),
+        { reason: "invalid-result" },
+      );
+      assert.isFalse(NodeFS.existsSync(service.indexRoot(root)));
+    }),
+  ),
+);
+
 it.effect("keeps only project indexes current for agent runs with a thread code plugin", () =>
   withFixture(({ root, worktree }) =>
     Effect.gen(function* () {

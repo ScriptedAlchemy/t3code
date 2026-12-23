@@ -7,6 +7,8 @@ Use this offline command to prepare one `t3-project-adoption-v1` capture. It doe
 1. Verify the build that wrote the database from its deployment records. Use one of these exact source revisions:
    - `9f2b4fa64bfb7222973145fb1f636056766c34d0` for the stock fork.
    - `f43faaadad01125a4b1466add2f7025c2d688ef9` for the later fork with the combined feature ledger.
+   - `831d177bb14e742d355c10727a2d9efe43c54286` for Nightly `0.1.17-nightly.20261223.407`.
+   - `f5756dadd589deab5ee6422b9b7ecea91de496c6` and `c21c66557f50829c4da1bfc79f03c32a365c880f` for the December 23 fork builds.
 2. Stop writes on the source. Obtain a consistent, closed SQLite backup in a private directory. Use a standalone file, not the live profile or the main file from a running WAL database. Never discard journals to make the check pass.
 3. Confirm the original environment and project IDs from trusted source records. SQLite alone cannot attest to the build, environment, or freshness. Pick a separate target environment with the same project ID. Preserve the original thread, message, run, and tool item IDs there. Names and checkout paths do not establish identity.
 4. Assign a positive export revision greater than any you have approved for this source. Reserve a new `.json` path outside both profiles. The output directory must be private and support hard links.
@@ -27,7 +29,7 @@ Keep the JSON receipt from stdout in a separate trusted channel with the source 
 
 Treat the raw capture as sensitive. It contains saved facts, surviving history and reasons, command receipts, and the source's historical content digests, even for forgotten facts. It excludes summary prose, delivery excerpts, and transcript bodies. Do not attach it to a ticket or send it to a model.
 
-The command compares the ordered migration IDs and names and the full non-SQLite schema against the selected build. It rejects the pilot ledger, the current federated database, partial histories, and schema changes. It never runs migrations. Do not edit receipts or try another build ID to bypass a refusal. A capture over 262,144 bytes fails as a unit. Do not truncate or split it.
+The command compares the ordered migration IDs and names and the full non-SQLite schema against the selected build. The December 23 builds require both the core and federation ledgers. They accept the exact fresh schema and the upgrade variant that predates the JSON check on the slash command index. The command rejects the pilot ledger, partial histories and other schema changes. It never runs migrations. Do not edit receipts or try another build ID to bypass a refusal. A capture over 262,144 bytes fails as a unit. Do not truncate or split it.
 
 References to deleted threads are kept. The fork keeps a deleted thread's identity but purges its messages and tool items, so the capture still names evidence that no longer exists in the source. Expect those citations to have no canonical evidence during review. A missing message or tool item in a live thread is refused, as is a summary whose child summary is gone.
 

@@ -6,8 +6,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { JAVASCRIPT_TRIM_WHITESPACE } from "../src/orchestration-v2/deferredCommandMessage.ts";
+import { federationEntries, federationTable } from "../src/persistence/FederationMigrations.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import { exportForkAdoption } from "./export-fork-adoption.ts";
 
@@ -150,6 +153,48 @@ it.effect(
       assert.deepEqual(yield* exportForkAdoption(retry), receipt);
       assert.deepEqual(yield* fs.readFile(input.database), original);
       assert.isFalse(yield* fs.exists(input.database + "-wal"));
+    }).pipe(Effect.provide(services)),
+);
+
+it.effect(
+  "keeps the reviewed capture identical across federation upgrades and requires both histories",
+  () =>
+    Effect.gen(function* () {
+      const { input, fs, layer } = yield* fixture();
+      const current = { ...input, sourceCommit: "831d177bb14e742d355c10727a2d9efe43c54286" };
+      const change = (statement: string) =>
+        SqlClient.SqlClient.use((sql) => sql.unsafe(statement)).pipe(Effect.provide(layer));
+      yield* Effect.flip(exportForkAdoption(current));
+      // The captured builds stop here even after the host adds more migrations.
+      yield* runMigrations({ toMigrationInclusive: 173 }).pipe(Effect.provide(layer));
+      const loader: Migrator.Loader<never> = Effect.succeed(
+        federationEntries
+          .filter(([id]) => id <= 157)
+          .map(([id, name, load]) => [id, name, Effect.promise(load)] as const),
+      );
+      yield* Migrator.make({})({ table: federationTable, loader }).pipe(Effect.provide(layer));
+      for (const sourceCommit of [
+        current.sourceCommit,
+        "f5756dadd589deab5ee6422b9b7ecea91de496c6",
+        "c21c66557f50829c4da1bfc79f03c32a365c880f",
+      ]) {
+        assert.equal(
+          (yield* exportForkAdoption({ ...current, sourceCommit })).sha256,
+          reviewedCaptureSha256,
+        );
+        yield* fs.remove(input.output);
+      }
+      yield* change("DROP INDEX orchestration_v2_projection_messages_deferred_command_idx");
+      yield* change(`CREATE INDEX orchestration_v2_projection_messages_deferred_command_idx
+    ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
+    WHERE role = 'user' AND trim(json_extract(payload_json, '$.text'), '${JAVASCRIPT_TRIM_WHITESPACE}') GLOB '/*'
+  `);
+      assert.equal((yield* exportForkAdoption(current)).sha256, reviewedCaptureSha256);
+      yield* fs.remove(input.output);
+      yield* change("DELETE FROM federation_sql_migrations WHERE migration_id = 147");
+      const failure = yield* Effect.flip(exportForkAdoption(current));
+      assert.equal(failure._tag === "ForkExportError" && failure.reason, "unsupported-fork");
+      assert.isFalse(yield* fs.exists(input.output));
     }).pipe(Effect.provide(services)),
 );
 

@@ -3,6 +3,7 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   type EnvironmentId,
+  fitsPluginOperation,
   PLUGIN_OPERATION_MAX_BYTES,
   type PluginOperationError,
   ProjectCodePluginFailure,
@@ -15,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import * as ServerConfig from "../../config.ts";
+import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 
 // PR Lens stops waiting for a code query after 30 seconds.
@@ -25,7 +26,8 @@ const THREAD_CODE_DEADLINE_MS = 18_000;
 /** What to tell an agent or an operator about a plugin that gave no answer. */
 const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailure) => {
   const plugin = `Code query plugin '${pluginId}'`;
-  const setting = "T3CODE_THREAD_CODE_PLUGIN selects it on this server.";
+  const setting =
+    "Check Settings → Plugins or T3CODE_PROJECT_CODE_PLUGIN and T3CODE_THREAD_CODE_PLUGIN on this server.";
   switch (failure) {
     case "timed-out":
       return `${plugin} did not answer within ${THREAD_CODE_DEADLINE_MS / 1000} seconds. Retry with a narrower query.`;
@@ -62,22 +64,22 @@ export class ThreadCodePermissionDenied extends Schema.TaggedError<ThreadCodePer
   { requiredScope: AuthEnvironmentScope },
 ) {
   override get message(): string {
-    return `Code queries for a saved thread need ${this.requiredScope} access.`;
+    return `Plugin code queries need ${this.requiredScope} access.`;
   }
 }
 
 export type ThreadCodeReader = (input: {
   readonly projectId: ProjectId;
-  readonly threadId: ThreadId;
+  readonly threadId: ThreadId | undefined;
   readonly checkoutPath: string;
   readonly query: ProjectCodeQuery;
 }) => Effect.Effect<unknown, ThreadCodePluginFailed | ThreadCodePermissionDenied>;
 
 const selection = Effect.gen(function* () {
-  const pluginId = yield* ServerConfig.threadCodePluginId;
-  if (pluginId === undefined) return undefined;
+  const configured = yield* IntelligencePlugins.codePlugin;
+  if (!configured) return undefined;
   const runtime = Option.getOrUndefined(yield* Effect.serviceOption(FeatureRuntime.FeatureRuntime));
-  return { pluginId, runtime };
+  return { ...configured, runtime };
 });
 
 /** Looked up for each read: a slow plugin can finish starting after the reader is made. */
@@ -109,8 +111,9 @@ export const warnUnusableThreadCodePlugin = Effect.gen(function* () {
   if (selected === undefined) return;
   const { problem, startup } = findCodeQuery(selected.pluginId, selected.runtime);
   if (problem === undefined || startup === "starting" || startup === "waiting") return;
+  const target = selected.includeProject ? "drafts and saved threads" : "saved threads";
   yield* Effect.logWarning(
-    `Code queries for saved threads will fail. ${describePluginFailure(selected.pluginId, problem)}`,
+    `Code queries for ${target} will fail. ${describePluginFailure(selected.pluginId, problem)}`,
   );
 });
 
@@ -119,7 +122,7 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
   if (selected === undefined) return undefined;
   const { pluginId } = selected;
 
-  return (
+  const bind = (
     environmentId: EnvironmentId,
     principal: FeatureRuntime.FeaturePrincipal,
     isSessionCurrent?: Effect.Effect<boolean>,
@@ -147,6 +150,31 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
         if (error.code === "invalid-scope") return "thread-unavailable";
         return tool.isCurrent() ? "plugin-error" : "not-running";
       };
+      if (input.threadId === undefined) {
+        // A draft has no thread or thread evidence. Only the registered project root is in scope.
+        if (!selected.includeProject) return yield* failed("plugin-error");
+        const result = yield* runtime
+          .queryProjectRoot(
+            tool,
+            { type: "project", environmentId, projectId: input.projectId },
+            principal,
+            isSessionCurrent ?? Effect.succeed(true),
+            "project",
+            "engine",
+            { projectCode: input.query },
+          )
+          .pipe(
+            Effect.mapError(() => failed(tool.isCurrent() ? "plugin-error" : "not-running")),
+            Effect.timeoutOrElse({
+              duration: THREAD_CODE_DEADLINE_MS,
+              orElse: () => Effect.fail(failed("timed-out")),
+            }),
+          );
+        yield* authorize;
+        if (!tool.isCurrent()) return yield* failed("not-running");
+        if (!fitsPluginOperation(result)) return yield* failed("too-large");
+        return result;
+      }
       const result = yield* runtime
         .invokeTool(
           {
@@ -174,4 +202,5 @@ export const selectedThreadCodeReader = Effect.gen(function* () {
       if (!tool.isCurrent()) return yield* failed("not-running");
       return result.value;
     });
+  return { bind, includeProject: selected.includeProject };
 });

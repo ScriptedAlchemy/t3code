@@ -340,6 +340,7 @@ const make = Effect.gen(function* () {
           ...row.feedback,
         }));
         const decisions = yield* plan(
+          projectId,
           { operation: "curation", candidates: statistics },
           (index) => !rows[index]!.protected,
         ).pipe(Effect.timeout("5 seconds"));

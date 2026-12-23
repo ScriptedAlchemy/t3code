@@ -51,6 +51,8 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import migrateFeatureState from "../../persistence/FederationMigrations/134_FeaturePluginState.ts";
+import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
+import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
 import * as FeatureRuntime from "../../plugins/FeatureRuntime.ts";
 import * as FeatureStateStore from "../../plugins/FeatureStateStore.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
@@ -214,6 +216,7 @@ const seedThread = Effect.gen(function* () {
 });
 
 interface Selected {
+  readonly projectWorker?: FeatureRuntime.FeatureRuntime["Service"]["queryProjectRoot"];
   readonly configured?: string;
   readonly enabled?: boolean;
   readonly tool?: boolean;
@@ -224,7 +227,7 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
   const plugin = yield* fakePlugin(selected);
   const warnings: Array<unknown> = [];
   const environment = HostProcess.Environment.of({
-    T3CODE_THREAD_CODE_PLUGIN: selected.configured ?? pluginId,
+    ...(!selected.projectWorker && { T3CODE_THREAD_CODE_PLUGIN: selected.configured ?? pluginId }),
   });
   const base = Layer.effectDiscard(seedThread).pipe(
     Layer.provideMerge(
@@ -245,6 +248,7 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
     WorkspaceEntries.layer,
     GitVcsDriver.layerVcs,
     Layer.succeed(HostProcess.Environment, environment),
+    Layer.succeed(IntelligencePlugins.AtStartup, selected.projectWorker ? { code: pluginId } : {}),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(environmentId),
     }),
@@ -257,25 +261,28 @@ const setup = Effect.fnUntraced(function* (selected: Selected = {}) {
     Layer.provideMerge(WorkspacePaths.layer),
     Layer.provideMerge(base),
   );
+  const features = FeatureRuntime.layerFromSelection(
+    { format: 1, plugins: [{ enabled: selected.enabled ?? true, release: plugin.release }] },
+    plugin.load,
+  );
+  const queryProjectRoot = selected.projectWorker;
+  const runtime = queryProjectRoot
+    ? Layer.effect(
+        FeatureRuntime.FeatureRuntime,
+        Effect.map(FeatureRuntime.FeatureRuntime, (active) => ({ ...active, queryProjectRoot })),
+      ).pipe(Layer.provide(features))
+    : features;
   const context = yield* Layer.build(
     McpHttpServer.toolkitRegistration(ProjectCodeToolkit, ProjectCodeHandlers.layer).pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(CodeIntelligence.layer),
-      Layer.provideMerge(
-        FeatureRuntime.layerFromSelection(
-          {
-            format: 1,
-            plugins: [{ enabled: selected.enabled ?? true, release: plugin.release }],
-          },
-          plugin.load,
-        ),
-      ),
+      Layer.provideMerge(runtime),
       Layer.provideMerge(services),
     ),
   );
   const input = (text: string) => ({
     projectId,
-    threadId,
+    ...(!selected.projectWorker && { threadId }),
     query: { operation: "search" as const, text },
   });
 
@@ -453,3 +460,49 @@ describe("saved-thread code queries through a plugin", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+it.effect(
+  "routes drafts from MCP and WebSocket through the saved project worker with the caller's scopes",
+  () =>
+    Effect.gen(function* () {
+      const sessions: Array<string> = [];
+      const code = yield* setup({
+        projectWorker: (tool, scope, principal, current, worker, resource, input) =>
+          Effect.gen(function* () {
+            expect(tool.pluginId).toBe(pluginId);
+            expect(scope).toEqual({ type: "project", environmentId, projectId });
+            expect(yield* current).toBe(true);
+            expect([worker, resource]).toEqual(["project", "engine"]);
+            expect(input).toEqual({ projectCode: { operation: "search", text: "greet" } });
+            sessions.push(principal.sessionId);
+            return answer(1);
+          }),
+      });
+      expect(JSON.parse(yield* code.mcp("greet")).checkoutPath).toBe(checkoutPath);
+      expect(yield* code.ws("greet")).toEqual(answer(1));
+      expect(yield* code.mcp("greet", [AuthFilesystemReadScope])).toContain("capability_denied");
+      expect(yield* Effect.flip(code.ws("greet", [AuthFilesystemReadScope]))).toMatchObject({
+        requiredPermission: AuthOrchestrationReadScope,
+      });
+      expect(sessions).toEqual(["code", "session:code"]);
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["plugin-error", "too-large"] as const)(
+  "refuses a draft worker response with %s on both transports",
+  (failure) =>
+    Effect.gen(function* () {
+      const code = yield* setup({
+        projectWorker: () =>
+          failure === "plugin-error"
+            ? Effect.fail(new FeatureServiceError({ reason: "unavailable" }))
+            : Effect.succeed({ oversized: "x".repeat(65536) }),
+      });
+      expect(yield* code.mcp("greet")).toContain(
+        failure === "plugin-error" ? "failed to answer" : "Retry with a lower limit",
+      );
+      expect(yield* Effect.flip(code.ws("greet"))).toMatchObject({
+        plugin: { id: pluginId, failure },
+      });
+    }).pipe(Effect.scoped),
+);
