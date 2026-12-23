@@ -199,7 +199,7 @@ import {
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
-import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
+import { notificationTurnItem, reportLabel } from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
@@ -311,6 +311,7 @@ import {
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion, threadOwnedAttachmentIds } from "./ThreadDeletion.ts";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import { isUnattendedPromptWake } from "./UnattendedPrompt.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1370,7 +1371,9 @@ function delegatedCompletionWakeDetail(
         task?.status === "completed"
           ? "child run completed, assignment outcome unverified"
           : task?.status;
-      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${thread}${status === undefined ? " reached a terminal state" : ` [${status}]`}`;
+      // A follow-up inherits the child title, which may be the original multiline prompt.
+      const title = reportLabel(task?.title ?? undefined);
+      const label = `Delegated task ${taskId}${title === undefined ? "" : ` (${title})`}${thread}${status === undefined ? " reached a terminal state" : ` [${status}]`}`;
       if (task?.result != null) {
         const detail = `${label}:\n${task.result}`;
         const bytes = Buffer.byteLength(detail);
@@ -8943,6 +8946,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
+        ((command.createdBy !== "user" || command.scheduledTaskId !== undefined) &&
+          projection.turnItems.some(
+            (item) =>
+              item.type === "user_message" &&
+              item.messageId === source.userMessageId &&
+              !canReplayPrompt(item),
+          )) ||
         (source.status !== "interrupted" &&
           !(source.status === "failed" && limited?.class === "usage_limit")) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
@@ -16225,7 +16235,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* markStoppedRun({ ...input, thread, run });
       }
       if (run.status !== "queued") continue;
-      if (bufferedMessageIds.has(run.userMessageId)) {
+      if (bufferedMessageIds.has(run.userMessageId) || isUnattendedPromptWake(run.userMessageId)) {
         yield* dispatchQueuedRunCancel(
           {
             type: "queued-run.cancel",
@@ -16712,6 +16722,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             now,
           })
         : Effect.gen(function* () {
+            for (const queued of projection.runs) {
+              if (queued.status === "queued" && isUnattendedPromptWake(queued.userMessageId))
+                yield* dispatchQueuedRunCancel(
+                  { ...command, type: "queued-run.cancel", runId: queued.id },
+                  events,
+                );
+            }
             for (const parentRunId of new Set([completionCohortRunId, run.id])) {
               yield* disposeStoppedCompletionCohort({
                 command,
@@ -18247,7 +18264,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId,
         ["messages", "turnItems", "providerTurns", "attempts"],
         {
-          messageRoles: ["assistant"],
+          messageRoles: childRun.status === "interrupted" ? ["assistant", "user"] : ["assistant"],
           messageRunIds: resultRunIds,
           turnItemRunIds: resultRunIds,
           turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES, "run_interrupt_request"],
@@ -18480,6 +18497,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 occurredAt: now,
                 payload: {
                   ...parentTurnItem,
+                  ...(childResult.messages.some(
+                    (message) => message.id === childRun.userMessageId && !canReplayPrompt(message),
+                  )
+                    ? { restartCut: true as const }
+                    : {}),
                   status: terminalStatus,
                   result: result.text,
                   completedAt: now,

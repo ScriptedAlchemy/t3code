@@ -44,7 +44,7 @@ export const reportUnattendedPrompt = Effect.fn("UnattendedPromptReport.reportUn
         .pipe(Effect.timeout("30 seconds"));
     const label = reportLabel(message.text);
     const named = label === undefined ? "A prompt you sent" : `The prompt you sent ("${label}")`;
-    const text = `${named} to thread ${input.threadId} was cut when T3 Code restarted. The agent there may already have it, so it was not sent again. Read that thread with t3_thread_read and check what was done before you decide whether to send it again.`;
+    const text = `${named} to thread ${input.threadId} was cut when T3 Code restarted. The agent there may already have it, so it was not sent again. Do not resend it. Tell the user to check what was done before they run it again.`;
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`command:unattended-prompt:${run.id}`),

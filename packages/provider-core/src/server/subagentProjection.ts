@@ -261,36 +261,6 @@ export function restartCutReason(
   return item?.type === "error" ? item.failure.message : undefined;
 }
 
-/**
- * History without the prompts recovery cut. Quoting one in a later run would hand it over again;
- * the reason stays and names it.
- */
-export function withoutRestartCutPrompts<
-  Item extends OrchestrationV2TurnItem | { readonly skipped: unknown },
->(items: ReadonlyArray<Item>): ReadonlyArray<Item> {
-  const cut = new Set(
-    items.flatMap((item) =>
-      "type" in item &&
-      item.type === "error" &&
-      item.runId !== null &&
-      item.id === derive.runSignalTurnItem({ runId: item.runId, signal: "server-recovery" })
-        ? [item.runId]
-        : [],
-    ),
-  );
-  return cut.size === 0
-    ? items
-    : items.filter(
-        (item) =>
-          !(
-            "type" in item &&
-            item.type === "user_message" &&
-            item.runId !== null &&
-            cut.has(item.runId)
-          ),
-      );
-}
-
 function withStopNotice(
   projection: Pick<OrchestrationV2ThreadProjection, "turnItems">,
   run: OrchestrationV2Run,

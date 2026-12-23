@@ -43,7 +43,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import { withoutRestartCutPrompts } from "@t3tools/provider-core/server/subagentProjection";
+import { canReplayPrompt } from "@t3tools/provider-core/server/conversationEvidence";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -2282,8 +2282,9 @@ export const layer: Layer.Layer<
             if (message !== undefined && isNativeSlashCommandMessage(message)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
-          const attachments = withoutRestartCutPrompts(missedHistory).flatMap((item) =>
+          const attachments = missedHistory.flatMap((item) =>
             item.type === "user_message" &&
+            canReplayPrompt(item) &&
             item.runId !== null &&
             (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal
               ? item.attachments

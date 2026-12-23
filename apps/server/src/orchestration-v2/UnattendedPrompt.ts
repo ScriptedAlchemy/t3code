@@ -19,7 +19,7 @@ export const promptWasNeverSent = (
 /** Shown in the thread whose prompt a restart cut. The prompt itself stays in that thread. */
 export const unattendedPromptNotice = (prompt: string, trigger: "startup" | "shutdown") => {
   const label = reportLabel(prompt);
-  return `T3 Code ${trigger === "startup" ? "restarted" : "shut down"} while sending this prompt, so the agent may already have it. It was not sent again. Check what was done first. To run it again, press Resume, or copy the prompt from this thread and send it.${label === undefined ? "" : ` Prompt: "${label}"`}`;
+  return `T3 Code ${trigger === "startup" ? "restarted" : "shut down"} while sending this prompt, so the agent may already have it. It was not sent again. Check what was done first. Only a person should press Resume, or copy the prompt from this thread and send it.${label === undefined ? "" : ` Prompt: "${label}"`}`;
 };
 
 export const UNATTENDED_PROMPT_WAKE_PREFIX = "message:unattended-prompt:";

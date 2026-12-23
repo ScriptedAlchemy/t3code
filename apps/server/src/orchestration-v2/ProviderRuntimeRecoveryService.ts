@@ -542,14 +542,8 @@ export const make = Effect.gen(function* () {
             Stream.runCollect,
           );
         },
-        Effect.mapError(
-          (cause) =>
-            new ProviderRuntimeRecoveryError({
-              operation: "read-projections",
-              threadId: projection.thread.id,
-              cause,
-            }),
-        ),
+        // An unreadable event invalidates the whole proof, even if an earlier page decoded.
+        Effect.orElseSucceed(() => []),
       );
       // Unless an unattended prompt was certainly never sent, its agent may already have it. The
       // run ends, says why and can be resumed.
@@ -654,13 +648,30 @@ export const make = Effect.gen(function* () {
           });
         }
       }
-      const retryableItems =
-        retryableRuns.length === 0
+      // History reads turn items, while summaries and automatic memory read messages independently.
+      for (const message of queuedMessages) {
+        if (
+          message.runId === null ||
+          uncertainStarts.get(message.runId)?.userMessageId !== message.id
+        )
+          continue;
+        events.push({
+          id: yield* allocateEventId(),
+          type: "message.updated",
+          threadId: projection.thread.id,
+          runId: message.runId,
+          occurredAt: now,
+          payload: { ...message, restartCut: true },
+        });
+      }
+      const promptRunIds = [...retryableRuns.map((run) => run.id), ...uncertainStarts.keys()];
+      const promptItems =
+        promptRunIds.length === 0
           ? []
           : (yield* projections
               .getThreadRecords(projection.thread.id, ["turnItems"], {
                 turnItemTypes: ["user_message"],
-                turnItemRunIds: retryableRuns.map((run) => run.id),
+                turnItemRunIds: promptRunIds,
               })
               .pipe(
                 Effect.mapError(
@@ -672,22 +683,27 @@ export const make = Effect.gen(function* () {
                     }),
                 ),
               )).turnItems;
-      for (const item of retryableItems) {
-        if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
+      for (const item of promptItems) {
+        if (item.type !== "user_message") continue;
+        const cut =
+          item.runId !== null && uncertainStarts.get(item.runId)?.userMessageId === item.messageId;
+        if (!cut && !retryableMessageIds.has(item.messageId)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
           threadId: projection.thread.id,
           ...(item.runId === null ? {} : { runId: item.runId }),
           occurredAt: now,
-          payload: {
-            ...item,
-            inputIntent: "queued_turn",
-            status: "pending",
-            startedAt: null,
-            completedAt: null,
-            updatedAt: now,
-          },
+          payload: cut
+            ? { ...item, restartCut: true, updatedAt: now }
+            : {
+                ...item,
+                inputIntent: "queued_turn",
+                status: "pending",
+                startedAt: null,
+                completedAt: null,
+                updatedAt: now,
+              },
         });
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));

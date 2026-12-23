@@ -2,9 +2,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  ContextTransferId,
   EnvironmentId,
   EventId,
   MessageId,
+  type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -18,6 +20,8 @@ import {
   FEATURE_PLUGIN_API_VERSION,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { summaryToolText } from "@t3tools/provider-core/server/conversationEvidence";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -38,6 +42,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 import * as ContextRegistry from "../plugins/ContextRegistry.ts";
+import * as ContextHandoffService from "./ContextHandoffService.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -55,7 +61,14 @@ const modelSelection = {
 };
 const targetId = ThreadId.make("unattended-target-thread");
 const LAST_LINE = "Do this exactly once.";
-const PROMPT = `Update the changelog, ${"and check every entry, ".repeat(20)}\n${LAST_LINE}`;
+const PROMPT = `Update the changelog, and check every entry.\n${LAST_LINE}`;
+const image = {
+  type: "image",
+  id: "cut-image",
+  name: "cut.png",
+  mimeType: "image/png",
+  sizeBytes: 42,
+} as const;
 const WAKE = "was cut when T3 Code restarted";
 const NOTE = "Project note: keep changes small.";
 const declaration: FeatureContextDeclaration = {
@@ -218,6 +231,25 @@ const send = (
     ...overrides,
   }) satisfies OrchestrationV2Command;
 
+const delegate = Effect.fn("delegate")(function* (parent: OrchestrationV2Run) {
+  const api = yield* Orchestrator.OrchestratorV2;
+  yield* api.dispatch({
+    type: "delegated_task.request",
+    createdBy: "agent",
+    creationSource: "mcp",
+    commandId: CommandId.make("unattended:delegate"),
+    parentThreadId: threadId,
+    parentRunId: parent.id,
+    parentNodeId: parent.rootNodeId!,
+    task: PROMPT,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    completionWake: "always",
+  });
+  return (yield* api.getThreadProjection(threadId)).subagents[0]!.childThreadId!;
+});
+
 const drain = EffectWorker.OrchestrationEffectWorkerV2.use((worker) => worker.drain());
 
 const temporaryDatabase = Effect.gen(function* () {
@@ -302,21 +334,7 @@ it.live.each(cases)(
           yield* drain;
           const parent = (yield* api.getThreadProjection(threadId)).runs[0]!;
           yield* awaitProviderTurn(threadId, parent.id);
-          yield* api.dispatch({
-            type: "delegated_task.request",
-            createdBy: "agent",
-            creationSource: "mcp",
-            commandId: CommandId.make("unattended:delegate"),
-            parentThreadId: threadId,
-            parentRunId: parent.id,
-            parentNodeId: parent.rootNodeId!,
-            task: PROMPT,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            completionWake: "always",
-          });
-          target = (yield* api.getThreadProjection(threadId)).subagents[0]!.childThreadId!;
+          target = yield* delegate(parent);
           yield* provider.finish(parent.id, "completed").pipe(Effect.orDie);
           yield* awaitRunStatus(threadId, parent.id, "completed", 0);
         } else {
@@ -441,9 +459,11 @@ it.live.each(cases)(
         const view = yield* api.getThreadProjection(child);
         const before = copies.length;
         const reports = yield* SqlClient.SqlClient.use(
-          (sql) => sql`SELECT status, attempt_count FROM orchestration_v2_effect_outbox
+          (sql) => sql`SELECT thread_id, status, attempt_count FROM orchestration_v2_effect_outbox
             WHERE effect_type = 'unattended-prompt.report'`,
         );
+        for (const report of reports)
+          assert.equal(report.thread_id, `unattended-prompt:${view.runs[0]!.id}`);
         const told = {
           runs: view.runs.map((run) => run.status),
           notices: view.visibleTurnItems.flatMap(({ item }) =>
@@ -455,7 +475,7 @@ it.live.each(cases)(
           keepsPrompt: view.messages.some((message) => message.text === PROMPT),
           wakes: wakes.length,
           copies: before,
-          reports,
+          reports: reports.map(({ status, attempt_count }) => ({ status, attempt_count })),
         };
         const cut = view.runs[0]!;
         if (cut.status === "completed" || at === "after the answer")
@@ -498,9 +518,16 @@ it.live.each(cases)(
       assert.isEmpty(seen.notices);
       assert.lengthOf(seen.errors, 1, "reasons shown in the thread");
       assert.include(seen.errors[0], "It was not sent again.");
-      assert.include(seen.errors[0], "press Resume, or copy the prompt from this thread");
+      assert.include(
+        seen.errors[0],
+        "Only a person should press Resume, or copy the prompt from this thread",
+      );
       assert.include(seen.errors[0], 'Prompt: "Update the changelog, and check every entry');
       assert.isTrue(seen.keepsPrompt, "the whole prompt is still in the thread");
+      for (const wake of wakes) {
+        assert.notInclude(wake, LAST_LINE);
+        if (kind === "agent-sent") assert.include(wake, "Do not resend it.");
+      }
       if (kind === "delegated") assert.include(wakes[0], "It was not sent again.");
       if (kind === "agent-sent")
         assert.equal(seen.wakes, woken ? 1 : 0, "times the sender was woken");
@@ -525,18 +552,18 @@ it.live.each(cases)(
 
 /** Hands PROMPT over, cuts it with a crash, and runs `after` on a new host over the copy. */
 const cutPrompt = Effect.fn("cutPrompt")(function* (
-  kind: "agent-sent" | "scheduled",
+  kind: (typeof kinds)[number],
   options: {
     /** Runs just before the crash. */
     readonly during?: Effect.Effect<
       void,
       never,
-      EventSink.EventSinkV2 | Orchestrator.OrchestratorV2
+      EventSink.EventSinkV2 | Orchestrator.OrchestratorV2 | SqlClient.SqlClient
     >;
   } = {},
 ) {
   const filename = yield* temporaryDatabase;
-  const got: Array<{ readonly to: ThreadId; readonly text: string }> = [];
+  const got: Array<{ readonly to: ThreadId; readonly text: string; readonly images: number }> = [];
   const started: Array<{ readonly runId: RunId; readonly to: ThreadId }> = [];
   const entered = yield* Deferred.make<void>();
   let hold = true;
@@ -545,7 +572,7 @@ const cutPrompt = Effect.fn("cutPrompt")(function* (
       Effect.suspend(() => {
         if (hold && message.text.endsWith(LAST_LINE))
           return Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
-        got.push({ to, text: message.text });
+        got.push({ to, text: message.text, images: message.attachments.length });
         started.push({ runId, to });
         return Effect.void;
       }),
@@ -561,20 +588,51 @@ const cutPrompt = Effect.fn("cutPrompt")(function* (
   const copyTo = (file: string) => SqlClient.SqlClient.use((sql) => sql`VACUUM INTO ${file}`);
   const host = (file: string) => layerHost(file, provider.layer, false);
   let crashes = 1;
+  let receiver = targetId;
   yield* Effect.gen(function* () {
     const api = yield* Orchestrator.OrchestratorV2;
     yield* createThread;
-    yield* api.dispatch({ ...send("earlier", "Earlier work."), threadId: targetId });
-    yield* finishAll;
     yield* api.dispatch({
-      ...send("unattended", PROMPT),
-      threadId: targetId,
-      ...(kind === "agent-sent"
-        ? { createdBy: "agent", creationSource: "mcp", senderThreadId: threadId }
-        : { scheduledTaskId: ScheduledTaskId.make("unattended-schedule") }),
+      ...send("earlier", "Earlier work."),
+      threadId: kind === "delegated" ? threadId : targetId,
     });
+    if (kind === "delegated") {
+      yield* drain;
+      const parent = (yield* api.getThreadProjection(threadId)).runs[0]!;
+      yield* awaitProviderTurn(threadId, parent.id);
+      receiver = yield* delegate(parent);
+      yield* provider.finish(parent.id, "completed").pipe(Effect.orDie);
+      yield* awaitRunStatus(threadId, parent.id, "completed", 0);
+      started.length = 0;
+    } else {
+      yield* finishAll;
+      yield* api.dispatch({
+        ...send("unattended", PROMPT, { attachments: [image] }),
+        threadId: targetId,
+        ...(kind === "agent-sent"
+          ? { createdBy: "agent", creationSource: "mcp", senderThreadId: threadId }
+          : { scheduledTaskId: ScheduledTaskId.make("unattended-schedule") }),
+      });
+    }
     const working = yield* drain.pipe(Effect.forkChild);
     yield* Deferred.await(entered);
+    if (kind === "delegated") {
+      // The delegation command is text only. Exercise a stored child prompt with an image too.
+      const prompt = (yield* api.getThreadProjection(receiver)).turnItems.find(
+        (item) => item.type === "user_message",
+      )!;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            type: "turn-item.updated",
+            id: EventId.make("child-image"),
+            threadId: receiver,
+            occurredAt: yield* DateTime.now,
+            payload: { ...prompt, attachments: [image] },
+          },
+        ],
+      });
+    }
     yield* options.during ?? Effect.void;
     yield* copyTo(`${filename}.1`);
     yield* Fiber.interrupt(working);
@@ -584,6 +642,7 @@ const cutPrompt = Effect.fn("cutPrompt")(function* (
   started.length = 0;
   return {
     got,
+    receiver,
     finishAll,
     /** Starts a host on the last copy, as startup does. `crashAfter` leaves another copy. */
     restart: <A, E, R>(use: Effect.Effect<A, E, R>, crashAfter = false) =>
@@ -605,36 +664,188 @@ it.live.each([
   { next: "planned run", kind: "scheduled" },
   { next: "queued message", kind: "agent-sent" },
   { next: "agent-sent message", kind: "agent-sent" },
-] as const)("tells the next run what happened, not the cut prompt: $next", ({ next, kind }) =>
+  { next: "follow-up", kind: "delegated" },
+] as const)(
+  "keeps the cut prompt out of three later runs and their history: $next",
+  ({ next, kind }) =>
+    Effect.gen(function* () {
+      const { got, receiver, finishAll, restart } = yield* cutPrompt(kind);
+      yield* restart(
+        Effect.gen(function* () {
+          const api = yield* Orchestrator.OrchestratorV2;
+          const cut = (yield* api.getThreadProjection(receiver)).runs.at(-1)!;
+          const automatic = yield* api
+            .dispatch({
+              ...send("automatic", ""),
+              threadId: receiver,
+              ...(kind === "scheduled"
+                ? { scheduledTaskId: ScheduledTaskId.make("unattended-schedule") }
+                : { createdBy: "agent" as const, creationSource: "mcp" as const }),
+              manualContinuationOfRunId: cut.id,
+            })
+            .pipe(Effect.result);
+          assert.equal(automatic._tag, "Failure", "only a person can Resume");
+          for (const n of [1, 2, 3]) {
+            yield* api.dispatch({
+              ...send(`next-${n}`, `Task ${n}.`),
+              threadId: receiver,
+              ...(next === "planned run"
+                ? { scheduledTaskId: ScheduledTaskId.make("unattended-schedule") }
+                : next === "queued message"
+                  ? { dispatchMode: { type: "queue_after_active" } }
+                  : { createdBy: "agent", creationSource: "mcp", senderThreadId: threadId }),
+            });
+            yield* finishAll;
+          }
+          const view = yield* api.getThreadProjection(receiver);
+          const prompt = view.turnItems.find(
+            (item) => item.type === "user_message" && item.text === PROMPT,
+          );
+          assert.isTrue(
+            prompt?.type === "user_message" && prompt.attachments[0]?.id === image.id,
+            "the thread keeps the original",
+          );
+          assert.isTrue(view.messages.find((message) => message.text === PROMPT)?.restartCut);
+          const later = got.filter(({ to }) => to === receiver);
+          assert.lengthOf(later, 3);
+          assert.include(later[0]!.text, 'Prompt: "Update the changelog, and check every entry');
+          assert.include(later[0]!.text, "It was not sent again.");
+          assert.isTrue(
+            got.every(({ images }) => images === 0),
+            "no images in later runs or wakes",
+          );
+          for (const { text } of got) assert.notInclude(text, LAST_LINE);
+          if (kind === "delegated") {
+            const parent = yield* api.getThreadProjection(threadId);
+            const task = parent.turnItems.find((item) => item.type === "subagent")!;
+            const evidence = summaryToolText(task)!;
+            assert.notInclude(evidence, LAST_LINE);
+            assert.include(evidence, "It was not sent again.");
+          }
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+          const last = view.runs.at(-1)!;
+          const forkId = ThreadId.make("portable-fork");
+          yield* api.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("fork"),
+            sourceThreadId: receiver,
+            targetThreadId: forkId,
+            sourcePoint: { type: "run", runId: last.id },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const fork = (yield* api.getThreadProjection(forkId)).thread;
+          const common = {
+            targetRunId: last.id,
+            transferId: ContextTransferId.make("transfer"),
+            fromProviderThreadIds: [],
+            toProviderThreadId: last.providerThreadId!,
+            fromProviderInstanceId: modelSelection.instanceId,
+            toProviderInstanceId: modelSelection.instanceId,
+            coveredRunOrdinals: { from: 1, to: last.ordinal },
+            createdAt: yield* DateTime.now,
+          };
+          const items = yield* ContextHandoffService.readForkHistoryItems(store, view, last, fork);
+          const legacy = yield* service.prepareLegacyImport({
+            ...common,
+            threadId: receiver,
+            items: view.turnItems,
+          });
+          assert.notInclude(legacy.summaryText, LAST_LINE);
+          const inherited = yield* service.prepareProviderHandoff({
+            ...common,
+            threadId: forkId,
+            sourceThreadId: receiver,
+            strategy: "full_thread_summary",
+            items,
+          });
+          const switched = yield* service.prepareProviderHandoff({
+            ...common,
+            threadId: receiver,
+            strategy: "full_thread_summary",
+            items: yield* store.getProviderSwitchHistory(receiver),
+          });
+          const merged = yield* service.prepareForkDelta({
+            ...common,
+            sourceThreadId: receiver,
+            targetThreadId: threadId,
+            deltaItems: view.turnItems,
+          });
+          const digest = yield* ContextHandoffService.readSideChatDigest(
+            store,
+            view,
+            view.runs.map((run) => run.id),
+          );
+          for (const history of [
+            inherited.history,
+            switched.history,
+            merged.history,
+            merged.summaryText,
+            digest,
+          ]) {
+            const text = JSON.stringify(history);
+            assert.notInclude(text, LAST_LINE);
+            assert.notInclude(text, image.id);
+            assert.include(text, "It was not sent again.");
+            assert.include(text, "Update the changelog");
+          }
+        }).pipe(
+          Effect.provide(
+            ContextHandoffService.layer.pipe(
+              Layer.provide(IdAllocator.layer),
+              Layer.provide(SecureRandom.layerWebCrypto),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.live("recovers without resending when another run has an unreadable event", () =>
   Effect.gen(function* () {
-    const { got, finishAll, restart } = yield* cutPrompt(kind);
-    yield* restart(
-      Effect.gen(function* () {
-        const api = yield* Orchestrator.OrchestratorV2;
-        yield* api.dispatch({
-          ...send("next", "The next task."),
-          threadId: targetId,
-          ...(next === "planned run"
-            ? { scheduledTaskId: ScheduledTaskId.make("unattended-schedule") }
-            : next === "queued message"
-              ? { dispatchMode: { type: "queue_after_active" } }
-              : { createdBy: "agent", creationSource: "mcp", senderThreadId: threadId }),
-        });
-        yield* finishAll;
-        const { messages } = yield* api.getThreadProjection(targetId);
-        assert.isTrue(
-          messages.some(({ text }) => text === PROMPT),
-          "still in the thread",
-        );
-      }),
-    );
-    const [told, ...others] = got.filter(({ to }) => to === targetId);
-    assert.isEmpty(others);
-    assert.isTrue(told!.text.endsWith("The next task."));
-    assert.include(told!.text, 'Prompt: "Update the changelog, and check every entry');
-    assert.include(told!.text, "It was not sent again.");
-    assert.notInclude(told!.text, LAST_LINE);
+    const { got, finishAll, restart } = yield* cutPrompt("agent-sent", {
+      during: SqlClient.SqlClient.use(
+        (sql) => sql`
+        UPDATE orchestration_events SET payload_json = json_set(payload_json, '$.status', 'unknown_status')
+        WHERE sequence = (SELECT MIN(sequence) FROM orchestration_events WHERE event_type = 'run.updated' AND stream_id = ${targetId})`,
+      ).pipe(Effect.asVoid, Effect.orDie),
+    });
+    yield* restart(finishAll);
+    assert.lengthOf(got, 1);
+    assert.include(got[0]!.text, WAKE);
   }).pipe(Effect.scoped),
+);
+
+it.live.each(["thread.stop", "run.interrupt"] as const)(
+  "drops a wake queued behind a busy sender on %s",
+  (type) =>
+    Effect.gen(function* () {
+      const { got, restart } = yield* cutPrompt("agent-sent");
+      yield* restart(
+        Effect.gen(function* () {
+          const api = yield* Orchestrator.OrchestratorV2;
+          yield* api.dispatch(send("busy", "Keep working."));
+          yield* EffectWorker.OrchestrationEffectWorkerV2.use((worker) =>
+            worker.runOnce({ lane: "turns" }),
+          );
+          const runId = (yield* api.getThreadProjection(threadId)).runs[0]!.id;
+          yield* awaitProviderTurn(threadId, runId);
+          yield* drain;
+          const wake = (yield* api.getThreadProjection(threadId)).runs.at(-1)!;
+          assert.equal(wake.status, "queued");
+          assert.isTrue(wake.userMessageId.startsWith(UNATTENDED_PROMPT_WAKE_PREFIX));
+          yield* api.dispatch({ type, commandId: CommandId.make("stop"), threadId, runId });
+          yield* drain;
+          assert.equal(
+            (yield* api.getThreadProjection(threadId)).runs.find((run) => run.id === wake.id)
+              ?.status,
+            "cancelled",
+          );
+          assert.lengthOf(got, 1);
+        }),
+      );
+    }).pipe(Effect.scoped),
 );
 
 it.live.each(["settled", "archived", "deleted", "stopped"] as const)(
