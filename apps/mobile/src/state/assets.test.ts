@@ -1,3 +1,6 @@
+import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
+  rstest: "importActual",
+};
 import {
   AuthFilesystemReadScope,
   EnvironmentId,
@@ -5,20 +8,20 @@ import {
   type AuthSessionState,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   session: null as Pick<AuthSessionState, "authenticated" | "scopes"> | null,
   phase: "connected" as "connected" | "offline",
   assetAtom: {},
-  mint: vi.fn(),
-  assetQuery: vi.fn(),
-  executeQuery: vi.fn(),
+  mint: rs.fn(),
+  assetQuery: rs.fn(),
+  executeQuery: rs.fn(),
   preparedConnectionAtom: null as unknown,
 }));
 
-vi.mock("react", () => ({ useCallback: <A>(callback: A) => callback }));
-vi.mock("@effect/atom-react", () => ({
+rs.mock("react", () => ({ useCallback: <A>(callback: A) => callback }));
+rs.mock("@effect/atom-react", () => ({
   useAtomMount: () => undefined,
   useAtomSubscribe: () => undefined,
   useAtomValue: (atom: unknown) =>
@@ -26,42 +29,46 @@ vi.mock("@effect/atom-react", () => ({
       ? AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 })
       : AsyncResult.initial(false),
 }));
-vi.mock("./session", () => ({
+rs.mock("./session", () => ({
   environmentSession: {
     sessionStateAtom: () => ({}),
     preparedConnectionValueAtom: () => state.preparedConnectionAtom,
   },
   usePreparedConnection: () => ({ _tag: "Some", value: { httpBaseUrl: "https://host.test" } }),
 }));
-vi.mock("./presentation", () => ({
+rs.mock("./presentation", () => ({
   useEnvironmentPresentation: () => ({
     isReady: true,
     presentation: { connection: { phase: state.phase, error: null } },
   }),
 }));
-vi.mock("./query", () => ({
+rs.mock("./query", () => ({
   useEnvironmentQuery: () => ({ data: state.session, error: null }),
 }));
-vi.mock("./projectClones", () => ({ environmentProjectCloneListAtom: () => null }));
-vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("../connection/catalog", () => ({
+rs.mock("./projectClones", () => ({ environmentProjectCloneListAtom: () => null }));
+rs.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+rs.mock("../connection/catalog", () => ({
   environmentCatalog: { sessionGenerationAtom: () => null },
 }));
-vi.mock("@t3tools/client-runtime/state/assets", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/assets")>()),
+rs.mock("@t3tools/client-runtime/state/assets", () => ({
+  ...actualT3toolsClientRuntimeStateAssets,
   createAssetEnvironmentAtoms: () => ({ createUrl: state.assetQuery }),
 }));
-vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
+  ...actualT3toolsClientRuntimeStateRuntime,
   executeAtomQuery: state.executeQuery,
 }));
-vi.mock("./use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
-vi.mock("gt-react-native", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react-native")>();
+rs.mock("./use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
+rs.mock("gt-react-native", () => {
+  const gt = actualGtReactNative;
   return { ...gt, useMessages: () => gt.mSource };
 });
 
 import { useAssetUrlState } from "./assets";
+import * as actualT3toolsClientRuntimeStateAssets from "@t3tools/client-runtime/state/assets" with {
+  rstest: "importActual",
+};
+import * as actualGtReactNative from "gt-react-native" with { rstest: "importActual" };
 
 const environmentId = EnvironmentId.make("asset-environment");
 const threadId = ThreadId.make("asset-thread");

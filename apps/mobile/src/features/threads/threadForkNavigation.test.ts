@@ -1,19 +1,19 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { watchShownPage } from "./threadForkNavigation";
 
 type Route = { key: string; name: string; params?: object };
 
-const navigation = vi.hoisted(() => ({ route: undefined as Route | undefined }));
+const navigation = rs.hoisted(() => ({ route: undefined as Route | undefined }));
 
-vi.mock("../../lib/rootNavigation", () => ({
+rs.mock("../../lib/rootNavigation", () => ({
   rootNavigationRef: {
     isReady: () => navigation.route !== undefined,
     getCurrentRoute: () => navigation.route,
   },
 }));
-vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: {} }));
-vi.mock("../../state/threads", () => ({ environmentThreadShells: {} }));
+rs.mock("../../state/atom-registry", () => ({ appAtomRegistry: {} }));
+rs.mock("../../state/threads", () => ({ environmentThreadShells: {} }));
 
 const thread = (key: string, threadId: string): Route => ({
   key,

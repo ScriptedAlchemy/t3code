@@ -1,8 +1,8 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
@@ -10,7 +10,7 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { setConnectionTracesEnabled } from "./diagnosticsSetting";
 import * as Tracing from "./tracing";
 
-vi.mock("expo-constants", () => ({
+rs.mock("expo-constants", () => ({
   default: {
     expoConfig: {
       extra: {},
@@ -34,7 +34,9 @@ const layerTracingTo = (fetchFn: typeof fetch) =>
 
 it.effect.each([false, true])("gates relay sends and preserves typed failures (%s)", (enabled) => {
   setConnectionTracesEnabled(enabled);
-  const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
+  const fetchFn = rs.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 202 }),
+  );
   const layerTracing = layerTracingTo(fetchFn);
   const failure = { durationNanos: 1n };
   const layerTracedApplication = Layer.effectDiscard(

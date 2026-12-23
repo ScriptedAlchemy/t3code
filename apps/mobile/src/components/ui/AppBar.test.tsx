@@ -1,56 +1,56 @@
 import { act, createContext, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, rs } from "@rstest/core";
 
-const header = vi.hoisted(() => ({ options: {} as Record<string, unknown> }));
+const header = rs.hoisted(() => ({ options: {} as Record<string, unknown> }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: (props: { readonly children?: ReactNode }) => props.children,
 }));
-vi.mock("gt-react-native", () => ({
+rs.mock("gt-react-native", () => ({
   useGT: () => (text: unknown) => String(text),
   useLocale: () => "en",
   useMessages: () => (message: string) => message,
 }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   NavigationContext: createContext(undefined),
   NavigationRouteContext: createContext(undefined),
 }));
 // Like React Navigation's setOptions, each write merges over the screen's earlier options.
-vi.mock("../../native/StackHeader", () => ({
+rs.mock("../../native/StackHeader", () => ({
   NativeStackScreenOptions: (props: { readonly options: Record<string, unknown> }) => {
     header.options = { ...header.options, ...props.options };
     return null;
   },
   useScreenOptionsWriter: () => null,
 }));
-vi.mock("./Toolbar", () => {
+rs.mock("./Toolbar", () => {
   const Toolbar = () => null;
   return { Toolbar: Object.assign(Toolbar, { Button: () => null, Custom: () => null }) };
 });
-vi.mock("./AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("./nativeHeaderMenu.ios", () => ({ createNativeHeaderMenu: () => null }));
-vi.mock("./ScreenHeaderButton", () => ({ ScreenHeaderButton: () => null }));
-vi.mock("./useControlTheme", () => ({ useControlTheme: () => ({ colors: {} }) }));
-vi.mock("../../native/NativeWorkspaceColumns", () => ({
+rs.mock("./AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+rs.mock("./nativeHeaderMenu.ios", () => ({ createNativeHeaderMenu: () => null }));
+rs.mock("./ScreenHeaderButton", () => ({ ScreenHeaderButton: () => null }));
+rs.mock("./useControlTheme", () => ({ useControlTheme: () => ({ colors: {} }) }));
+rs.mock("../../native/NativeWorkspaceColumns", () => ({
   useNativeWorkspaceColumnsSupported: () => false,
 }));
-vi.mock("../../native/native-layout-metrics", () => ({ useDeviceType: () => "phone" }));
-vi.mock("../../native/use-native-mail-search-toolbar", () => ({
+rs.mock("../../native/native-layout-metrics", () => ({ useDeviceType: () => "phone" }));
+rs.mock("../../native/use-native-mail-search-toolbar", () => ({
   useNativeMailSearchToolbar: () => false,
 }));
-vi.mock("../../features/layout/AdaptiveWorkspaceLayout", () => ({
+rs.mock("../../features/layout/AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({ layout: { usesSplitView: false } }),
 }));
-vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
-vi.mock("../../features/layout/inspector-bar-store", () => ({
+rs.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
+rs.mock("../../features/layout/inspector-bar-store", () => ({
   InspectorCloseContext: createContext(null),
 }));
-vi.mock("../../features/layout/native-mail-search-toolbar", () => ({
+rs.mock("../../features/layout/native-mail-search-toolbar", () => ({
   createNativeMailSearchToolbarItem: () => null,
   NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED: false,
 }));
-vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
 
@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 it("turns swipe-back on again when a guarded form has nothing left to lose", () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const appBarRoot = createRoot(document.createElement("div"));
   root = appBarRoot;
   const render = (guardBack: boolean) =>

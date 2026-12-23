@@ -5,22 +5,22 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
-import { afterEach, beforeEach, vi } from "vite-plus/test";
+import { afterEach, beforeEach, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   grantedEnvironments: new Set<string>(),
-  create: vi.fn(),
-  remove: vi.fn(),
+  create: rs.fn(),
+  remove: rs.fn(),
 }));
-vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
-vi.mock("./session", () => ({
+rs.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
+rs.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
 }));
-vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/attachments")>()),
+rs.mock("@t3tools/client-runtime/state/attachments", () => ({
+  ...actualT3toolsClientRuntimeStateAttachments,
   createAttachmentEnvironmentAtoms: () => ({
     createUploadUrl: { label: "create", run: state.create },
     remove: { label: "remove", run: state.remove },
@@ -28,6 +28,9 @@ vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => (
 }));
 
 import { attachmentEnvironment } from "./attachments";
+import * as actualT3toolsClientRuntimeStateAttachments from "@t3tools/client-runtime/state/attachments" with {
+  rstest: "importActual",
+};
 
 const environmentId = EnvironmentId.make("secondary");
 const registry = AtomRegistry.make();
@@ -43,7 +46,7 @@ beforeEach(() => {
   state.remove.mockReset().mockReturnValue(Effect.void);
 });
 afterEach(() => {
-  vi.restoreAllMocks();
+  rs.restoreAllMocks();
 });
 
 describe("attachment mutation grants", () => {

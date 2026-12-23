@@ -1,5 +1,5 @@
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import {
   type BranchCheckoutRequest,
   type BranchCheckoutResult,
@@ -24,7 +24,7 @@ function setup() {
     readonly settle: (result: BranchCheckoutResult) => void;
   }> = [];
   const holds: Array<Promise<unknown>> = [];
-  const onFailure = vi.fn();
+  const onFailure = rs.fn();
   const checkouts = makeNewTaskBranchCheckouts({
     run: (input) =>
       new Promise((resolve) => {
@@ -56,12 +56,12 @@ describe("new task branch checkouts", () => {
     const flushRemovals = () => tasks.splice(0).forEach((task) => task());
 
     registry.get(checkouts.atom(key));
-    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    await rs.waitFor(() => expect(runs).toHaveLength(1));
     flushRemovals();
     expect(registry.getNodes().size).toBe(0);
     const unmount = registry.mount(checkouts.atom(key));
     runs[0]!.settle(success("feature"));
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(AsyncResult.isSuccess(registry.get(checkouts.atom(key)))).toBe(true),
     );
     unmount();

@@ -1,5 +1,5 @@
-import { beforeEach, vi } from "vite-plus/test";
-import { describe, expect, it } from "@effect/vitest";
+import { beforeEach, rs } from "@rstest/core";
+import { describe, expect, it } from "effect-rstest";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
@@ -17,27 +17,27 @@ import { CloudEnvironmentLinkError } from "../cloud/linkEnvironment";
 import { setLiveActivityUpdatesEnabled } from "./liveActivityPreferences";
 import { updateAgentAwarenessRegistrationPreferences } from "./remoteRegistration";
 
-vi.mock("expo-secure-store", () => ({
-  deleteItemAsync: vi.fn(),
-  getItemAsync: vi.fn(),
-  setItemAsync: vi.fn(),
+rs.mock("expo-secure-store", () => ({
+  deleteItemAsync: rs.fn(),
+  getItemAsync: rs.fn(),
+  setItemAsync: rs.fn(),
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   Platform: { OS: "ios" },
 }));
 
-vi.mock("expo-constants", () => ({
+rs.mock("expo-constants", () => ({
   default: { expoConfig: {} },
 }));
 
-vi.mock("expo-device", () => ({}));
+rs.mock("expo-device", () => ({}));
 
-vi.mock("./remoteRegistration", () => ({
-  updateAgentAwarenessRegistrationPreferences: vi.fn(() => Effect.void),
+rs.mock("./remoteRegistration", () => ({
+  updateAgentAwarenessRegistrationPreferences: rs.fn(() => Effect.void),
 }));
 
-const updateEnvironment = vi.fn<
+const updateEnvironment = rs.fn<
   (
     id: EnvironmentId,
     enabled: boolean,
@@ -47,14 +47,14 @@ const updateEnvironment = vi.fn<
   >
 >(() => Effect.succeed("updated"));
 
-const linkEnvironment = vi.fn<
+const linkEnvironment = rs.fn<
   (
     id: EnvironmentId,
     input: { readonly clerkToken: string; readonly liveActivitiesEnabled: boolean },
   ) => Effect.Effect<void, CloudEnvironmentLinkError>
 >(() => Effect.void);
 
-const saveLocalPreference = vi.fn<
+const saveLocalPreference = rs.fn<
   (enabled: boolean) => Effect.Effect<void, MobilePreferencesSaveError>
 >(() => Effect.void);
 
@@ -78,7 +78,7 @@ const withRelayClient = Effect.provide(
 
 describe("liveActivityPreferences", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    rs.clearAllMocks();
   });
 
   it.effect("restores only the device preference when an environment update fails", () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { Atom } from "effect/reactivity";
 import {
   ChatAttachmentId,
@@ -25,14 +25,14 @@ import {
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
 
-vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("./session", () => ({ readEnvironmentScope: () => false }));
-vi.mock("./threads", () => ({
+rs.mock("../components/ui/Dialog", () => ({ alert: rs.fn() }));
+rs.mock("./session", () => ({ readEnvironmentScope: () => false }));
+rs.mock("./threads", () => ({
   environmentThreadShells: { threadShellAtom: () => Atom.make(null) },
   threadEnvironment: { setModelSelection: {} },
 }));
 
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   Directory: class {
     create() {}
   },

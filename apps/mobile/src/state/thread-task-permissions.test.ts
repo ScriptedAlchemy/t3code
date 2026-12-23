@@ -1,3 +1,9 @@
+import * as NodeModule from "node:module" with { rstest: "importActual" };
+import { sourceGT, sourceMessages } from "../i18n/testing.ts";
+import * as effect2 from "effect" with { rstest: "importActual" };
+import * as queuedEditDraftKey from "./queued-edit-draft-key" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+import * as atomRegistry from "./atom-registry" with { rstest: "importActual" };
 import {
   AuthOrchestrationOperateScope,
   CommandId,
@@ -28,9 +34,9 @@ import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
 import { DateTime } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   grantedEnvironments: new Set<string>(),
   connectionState: "connected",
   draft: {
@@ -44,25 +50,25 @@ const state = vi.hoisted(() => ({
   serverConfig: null as ServerConfig | null,
   projection: null as OrchestrationV2ThreadProjection | null,
   pendingRequests: { approvals: [], userInputs: [] } as PendingThreadRequests,
-  enqueue: vi.fn(async () => undefined),
+  enqueue: rs.fn(async () => undefined),
   queuedEdit: null as QueuedRunEdit | null,
-  editQueuedRun: vi.fn(),
+  editQueuedRun: rs.fn(),
   freshPending: false,
   compactModel: null as string | null,
   compactDueAt: "",
-  setFreshPending: vi.fn(),
-  clearDraft: vi.fn(),
-  appendAttachments: vi.fn(),
-  mergeDraft: vi.fn(),
+  setFreshPending: rs.fn(),
+  clearDraft: rs.fn(),
+  appendAttachments: rs.fn(),
+  mergeDraft: rs.fn(),
   fileHolds: [] as string[],
   questionDrafts: {} as Record<
     string,
     { text: string; attachments: DraftComposerImageAttachment[] }
   >,
-  approve: vi.fn(),
-  answer: vi.fn(),
-  feedback: vi.fn(),
-  updateSettings: vi.fn(),
+  approve: rs.fn(),
+  answer: rs.fn(),
+  feedback: rs.fn(),
+  updateSettings: rs.fn(),
   question: {
     id: "language",
     header: "Language",
@@ -83,7 +89,8 @@ const state = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("react", () => ({
+rs.mock("./atom-registry", () => atomRegistry);
+rs.mock("react", () => ({
   useCallback: <A>(callback: A) => callback,
   useEffect: () => {},
   useLayoutEffect: () => {},
@@ -91,33 +98,34 @@ vi.mock("react", () => ({
   useMemo: <A>(factory: () => A) => factory(),
   useState: <A>(initial: A | (() => A)) => [
     typeof initial === "function" ? (initial as () => A)() : initial,
-    vi.fn(),
+    rs.fn(),
   ],
 }));
-vi.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
-vi.mock("gt-react-native", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react-native")>();
+rs.mock("expo-crypto", () => ({ randomUUID: () => "uuid" }));
+rs.mock("gt-react-native", () => {
+  const gt: typeof import("gt-react-native/testing") = NodeModule.createRequire(import.meta.url)(
+    "gt-react-native/testing",
+  );
   // The testing entry renders the English source with no provider and no React.
-  const sourceGT = await gt.getGT();
   return {
     ...gt,
     useGT: () => sourceGT,
     useLocale: () => "en",
-    useMessages: () => gt.mSource,
+    useMessages: () => sourceMessages,
   };
 });
-vi.mock("@t3tools/client-runtime/state/context-window", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/context-window")>()),
+rs.mock("@t3tools/client-runtime/state/context-window", () => ({
+  ...actualT3toolsClientRuntimeStateContextWindow,
   compactBeforeSendTokens: (input: { readonly selection: ModelSelection; readonly now: string }) =>
     input.selection.model === state.compactModel && input.now >= state.compactDueAt
       ? 248_000
       : null,
 }));
-vi.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
-vi.mock("../lib/attachmentUpload", async () => {
-  const { Effect } = await import("effect");
+rs.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
+rs.mock("../lib/attachmentUpload", () => {
+  const { Effect } = effect2;
   return {
-    prepareTurnAttachments: vi.fn(
+    prepareTurnAttachments: rs.fn(
       (input: { readonly attachments: ReadonlyArray<{ readonly id: string }> }) =>
         Effect.succeed({
           status: "ready",
@@ -132,8 +140,8 @@ vi.mock("../lib/attachmentUpload", async () => {
     ),
   };
 });
-vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
-vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
+rs.mock("../lib/uuid", () => ({ uuidv4: () => "uuid" }));
+rs.mock("../lib/composerAttachmentPreviewRetention", () => ({
   registerComposerAttachmentUnusedHandler: () => {},
   retainComposerAttachmentFileForPreview: (attachment: { readonly fileUri: string }) => {
     state.fileHolds.push(attachment.fileUri);
@@ -142,31 +150,31 @@ vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
     };
   },
 }));
-vi.mock("./queued-run-edit", async () => ({
-  ...(await import("./queued-edit-draft-key")),
+rs.mock("./queued-run-edit", () => ({
+  ...queuedEditDraftKey,
   useQueuedRunEdit: () => null,
   getQueuedRunEdit: () => state.queuedEdit,
   keptQueuedEditAttachments: () => [],
   startQueuedRunEditSave: () => () => true,
   resolveQueuedEditPayload: () => ({ attachments: [] }),
 }));
-vi.mock("./preferences", async () => {
-  const { Atom, AsyncResult } = await import("effect/reactivity");
+rs.mock("./preferences", () => {
+  const { Atom, AsyncResult } = effectReactivity;
   return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
 });
-vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
-vi.mock("@effect/atom-react", async () => {
-  const { appAtomRegistry } = await import("./atom-registry");
+rs.mock("react-native", () => ({ Alert: { alert: rs.fn() } }));
+rs.mock("@effect/atom-react", () => {
+  const { appAtomRegistry } = atomRegistry;
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
-vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
-vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
-vi.mock("./session", () => ({
+rs.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
+rs.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+rs.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
+rs.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
 }));
-vi.mock("./use-thread-selection", () => ({
+rs.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: state.thread,
     selectedThreadCreation: null,
@@ -176,7 +184,7 @@ vi.mock("./use-thread-selection", () => ({
     },
   }),
 }));
-vi.mock("./use-thread-detail", () => ({
+rs.mock("./use-thread-detail", () => ({
   useSelectedThreadProjection: () =>
     state.projection === null ? null : { projection: state.projection },
   useSelectedQuietThreadStructure: () =>
@@ -185,9 +193,9 @@ vi.mock("./use-thread-detail", () => ({
   useSelectedQuietVisibleTurnItems: () => [],
   useSelectedThreadPendingRequests: () => state.pendingRequests,
 }));
-vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
-vi.mock("./threads", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
+rs.mock("./threads", () => {
+  const { Atom } = effectReactivity;
   return {
     environmentThreadDetails: {
       queueWorkflowAtom: () => Atom.make(null),
@@ -203,24 +211,24 @@ vi.mock("./threads", async () => {
     },
   };
 });
-vi.mock("./use-thread-outbox", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./use-thread-outbox", () => {
+  const { Atom } = effectReactivity;
   return { dispatchingQueuedMessageIdsAtom: Atom.make({}), useThreadOutboxMessages: () => ({}) };
 });
-vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
-vi.mock("./composer-attachment-uploads", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
+rs.mock("./composer-attachment-uploads", () => {
+  const { Atom } = effectReactivity;
   return {
     composerAttachmentUploadsAtom: Atom.make({}),
     composerAttachmentUploadBlockReason: () => null,
     composerAttachmentsStillUploading: () => false,
-    uploadComposerAttachmentShared: vi.fn(),
+    uploadComposerAttachmentShared: rs.fn(),
   };
 });
-vi.mock("./use-composer-drafts", async (importOriginal) => {
+rs.mock("./use-composer-drafts", () => {
   const { composerDraftsAtom, useComposerDraftSettings, sideMessageRuntimeMode } =
-    await importOriginal<typeof import("./use-composer-drafts")>();
-  const { Atom } = await import("effect/reactivity");
+    actualUseComposerDrafts;
+  const { Atom } = effectReactivity;
   return {
     composerDraftsAtom,
     sideMessageRuntimeMode,
@@ -237,35 +245,35 @@ vi.mock("./use-composer-drafts", async (importOriginal) => {
     ensureComposerDraftsLoaded: () => {},
     scheduleUnusedComposerAttachmentCleanup: () => {},
     appendComposerDraftAttachments: state.appendAttachments,
-    appendComposerDraftText: vi.fn(),
+    appendComposerDraftText: rs.fn(),
     mergeComposerDraftContent: state.mergeDraft,
     saveSideMessage: async () => {
       state.clearDraft();
       return true;
     },
     settleSentSideMessage: () => {},
-    removeComposerDraftAttachment: vi.fn(),
+    removeComposerDraftAttachment: rs.fn(),
     useComposerDraft: () => state.draft,
     useComposerDraftSettings,
     questionAttachmentDraftsAtom: () => Atom.make(state.questionDrafts),
   };
 });
-vi.mock("../lib/composerImages", () => ({
+rs.mock("../lib/composerImages", () => ({
   isFileBackedComposerAttachment: (attachment: { readonly fileUri?: string }) =>
     attachment.fileUri !== undefined,
-  convertPastedImagesToAttachments: vi.fn(),
-  pickComposerFiles: vi.fn(),
-  pickComposerMedia: vi.fn(),
+  convertPastedImagesToAttachments: rs.fn(),
+  pickComposerFiles: rs.fn(),
+  pickComposerMedia: rs.fn(),
 }));
-vi.mock("../lib/commandMetadata", () => ({
+rs.mock("../lib/commandMetadata", () => ({
   makeQueuedMessageMetadata: () => ({
     messageId: "message",
     commandId: "command",
     createdAt: "2026-09-05T00:00:00.000Z",
   }),
 }));
-vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
-vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
+rs.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: rs.fn() }));
+rs.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: rs.fn() }));
 
 import { Alert } from "react-native";
 import { useThreadComposerState } from "./use-thread-composer-state";
@@ -277,6 +285,10 @@ import {
 } from "./question-attachments";
 import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
+import * as actualT3toolsClientRuntimeStateContextWindow from "@t3tools/client-runtime/state/context-window" with {
+  rstest: "importActual",
+};
+import * as actualUseComposerDrafts from "./use-composer-drafts" with { rstest: "importActual" };
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
 
@@ -316,7 +328,7 @@ beforeEach(() => {
     ],
     userInputs: [],
   };
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   state.approve.mockResolvedValue(AsyncResult.success(undefined));
   state.answer.mockResolvedValue(AsyncResult.success(undefined));
   state.feedback.mockResolvedValue(AsyncResult.success({ feedbackId: "feedback" }));
@@ -537,7 +549,7 @@ describe("mobile task permissions", () => {
       interactionMode: "default",
     };
     state.thread.interactionMode = "plan";
-    const startSideChat = vi.fn(async () => true);
+    const startSideChat = rs.fn(async () => true);
     const composer = useThreadComposerState({ startSideChat });
     expect(composer.sideChatUnavailableReason).toBeNull();
     expect(await composer.onSendMessage()).toBeNull();
@@ -551,7 +563,7 @@ describe("mobile task permissions", () => {
     expect(state.clearDraft).toHaveBeenCalled();
 
     // Attachments and context go to the side chat, bound to their uploaded ids.
-    vi.clearAllMocks();
+    rs.clearAllMocks();
     state.thread.interactionMode = "default";
     const imageRecord = {
       version: 1,
@@ -587,7 +599,7 @@ describe("mobile task permissions", () => {
     state.draft = { ...state.draft, context: undefined };
 
     // The local file stays on disk until a failed send has restored the draft.
-    vi.clearAllMocks();
+    rs.clearAllMocks();
     let heldDuringStart: string[] = [];
     startSideChat.mockImplementationOnce(async () => {
       heldDuringStart = [...state.fileHolds];
@@ -602,7 +614,7 @@ describe("mobile task permissions", () => {
     expect(heldDuringStart).toEqual(["file:///shot.png"]);
     expect(state.fileHolds).toEqual([]);
     // A model the send would refuse does not start a side chat either.
-    vi.clearAllMocks();
+    rs.clearAllMocks();
     state.serverConfig = {
       ...state.serverConfig,
       providers: [{ instanceId: "codex", driver: "codex", enabled: false, models: [] }],
@@ -872,7 +884,7 @@ describe("mobile task permissions", () => {
 
       const threadDraftWrites = [
         state.draft.text,
-        ...vi.mocked(appendComposerDraftText).mock.calls,
+        ...rs.mocked(appendComposerDraftText).mock.calls,
         ...state.mergeDraft.mock.calls,
       ].filter((write) => JSON.stringify(write).includes(typed));
       expect(threadDraftWrites).not.toEqual([]);

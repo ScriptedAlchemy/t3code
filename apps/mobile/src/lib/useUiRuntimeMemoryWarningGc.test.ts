@@ -1,11 +1,11 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   listeners: new Map<string, Set<(state?: string) => void>>(),
   collections: 0,
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   AppState: {
     addEventListener: (event: string, listener: (state?: string) => void) => {
       const listeners = mocks.listeners.get(event) ?? new Set();
@@ -15,7 +15,7 @@ vi.mock("react-native", () => ({
     },
   },
 }));
-vi.mock("react-native-worklets", () => ({
+rs.mock("react-native-worklets", () => ({
   scheduleOnUI: () => {
     mocks.collections += 1;
   },

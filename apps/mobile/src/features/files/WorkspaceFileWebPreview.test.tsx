@@ -1,13 +1,13 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, rs } from "@rstest/core";
 
 type ShouldStartLoad = (request: { url: string; isTopFrame?: boolean }) => boolean;
 
-const webView = vi.hoisted(() => ({ shouldStartLoad: null as ShouldStartLoad | null }));
-const openURL = vi.hoisted(() => vi.fn(async () => {}));
+const webView = rs.hoisted(() => ({ shouldStartLoad: null as ShouldStartLoad | null }));
+const openURL = rs.hoisted(() => rs.fn(async () => {}));
 
-vi.mock("react-native", () => {
+rs.mock("react-native", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
   return {
     View: Slot,
@@ -16,35 +16,35 @@ vi.mock("react-native", () => {
     Linking: { openURL },
   };
 });
-vi.mock("react-native-webview", () => ({
+rs.mock("react-native-webview", () => ({
   WebView: (props: { readonly onShouldStartLoadWithRequest: ShouldStartLoad }) => {
     webView.shouldStartLoad = props.onShouldStartLoadWithRequest;
     return null;
   },
 }));
-vi.mock("react-native-safe-area-context", () => ({
+rs.mock("react-native-safe-area-context", () => ({
   SafeAreaView: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
 }));
-vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+rs.mock("../../components/ui/AppText", () => ({
   AppText: (props: { readonly children?: ReactNode }) => <span>{props.children}</span>,
 }));
-vi.mock("../../components/ui/LoadingStrip", () => ({ LoadingStrip: () => null }));
-vi.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
-vi.mock("../../components/PdfPreview", () => ({ PdfPreview: () => null }));
-vi.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 }));
-vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
-vi.mock("../../lib/attachmentDownload", () => ({ downloadAttachmentForPreview: vi.fn() }));
-vi.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: () => null }));
+rs.mock("../../components/ui/LoadingStrip", () => ({ LoadingStrip: () => null }));
+rs.mock("../../components/ui/ControlPill", () => ({ ControlPill: () => null }));
+rs.mock("../../components/PdfPreview", () => ({ PdfPreview: () => null }));
+rs.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 }));
+rs.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
+rs.mock("../../lib/attachmentDownload", () => ({ downloadAttachmentForPreview: rs.fn() }));
+rs.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: () => null }));
 
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 
 it("hands top-frame links to other sites to the system browser", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(document.createElement("div"));
   onTestFinished(() => {
     act(() => root.unmount());
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
   const documentUri = "http://192.168.1.20:3773/api/assets/abc/report.html?token=t";
   act(() => root.render(<WorkspaceFileWebPreview uri={documentUri} />));

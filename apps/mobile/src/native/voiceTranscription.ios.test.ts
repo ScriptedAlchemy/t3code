@@ -1,21 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
 import { resetVoiceInputGlobalsForTests } from "../../../../packages/client-runtime/src/voice-input/controller";
 
-const mocks = vi.hoisted(() => ({
-  isAvailable: vi.fn<() => boolean>(),
-  prepare: vi.fn<(locale: string) => Promise<string | null>>(),
-  transcribe: vi.fn<(uri: string, locale: string) => Promise<string>>(),
+const mocks = rs.hoisted(() => ({
+  isAvailable: rs.fn<() => boolean>(),
+  prepare: rs.fn<(locale: string) => Promise<string | null>>(),
+  transcribe: rs.fn<(uri: string, locale: string) => Promise<string>>(),
   preferredLanguages: [] as ReadonlyArray<string>,
 }));
 
-vi.mock("gt-react-native", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("gt-react-native")>()),
+rs.mock("gt-react-native", () => ({
+  ...actualGtReactNative,
   getNativeLocales: () => mocks.preferredLanguages,
 }));
 
-vi.mock("expo", () => ({
+rs.mock("expo", () => ({
   requireOptionalNativeModule: () => ({
     isAppleSpeechAvailable: mocks.isAvailable,
     prepareAppleSpeech: mocks.prepare,
@@ -24,11 +24,12 @@ vi.mock("expo", () => ({
 }));
 
 import { getLocalVoiceTranscriber } from "./voiceTranscription.ios";
+import * as actualGtReactNative from "gt-react-native" with { rstest: "importActual" };
 
 function useLanguages(preferred: ReadonlyArray<string>, appLocale: string) {
   mocks.preferredLanguages = preferred;
   const resolvedOptions = Intl.DateTimeFormat().resolvedOptions();
-  vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({
+  rs.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({
     ...resolvedOptions,
     locale: appLocale,
   });
@@ -51,8 +52,8 @@ function createDictation() {
   const recorder = {
     uri: "file:///voice.m4a",
     prepareToRecordAsync: async () => {},
-    record: vi.fn(),
-    stop: vi.fn(async () => {}),
+    record: rs.fn(),
+    stop: rs.fn(async () => {}),
   };
   const commits: string[] = [];
   const deleted: string[] = [];
@@ -81,7 +82,7 @@ function createDictation() {
 }
 
 beforeEach(() => {
-  vi.resetAllMocks();
+  rs.resetAllMocks();
   resetVoiceInputGlobalsForTests();
   useLanguages([], "sv-SE");
   mocks.isAvailable.mockReturnValue(true);
@@ -90,7 +91,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  rs.restoreAllMocks();
 });
 
 describe("getLocalVoiceTranscriber", () => {

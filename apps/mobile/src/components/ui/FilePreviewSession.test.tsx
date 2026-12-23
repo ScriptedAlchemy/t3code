@@ -1,6 +1,6 @@
 import { act, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import {
   AuthFilesystemReadScope,
   EnvironmentId,
@@ -11,51 +11,52 @@ import { AsyncResult } from "effect/reactivity";
 import type { downloadAttachmentForPreview } from "../../lib/attachmentDownload";
 import type { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { useMediaActions } from "../../state/mediaActions";
+import * as androidPdfPreview from "../PdfPreview.android";
 
-const harness = vi.hoisted(() => ({
+const harness = rs.hoisted(() => ({
   refreshAssetUrl:
-    vi.fn<(environmentId: string, resource: { url: string }) => Promise<string | null>>(),
-  alert: vi.fn(),
-  share: vi.fn<typeof downloadAndShareAttachment>(),
-  download: vi.fn<typeof downloadAttachmentForPreview>(),
+    rs.fn<(environmentId: string, resource: { url: string }) => Promise<string | null>>(),
+  alert: rs.fn(),
+  share: rs.fn<typeof downloadAndShareAttachment>(),
+  download: rs.fn<typeof downloadAttachmentForPreview>(),
   previews: [] as unknown[],
   mounts: 0,
   presentationFinished: false,
 }));
 
-vi.mock("../../state/assets", () => ({
+rs.mock("../../state/assets", () => ({
   refreshAssetUrl: harness.refreshAssetUrl,
   useRefreshAssetUrl: (environmentId: string, resource: { url: string }) => () =>
     harness.refreshAssetUrl(environmentId, resource),
 }));
-vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
-vi.mock("../../lib/attachmentDownload", () => ({
+rs.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: rs.fn() }));
+rs.mock("../../lib/attachmentDownload", () => ({
   downloadAndShareAttachment: harness.share,
   downloadAttachmentForPreview: harness.download,
   nativeViewerErrorMessage: () => "",
-  shareLocalAttachment: vi.fn(),
+  shareLocalAttachment: rs.fn(),
 }));
-vi.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => {} }));
-vi.mock("./Dialog", () => ({ alert: harness.alert }));
-vi.mock("./Button", () => ({ Button: () => null }));
-vi.mock("./SheetHeader", () => ({ SheetHeader: () => null }));
-vi.mock("./AppText", () => ({ AppText: () => null }));
-vi.mock("../PdfPreview", () => import("../PdfPreview.android"));
-vi.mock("../../features/files/FilePasswordPrompt", () => ({ FilePasswordPrompt: () => null }));
-vi.mock("../../features/files/FilePreviewFeedback", () => ({
+rs.mock("../../lib/previewPresentation", () => ({ usePreviewPresentation: () => {} }));
+rs.mock("./Dialog", () => ({ alert: harness.alert }));
+rs.mock("./Button", () => ({ Button: () => null }));
+rs.mock("./SheetHeader", () => ({ SheetHeader: () => null }));
+rs.mock("./AppText", () => ({ AppText: () => null }));
+rs.mock("../PdfPreview", () => androidPdfPreview);
+rs.mock("../../features/files/FilePasswordPrompt", () => ({ FilePasswordPrompt: () => null }));
+rs.mock("../../features/files/FilePreviewFeedback", () => ({
   FilePreviewLoading: ({ message }: { message: string }) => <p>{message}</p>,
   FilePreviewNotice: ({ title }: { title: string }) => <p>{title}</p>,
 }));
-vi.mock("./ControlPill", () => ({
+rs.mock("./ControlPill", () => ({
   ControlPill: ({ label, onPress }: { label: string; onPress: () => void }) => (
     <button onClick={onPress}>{label}</button>
   ),
 }));
-vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
-vi.mock("react-native-pdf-jsi", () => ({
+rs.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: rs.fn() }));
+rs.mock("react-native-pdf-jsi", () => ({
   default: () => <p>Project manual</p>,
 }));
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   File: class {
     open() {
       return { readBytes: () => new TextEncoder().encode("%PDF-"), close: () => {} };
@@ -63,7 +64,7 @@ vi.mock("expo-file-system", () => ({
   },
   FileMode: { ReadOnly: "r" },
 }));
-vi.mock("../MediaPreviewHeader", () => ({
+rs.mock("../MediaPreviewHeader", () => ({
   MediaPreviewHeader: ({ media }: { media: ReturnType<typeof useMediaActions> }) =>
     media.actions
       .filter(({ id }) => id === "save" || id === "save-to-library")
@@ -78,27 +79,27 @@ vi.mock("../MediaPreviewHeader", () => ({
         </button>
       )),
 }));
-vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: vi.fn() }) }));
-vi.mock("../../state/session", () => ({
+rs.mock("@react-navigation/native", () => ({ useNavigation: () => ({ navigate: rs.fn() }) }));
+rs.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
 }));
 const grant = { authenticated: true, scopes: [AuthFilesystemReadScope] };
-vi.mock("../../state/query", () => ({
+rs.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ data: grant, error: null }),
 }));
-vi.mock("../../state/atom-registry", () => ({
+rs.mock("../../state/atom-registry", () => ({
   appAtomRegistry: { get: () => AsyncResult.success(grant) },
 }));
-vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
-vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
-vi.mock("expo-haptics", () => ({ notificationAsync: vi.fn() }));
-vi.mock("react-native", () => ({
+rs.mock("expo", () => ({ requireNativeModule: rs.fn() }));
+rs.mock("expo-clipboard", () => ({ setStringAsync: rs.fn() }));
+rs.mock("expo-haptics", () => ({ notificationAsync: rs.fn() }));
+rs.mock("react-native", () => ({
   Modal: ({ children }: { children: ReactNode }) => children,
   Platform: { OS: "android", Version: 35 },
   View: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
-vi.mock("react-native-image-viewing", () => ({
+rs.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
+rs.mock("react-native-image-viewing", () => ({
   default: function ImageViewing(props: {
     images: readonly { uri?: string }[];
     imageIndex: number;
@@ -155,7 +156,7 @@ async function openGallery(
   harness.alert.mockClear();
   const container = document.createElement("div");
   const root = createRoot(container);
-  const onRequestClose = vi.fn();
+  const onRequestClose = rs.fn();
   const source = { ...selected, gallery };
   await act(async () =>
     root.render(

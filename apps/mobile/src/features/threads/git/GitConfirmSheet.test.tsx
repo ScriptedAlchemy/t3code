@@ -1,10 +1,10 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 type ActionProps = { label: string; disabled?: boolean; onPress: () => void };
 type IntroProps = { title: string; description: string };
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   refName: null as string | null,
   intro: null as IntroProps | null,
   actions: [] as ActionProps[],
@@ -12,37 +12,37 @@ const state = vi.hoisted(() => ({
   refreshedBranches: [] as { name: string }[],
 }));
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ goBack: () => {} }),
 }));
-vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
-vi.mock("../../../components/ui/FitSheet", () => ({
+rs.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+rs.mock("../../../components/ui/FitSheet", () => ({
   FitSheet: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("../../../components/ui/SheetIntro", () => ({
+rs.mock("../../../components/ui/SheetIntro", () => ({
   SheetIntro: (props: IntroProps) => {
     state.intro = props;
     return null;
   },
 }));
-vi.mock("../../../state/query", () => ({
+rs.mock("../../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: state.refName === null ? undefined : { refName: state.refName },
   }),
 }));
-vi.mock("../../../state/use-thread-selection", () => ({
+rs.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: { environmentId: "environment" },
     selectedThreadProject: null,
   }),
 }));
-vi.mock("../../../state/use-selected-thread-worktree", () => ({
+rs.mock("../../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: "/repo" }),
 }));
-vi.mock("../../../state/use-selected-thread-git-actions", () => ({
+rs.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
     canWriteSourceControl: true,
     canCreateFeatureBranch: true,
@@ -57,9 +57,9 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
     },
   }),
 }));
-vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { status: () => null } }));
-vi.mock("../thread-inspector-navigation", () => ({ useReturnToThread: () => () => {} }));
-vi.mock("./gitSheetComponents", () => ({
+rs.mock("../../../state/vcs", () => ({ vcsEnvironment: { status: () => null } }));
+rs.mock("../thread-inspector-navigation", () => ({ useReturnToThread: () => () => {} }));
+rs.mock("./gitSheetComponents", () => ({
   SheetActionButton: (props: ActionProps) => {
     state.actions.push(props);
     return null;

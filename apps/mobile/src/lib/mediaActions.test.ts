@@ -1,3 +1,5 @@
+import * as actualGtReactNative from "gt-react-native" with { rstest: "importActual" };
+import { sourceGT } from "../i18n/testing.ts";
 import {
   AuthFilesystemReadScope,
   EnvironmentId,
@@ -5,57 +7,56 @@ import {
   type AuthSessionState,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   sessions: new Map<string, Pick<AuthSessionState, "authenticated" | "scopes">>(),
-  refresh: vi.fn(),
-  download: vi.fn(),
-  downloadPreview: vi.fn(),
-  saveImage: vi.fn(),
-  shareLocal: vi.fn(),
-  shareDraft: vi.fn(),
-  navigate: vi.fn(),
-  copy: vi.fn(),
-  toast: vi.fn(),
+  refresh: rs.fn(),
+  download: rs.fn(),
+  downloadPreview: rs.fn(),
+  saveImage: rs.fn(),
+  shareLocal: rs.fn(),
+  shareDraft: rs.fn(),
+  navigate: rs.fn(),
+  copy: rs.fn(),
+  toast: rs.fn(),
 }));
 
-vi.mock("react", () => ({
+rs.mock("react", () => ({
   useEffect: () => {},
   useRef: <A>(current: A) => ({ current }),
   useState: <A>(initial: A) => [initial, () => {}],
 }));
-vi.mock("react-native", () => ({
-  Alert: { alert: vi.fn() },
+rs.mock("react-native", () => ({
+  Alert: { alert: rs.fn() },
   Platform: { OS: "android" },
   ToastAndroid: { show: state.toast, SHORT: 0 },
 }));
-vi.mock("gt-react-native", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react-native")>();
+rs.mock("gt-react-native", () => {
+  const gt = actualGtReactNative;
   // The testing entry renders the English source with no provider and no React.
-  const sourceGT = await gt.getGT();
   return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
 });
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ navigate: state.navigate }),
 }));
-vi.mock("./markdownLinks", () => ({
+rs.mock("./markdownLinks", () => ({
   normalizeNativeMarkdownUrl: (uri: string) => uri,
 }));
-vi.mock("../state/assets", () => ({
+rs.mock("../state/assets", () => ({
   useRefreshAssetUrl: (environmentId: string, resource: unknown) => () =>
     state.refresh(environmentId, resource),
 }));
-vi.mock("../state/session", () => ({
+rs.mock("../state/session", () => ({
   environmentSession: { sessionStateAtom: (environmentId: string) => environmentId },
 }));
-vi.mock("../state/query", () => ({
+rs.mock("../state/query", () => ({
   useEnvironmentQuery: (environmentId: string) => ({
     data: state.sessions.get(environmentId) ?? null,
     error: null,
   }),
 }));
-vi.mock("../state/atom-registry", () => ({
+rs.mock("../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (environmentId: string) => {
       const session = state.sessions.get(environmentId);
@@ -63,23 +64,23 @@ vi.mock("../state/atom-registry", () => ({
     },
   },
 }));
-vi.mock("./attachmentDownload", () => ({
+rs.mock("./attachmentDownload", () => ({
   downloadAndShareAttachment: state.download,
   downloadAttachmentForPreview: state.downloadPreview,
   shareLocalAttachment: state.shareLocal,
 }));
-vi.mock("./saveToMediaLibrary", () => ({
+rs.mock("./saveToMediaLibrary", () => ({
   mediaLibraryKind: (mimeType: string) =>
     mimeType === "image/png" ? "image" : mimeType === "video/mp4" ? "video" : null,
   saveToMediaLibrary: state.saveImage,
 }));
-vi.mock("expo-haptics", () => ({
+rs.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
   NotificationFeedbackType: { Success: "success" },
 }));
-vi.mock("./copyTextWithHaptic", () => ({ copyTextWithHaptic: state.copy }));
-vi.mock("./localAttachmentPreview", () => ({
-  loadLocalAttachmentPreview: async () => ({ share: state.shareDraft, dispose: vi.fn() }),
+rs.mock("./copyTextWithHaptic", () => ({ copyTextWithHaptic: state.copy }));
+rs.mock("./localAttachmentPreview", () => ({
+  loadLocalAttachmentPreview: async () => ({ share: state.shareDraft, dispose: rs.fn() }),
 }));
 
 import { useMediaActions } from "../state/mediaActions";

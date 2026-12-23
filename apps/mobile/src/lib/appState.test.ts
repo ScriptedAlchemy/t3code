@@ -1,12 +1,12 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
-const native = vi.hoisted(() => ({
+const native = rs.hoisted(() => ({
   enabled: false,
   listeners: new Set<(enabled: boolean) => void>(),
 }));
 
-vi.mock("react-native", () => ({
-  AppState: { currentState: "active", addEventListener: vi.fn() },
+rs.mock("react-native", () => ({
+  AppState: { currentState: "active", addEventListener: rs.fn() },
   AccessibilityInfo: {
     addEventListener: (_event: string, listener: (enabled: boolean) => void) => {
       native.listeners.add(listener);
@@ -30,7 +30,7 @@ describe("reduce motion store", () => {
 
   it("keeps the value current between observers without notifying again", async () => {
     // Seeded by the first test; a later observer starts from the known value.
-    const onChange = vi.fn();
+    const onChange = rs.fn();
     subscribeReduceMotion(onChange)();
     expect(readReduceMotionEnabled()).toBe(false);
 

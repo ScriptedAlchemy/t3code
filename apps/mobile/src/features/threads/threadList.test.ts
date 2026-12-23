@@ -37,7 +37,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
@@ -955,8 +955,8 @@ describe("pending mobile thread moves", () => {
     const rows = [thread("A", "2026-06-01T09:00:00.000Z"), thread("B", "2026-06-01T10:00:00.000Z")];
     const ordered = getThreadListOrderedSection({ threads: rows, section: "active", now: NOW });
     const movedAt = "2026-06-01T11:00:00.000Z";
-    vi.useFakeTimers();
-    vi.setSystemTime(movedAt);
+    rs.useFakeTimers();
+    rs.setSystemTime(new Date(movedAt));
     try {
       const assignments = createThreadMovePlanner({
         ordered,
@@ -972,7 +972,7 @@ describe("pending mobile thread moves", () => {
       const later = thread("C", "2026-06-01T11:05:00.000Z");
       expect(layout([...saved, later], null)).toEqual(["C", "A", "B"]);
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 });

@@ -2,8 +2,8 @@
 
 import * as NodeCrypto from "node:crypto";
 
-import { vi } from "vite-plus/test";
-import { assert, describe, it } from "@effect/vitest";
+import { rs } from "@rstest/core";
+import { assert, describe, it } from "effect-rstest";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,8 +11,9 @@ import { FetchHttpClient } from "effect/http";
 
 import * as Dpop from "./dpop";
 import * as ManagedRelayLayer from "./managedRelayLayer";
+import * as dpopTesting from "./dpop.testing" with { rstest: "importActual" };
 
-vi.mock("expo-crypto", () => ({
+rs.mock("expo-crypto", () => ({
   CryptoDigestAlgorithm: { SHA256: "SHA-256" },
   getRandomBytes: (byteCount: number) => new Uint8Array(NodeCrypto.randomBytes(byteCount)),
   getRandomBytesAsync: (byteCount: number) =>
@@ -23,13 +24,13 @@ vi.mock("expo-crypto", () => ({
 
 const secureStore = new Map<string, string>();
 let failNextRead = false;
-vi.mock("expo", async () => {
-  const { createNodeDpopKeysModule } = await import("./dpop.testing");
+rs.mock("expo", () => {
+  const { createNodeDpopKeysModule } = dpopTesting;
   const dpopKeys = createNodeDpopKeysModule();
   return { requireNativeModule: () => dpopKeys };
 });
 
-vi.mock("expo-secure-store", () => ({
+rs.mock("expo-secure-store", () => ({
   getItemAsync: (key: string) => {
     if (failNextRead) {
       failNextRead = false;

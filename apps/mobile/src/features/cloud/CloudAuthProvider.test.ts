@@ -1,5 +1,5 @@
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -11,49 +11,49 @@ import { setAgentAwarenessRelayTokenProvider } from "../agent-awareness/remoteRe
 import { requestConnectOnboarding } from "./connectOnboarding";
 import { restoreCloudComposerDrafts } from "../../state/use-composer-drafts";
 
-vi.mock("@clerk/expo", () => ({
-  ClerkProvider: vi.fn(),
-  useAuth: vi.fn(),
+rs.mock("@clerk/expo", () => ({
+  ClerkProvider: rs.fn(),
+  useAuth: rs.fn(),
 }));
 
-vi.mock("@clerk/expo/token-cache", () => ({
+rs.mock("@clerk/expo/token-cache", () => ({
   tokenCache: {},
 }));
 
-vi.mock("../../lib/runtime", () => ({
+rs.mock("../../lib/runtime", () => ({
   runtime: {
-    runPromiseExit: vi.fn(),
+    runPromiseExit: rs.fn(),
   },
 }));
 
-vi.mock("../../connection/catalog", () => ({
+rs.mock("../../connection/catalog", () => ({
   environmentCatalog: {
     removeRelayEnvironments: {},
   },
 }));
 
-vi.mock("./cloud-drafts", () => ({ removeCloudEnvironments: {} }));
-vi.mock("./connectOnboarding", () => ({
-  clearConnectOnboardingRequest: vi.fn(),
-  requestConnectOnboarding: vi.fn(),
+rs.mock("./cloud-drafts", () => ({ removeCloudEnvironments: {} }));
+rs.mock("./connectOnboarding", () => ({
+  clearConnectOnboardingRequest: rs.fn(),
+  requestConnectOnboarding: rs.fn(),
 }));
-vi.mock("../../state/use-composer-drafts", () => ({
-  getComposerCloudAccountId: vi.fn(async () => null),
-  restoreCloudComposerDrafts: vi.fn(async () => undefined),
+rs.mock("../../state/use-composer-drafts", () => ({
+  getComposerCloudAccountId: rs.fn(async () => null),
+  restoreCloudComposerDrafts: rs.fn(async () => undefined),
 }));
 
-vi.mock("./publicConfig", () => ({
-  resolveCloudPublicConfig: vi.fn(() => ({
+rs.mock("./publicConfig", () => ({
+  resolveCloudPublicConfig: rs.fn(() => ({
     clerk: { publishableKey: null },
     relay: { url: null },
   })),
-  resolveRelayClerkTokenOptions: vi.fn(),
+  resolveRelayClerkTokenOptions: rs.fn(),
 }));
 
-vi.mock("../agent-awareness/remoteRegistration", () => ({
-  releaseAgentAwarenessRelayTokenProvider: vi.fn(),
-  setAgentAwarenessRelayTokenProvider: vi.fn(),
-  unregisterAgentAwarenessDeviceForCurrentUser: vi.fn(),
+rs.mock("../agent-awareness/remoteRegistration", () => ({
+  releaseAgentAwarenessRelayTokenProvider: rs.fn(),
+  setAgentAwarenessRelayTokenProvider: rs.fn(),
+  unregisterAgentAwarenessDeviceForCurrentUser: rs.fn(),
 }));
 
 type ClerkListener = (resources: { readonly user: { readonly id: string } | null }) => void;
@@ -75,7 +75,7 @@ function fakeClerk() {
 
 afterEach(() => {
   deactivateCloudRelayAccount();
-  vi.clearAllMocks();
+  rs.clearAllMocks();
 });
 
 describe("CloudAuthProvider relay account isolation", () => {
@@ -88,7 +88,7 @@ describe("CloudAuthProvider relay account isolation", () => {
     const cleanup = Promise.reject(new Error("Persistence removal failed.")).catch(() => undefined);
 
     expect(appAtomRegistry.get(managedRelaySessionAtom)).toBeNull();
-    expect(vi.mocked(setAgentAwarenessRelayTokenProvider)).toHaveBeenLastCalledWith(null);
+    expect(rs.mocked(setAgentAwarenessRelayTokenProvider)).toHaveBeenLastCalledWith(null);
     await cleanup;
   });
 });
@@ -101,11 +101,11 @@ describe("cloudAccountService", () => {
     emit("account-1");
     expect(appAtomRegistry.get(managedRelaySessionAtom)).toBeNull();
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(appAtomRegistry.get(managedRelaySessionAtom)?.accountId).toBe("account-1"),
     );
-    expect(vi.mocked(restoreCloudComposerDrafts)).toHaveBeenCalledWith("account-1");
+    expect(rs.mocked(restoreCloudComposerDrafts)).toHaveBeenCalledWith("account-1");
     // Clerk already had this account on its first emission, so this is not a fresh sign-in.
-    expect(vi.mocked(requestConnectOnboarding)).not.toHaveBeenCalled();
+    expect(rs.mocked(requestConnectOnboarding)).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import type { PullRequestSavedView } from "../../persistence/mobile-preferences";
 import { pullRequestSavedViewPreferences } from "./pullRequestSavedViews";
 

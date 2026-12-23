@@ -1,5 +1,5 @@
 import { AtomRegistry } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { IncomingShareDraft } from "../sharing/incoming-share-model";
@@ -81,21 +81,21 @@ function setup(overrides: Partial<ShareImportDeps> = {}) {
   const deps: ShareImportDeps = {
     registry,
     getShare: (shareId) => inbox.get(shareId) ?? null,
-    reserve: vi.fn(async () => {
+    reserve: rs.fn(async () => {
       calls.push("reserve");
     }),
-    release: vi.fn(async () => {
+    release: rs.fn(async () => {
       calls.push("release");
     }),
-    consume: vi.fn(async () => {
+    consume: rs.fn(async () => {
       calls.push("consume");
     }),
     readDraft: (draftKey) => drafts.get(draftKey) ?? { text: "", attachments: [] },
-    undoMerge: vi.fn(async (draftKey, snapshot, merged) => {
+    undoMerge: rs.fn(async (draftKey, snapshot, merged) => {
       calls.push("undo");
       undoInto(drafts, draftKey, snapshot, merged);
     }),
-    mergeIntoDraft: vi.fn(async (draftKey, content) => {
+    mergeIntoDraft: rs.fn(async (draftKey, content) => {
       calls.push("merge");
       mergeInto(drafts, draftKey, content);
       return { skippedAttachmentCount: 0 };
@@ -105,11 +105,11 @@ function setup(overrides: Partial<ShareImportDeps> = {}) {
       attachments: incoming.attachments,
       warnings: [],
     }),
-    releaseUnusedAttachments: vi.fn(),
-    onWarnings: vi.fn(),
-    onImportFailure: vi.fn(),
-    onCancelFailure: vi.fn(),
-    leave: vi.fn(),
+    releaseUnusedAttachments: rs.fn(),
+    onWarnings: rs.fn(),
+    onImportFailure: rs.fn(),
+    onCancelFailure: rs.fn(),
+    leave: rs.fn(),
     ...overrides,
   };
   const imports = makeIncomingShareImports(deps);
@@ -168,7 +168,7 @@ describe("incoming share imports", () => {
 
   it("cancel after a failed consume restores the draft, releases the reservation and leaves", async () => {
     const { deps, calls, drafts, watch, imports } = setup({
-      consume: vi.fn(async () => {
+      consume: rs.fn(async () => {
         throw new Error("disk full");
       }),
     });

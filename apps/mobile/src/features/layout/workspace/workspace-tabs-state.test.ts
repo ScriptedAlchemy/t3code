@@ -1,5 +1,5 @@
 import * as NodeModule from "node:module";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { act, createElement, useContext, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
@@ -18,6 +18,7 @@ import {
   type WorkspaceTab,
   type WorkspaceTabsState,
 } from "./workspace-tabs-state";
+import * as react2 from "react" with { rstest: "importActual" };
 
 describe("workspace root navigation", () => {
   it("retains separate queries and positions across tabs, and cancels only the current search", () => {
@@ -52,7 +53,7 @@ describe("workspace root navigation", () => {
   });
 });
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   split: false,
   floating: false,
   keyboardShowing: false,
@@ -77,7 +78,7 @@ function flattenStyle(style: unknown): Record<string, unknown> {
   return typeof style === "object" ? { ...(style as Record<string, unknown>) } : {};
 }
 
-vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
+rs.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAndroidFloatingTabs: () => mocks.floating,
   useAppearancePreferences: () => ({
     appearance: { baseFontSize: 16 },
@@ -87,10 +88,10 @@ vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
     },
   }),
 }));
-vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({
+rs.mock("../../keyboard/useSoftKeyboardShowing", () => ({
   useSoftKeyboardShowing: () => mocks.keyboardShowing,
 }));
-vi.mock("@expo/ui/jetpack-compose", () => {
+rs.mock("@expo/ui/jetpack-compose", () => {
   const Slot = ({ children }: { readonly children?: ReactNode }) =>
     createElement("div", null, children);
   return {
@@ -100,21 +101,21 @@ vi.mock("@expo/ui/jetpack-compose", () => {
     Text: Slot,
   };
 });
-vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({
+rs.mock("@expo/ui/jetpack-compose/modifiers", () => ({
   defaultMinSize: () => null,
   fillMaxWidth: () => null,
   height: () => null,
   onSizeChanged: () => null,
   size: () => null,
 }));
-vi.mock("../../../components/ui/NativeThemeHost.android", () => ({
+rs.mock("../../../components/ui/NativeThemeHost.android", () => ({
   NativeThemeHost: ({ children }: { readonly children?: ReactNode }) =>
     createElement("div", null, children),
 }));
-vi.mock("../../../state/workspace", () => ({
+rs.mock("../../../state/workspace", () => ({
   useWorkspaceState: () => ({ state: { hasConnections: true } }),
 }));
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   BackHandler: {
     addEventListener: (_event: string, listener: () => boolean) => {
       mocks.backListeners.add(listener);
@@ -148,29 +149,29 @@ vi.mock("react-native", () => ({
     return createElement("div", null, props.children);
   },
 }));
-vi.mock("react-native-safe-area-context", async () => {
-  const { createContext, useContext } = await import("react");
+rs.mock("react-native-safe-area-context", () => {
+  const { createContext, useContext } = react2;
   const Context = createContext({ top: 0, right: 0, bottom: 24, left: 0 });
   return {
     SafeAreaInsetsContext: Context,
     useSafeAreaInsets: () => useContext(Context),
   };
 });
-vi.mock("../AdaptiveWorkspaceLayout", () => ({
+rs.mock("../AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({
     layout: { usesSplitView: mocks.split },
     startNewTask: () => undefined,
   }),
 }));
-vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
-vi.mock("../adaptive-workspace-context", () => ({
+rs.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
+rs.mock("../adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
 }));
-vi.mock("./navigation-tabs", () => ({
+rs.mock("./navigation-tabs", () => ({
   useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],
 }));
-vi.mock("./WorkspaceTabsContext", async () => {
-  const { createContext, useContext } = await import("react");
+rs.mock("./WorkspaceTabsContext", () => {
+  const { createContext, useContext } = react2;
   const Context = createContext<{
     readonly dispatch: () => undefined;
     readonly bottomClearance?: number;
@@ -184,37 +185,37 @@ vi.mock("./WorkspaceTabsContext", async () => {
       mocks.state ? select(mocks.state) : undefined,
   };
 });
-vi.mock("./WorkspaceExtraTab", () => ({
+rs.mock("./WorkspaceExtraTab", () => ({
   WorkspaceExtraTab: function UsageProbe() {
     const [tab, setTab] = useState("Limits");
     return createElement("button", { onClick: () => setTab("Usage") }, tab);
   },
 }));
-vi.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
-vi.mock("../../../components/ui/AppBar", () => ({ AppBar: () => null }));
-vi.mock("../WorkspaceEmptyDetail", () => ({ WorkspaceEmptyDetail: () => null }));
-vi.mock("../../../components/ui/ScreenContent", () => ({
+rs.mock("../../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
+rs.mock("../../../components/ui/AppBar", () => ({ AppBar: () => null }));
+rs.mock("../WorkspaceEmptyDetail", () => ({ WorkspaceEmptyDetail: () => null }));
+rs.mock("../../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => createElement("div", null, children),
 }));
-vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
+rs.mock("../../../components/ui/useAndroidControlSizing", () => ({
   useAndroidControlSizing: () => ({ fabClearance: 64, iconSize: 24, scale: 1, fabSize: 56 }),
 }));
-vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
-vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
+rs.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
+rs.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
   PullRequestFilterMenuProvider: ({ children }: { children: ReactNode }) =>
     createElement("div", null, children),
 }));
-vi.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: () => null }));
-vi.mock("../../issues/IssuesScreen", () => ({ IssuesScreen: () => null }));
-vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null }));
-vi.mock("./AndroidWorkspaceNavigation", () => ({
+rs.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: () => null }));
+rs.mock("../../issues/IssuesScreen", () => ({ IssuesScreen: () => null }));
+rs.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null }));
+rs.mock("./AndroidWorkspaceNavigation", () => ({
   AndroidWorkspaceNavigation: () => null,
   FloatingWorkspaceTabs: () => null,
 }));
-vi.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
-vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
-vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));
-vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
+rs.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
+rs.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
+rs.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));
+rs.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
   WorkspaceAppBarScope: ({ children }: { children: ReactNode }) => children,
 }));
 
@@ -232,7 +233,7 @@ function setup(split: boolean, floating: boolean, state = selected("usage")) {
   nodeRequire.extensions[".xml"] = (module) => {
     module.exports = 1;
   };
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  rs.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   return {
     [Symbol.dispose]: () => {
       if (previousXmlExtension) {
@@ -240,7 +241,7 @@ function setup(split: boolean, floating: boolean, state = selected("usage")) {
       } else {
         delete nodeRequire.extensions[".xml"];
       }
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     },
   };
 }

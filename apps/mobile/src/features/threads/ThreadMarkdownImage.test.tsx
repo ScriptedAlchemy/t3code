@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 type HandlerProps = Record<string, ((event: unknown) => void) | undefined>;
 type GestureHandlers = Record<string, (event: unknown, manager?: unknown) => void>;
 type Transform = [{ translateX: number }, { translateY: number }, { scale: number }];
 
-const harness = vi.hoisted(() => ({
+const harness = rs.hoisted(() => ({
   failImage: () => {},
   loadImage: (_event: { source: { width: number; height: number } }) => {},
   Passthrough: ({ children }: { children?: unknown }) => children,
@@ -18,7 +18,7 @@ const harness = vi.hoisted(() => ({
   presentationSources: [] as string[],
 }));
 
-vi.mock("react-native", () => {
+rs.mock("react-native", () => {
   const View = ({ children, style }: { children?: ReactNode; style?: unknown }) => (
     <div data-style={JSON.stringify(style)}>{children}</div>
   );
@@ -34,7 +34,7 @@ vi.mock("react-native", () => {
     View,
   };
 });
-vi.mock("react-native-gesture-handler", () => {
+rs.mock("react-native-gesture-handler", () => {
   // Records each gesture's callbacks so a test can drive the worklets with native-shaped events.
   const builder = (kind: string) => () => {
     const handlers: GestureHandlers = {};
@@ -55,8 +55,8 @@ vi.mock("react-native-gesture-handler", () => {
     GestureDetector: ({ children }: { children?: ReactNode }) => children,
   };
 });
-vi.mock("react-native-reanimated", async () => {
-  const { useState } = await import("react");
+rs.mock("react-native-reanimated", () => {
+  const { useState } = react2;
   return {
     default: { View: ({ children }: { children?: ReactNode }) => <div>{children}</div> },
     runOnJS: (callback: () => void) => callback,
@@ -72,7 +72,7 @@ vi.mock("react-native-reanimated", async () => {
       })[0],
   };
 });
-vi.mock("expo-image", () => ({
+rs.mock("expo-image", () => ({
   Image: (props: {
     onError: () => void;
     onLoad: (event: { source: { width: number; height: number } }) => void;
@@ -82,21 +82,21 @@ vi.mock("expo-image", () => ({
     return <img alt="" />;
   },
 }));
-vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
-vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
-vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("expo/fetch", () => ({ fetch: rs.fn() }));
+rs.mock("react-native-svg", () => ({ parse: rs.fn(), SvgAst: () => null }));
+rs.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("../../components/MediaActionsMenu", () => ({ MediaActionsMenu: harness.Passthrough }));
-vi.mock("../../components/ui/NativePresentation", () => ({
+rs.mock("../../components/MediaActionsMenu", () => ({ MediaActionsMenu: harness.Passthrough }));
+rs.mock("../../components/ui/NativePresentation", () => ({
   PresentationSource: ({ identifier, children }: { identifier: string; children?: unknown }) => {
     harness.presentationSources.push(identifier);
     return children;
   },
 }));
-vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
-vi.mock("../../state/assets", () => ({ useImageAssetUrlState: vi.fn() }));
+rs.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
+rs.mock("../../state/assets", () => ({ useImageAssetUrlState: rs.fn() }));
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -107,6 +107,7 @@ import {
   ThreadMarkdownImage,
   ThreadMarkdownImageView,
 } from "./ThreadMarkdownImage";
+import * as react2 from "react" with { rstest: "importActual" };
 
 it("keeps the frame size when the same image reports a different decoded width", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -197,7 +198,7 @@ const markdownImage = (sourceKey: string, onPressPreview: () => void = () => {})
 it("does not open the preview when a touch on the inline image pinches or pans it", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
-  const onPressPreview = vi.fn();
+  const onPressPreview = rs.fn();
   const touch = (fingers: number) =>
     act(async () =>
       harness.pressable.onTouchStart?.({
@@ -235,7 +236,7 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(document.createElement("div"));
   const touchPan = () => {
-    const manager = { fail: vi.fn() };
+    const manager = { fail: rs.fn() };
     harness.gestures.pan!.onTouchesDown!({}, manager);
     return manager;
   };
@@ -316,13 +317,13 @@ it("zooms the inline image around the pinch and keeps it until the source or fra
 
 it("gives each occurrence of a repeated image its own presentation source", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.mocked(useImageAssetUrlState).mockReturnValue({
+  rs.mocked(useImageAssetUrlState).mockReturnValue({
     _tag: "Success",
     url: "https://example.test/photo.png",
   } as ReturnType<typeof useImageAssetUrlState>);
   harness.presentationSources = [];
   const root = createRoot(document.createElement("div"));
-  const onPressPreview = vi.fn();
+  const onPressPreview = rs.fn();
   const occurrence = (alt: string) => (
     <ThreadMarkdownImage
       environmentId={"env" as EnvironmentId}
@@ -358,14 +359,14 @@ it("gives each occurrence of a repeated image its own presentation source", asyn
 
 it("opens a repeated message image from the tapped copy, inside the message gallery", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  vi.mocked(useImageAssetUrlState).mockReturnValue({
+  rs.mocked(useImageAssetUrlState).mockReturnValue({
     _tag: "Success",
     url: "https://example.test/photo.png",
   } as ReturnType<typeof useImageAssetUrlState>);
   harness.presentationSources = [];
   harness.pressablesByLabel = {};
   const root = createRoot(document.createElement("div"));
-  const onPressPreview = vi.fn();
+  const onPressPreview = rs.fn();
   const resource = {
     _tag: "media-file",
     threadId: "thread" as ThreadId,

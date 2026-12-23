@@ -3,7 +3,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 const projectRoot = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const require = NodeModule.createRequire(import.meta.url);

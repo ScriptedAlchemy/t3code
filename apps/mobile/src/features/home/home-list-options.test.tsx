@@ -1,12 +1,12 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const harness = vi.hoisted(() => ({ saved: [] as unknown[] }));
+const harness = rs.hoisted(() => ({ saved: [] as unknown[] }));
 
-vi.mock("../../state/preferences", () => ({ saveMobilePreferences: {} }));
-vi.mock("../../state/use-atom-command", () => ({
+rs.mock("../../state/preferences", () => ({ saveMobilePreferences: {} }));
+rs.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => async (value: unknown) => {
     harness.saved.push(value);
     return { _tag: "Success", value: undefined };
