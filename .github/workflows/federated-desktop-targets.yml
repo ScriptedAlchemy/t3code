@@ -73,7 +73,7 @@ jobs:
       - name: Check the macOS SDK for Apple Speech
         if: runner.os == 'macOS'
         run: |
-          xcodebuild -version
+          xcrun --sdk macosx swiftc --version
           sdk=$(xcrun --sdk macosx --show-sdk-version)
           [[ ${sdk%%.*} -ge 26 ]]
 
