@@ -662,14 +662,17 @@ const ComposerDraftSchema = Schema.Struct({
         edited: Schema.optional(Schema.Boolean),
         draft: Schema.Struct({
           ...composerDraftFields,
-          text: Schema.String.check(
-            Schema.makeFilter((text) => parseSideChatCommand(text) !== null),
-          ),
           modelSelection: ModelSelectionSchema,
           runtimeMode: RuntimeModeSchema,
           interactionMode: ProviderInteractionModeSchema,
         }),
-      }),
+      }).check(
+        Schema.makeFilter(
+          ({ draft, edited }) =>
+            parseSideChatCommand(draft.text) !== null ||
+            (edited === true && /\/(?:side|btw)/i.test(draft.text)),
+        ),
+      ),
     ).pipe(Schema.catchDecoding(() => Effect.succeedSome([]))),
   ),
 });
@@ -883,6 +886,25 @@ function appendSideContent(
   };
 }
 
+function returnedQuestionStart(text: string, note: string, question: string) {
+  // An intact suffix identifies a retry even when the note mentions the command itself.
+  if (text.endsWith(question)) return text.length - question.length;
+  // A known note also pins the boundary after the separator was deleted.
+  const prefix = note && text.startsWith(note) ? note : "";
+  const offset = prefix && text.startsWith(prefix + "\n\n") ? prefix.length + 2 : prefix.length;
+  const rest = text.slice(offset);
+  const body = parseSideChatCommand(question)?.prompt;
+  if (body && rest.trim() === body) return -1;
+  const marker = rest.search(/(?<!\S)\/(?:side|btw)(?=\s|$)/i);
+  if (marker >= 0) return offset + marker;
+
+  // A newly joined marker is ambiguous. Keep the literal text as a local edit;
+  // Send refuses it until it parses again. Existing paths in the body are ordinary text.
+  const joined = rest.match(/\/(?:side|btw)\S*/i);
+  if (joined && !body?.includes(joined[0]) && !note.includes(joined[0])) return offset;
+  return -1;
+}
+
 function reconcileSideMessages(drafts: Record<string, ComposerDraft>) {
   let next = drafts;
   for (const [key, draft] of Object.entries(drafts)) {
@@ -914,13 +936,9 @@ function reconcileSideMessages(drafts: Record<string, ComposerDraft>) {
       displayed.attachments.every((file, i) => file === draft.attachments[i])
     )
       continue;
-    // The blank line is optional. If an edit spans the boundary, keep everything
-    // from the first surviving command private, even when it now touches the note.
-    const note = before.text && draft.text.startsWith(before.text + "\n\n") ? before.text : "";
-    const marker = draft.text.slice(note.length).search(/\/(?:side|btw)/i);
-    const start = marker < 0 ? -1 : note.length + marker;
+    const start = returnedQuestionStart(draft.text, before.text, sent.text);
     const prefix = draft.text.slice(0, start).replace(/\n\n$/, "");
-    const question = draft.text.slice(start).replace(/^(\/(?:side|btw))(?=\S)/i, "$1 ");
+    const question = draft.text.slice(start);
     const sentIds = new Set(sent.attachments.map(({ id }) => id));
     const belongsToQuestion = ({ id }: DraftComposerAttachment) =>
       sentIds.has(id) || (!prefix && !before.attachments.some((file) => file.id === id));

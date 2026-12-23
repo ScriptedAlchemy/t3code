@@ -2271,6 +2271,61 @@ describe("a /side message while its side chat starts", () => {
     expect(draft()).toMatchObject({ text: "note for later", attachments: [] });
   });
 
+  it.each([
+    "check src/sidebar.tsx",
+    "apps/side-panel",
+    "src/btwHelpers.ts",
+    "explain /side to me",
+    "explain /btw to me",
+  ])("keeps the original question and IDs when editing the note %s", async (note) => {
+    write();
+    const first = await send();
+    setComposerDraftText(draftKey, note);
+    first.finish(false);
+    await first.done;
+    setComposerDraftText(draftKey, note + " please\n\n" + text);
+    expect(sideSendDraft(draft()).text).toBe(text);
+    setComposerDraftText(draftKey, "now " + note + " please\n\n" + text);
+    expect(sideSendDraft(draft()).text).toBe(text);
+    const retry = await send();
+    expect(retry.attempt.ids).toEqual(first.attempt.ids);
+    retry.finish(true);
+    await retry.done;
+    expect(draft().text).toBe("now " + note + " please");
+  });
+
+  it.each([
+    "why does src/sidebar.tsx crash",
+    "check apps/side-panel",
+    "fix lib/btwHelpers.ts",
+    "check /btwfoo",
+  ])("releases ordinary text after removing the command from %s", async (body) => {
+    write();
+    setComposerDraftText(draftKey, "/side " + body);
+    const first = await send();
+    first.finish(false);
+    await first.done;
+    setComposerDraftText(draftKey, body);
+    const live = draft();
+    expect(sideSendDraft(live)).toBe(live);
+    expect(live.text).toBe(body);
+    expect(messages()).toEqual([]);
+  });
+
+  it("never invents a space after a glued command", async () => {
+    write();
+    const first = await send();
+    first.finish(false);
+    await first.done;
+    setComposerDraftText(draftKey, "note\n\n/side why?");
+    setComposerDraftText(draftKey, "note\n\n/sidewhy?");
+    await flushComposerDrafts();
+    await kill();
+    expect(draft().text).toBe("note\n\n/sidewhy?");
+    expect(sideSendDraft(draft()).text).toBe("/sidewhy?");
+    expect(messages()).toMatchObject([{ edited: true, status: "shown" }]);
+  });
+
   it("leaves an existing literal /side in the note when editing the returned question", async () => {
     write();
     const first = await send();
@@ -2313,6 +2368,8 @@ describe("a /side message while its side chat starts", () => {
     first.finish(false);
     await first.done;
     setComposerDraftText(draftKey, "new/sidechanged?");
+    expect(sideSendDraft(draft()).text).toBe("new/sidechanged?");
+    setComposerDraftText(draftKey, "new\n/side changed?");
     await flushComposerDrafts();
     await kill();
     settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
@@ -2325,7 +2382,7 @@ describe("a /side message while its side chat starts", () => {
     expect(edited.attempt.sentBefore).toBe(false);
     edited.finish(true);
     await edited.done;
-    expect(draft().text).toMatch(/^new \[build\.log\]\(t3-context:\/\/v1\/file\/note\) $/);
+    expect(draft().text).toMatch(/^new\n\[build\.log\]\(t3-context:\/\/v1\/file\/note\) $/);
     expect(draft().attachments).toEqual([noteFile]);
   });
 
@@ -2370,7 +2427,9 @@ describe("a /side message while its side chat starts", () => {
       let question = text;
       const steps = 2 + pick(7);
       for (let step = 0; step < steps; step++) {
-        switch (pick(6)) {
+        const previous = messages()[0]!;
+        const priorQuestion = question;
+        switch (pick(8)) {
           case 0:
             note = pick(2) ? "later" : "";
             break;
@@ -2389,15 +2448,33 @@ describe("a /side message while its side chat starts", () => {
           case 5:
             question = text;
             break;
+          case 6:
+            note = pick(2) ? "check src/sidebar.tsx and /btwfoo" : "explain /side and /btw to me";
+            break;
+          case 7:
+            question += " apps/side-panel lib/btwTools.ts /sidebar /btwfoo";
+            break;
         }
         setComposerDraftText(draftKey, note + separator + question);
         const live = draft();
         const outgoing = sideSendDraft(live);
-        if (outgoing === live || outgoing.text !== question) {
+        const current = messages()[0];
+        if (
+          question === priorQuestion &&
+          (current?.messageId !== previous.messageId ||
+            current.commandId !== previous.commandId ||
+            current.targetThreadId !== previous.targetThreadId ||
+            current.forkCommandId !== previous.forkCommandId)
+        ) {
+          throw new Error(`history ${history}, step ${step} changed a retry ID`);
+        }
+        if (outgoing === live || outgoing.text !== question || !live.text.endsWith(outgoing.text)) {
           throw new Error(`history ${history}, step ${step}: ${outgoing.text}`);
         }
       }
       const attempt = await send();
+      if (messages()[0]?.draft.text !== question)
+        throw new Error(`history ${history} changed the sent text`);
       attempt.finish(true);
       await attempt.done;
       if (draft().text.trim() !== note || messages().length) {

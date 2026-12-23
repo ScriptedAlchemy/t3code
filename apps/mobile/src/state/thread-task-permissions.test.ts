@@ -367,6 +367,14 @@ describe("mobile task permissions", () => {
       const shown = { modelSelection, interactionMode: "plan", runtimeMode: "approval-required" };
       expect(composer).toMatchObject(shown);
       const redirect = vi.fn(async () => true);
+      const glued = { ...side, edited: true, draft: { ...side.draft, text: "/sideq" } };
+      Object.assign(state.draft, { text: "typed later\n\n/sideq", sentSideMessages: [glued] });
+      expect(await composer.onSendMessage(undefined, redirect)).toBeNull();
+      expect(state.clearDraft).not.toHaveBeenCalled();
+      expect(startSideChat).not.toHaveBeenCalled();
+      expect(redirect).not.toHaveBeenCalled();
+      expect(state.enqueue).not.toHaveBeenCalled();
+      Object.assign(state.draft, { text, sentSideMessages: [side] });
       expect(await composer.onSendMessage(undefined, redirect)).toBeNull();
       expect(redirect).not.toHaveBeenCalled();
       expect(state.enqueue).not.toHaveBeenCalled();
@@ -376,6 +384,10 @@ describe("mobile task permissions", () => {
         shown,
         expect.anything(),
       );
+      Object.assign(state.draft, { text: "typed later", sentSideMessages: [] });
+      expect(await composer.onSendMessage(undefined, redirect)).toBe("message");
+      expect(redirect).toHaveBeenCalledExactlyOnceWith("typed later", false);
+      expect(state.enqueue).toHaveBeenCalledWith(expect.objectContaining({ text: "typed later" }));
     },
   );
 
