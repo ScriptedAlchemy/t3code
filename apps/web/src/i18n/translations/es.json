@@ -21258,6 +21258,7 @@
     ["idleMinutes"],
     " min de inactividad"
   ],
+  "40a88370dc955bd5": "Se interrumpió la conexión. Cuando vuelvas a conectarte, comprueba el plugin antes de intentarlo de nuevo.",
   "d0e96f3fe761fab8": "Endpoint de API personalizado",
   "8666717172688da8": "Comprobando el estado del proveedor",
   "e855a298a345f695": "Esperando a que el servidor informe de los detalles de instalación y autenticación.",

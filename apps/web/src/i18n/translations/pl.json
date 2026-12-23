@@ -22819,6 +22819,7 @@
     ["idleMinutes"],
     " min bezczynności"
   ],
+  "40a88370dc955bd5": "Połączenie zostało przerwane. Po ponownym połączeniu sprawdź stan wtyczki przed kolejną próbą.",
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
   "8666717172688da8": "Sprawdzanie statusu dostawcy",
   "e855a298a345f695": "Oczekiwanie, aż serwer zgłosi szczegóły instalacji i uwierzytelnienia.",

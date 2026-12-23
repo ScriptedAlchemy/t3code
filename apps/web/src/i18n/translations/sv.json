@@ -21155,6 +21155,7 @@
     ["idleMinutes"],
     " inaktiva min"
   ],
+  "40a88370dc955bd5": "Anslutningen bröts. Kontrollera tillägget när anslutningen har återupprättats innan du försöker igen.",
   "d0e96f3fe761fab8": "Anpassad API-slutpunkt",
   "8666717172688da8": "Kontrollerar leverantörsstatus",
   "e855a298a345f695": "Väntar på att servern rapporterar detaljer om installation och autentisering.",

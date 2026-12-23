@@ -21341,6 +21341,7 @@
     ["idleMinutes"],
     " Min. Leerlauf"
   ],
+  "40a88370dc955bd5": "Die Verbindung wurde unterbrochen. Prüfe nach dem Wiederverbinden das Plugin, bevor du es erneut versuchst.",
   "d0e96f3fe761fab8": "Eigener API-Endpunkt",
   "8666717172688da8": "Anbieterstatus wird geprüft",
   "e855a298a345f695": "Warte darauf, dass der Server Installations- und Authentifizierungsdetails meldet.",

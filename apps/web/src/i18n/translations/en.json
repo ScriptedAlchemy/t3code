@@ -21009,6 +21009,7 @@
     ["idleMinutes"],
     " idle min"
   ],
+  "40a88370dc955bd5": "The connection was interrupted. After reconnecting, check the plugin before trying again.",
   "d0e96f3fe761fab8": "Custom API endpoint",
   "8666717172688da8": "Checking provider status",
   "e855a298a345f695": "Waiting for the server to report installation and authentication details.",

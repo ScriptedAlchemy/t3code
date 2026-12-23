@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -32,9 +33,10 @@ export function useCommandResult() {
       ? { ok: true, value: result.value }
       : {
           ok: false,
-          message:
-            errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-            gt`The environment request failed.`,
+          message: isAtomCommandOutcomeUnknown(result)
+            ? gt`The connection was interrupted. After reconnecting, check the plugin before trying again.`
+            : (errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+              gt`The environment request failed.`),
         };
 }
 
