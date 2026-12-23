@@ -5730,3 +5730,40 @@ effectIt.effect("a started replacement closes every summary that was waiting for
     ]);
   }),
 );
+
+effectIt.effect("a message sent past a held run does not resume the session that run gave up", () =>
+  Effect.gen(function* () {
+    const harness = transitionHarness(false, { ensureThreadFailure: "initialize timed out" });
+    canonicalRecoveryHistory(harness);
+    const abandoned = yield* abandonWithoutReplacement(harness);
+    // A restart held the abandoning run, so its summary waits for that run and not for this one.
+    const heldRunId = RunId.make("held-run");
+    const { completedAt: _completedAt, ...previous } = abandoned.runs[0]!;
+    harness.setProjection({
+      ...abandoned,
+      runs: [
+        ...abandoned.runs,
+        {
+          ...previous,
+          id: heldRunId,
+          ordinal: abandoned.runs.length + 1,
+          status: "queued" as const,
+          startedAt: null,
+          completedAt: null,
+        },
+      ],
+      contextHandoffs: abandoned.contextHandoffs.map((handoff) => ({
+        ...handoff,
+        targetRunId: heldRunId,
+      })),
+    });
+
+    yield* harness.start;
+    const { providerThread } = harness.startRootRun.mock.calls[0]![0];
+    expect(providerThread.nativeThreadRef?.nativeId).toBe("replacement-native");
+    expect(harness.projection().contextTransfers.map(({ status }) => status)).toEqual([
+      "consumed",
+      "consumed",
+    ]);
+  }),
+);

@@ -2739,6 +2739,181 @@ describe("orchestration v2 provider switching", () => {
     ),
   );
 
+  // The server dies between storing a run's summary and starting it, and another message runs first.
+  it.live.each([
+    ["a newer message", false],
+    ["a message that was already held", true],
+  ] as const)("retells the whole conversation when %s ran before a held run", ([, alreadyHeld]) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const name = `stored-summary-${alreadyHeld ? "held" : "newer"}`;
+        const cwd = yield* checkpointWorkspace(name);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const failResumeOnce = yield* Ref.make(false);
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilities,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            failResumeOnce,
+            nativeThreadGeneration: yield* Ref.make(0),
+            // The other message's session breaks, so the held run needs a fresh one.
+            brokenRunOrdinals: new Set([alreadyHeld ? 2 : 3]),
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+          const read = orchestrator.getThreadProjection(threadId);
+          const send = (text: string) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${name}:${text}`),
+              threadId,
+              messageId: MessageId.make(`${name}:${text}`),
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              dispatchMode: { type: "start_immediately" },
+            });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`${name}:create`),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: name,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* send("Request first");
+          yield* worker.drain();
+          const { providerThreads } = yield* waitForIdle(threadId);
+          yield* worker.drain();
+          yield* orchestrator.dispatch({
+            type: "provider-session.detach",
+            commandId: CommandId.make(`${name}:detach`),
+            threadId,
+            providerSessionId: providerThreads[0]!.providerSessionId!,
+          });
+          yield* worker.drain();
+          if (alreadyHeld) {
+            yield* send("Request other");
+            yield* recovery.recover;
+          }
+
+          // The held run cannot resume, stores its summary, and then the server dies.
+          yield* send("Request held");
+          const heldRunId = (yield* read).runs.at(-1)!.id;
+          yield* Ref.set(failResumeOnce, true);
+          const stored = yield* Deferred.make<void>();
+          const write = eventSink.writeIfRunCurrent;
+          const dies = vi
+            .spyOn(eventSink, "writeIfRunCurrent")
+            .mockImplementation((input) =>
+              input.events.some(({ type }) => type === "context-handoff.updated")
+                ? write(input).pipe(
+                    Effect.andThen(Deferred.succeed(stored, undefined)),
+                    Effect.andThen(Effect.never),
+                  )
+                : write(input),
+            );
+          const dying = yield* worker.drain().pipe(Effect.forkScoped);
+          yield* Deferred.await(stored);
+          yield* Fiber.interrupt(dying);
+          dies.mockRestore();
+          yield* recovery.recover;
+          assert.equal((yield* read).runs.find(({ id }) => id === heldRunId)!.status, "queued");
+
+          yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+          if (alreadyHeld) {
+            yield* orchestrator.dispatch({
+              type: "queued-run.start",
+              commandId: CommandId.make(`${name}:start`),
+              threadId,
+              runId: (yield* read).runs[1]!.id,
+            });
+          } else {
+            yield* send("Request other");
+          }
+          // Sending releases a held queue; starting one message from it does not.
+          yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.payload.id !== heldRunId &&
+                event.payload.ordinal > 1 &&
+                event.payload.status === "completed",
+            ),
+            Stream.runHead,
+          );
+          if (alreadyHeld)
+            yield* orchestrator.dispatch({
+              type: "queue.resume",
+              commandId: CommandId.make(`${name}:resume`),
+              threadId,
+            });
+          yield* waitForIdle(threadId);
+
+          const turns = yield* Ref.get(capturedTurns);
+          assert.deepEqual(
+            turns.map(({ text }) => text.split("\n").at(-1)),
+            ["Request first", "Request other", "Request held"],
+          );
+          const { text } = turns[2]!;
+          assert.notEqual(turns[2]!.nativeThreadId, turns[1]!.nativeThreadId);
+          assert.deepEqual(text.match(/^(?:Request \w+|claudeAgent response for run \d)$/gm), [
+            "Request first",
+            "claudeAgent response for run 1",
+            "Request other",
+            `claudeAgent response for run ${alreadyHeld ? 2 : 3}`,
+            "Request held",
+          ]);
+          const summaries = (yield* read).contextHandoffs.filter(
+            ({ targetRunId }) => targetRunId === heldRunId,
+          );
+          assert.deepEqual(
+            summaries.map(({ status }) => status),
+            ["superseded", "ready"],
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            ProviderRuntimeRecoveryService.layer.pipe(
+              Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+              Layer.provide(SecureRandom.layerWebCrypto),
+              Layer.provideMerge(
+                ProviderReplayHarness.layerWithRegistry(
+                  {
+                    name,
+                    runtimePolicyOverride: {
+                      cwd,
+                      approvalPolicy: "never",
+                      sandboxPolicy: { type: "readOnly" },
+                    },
+                  },
+                  layerRegistry,
+                  { runEffectWorker: false },
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
+    ),
+  );
+
   // A slash command leaves its fresh session's summary for the next prompt, so that session waits
   // for history without having been abandoned.
   it.live.each([

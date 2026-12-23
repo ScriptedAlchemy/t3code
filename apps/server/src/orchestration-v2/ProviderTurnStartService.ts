@@ -1219,9 +1219,35 @@ export const layer: Layer.Layer<
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
+      const waitingSelfSummaries = projection.contextHandoffs.filter(
+        (handoff) =>
+          providerThread !== undefined &&
+          handoff.status === "ready" &&
+          handoff.strategy === "full_thread_summary" &&
+          handoff.delivery === undefined &&
+          handoff.toProviderThreadId === providerThread.id &&
+          handoff.fromProviderThreadIds.length === 1 &&
+          handoff.fromProviderThreadIds[0] === providerThread.id,
+      );
+      // A restart can hold this run after it stored a summary. One that another run has since
+      // started, ended or been rolled back after no longer tells the whole conversation.
+      const outdatedSummaries = waitingSelfSummaries.filter(
+        (handoff) =>
+          handoff.targetRunId === run.id &&
+          projection.runs.some((source) => {
+            const changedAt = source.completedAt ?? source.startedAt;
+            return (
+              source.id !== run.id &&
+              source.startedAt !== null &&
+              changedAt !== null &&
+              DateTime.isGreaterThan(changedAt, handoff.createdAt)
+            );
+          }),
+      );
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
+          !outdatedSummaries.includes(handoff) &&
           (handoff.transferId != null && subagentResultTransfers.has(handoff.transferId)
             ? handoff.strategy === "manual_context" &&
               handoff.status === "ready" &&
@@ -2347,34 +2373,29 @@ export const layer: Layer.Layer<
       );
       // A context transition commits this thread's summary with the error status before opening the
       // replacement. The abandoned session already holds that history, so it must not be resumed.
-      // The summary's transfer stays open until a replacement starts. Dispatch, which can also
-      // summarize a thread to itself, consumes its own at once.
-      const waitingTransferIds = new Set(handoffs.map((handoff) => handoff.transferId));
+      // The summary's transfer stays open until a replacement starts, for this run or another.
+      // Dispatch, which can also summarize a thread to itself, consumes its own at once.
       const openReplacementTransfers = projection.contextTransfers.filter(
         (transfer) =>
-          transfer.type === "provider_handoff" &&
           transfer.status === "resolved_portable" &&
-          waitingTransferIds.has(transfer.id),
+          waitingSelfSummaries.some((handoff) => handoff.transferId === transfer.id),
       );
-      const abandonmentHandoff =
-        providerThread.status === "error"
-          ? handoffs.findLast(
-              (handoff) =>
-                handoff.strategy === "full_thread_summary" &&
-                handoff.delivery === undefined &&
-                handoff.toProviderThreadId === providerThread.id &&
-                handoff.fromProviderThreadIds.length === 1 &&
-                handoff.fromProviderThreadIds[0] === providerThread.id &&
-                openReplacementTransfers.some((transfer) => transfer.id === handoff.transferId),
-            )
-          : undefined;
+      const abandonedForReplacement =
+        providerThread.status === "error" && openReplacementTransfers.length > 0;
       // A retried run reuses the summary it committed, so its history is built and sent once.
+      const committedSummary = abandonedForReplacement
+        ? handoffs.findLast(
+            (handoff) =>
+              handoff.targetRunId === run.id &&
+              openReplacementTransfers.some((transfer) => transfer.id === handoff.transferId),
+          )
+        : undefined;
       const recoveryHandoff = yield* Effect.cached(
-        abandonmentHandoff?.targetRunId === run.id && abandonmentHandoff.transferId != null
+        committedSummary?.transferId != null
           ? Effect.succeed({
-              handoff: abandonmentHandoff,
-              transferId: abandonmentHandoff.transferId,
-              createdAt: abandonmentHandoff.createdAt,
+              handoff: committedSummary,
+              transferId: committedSummary.transferId,
+              createdAt: committedSummary.createdAt,
             })
           : prepareRecoveryHandoff(),
       );
@@ -2958,7 +2979,6 @@ export const layer: Layer.Layer<
             retryRunId: run.id,
           });
         }
-        const abandonedForReplacement = abandonmentHandoff !== undefined;
         const resumed = yield* Effect.result(
           uncertainDelivery ||
             (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
@@ -3422,6 +3442,21 @@ export const layer: Layer.Layer<
                   }),
                 ),
             );
+      // Left waiting, it would be sent again if this run fails.
+      const supersededSummaryEvents = yield* Effect.forEach(outdatedSummaries, (handoff) =>
+        Effect.map(
+          idAllocator.allocate.event({ threadId: projection.thread.id }),
+          (id): OrchestrationV2DomainEvent => ({
+            id,
+            type: "context-handoff.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...handoff, status: "superseded", updatedAt: now },
+          }),
+        ),
+      );
       const events: Array<OrchestrationV2DomainEvent> = [
         {
           id: yield* idAllocator.allocate.event({
@@ -3473,6 +3508,7 @@ export const layer: Layer.Layer<
               },
             ]),
         ...consumedTransferEvents,
+        ...supersededSummaryEvents,
         // Shown only once the replacement session commits with the running transition.
         ...(recoveryTurnItem === undefined
           ? []
