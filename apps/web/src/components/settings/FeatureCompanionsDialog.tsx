@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -65,13 +66,21 @@ export function FeatureCompanionsDialog({
     if (input.action !== "status") setChanged(true);
   };
 
+  const uninstall = async (pluginId: string) => {
+    const confirmed = await (requestConfirmDialog(
+      gt`Uninstall ${{ pluginId }} from ${{ environmentLabel }}? Its files are deleted and rollback cannot restore it. Saved feature data stays.`,
+      { variant: "destructive" },
+    ) ?? false);
+    if (confirmed) await run({ action: "uninstall", pluginId });
+  };
+
   const busy = pending !== undefined;
   const readOnly = busy || saved?.overridden === true;
   return (
     <SettingsSection id="feature-companions" title={gt`Feature companions`}>
       <SettingsRow
         title={gt`Host releases`}
-        description={gt`Enable, disable, or roll back verified companions on this environment.`}
+        description={gt`Enable, disable, uninstall, or roll back verified companions on this environment.`}
       >
         <Button
           size="xs"
@@ -160,20 +169,32 @@ export function FeatureCompanionsDialog({
                               </Badge>
                             )}
                           </div>
-                          {enabled || unavailable ? (
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              disabled={readOnly}
-                              onClick={() => void run({ action: "disable", pluginId })}
-                            >
-                              <T>Disable</T>
-                            </Button>
-                          ) : (
-                            <Badge variant="outline">
-                              <T>Disabled</T>
-                            </Badge>
-                          )}
+                          <div className="flex shrink-0 items-center gap-2">
+                            {enabled || unavailable ? (
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={readOnly}
+                                onClick={() => void run({ action: "disable", pluginId })}
+                              >
+                                <T>Disable</T>
+                              </Button>
+                            ) : (
+                              <Badge variant="outline">
+                                <T>Disabled</T>
+                              </Badge>
+                            )}
+                            {saved.canUninstall && (
+                              <Button
+                                size="xs"
+                                variant="destructive-outline"
+                                disabled={readOnly}
+                                onClick={() => void uninstall(pluginId)}
+                              >
+                                <T>Uninstall</T>
+                              </Button>
+                            )}
+                          </div>
                         </li>
                       ))}
                     </ul>

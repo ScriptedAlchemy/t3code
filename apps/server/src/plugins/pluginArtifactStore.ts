@@ -115,6 +115,19 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
     yield* writeFileStringAtomically({ filePath: activationPath, contents, mode: 0o600 });
   });
 
+  const deactivate = fs.remove(activationPath, { force: true });
+
+  /** Deletes the files of a pin that no saved selection names. */
+  const discard = Effect.fn("PluginArtifactStore.discard")(function* (
+    pin: string,
+    inventorySha256: string,
+  ) {
+    const installed = path.join(root, "installed");
+    const name = yield* featureInventoryName(installed, inventorySha256, pin);
+    yield* fs.remove(path.join(installed, name), { recursive: true, force: true });
+    yield* fs.remove(path.join(root, "locks", pin + ".json"), { force: true });
+  });
+
   const stageDistribution = Effect.fn("PluginArtifactStore.stageDistribution")(function* <
     Release,
     E,
@@ -204,5 +217,5 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
     );
   });
 
-  return { activate, exclusive, stageDistribution };
+  return { activate, deactivate, discard, exclusive, stageDistribution };
 });

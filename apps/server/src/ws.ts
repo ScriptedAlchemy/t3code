@@ -265,6 +265,7 @@ import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as ProviderPluginSettings from "./plugins/ProviderPluginSettings.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
 import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -3772,6 +3773,7 @@ const layerWsRpc = (
           | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator
         >();
         const featureInstaller = yield* FeaturePluginInstaller.FeaturePluginInstaller;
+        const pluginCatalog = yield* PluginCatalog.PluginCatalog;
         const peekabooAccess = yield* PeekabooAccess.PeekabooAccess;
         const installedFeatures = yield* FeatureRuntime.InstalledFeatures;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -4789,13 +4791,23 @@ const layerWsRpc = (
                   ({ problem }) => new ProviderPluginManagementError({ message: problem }),
                 ),
               ),
-          [WS_METHODS.serverListPlugins]: (_input) =>
-            Effect.fail(
-              new PluginCatalogError({ message: "Listing plugins is not supported yet." }),
+          [WS_METHODS.serverListPlugins]: ({ refresh }) =>
+            serverSettings.getSettings.pipe(
+              Effect.flatMap((settings) => pluginCatalog.list({ refresh, settings })),
+              Effect.mapError(({ message }) => new PluginCatalogError({ message })),
             ),
-          [WS_METHODS.serverChangePlugins]: (_input) =>
-            Effect.fail(
-              new PluginCatalogError({ message: "Changing plugins is not supported yet." }),
+          [WS_METHODS.serverChangePlugins]: (input) =>
+            serverSettings.getSettings.pipe(
+              Effect.flatMap((settings) =>
+                pluginCatalog.change(input, {
+                  settings,
+                  beforeChange: PeekabooAccess.beforePluginChange({
+                    access: peekabooAccess,
+                    previews: featurePreviews,
+                  }),
+                }),
+              ),
+              Effect.mapError(({ message }) => new PluginCatalogError({ message })),
             ),
           [WS_METHODS.serverReadPluginSettings]: (input) =>
             ProviderPluginSettings.readPluginSettings(input).pipe(
