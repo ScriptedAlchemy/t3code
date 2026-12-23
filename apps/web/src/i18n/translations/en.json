@@ -25041,7 +25041,8 @@
   "ecea0195303bda42": "Testing…",
   "b019f1079e9ff531": "Keep the saved value",
   "5eaa72a3526a18c0": "Remove the saved value",
-  "9f8b5fb5ba56ac5b": "This connection can't manage providers, so it can't see this plugin's options.",
+  "457536d4b56a2a60": "There are no names to show. This connection can't manage providers, so it can't see this plugin's other options.",
+  "2608feb1fe0e3a39": "This plugin isn't running, so there are no names to show. This connection can't manage providers, so it can't see this plugin's other options.",
   "b25d6fd3d9160ea9": "Loading options…",
   "8021e4b9e176560d": "You can set these options after the restart.",
   "31c3ba3d269bf243": "Remove the saved value",
@@ -25264,6 +25265,8 @@
     },
     ". Then run the same command as before."
   ],
+  "0979159bc169ead8": "This connection can't manage providers, so it sees names only. T3 Code hasn't checked whether they respond.",
+  "fb2acb50633df0cd": "Available to accounts",
   "04aca7cb400f1bbd": ["T3 Code restarted on ", ["environment"]],
   "dc6df0a5478ff928": ["Could not restart T3 Code on ", ["environment"]],
   "6c9a987f07be0cf2": [

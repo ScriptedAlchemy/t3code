@@ -25467,7 +25467,8 @@
   "ecea0195303bda42": "Test en cours…",
   "b019f1079e9ff531": "Conserver la valeur enregistrée",
   "5eaa72a3526a18c0": "Supprimer la valeur enregistrée",
-  "9f8b5fb5ba56ac5b": "Cette connexion ne peut pas gérer les fournisseurs et ne voit donc pas les options de ce plugin.",
+  "457536d4b56a2a60": "Il n’y a aucun nom à afficher. Cette connexion ne peut pas gérer les fournisseurs et ne voit donc pas les autres options de ce plugin.",
+  "2608feb1fe0e3a39": "Ce plugin n’est pas en cours d’exécution, il n’y a donc aucun nom à afficher. Cette connexion ne peut pas gérer les fournisseurs et ne voit donc pas les autres options de ce plugin.",
   "b25d6fd3d9160ea9": "Chargement des options…",
   "8021e4b9e176560d": "Vous pourrez définir ces options après le redémarrage.",
   "31c3ba3d269bf243": "Supprimer la valeur enregistrée",
@@ -25690,6 +25691,8 @@
     },
     ". Exécutez ensuite la même commande qu’avant."
   ],
+  "0979159bc169ead8": "Cette connexion ne peut pas gérer les fournisseurs et ne voit donc que les noms. T3 Code n’a pas vérifié s’ils répondent.",
+  "fb2acb50633df0cd": "Disponible pour les comptes",
   "04aca7cb400f1bbd": ["T3 Code a redémarré sur ", ["environment"]],
   "dc6df0a5478ff928": ["Impossible de redémarrer T3 Code sur ", ["environment"]],
   "6c9a987f07be0cf2": [

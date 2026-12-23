@@ -25412,7 +25412,8 @@
   "ecea0195303bda42": "Wird getestet…",
   "b019f1079e9ff531": "Gespeicherten Wert behalten",
   "5eaa72a3526a18c0": "Gespeicherten Wert entfernen",
-  "9f8b5fb5ba56ac5b": "Diese Verbindung darf keine Anbieter verwalten und kann die Optionen dieses Plugins daher nicht sehen.",
+  "457536d4b56a2a60": "Es gibt keine Namen anzuzeigen. Diese Verbindung darf keine Anbieter verwalten und kann die übrigen Optionen dieses Plugins daher nicht sehen.",
+  "2608feb1fe0e3a39": "Dieses Plugin läuft nicht, daher gibt es keine Namen anzuzeigen. Diese Verbindung darf keine Anbieter verwalten und kann die übrigen Optionen dieses Plugins daher nicht sehen.",
   "b25d6fd3d9160ea9": "Optionen werden geladen…",
   "8021e4b9e176560d": "Du kannst diese Optionen nach dem Neustart festlegen.",
   "31c3ba3d269bf243": "Gespeicherten Wert entfernen",
@@ -25635,6 +25636,8 @@
     },
     ". Führe dann denselben Befehl wie zuvor aus."
   ],
+  "0979159bc169ead8": "Diese Verbindung darf keine Anbieter verwalten und sieht daher nur Namen. T3 Code hat nicht geprüft, ob sie antworten.",
+  "fb2acb50633df0cd": "Für Konten verfügbar",
   "04aca7cb400f1bbd": ["T3 Code auf ", ["environment"], " wurde neu gestartet"],
   "dc6df0a5478ff928": ["T3 Code auf ", ["environment"], " konnte nicht neu gestartet werden"],
   "6c9a987f07be0cf2": [

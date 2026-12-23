@@ -25352,7 +25352,8 @@
   "ecea0195303bda42": "Testando…",
   "b019f1079e9ff531": "Manter o valor salvo",
   "5eaa72a3526a18c0": "Remover o valor salvo",
-  "9f8b5fb5ba56ac5b": "Esta conexão não pode gerenciar provedores, então não pode ver as opções deste plugin.",
+  "457536d4b56a2a60": "Não há nomes para mostrar. Esta conexão não pode gerenciar provedores, então não pode ver as outras opções deste plugin.",
+  "2608feb1fe0e3a39": "Este plugin não está em execução, então não há nomes para mostrar. Esta conexão não pode gerenciar provedores, então não pode ver as outras opções deste plugin.",
   "b25d6fd3d9160ea9": "Carregando opções…",
   "8021e4b9e176560d": "Você poderá definir estas opções após a reinicialização.",
   "31c3ba3d269bf243": "Remover o valor salvo",
@@ -25575,6 +25576,8 @@
     },
     ". Depois execute o mesmo comando de antes."
   ],
+  "0979159bc169ead8": "Esta conexão não pode gerenciar provedores, então vê apenas os nomes. O T3 Code não verificou se eles respondem.",
+  "fb2acb50633df0cd": "Disponível para as contas",
   "04aca7cb400f1bbd": ["O T3 Code foi reiniciado em ", ["environment"]],
   "dc6df0a5478ff928": ["Não foi possível reiniciar o T3 Code em ", ["environment"]],
   "6c9a987f07be0cf2": [

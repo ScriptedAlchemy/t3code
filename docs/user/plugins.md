@@ -54,6 +54,8 @@ If a page says that plugins are set outside T3 Code, an environment variable on 
 replaces the saved list. Unset it and restart T3 Code to make changes here.
 
 If you can see plugins but not change them, your connection doesn't have permission to manage them.
+Without permission to manage providers, you see only the names of a plugin's saved servers and
+whether accounts can choose them, not their addresses or keys.
 
 ## Add another source
 

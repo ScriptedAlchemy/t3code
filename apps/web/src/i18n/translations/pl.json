@@ -27051,7 +27051,8 @@
   "ecea0195303bda42": "Testowanie…",
   "b019f1079e9ff531": "Zachowaj zapisaną wartość",
   "5eaa72a3526a18c0": "Usuń zapisaną wartość",
-  "9f8b5fb5ba56ac5b": "To połączenie nie może zarządzać dostawcami, więc nie widzi opcji tej wtyczki.",
+  "457536d4b56a2a60": "Brak nazw do wyświetlenia. To połączenie nie może zarządzać dostawcami, więc nie widzi pozostałych opcji tej wtyczki.",
+  "2608feb1fe0e3a39": "Ta wtyczka nie działa, więc nie ma nazw do wyświetlenia. To połączenie nie może zarządzać dostawcami, więc nie widzi pozostałych opcji tej wtyczki.",
   "b25d6fd3d9160ea9": "Wczytywanie opcji…",
   "8021e4b9e176560d": "Te opcje ustawisz po ponownym uruchomieniu.",
   "31c3ba3d269bf243": "Usuń zapisaną wartość",
@@ -27275,6 +27276,8 @@
     },
     ". Następnie uruchom to samo polecenie co wcześniej."
   ],
+  "0979159bc169ead8": "To połączenie nie może zarządzać dostawcami, więc widzi tylko nazwy. T3 Code nie sprawdził, czy odpowiadają.",
+  "fb2acb50633df0cd": "Dostępne dla kont",
   "04aca7cb400f1bbd": ["Ponownie uruchomiono T3 Code na ", ["environment"]],
   "dc6df0a5478ff928": ["Nie udało się ponownie uruchomić T3 Code na ", ["environment"]],
   "6c9a987f07be0cf2": [

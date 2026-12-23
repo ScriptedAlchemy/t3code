@@ -25180,7 +25180,8 @@
   "ecea0195303bda42": "Testar…",
   "b019f1079e9ff531": "Behåll det sparade värdet",
   "5eaa72a3526a18c0": "Ta bort det sparade värdet",
-  "9f8b5fb5ba56ac5b": "Den här anslutningen kan inte hantera leverantörer och kan därför inte se pluginets alternativ.",
+  "457536d4b56a2a60": "Det finns inga namn att visa. Den här anslutningen kan inte hantera leverantörer och kan därför inte se pluginets övriga alternativ.",
+  "2608feb1fe0e3a39": "Pluginet körs inte, så det finns inga namn att visa. Den här anslutningen kan inte hantera leverantörer och kan därför inte se pluginets övriga alternativ.",
   "b25d6fd3d9160ea9": "Läser in alternativ…",
   "8021e4b9e176560d": "Du kan ange de här alternativen efter omstarten.",
   "31c3ba3d269bf243": "Ta bort det sparade värdet",
@@ -25403,6 +25404,8 @@
     },
     ". Kör sedan samma kommando som tidigare."
   ],
+  "0979159bc169ead8": "Den här anslutningen kan inte hantera leverantörer och ser därför bara namn. T3 Code har inte kontrollerat om de svarar.",
+  "fb2acb50633df0cd": "Tillgänglig för konton",
   "04aca7cb400f1bbd": ["T3 Code startades om på ", ["environment"]],
   "dc6df0a5478ff928": ["Det gick inte att starta om T3 Code på ", ["environment"]],
   "6c9a987f07be0cf2": [

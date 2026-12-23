@@ -56,7 +56,7 @@ import {
   PluginNotices,
   PluginStateBadge,
 } from "./PluginNotices";
-import { PluginSettingsForm } from "./PluginSettingsForm";
+import { PluginOptionNames, PluginSettingsForm } from "./PluginSettingsForm";
 import { PluginToolApprovals } from "./PluginToolApprovals";
 import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
 import {
@@ -694,7 +694,7 @@ function ProviderPluginOptions({
   });
   return (
     <>
-      {plugin.hasSettings ? (
+      {!plugin.hasSettings ? null : settingsApi.canChange ? (
         <PluginSettingsForm
           environmentId={environmentId}
           api={settingsApi}
@@ -703,7 +703,13 @@ function ProviderPluginOptions({
           actions={actions}
           accountsUsing={accountsUsing}
         />
-      ) : null}
+      ) : (
+        <PluginOptionNames
+          environmentId={environmentId}
+          pluginId={pluginId}
+          active={plugin.installed.enabled}
+        />
+      )}
       <SettingsSection
         id="plugin-accounts"
         title={gt`Accounts`}
