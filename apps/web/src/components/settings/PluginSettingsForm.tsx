@@ -227,6 +227,9 @@ function ScalarControl({
         <DraftInput
           size="sm"
           type={field.type === "number" ? "number" : "text"}
+          min={field.type === "number" ? field.minimum : undefined}
+          max={field.type === "number" ? field.maximum : undefined}
+          step={field.type === "number" ? "any" : undefined}
           value={typeof value === "string" || typeof value === "number" ? String(value) : ""}
           placeholder={field.type === "text" ? field.placeholder : undefined}
           disabled={disabled}
@@ -600,6 +603,7 @@ function RowForm({
                     placeholder={entry.type === "text" ? entry.placeholder : undefined}
                     min={entry.type === "number" ? entry.minimum : undefined}
                     max={entry.type === "number" ? entry.maximum : undefined}
+                    step={entry.type === "number" ? "any" : undefined}
                     value={typeof value === "string" || typeof value === "number" ? value : ""}
                     onChange={(event) =>
                       set(
