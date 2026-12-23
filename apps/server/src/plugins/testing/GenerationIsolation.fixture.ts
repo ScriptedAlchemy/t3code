@@ -90,6 +90,8 @@ export const sourceThread: SourceThread = {
   updatedAt: DateTime.makeUnsafe(0),
 };
 
+const ENABLED = { pluginGeneration: { [claim.pluginId]: { enabled: true } } };
+
 type TurnItem = OrchestrationV2ProjectedTurnItem["item"];
 type HistoryItem =
   | Pick<Extract<TurnItem, { type: "user_message" }>, "type" | "text" | "textOmitted">
@@ -149,10 +151,13 @@ const layerSource = (
     Layer.succeed(VcsProcess.VcsProcess, { run: git }),
   );
 
-const sqliteLayer = Layer.effectDiscard(migrateDispatches).pipe(
-  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-  Layer.orDie,
-);
+const sqliteLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT)`;
+    yield* migrateDispatches;
+  }),
+).pipe(Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })), Layer.orDie);
 
 export const layer = ({
   onGenerator = Effect.void,
@@ -196,6 +201,7 @@ export const layer = ({
       return Layer.merge(GenerationPort.layer, harness).pipe(
         Layer.provide(
           Layer.mergeAll(
+            ServerSettings.layerTest(ENABLED).pipe(Layer.orDie),
             sqliteLayer,
             layerSource(source),
             Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
@@ -230,20 +236,25 @@ export const layerTransport = ({
   native = () => Effect.die("Unexpected native request"),
   http = Effect.die("Unexpected HTTP request"),
   account = Effect.succeed("fixture@example.invalid"),
+  replaced = () => false,
   kind = "openaiCompatible",
   featureInstructions,
   onHttpBody = () => {},
   projection,
+  settings = ENABLED,
   source = {},
   sql,
 }: {
   readonly native?: (input: FeatureGenerationInput) => Effect.Effect<unknown, TextGenerationError>;
   readonly http?: Effect.Effect<Response>;
-  readonly account?: Effect.Effect<string>;
+  readonly account?: Effect.Effect<string | undefined>;
+  /** Swaps in a new live instance with the same ID, as a restart or account switch does. */
+  readonly replaced?: () => boolean;
   readonly kind?: "openaiCompatible" | "anthropic";
   readonly featureInstructions?: string;
   readonly onHttpBody?: (body: string) => void;
   readonly projection?: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly settings?: Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0];
   readonly source?: SourceOptions;
   readonly sql?: SqlClient.SqlClient;
 }) => {
@@ -256,7 +267,7 @@ export const layerTransport = ({
       installed: true,
       version: "1.0.0",
       status: "ready" as const,
-      auth: { status: "authenticated" as const, email },
+      auth: { status: "authenticated" as const, ...(email !== undefined && { email }) },
       checkedAt: "2026-06-10T00:00:00.000Z",
       models: [
         { slug: PROVIDER_CHOICE.model, name: "Fixture", isCustom: false, capabilities: null },
@@ -284,6 +295,8 @@ export const layerTransport = ({
       generateFeature: native,
     },
   };
+  const replacement = { ...instance };
+  const live = Effect.sync(() => (replaced() ? replacement : instance));
   return GenerationPort.layer.pipe(
     Layer.provideMerge(
       Layer.merge(
@@ -301,8 +314,8 @@ export const layerTransport = ({
         }),
         ProviderInstallationGate.layer,
         Layer.mock(Registry.ProviderInstanceRegistry)({
-          listInstances: Effect.succeed([instance]),
-          getInstance: (id) => Effect.succeed(id === PROVIDER_ID ? instance : undefined),
+          listInstances: Effect.map(live, (instance) => [instance]),
+          getInstance: (id) => (id === PROVIDER_ID ? live : Effect.undefined),
         }),
         Layer.succeed(
           HttpClient.HttpClient,
@@ -319,6 +332,7 @@ export const layerTransport = ({
     ),
     Layer.provideMerge(
       ServerSettings.layerTest({
+        ...settings,
         providerInstances: { [PROVIDER_ID]: { driver, enabled: true } },
         textGenerators: {
           [GENERATOR_ID]: {

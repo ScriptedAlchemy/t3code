@@ -896,12 +896,14 @@ export const layerExecutor: Layer.Layer<
               ),
             );
         case "delegated-tasks.stop":
+          // A legacy Stop without a snapshot has no safe targets after a delayed delivery.
+          if (effect.request.scope === undefined) return Effect.void;
           return threads
             .stopDelegatedTasks({
               threadId: effect.threadId,
               commandId: effect.commandId,
               reason: effect.request.reason,
-              ...(effect.request.scope === undefined ? {} : { scope: effect.request.scope }),
+              scope: effect.request.scope,
             })
             .pipe(
               Effect.provideService(DispatchModeLimit, effect.request.modeLimit),

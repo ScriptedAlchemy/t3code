@@ -1,5 +1,6 @@
 import {
   secretRequestAnswerInput,
+  secretRequestBrowserTarget,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestInputs,
@@ -7,6 +8,7 @@ import {
   secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
+  secretRequestSaveLabel,
   secretRequestSources,
   secretRequestValue,
   type SecretRequestItem,
@@ -152,6 +154,7 @@ function PendingSecretRequestForm(props: {
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
       : source?.available === true && reference.trim().length > 0;
   const link = secretRequestLink(item);
+  const browserTarget = secretRequestBrowserTarget(item, m);
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
@@ -165,6 +168,19 @@ function PendingSecretRequestForm(props: {
           </Text>
         ) : null}
       </View>
+      {browserTarget.map(({ label, value }) => (
+        <View key={label} className="gap-0.5">
+          <Text className="font-sans text-xs text-foreground-muted">{label}</Text>
+          <Text selectable className="font-sans text-sm text-foreground">
+            {value}
+          </Text>
+        </View>
+      ))}
+      {browserTarget.length > 0 ? (
+        <Text className="font-sans text-sm leading-5 text-foreground-muted">
+          {secretRequestPrivacyNote(item, m)}
+        </Text>
+      ) : null}
       {link !== null ? (
         <View className="gap-1.5">
           <Button
@@ -276,7 +292,7 @@ function PendingSecretRequestForm(props: {
         </Text>
       ) : null}
       <Button
-        label={gt`Save securely`}
+        label={secretRequestSaveLabel(item, m)}
         tone="primary"
         fullWidth
         disabled={submitting || !canSave}

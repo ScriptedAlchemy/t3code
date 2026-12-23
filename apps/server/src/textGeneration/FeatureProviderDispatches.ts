@@ -1,4 +1,9 @@
-import { TurnTokenUsage } from "@t3tools/contracts";
+import {
+  PluginGenerationUsageError,
+  resolvePluginGeneration,
+  TurnTokenUsage,
+  type PluginGenerationUsage,
+} from "@t3tools/contracts";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -10,6 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import * as ServerSettings from "../serverSettings.ts";
 
 export interface DispatchClaim {
   readonly taskId: string;
@@ -68,8 +74,40 @@ const stale = () => new FeatureGenerationError({ code: "stale", retryable: false
 const alreadyClaimed = () =>
   new FeatureGenerationError({ code: "dispatch-already-claimed", retryable: false });
 
+const refused = (code: "background-off" | "daily-limit") =>
+  new FeatureGenerationError({ code, retryable: false });
+
+const startOfToday = DateTime.now.pipe(
+  Effect.map((now) =>
+    DateTime.formatIso(DateTime.startOf(DateTime.setZone(now, DateTime.zoneMakeLocal()), "day")),
+  ),
+);
+
+export const usageToday = Effect.fn("FeatureProviderDispatches.usageToday")(
+  function* (sql: SqlClient.SqlClient) {
+    const plugins = yield* sql<PluginGenerationUsage["plugins"][number]>`
+      SELECT plugin_id AS "pluginId", COUNT(*) AS calls,
+        SUM(COALESCE(json_extract(usage_json, '$.inputTokens') + json_extract(usage_json, '$.outputTokens'),
+          json_extract(usage_json, '$.inputTokens'), json_extract(usage_json, '$.outputTokens'))) AS tokens
+      FROM t3_feature_provider_dispatches
+      WHERE started_at >= ${yield* startOfToday}
+      GROUP BY plugin_id`.pipe(readOnly);
+    return { plugins };
+  },
+  Effect.mapError((cause) => new PluginGenerationUsageError({ cause })),
+);
+
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const settings = yield* ServerSettings.ServerSettingsService;
+
+  /** Gates every call: the host cannot tell a click from a plugin page sending the same command. */
+  const admit = Effect.fn("FeatureProviderDispatches.admit")(function* (pluginId: string) {
+    const current = yield* settings.getSettings.pipe(Effect.mapError(internal));
+    const policy = resolvePluginGeneration(current, pluginId);
+    if (current.pausePluginGeneration || !policy.enabled) return yield* refused("background-off");
+    return policy;
+  });
 
   const listForTask = Effect.fn("FeatureProviderDispatches.listForTask")(function* (
     taskId: string,
@@ -87,15 +125,21 @@ export const make = Effect.gen(function* () {
     id: string,
     claim: DispatchClaim,
     route: DispatchRoute,
+    step: DispatchStep | undefined,
   ) {
     if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
       return yield* internal();
     }
-    const started = DateTime.formatIso(yield* DateTime.now);
     const { taskId, commandId, attempt, pluginId, domainId, scope } = claim;
+    const { dailyCallLimit } = yield* admit(pluginId);
+    const today = yield* startOfToday;
+    const started = DateTime.formatIso(yield* DateTime.now);
+    // A step also needs a call left for the answer it precedes, or it is paid for nothing.
+    const needed = step === undefined ? 1 : 2;
     // Checked with the insert: the project's data may be purged right after the preflight.
     const deletedProject = sql`SELECT 1 FROM projection_projects
       WHERE project_id = ${scope.projectId} AND deleted_at IS NOT NULL`;
+    // Counting inside the insert keeps concurrent calls from sharing the last one allowed.
     const inserted = yield* sql`INSERT INTO t3_feature_provider_dispatches (
         dispatch_id, task_id, command_id, attempt_count, plugin_id, domain_id,
         environment_id, project_id, thread_id, instance_id, model, route_revision, started_at, outcome
@@ -103,11 +147,16 @@ export const make = Effect.gen(function* () {
         ${scope.environmentId}, ${scope.projectId}, ${scope.threadId}, ${route.instanceId},
         ${route.model}, ${route.revision}, ${started}, 'unknown'
       WHERE NOT EXISTS (${deletedProject})
+        AND (SELECT COUNT(*) FROM t3_feature_provider_dispatches
+          WHERE plugin_id = ${pluginId} AND started_at >= ${today}) + ${needed} <= ${dailyCallLimit}
       ON CONFLICT (dispatch_id) DO NOTHING
       RETURNING dispatch_id`.pipe(Effect.mapError(internal));
     if (inserted.length > 0) return;
     const deleted = yield* deletedProject.pipe(Effect.mapError(internal));
-    return yield* deleted.length > 0 ? stale() : alreadyClaimed();
+    if (deleted.length > 0) return yield* stale();
+    const claimed = yield* sql`SELECT 1 FROM t3_feature_provider_dispatches
+      WHERE dispatch_id = ${id}`.pipe(Effect.mapError(internal));
+    return yield* claimed.length > 0 ? alreadyClaimed() : refused("daily-limit");
   });
 
   const settle = Effect.fn("FeatureProviderDispatches.settle")(
@@ -157,7 +206,7 @@ export const make = Effect.gen(function* () {
       Effect.andThen(
         Effect.uninterruptibleMask((restore) =>
           Effect.gen(function* () {
-            yield* reserve(id, claim, route);
+            yield* reserve(id, claim, route, step);
             yield* restore(preflight);
             const exit = yield* Effect.exit(
               restore(generate).pipe(Effect.provideService(ReportUsage, report(id))),
@@ -171,5 +220,5 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  return { listForTask, run };
+  return { admit, listForTask, run };
 });

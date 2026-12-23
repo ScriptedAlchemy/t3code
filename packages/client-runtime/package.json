@@ -55,6 +55,10 @@
       "types": "./src/threadPolicyApproval.ts",
       "default": "./src/threadPolicyApproval.ts"
     },
+    "./thread-policy-default": {
+      "types": "./src/threadPolicyDefault.ts",
+      "default": "./src/threadPolicyDefault.ts"
+    },
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
       "default": "./src/threadRowLayout.ts"
@@ -202,6 +206,10 @@
     "./connect-device-notices": {
       "types": "./src/connectDeviceNotices.ts",
       "default": "./src/connectDeviceNotices.ts"
+    },
+    "./settings-file-notice": {
+      "types": "./src/settingsFileNotice.ts",
+      "default": "./src/settingsFileNotice.ts"
     },
     "./host-pressure-dismissals": {
       "types": "./src/hostPressureDismissals.ts",
@@ -850,6 +858,10 @@
     "./modelEvaluations": {
       "types": "./src/modelEvaluations/index.ts",
       "default": "./src/modelEvaluations/index.ts"
+    },
+    "./pluginGeneration": {
+      "types": "./src/pluginGeneration/index.ts",
+      "default": "./src/pluginGeneration/index.ts"
     },
     "./externalHistory": {
       "types": "./src/externalHistory/index.ts",

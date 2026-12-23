@@ -100,6 +100,13 @@ export function validateUiPluginIdentity(
     ) {
       throw new Error("A UI remote has an invalid contribution implementation.");
     }
+    if (
+      declared.kind === "navigation.page" &&
+      contribution.retainAcrossProjects !== undefined &&
+      contribution.retainAcrossProjects !== true
+    ) {
+      throw new Error("A UI remote has an invalid contribution implementation.");
+    }
     if (typeof contribution.Component !== "function") {
       throw new Error(
         "A UI remote has an invalid contribution implementation: export a function or class component; wrap memo, lazy, or forwardRef in a function.",

@@ -1,6 +1,7 @@
 import type { FeatureInstallation } from "@t3tools/plugin-api/installation";
 
 export const PEEKABOO_PLUGIN_ID = "t3/peekaboo";
+export const PEEKABOO_ACCESS_FILE = "peekaboo-access.json";
 
 export function peekabooSelection(installation: FeatureInstallation | undefined) {
   if (installation?.unavailable.some((entry) => entry.pluginId === PEEKABOO_PLUGIN_ID))

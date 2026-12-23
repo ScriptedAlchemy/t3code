@@ -50,6 +50,10 @@
       "types": "./src/browserSelection.ts",
       "import": "./src/browserSelection.ts"
     },
+    "./owned-command": {
+      "types": "./src/ownedCommand.ts",
+      "import": "./src/ownedCommand.ts"
+    },
     "./artifacts": {
       "types": "./src/artifacts.ts",
       "import": "./src/artifacts.ts"
