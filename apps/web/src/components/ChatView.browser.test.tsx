@@ -27,12 +27,9 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import {
-  COMPOSER_DRAFT_STORAGE_KEY,
-  DraftId,
-  readComposerDraftPrompt,
-  useComposerDraftStore,
-} from "~/composerDraftStore";
+import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import { visibleDraftVersions } from "~/composerDraftRules";
+import { readDraftVersions } from "~/composerDraftVersions";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useOperatorPresenceSnapshot } from "~/components/plugins/useOperatorPresence";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -792,7 +789,11 @@ it("a desktop relaunch keeps the page, its pop-outs and text typed just before i
     window.history.replaceState(null, "", "#/settings/plugins");
     useComposerDraftStore.getState().setPrompt(threadRef, "typed just before");
     window.dispatchEvent(new Event(DESKTOP_RELAUNCH_EVENT));
-    expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toContain("typed just before");
+    const drafts = visibleDraftVersions(
+      readDraftVersions(localStorage),
+      scopedThreadKey(threadRef),
+    );
+    expect(drafts).toMatchObject([{ content: { prompt: "typed just before" } }]);
   }
   expect(threadPopoutWindow(threadRef)).toBeUndefined();
 

@@ -614,7 +614,7 @@ try {
   provider = await serveFixtureArtifacts();
   routing = await serveThreadContextArtifacts(0, "policy-recovery-node");
   enter("registering the provider fixture with the packaged CLI");
-  await runPackagedCli("plugins", "add", provider.providerUrl);
+  await runPackagedCli("plugins", "add", provider.providerUrl, "--allow-accounts");
 
   const available = await launch("available", [policyRecoveryRelease(routing.entry)]);
   const baseline = await createWork(available);
