@@ -523,6 +523,25 @@ describe("a request key for delegated work, secrets and links", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect("create_threads never takes another command for its prompt", () =>
+    Effect.gen(function* () {
+      const { orchestrator, call, textsOf } = yield* setup();
+      const create = (thread: { readonly prompt?: string }) =>
+        call("create_threads", { threads: [thread] }, session1);
+      const empty = yield* create({});
+      accepted(empty);
+      const [thread] = empty.value.threads as ReadonlyArray<{ readonly threadId: ThreadId }>;
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:mcp:thread%3Athread%3Acaller:dispatch-thread:key:0"),
+        threadId: thread!.threadId,
+        title: "From the UI",
+      });
+      refused(yield* create({ prompt: "Start" }), different);
+      assert.deepEqual(yield* textsOf(thread!.threadId), []);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("task_cancel never says a task was cancelled when its key stopped another", () =>
     Effect.gen(function* () {
       const { orchestrator, call } = yield* setup();
