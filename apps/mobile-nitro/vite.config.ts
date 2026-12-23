@@ -1,22 +1,19 @@
-import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   run: {
     tasks: {
       test: {
-        command: "vp test run",
+        command: "rs test run",
         cache: {
-          // Vitest reads and rewrites these caches while running otherwise unchanged tests.
-          input: [{ auto: true }, "!**/node_modules/.vite/**", "!**/node_modules/.vitest-cache/**"],
+          input: [
+            { auto: true },
+            "!**/node_modules/.cache/rstest/**",
+            "!**/node_modules/.cache/.rstest-results/**",
+          ],
           output: [],
         },
       },
     },
-  },
-  test: {
-    environment: "node",
-    setupFiles: ["../../packages/shared/src/testing/i18n.ts"],
-    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
   },
 });

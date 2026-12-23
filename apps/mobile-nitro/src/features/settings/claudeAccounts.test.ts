@@ -4,7 +4,7 @@ import {
   type ManagedPolicySummary,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { mSource } from "gt-i18n";
 
 import { planClaudeAccountSave } from "./claudeAccounts.ts";

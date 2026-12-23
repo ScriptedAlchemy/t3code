@@ -1,23 +1,24 @@
 import { EnvironmentId, ProjectId, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const { clones } = vi.hoisted(() => ({
+const { clones } = rs.hoisted(() => ({
   clones: { atom: null as Atom.Writable<AsyncResult.AsyncResult<unknown, unknown>> | null },
 }));
 
-vi.mock("./server.ts", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./server.ts", () => {
+  const { Atom } = effectReactivity;
   return { serverEnvironment: { configValueAtom: () => Atom.make({}) } };
 });
-vi.mock("./sourceControl.ts", async () => {
-  const { AsyncResult, Atom } = await import("effect/reactivity");
+rs.mock("./sourceControl.ts", () => {
+  const { AsyncResult, Atom } = effectReactivity;
   clones.atom = Atom.make<AsyncResult.AsyncResult<unknown, unknown>>(AsyncResult.success([]));
   return { sourceControlEnvironment: { projectClones: () => clones.atom } };
 });
 
 import { listedCloneStarts, waitForProjectClone } from "./projectClones.ts";
 import { appAtomRegistry } from "./registry.ts";
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 const environmentId = EnvironmentId.make("target");
 const projectId = ProjectId.make("project-reused");

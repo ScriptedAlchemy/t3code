@@ -1,5 +1,5 @@
 import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@t3tools/shared/mcpApp";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
 
@@ -77,7 +77,7 @@ it("relays nothing for a frame whose document did not hand over a port", () => {
 function makePort(toPort: Array<unknown> = []) {
   return {
     onmessage: null as Listener | null,
-    close: vi.fn(),
+    close: rs.fn(),
     postMessage: (message: unknown) => {
       toPort.push(message);
     },
@@ -93,14 +93,14 @@ it("closes an unverified port and does not establish a bridge", () => {
 });
 
 it("reports a loaded document that sends no bootstrap", () => {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   try {
     const relay = runRelay();
     relay.frameLoaded();
-    vi.advanceTimersByTime(MCP_APP_DOCUMENT_TIMEOUT_MS);
+    rs.advanceTimersByTime(MCP_APP_DOCUMENT_TIMEOUT_MS);
     expect(relay.relayed).toEqual([{ t3: "unlinked" }]);
   } finally {
-    vi.useRealTimers();
+    rs.useRealTimers();
   }
 });
 
