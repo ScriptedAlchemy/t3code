@@ -2737,6 +2737,85 @@ describe("orchestration v2 provider switching", () => {
     ),
   );
 
+  // A slash command leaves its fresh session's summary for the next prompt, so that session waits
+  // for history without having been abandoned.
+  it.live.each([
+    ["breaks", true],
+    ["fails to resume and to be replaced once", false],
+  ] as const)("resumes a slash command's fresh session after it %s", ([, breaks]) =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const failResumeOnce = yield* Ref.make(false);
+      const failForcedNativeThreadOnce = yield* Ref.make(false);
+      yield* unverifiedReplacementHarness(
+        `slash-session-${breaks ? "broken" : "retried"}`,
+        [
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilities,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            failResumeOnce,
+            failForcedNativeThreadOnce,
+            nativeThreadGeneration: yield* Ref.make(0),
+            ...(breaks
+              ? { brokenRunOrdinals: new Set([2]), resumesBrokenThreads: true as const }
+              : {}),
+          }),
+        ],
+        ({ orchestrator, worker, dispatchRequest }) =>
+          Effect.gen(function* () {
+            const settle = waitForIdle(threadId).pipe(
+              Effect.andThen(worker.drain()),
+              Effect.andThen(orchestrator.getThreadProjection(threadId)),
+            );
+            const closeSession = Effect.gen(function* () {
+              const { providerThreads, runs } = yield* settle;
+              yield* orchestrator.dispatch({
+                type: "provider-session.detach",
+                commandId: CommandId.make(`slash-session:detach:${runs.length}`),
+                threadId,
+                providerSessionId: providerThreads[0]!.providerSessionId!,
+              });
+              yield* worker.drain();
+            });
+            yield* dispatchRequest(1, CLAUDE_MODEL_SELECTION);
+            yield* closeSession;
+            yield* Ref.set(failResumeOnce, true);
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("slash-session:command"),
+              threadId,
+              messageId: MessageId.make("slash-session:command"),
+              createdBy: "user",
+              creationSource: "web",
+              text: "/goal ship it",
+              attachments: [],
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              dispatchMode: { type: "start_immediately" },
+            });
+            const waiting = yield* settle;
+            assert.equal(waiting.providerThreads[0]!.status, breaks ? "error" : "idle");
+            assert.isUndefined(waiting.contextHandoffs[0]!.delivery);
+            yield* closeSession;
+            if (!breaks) {
+              yield* Ref.set(failResumeOnce, true);
+              yield* Ref.set(failForcedNativeThreadOnce, true);
+            }
+            yield* dispatchRequest(3, CLAUDE_MODEL_SELECTION);
+            yield* settle;
+            const turns = yield* Ref.get(capturedTurns);
+            assert.lengthOf(turns, 3);
+            assert.notEqual(turns[1]!.nativeThreadId, turns[0]!.nativeThreadId);
+            assert.equal(turns[2]!.nativeThreadId, turns[1]!.nativeThreadId);
+            assert.lengthOf(turns[2]!.text.split("\nRequest 1"), 2);
+          }),
+      );
+    }),
+  );
+
   // regression: #46045 the agent's stdout broke during session/load at turn start.
   it.live(
     "recovers in a fresh native session when session/load at turn start fails in transport",

@@ -25,6 +25,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextRestart,
+  type OrchestrationV2ContextTransfer,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
@@ -2346,18 +2347,25 @@ export const layer: Layer.Layer<
       );
       // A context transition commits this thread's summary with the error status before opening the
       // replacement. The abandoned session already holds that history, so it must not be resumed.
-      // Dispatch can also summarize a thread to itself (returning with a merge-back pending), but it
-      // lists its handoffs on the provider thread. An abandonment never does.
+      // The summary's transfer stays open until a replacement starts. Dispatch, which can also
+      // summarize a thread to itself, consumes its own at once.
+      const waitingTransferIds = new Set(handoffs.map((handoff) => handoff.transferId));
+      const openReplacementTransfers = projection.contextTransfers.filter(
+        (transfer) =>
+          transfer.type === "provider_handoff" &&
+          transfer.status === "resolved_portable" &&
+          waitingTransferIds.has(transfer.id),
+      );
       const abandonmentHandoff =
         providerThread.status === "error"
-          ? handoffs.find(
+          ? handoffs.findLast(
               (handoff) =>
                 handoff.strategy === "full_thread_summary" &&
                 handoff.delivery === undefined &&
                 handoff.toProviderThreadId === providerThread.id &&
                 handoff.fromProviderThreadIds.length === 1 &&
                 handoff.fromProviderThreadIds[0] === providerThread.id &&
-                !providerThread.handoffIds.includes(handoff.id),
+                openReplacementTransfers.some((transfer) => transfer.id === handoff.transferId),
             )
           : undefined;
       // A retried run reuses the summary it committed, so its history is built and sent once.
@@ -2399,10 +2407,16 @@ export const layer: Layer.Layer<
             };
       let recordForkMemory: Effect.Effect<void> = Effect.void;
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
+      let recoveryTransfer: OrchestrationV2ContextTransfer | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
       const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
         if (rewoundHandoff !== undefined)
-          return { handoff: rewoundHandoff, turnItem: undefined, events: [] };
+          return {
+            handoff: rewoundHandoff,
+            turnItem: undefined,
+            transfer: undefined,
+            events: [],
+          };
         const { handoff, transferId, createdAt } = yield* recoveryHandoff;
         const previousRun = projection.runs.findLast(
           (candidate) =>
@@ -2452,6 +2466,24 @@ export const layer: Layer.Layer<
                 strategy: handoff.strategy,
                 summary: handoff.summaryText,
               };
+        const transfer: OrchestrationV2ContextTransfer = {
+          id: transferId,
+          type: "provider_handoff",
+          sourceThreadId: projection.thread.id,
+          targetThreadId: projection.thread.id,
+          sourcePoint: { threadId: projection.thread.id },
+          basePoint: null,
+          sourceProviderInstanceId: providerThread.providerInstanceId,
+          targetProviderInstanceId: run.providerInstanceId,
+          targetRunId: run.id,
+          status: "resolved_portable",
+          resolution: { strategy: "portable_context", contextHandoffId: handoff.id },
+          createdBy: "system",
+          error: null,
+          createdAt,
+          updatedAt: createdAt,
+          consumedAt: null,
+        };
         const events: Array<OrchestrationV2DomainEvent> = [
           {
             id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
@@ -2469,24 +2501,7 @@ export const layer: Layer.Layer<
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: createdAt,
-            payload: {
-              id: transferId,
-              type: "provider_handoff",
-              sourceThreadId: projection.thread.id,
-              targetThreadId: projection.thread.id,
-              sourcePoint: { threadId: projection.thread.id },
-              basePoint: null,
-              sourceProviderInstanceId: providerThread.providerInstanceId,
-              targetProviderInstanceId: run.providerInstanceId,
-              targetRunId: run.id,
-              status: "resolved_portable",
-              resolution: { strategy: "portable_context", contextHandoffId: handoff.id },
-              createdBy: "system",
-              error: null,
-              createdAt,
-              updatedAt: createdAt,
-              consumedAt: null,
-            },
+            payload: transfer,
           },
           ...(contextRestart === undefined
             ? []
@@ -2531,7 +2546,7 @@ export const layer: Layer.Layer<
                 },
               ]),
         ];
-        return { handoff, turnItem: handoffTurnItem, events };
+        return { handoff, turnItem: handoffTurnItem, transfer, events };
       });
       // A fresh session would orphan background work still running on the native thread.
       const hasPendingWork = (thread: OrchestrationV2ProviderThread) =>
@@ -2979,6 +2994,7 @@ export const layer: Layer.Layer<
           const {
             handoff,
             turnItem: handoffTurnItem,
+            transfer,
             events: recoveryEventList,
           } = yield* recoveryRecords();
           const recoveryWrite = yield* eventSink.writeIfRunCurrent({
@@ -2992,6 +3008,7 @@ export const layer: Layer.Layer<
           effectiveHandoffs = withRecoveryHandoff(handoff);
           resumeFellBack = true;
           recoveryTurnItem = handoffTurnItem;
+          recoveryTransfer = transfer;
           return resumed.success;
         }
         if (resumed._tag === "Success") {
@@ -3252,6 +3269,7 @@ export const layer: Layer.Layer<
         const {
           handoff,
           turnItem: handoffTurnItem,
+          transfer,
           events: recoveryEventList,
         } = transitionRecords ?? (yield* recoveryRecords());
         if (transitionRecords === undefined) {
@@ -3267,6 +3285,7 @@ export const layer: Layer.Layer<
         effectiveHandoffs = withRecoveryHandoff(handoff);
         resumeFellBack = true;
         recoveryTurnItem = handoffTurnItem;
+        recoveryTransfer = transfer;
         return replacement;
       });
       const loadedProviderThread = yield* loadProviderThread;
@@ -3378,6 +3397,31 @@ export const layer: Layer.Layer<
         status: "running",
         startedAt: now,
       };
+      // Committed with the new native id, so a later start knows a replacement took over. It also
+      // holds the history of any earlier replacement that never opened.
+      const startedTransfer = recoveryTransfer;
+      const consumedTransferEvents =
+        startedTransfer === undefined
+          ? []
+          : yield* Effect.forEach(
+              [
+                startedTransfer,
+                ...openReplacementTransfers.filter(({ id }) => id !== startedTransfer.id),
+              ],
+              (transfer) =>
+                Effect.map(
+                  idAllocator.allocate.event({ threadId: projection.thread.id }),
+                  (id): OrchestrationV2DomainEvent => ({
+                    id,
+                    type: "context-transfer.updated",
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: now,
+                    payload: { ...transfer, status: "consumed", updatedAt: now, consumedAt: now },
+                  }),
+                ),
+            );
       const events: Array<OrchestrationV2DomainEvent> = [
         {
           id: yield* idAllocator.allocate.event({
@@ -3428,6 +3472,7 @@ export const layer: Layer.Layer<
                 },
               },
             ]),
+        ...consumedTransferEvents,
         // Shown only once the replacement session commits with the running transition.
         ...(recoveryTurnItem === undefined
           ? []

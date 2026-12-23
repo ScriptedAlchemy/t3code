@@ -5701,3 +5701,32 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
     ),
   );
 });
+
+effectIt.effect("a started replacement closes every summary that was waiting for one", () =>
+  Effect.gen(function* () {
+    const harness = transitionHarness(false, { ensureThreadFailure: "initialize timed out" });
+    canonicalRecoveryHistory(harness);
+    const abandoned = yield* abandonWithoutReplacement(harness);
+    expect(abandoned.contextTransfers.map(({ status }) => status)).toEqual(["resolved_portable"]);
+    // A new message replaces the session, so this run stores a summary of its own.
+    const abandoningRunId = RunId.make("previous-failed-run");
+    harness.setProjection({
+      ...abandoned,
+      runs: abandoned.runs.map((source) =>
+        source.id === abandoningRunId ? { ...source, status: "failed" as const } : source,
+      ),
+      contextHandoffs: abandoned.contextHandoffs.map((handoff) => ({
+        ...handoff,
+        targetRunId: abandoningRunId,
+      })),
+    });
+
+    yield* harness.start;
+    const { providerThread } = harness.startRootRun.mock.calls[0]![0];
+    expect(providerThread.nativeThreadRef?.nativeId).toBe("replacement-native");
+    expect(harness.projection().contextTransfers.map(({ status }) => status)).toEqual([
+      "consumed",
+      "consumed",
+    ]);
+  }),
+);
