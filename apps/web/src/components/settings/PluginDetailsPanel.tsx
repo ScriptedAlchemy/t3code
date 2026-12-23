@@ -6,6 +6,10 @@ import {
   isProviderPreparationLocked,
 } from "@t3tools/client-runtime/provider-plugins";
 import {
+  supportsPluginGeneration,
+  usesPluginGeneration,
+} from "@t3tools/client-runtime/pluginGeneration";
+import {
   readProviderPreparationSelection,
   type EnvironmentId,
   type PluginCatalog,
@@ -43,6 +47,7 @@ import { Switch } from "../ui/switch";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { PeekabooAccessSettings, type PeekabooPluginState } from "./PeekabooAccessSettings";
+import { PluginModelUse } from "./PluginGenerationSettings";
 import {
   OfficialBadge,
   PluginIcon,
@@ -51,6 +56,7 @@ import {
   PluginStateBadge,
 } from "./PluginNotices";
 import { PluginSettingsForm } from "./PluginSettingsForm";
+import { PluginToolApprovals } from "./PluginToolApprovals";
 import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
 import {
   findCatalogPlugin,
@@ -422,8 +428,12 @@ function InstalledPluginOptions(
   );
   const { enabled } = plugin.installed;
   const editors = plugin.composerEditors ?? [];
+  const { serverConfig, environmentId } = environment;
+  const usesModels =
+    supportsPluginGeneration(serverConfig) && usesPluginGeneration(serverConfig, plugin.pluginId);
   const hasOptions =
     pages.length > 0 ||
+    usesModels ||
     plugin.hasSettings ||
     editors.length > 0 ||
     plugin.pluginId === PEEKABOO_PLUGIN_ID;
@@ -488,6 +498,12 @@ function InstalledPluginOptions(
         />
       ) : null}
       <PluginOptions {...props} peekabooPlugin={enabled ? "enabled" : "disabled"} />
+      {usesModels ? (
+        <PluginModelUse pluginId={plugin.pluginId} environmentId={environmentId} />
+      ) : null}
+      {plugin.kind === "feature" ? (
+        <PluginToolApprovals pluginId={plugin.pluginId} environmentId={environmentId} />
+      ) : null}
       {plugin.kind === "feature" && pages.length === 0 && (!enabled || catalog.restartRequired) ? (
         <p className="px-3 text-sm text-muted-foreground sm:px-4">
           {enabled ? (

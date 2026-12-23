@@ -32,7 +32,12 @@ ones you haven't installed, and the options of installed ones.
   plugin saved are kept, but T3 Code forgets what you allowed an app plugin to do. You decide again
   if you reinstall it.
 - **Needs attention** lists app plugins that did not start, or that started after this page loaded.
-  Select **Try again** or **Reload** if the plugin offers it. Otherwise follow the message beside it.
+  Some need setup on the machine that runs T3 Code. Select **Website** to see what a plugin needs,
+  then restart T3 Code. Select **Try again** or **Reload** if the plugin offers it.
+- **Model use** appears if a plugin can call a model in the background. Turn that on or off, or set a
+  daily limit.
+- **Always allowed tools** lists the plugin's tools that agents use without asking you. Select
+  **Revoke** to be asked again.
 - **Update** switches to the version the source offers. Check the version shown beside yours
   first, because a source can offer an older release. Updates never install by themselves, and a
   disabled plugin stays disabled.

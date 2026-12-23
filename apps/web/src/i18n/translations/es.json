@@ -29182,7 +29182,6 @@
   "73c2ae7a56f0cb77": "Complementos de funciones",
   "a4969565290fdef2": "Aún se está iniciando. Estará disponible aquí cuando esté listo.",
   "78945b092c503d2d": "Esperando a otro plugin del que depende.",
-  "9dddf2448abea6b7": "No se inició. El registro del servidor muestra qué paso falló.",
   "8629b6a1f81cbaa5": "No se inició. Reinicia T3 Code para volver a intentarlo.",
   "35f731166a75fa9f": "Cambió mientras se iniciaba. Reinicia T3 Code para aplicar el cambio.",
   "02219ce936e20269": "Listo. Recarga para usarlo aquí.",
@@ -42200,5 +42199,14 @@
     ". Si tiene opciones, se configuran en esta página."
   ],
   "97f2e1a8a95c7c51": "Reinicia este entorno para usar el plugin Peekaboo.",
-  "bc74a5a861b9f496": "Al desactivar Peekaboo también se desactivó su acceso. Después de activar el plugin y reiniciar, vuelve a activar el acceso."
+  "bc74a5a861b9f496": "Al desactivar Peekaboo también se desactivó su acceso. Después de activar el plugin y reiniciar, vuelve a activar el acceso.",
+  "345dd7e8462fbf7a": "No se inició. Si necesita configuración en este entorno, complétala y reinicia T3 Code. El registro del servidor muestra qué paso falló.",
+  "1b94344a40d3b431": "Este entorno no puede ejecutarlo. El registro del servidor indica el motivo.",
+  "399045ffedf327fd": "Uso de modelos",
+  "1528be0563b08f97": "Las ejecuciones de agentes que inicia en hilos no se limitan ni se cuentan aquí.",
+  "1cebc07daa63a1ba": "Llamadas a modelos en segundo plano",
+  "d8aa7e66e97ef5d5": "En pausa para todos los plugins.",
+  "4470088f510e74ee": "Límites para todos los plugins",
+  "ee1f3ff02fb64ddf": "Herramientas siempre permitidas",
+  "9dd7bb18a26da4c2": "Los agentes usan estas herramientas sin preguntarte."
 }

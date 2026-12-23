@@ -29174,7 +29174,6 @@
   "73c2ae7a56f0cb77": "Funktionserweiterungen",
   "a4969565290fdef2": "Startet noch. Es ist hier verfügbar, sobald es bereit ist.",
   "78945b092c503d2d": "Wartet auf ein anderes Plugin, das es benötigt.",
-  "9dddf2448abea6b7": "Nicht gestartet. Das Serverprotokoll zeigt, welcher Schritt fehlgeschlagen ist.",
   "8629b6a1f81cbaa5": "Nicht gestartet. Starte T3 Code neu, um es erneut zu versuchen.",
   "35f731166a75fa9f": "Während des Starts geändert. Starte T3 Code neu, um die Änderung zu übernehmen.",
   "02219ce936e20269": "Bereit. Lade neu, um es hier zu verwenden.",
@@ -42162,5 +42161,14 @@
     " neu gestartet hast. Falls es Optionen hat, legst du sie auf dieser Seite fest."
   ],
   "97f2e1a8a95c7c51": "Starte diese Umgebung neu, um das Peekaboo-Plugin zu verwenden.",
-  "bc74a5a861b9f496": "Mit dem Deaktivieren von Peekaboo wurde auch der Zugriff ausgeschaltet. Schalte ihn wieder ein, nachdem du das Plugin aktiviert und neu gestartet hast."
+  "bc74a5a861b9f496": "Mit dem Deaktivieren von Peekaboo wurde auch der Zugriff ausgeschaltet. Schalte ihn wieder ein, nachdem du das Plugin aktiviert und neu gestartet hast.",
+  "345dd7e8462fbf7a": "Nicht gestartet. Falls es in dieser Umgebung eingerichtet werden muss, schließe das ab und starte T3 Code neu. Das Serverprotokoll zeigt, welcher Schritt fehlgeschlagen ist.",
+  "1b94344a40d3b431": "Diese Umgebung kann es nicht ausführen. Der Grund steht im Serverprotokoll.",
+  "399045ffedf327fd": "Modellnutzung",
+  "1528be0563b08f97": "Agentenläufe, die es in Threads startet, werden hier weder begrenzt noch gezählt.",
+  "1cebc07daa63a1ba": "Modellaufrufe im Hintergrund",
+  "d8aa7e66e97ef5d5": "Für alle Plugins pausiert.",
+  "4470088f510e74ee": "Limits für alle Plugins",
+  "ee1f3ff02fb64ddf": "Immer erlaubte Tools",
+  "9dd7bb18a26da4c2": "Agenten verwenden diese Tools, ohne dich zu fragen."
 }

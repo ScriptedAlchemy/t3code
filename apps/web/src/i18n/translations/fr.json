@@ -28971,7 +28971,6 @@
   "73c2ae7a56f0cb77": "Modules complémentaires",
   "a4969565290fdef2": "Démarrage toujours en cours. L’extension sera disponible ici dès qu’elle sera prête.",
   "78945b092c503d2d": "En attente d’une autre extension dont elle dépend.",
-  "9dddf2448abea6b7": "N’a pas démarré. Le journal du serveur indique l’étape qui a échoué.",
   "8629b6a1f81cbaa5": "N’a pas démarré. Redémarrez T3 Code pour réessayer.",
   "35f731166a75fa9f": "L’extension a été modifiée pendant son démarrage. Redémarrez T3 Code pour appliquer la modification.",
   "02219ce936e20269": "Prêt. Rechargez pour l’utiliser ici.",
@@ -41979,5 +41978,14 @@
     ". S’il a des options, vous les réglez sur cette page."
   ],
   "97f2e1a8a95c7c51": "Redémarrez cet environnement pour utiliser le plugin Peekaboo.",
-  "bc74a5a861b9f496": "La désactivation de Peekaboo a aussi désactivé son accès. Après avoir activé le plugin et redémarré, réactivez l’accès."
+  "bc74a5a861b9f496": "La désactivation de Peekaboo a aussi désactivé son accès. Après avoir activé le plugin et redémarré, réactivez l’accès.",
+  "345dd7e8462fbf7a": "N’a pas démarré. Si une configuration est nécessaire dans cet environnement, terminez-la puis redémarrez T3 Code. Le journal du serveur indique l’étape qui a échoué.",
+  "1b94344a40d3b431": "Cet environnement ne peut pas l’exécuter. Le journal du serveur indique pourquoi.",
+  "399045ffedf327fd": "Utilisation des modèles",
+  "1528be0563b08f97": "Les exécutions d’agents qu’elle lance dans des fils ne sont ni limitées ni comptées ici.",
+  "1cebc07daa63a1ba": "Appels de modèles en arrière-plan",
+  "d8aa7e66e97ef5d5": "Suspendu pour toutes les extensions.",
+  "4470088f510e74ee": "Limites pour toutes les extensions",
+  "ee1f3ff02fb64ddf": "Outils toujours autorisés",
+  "9dd7bb18a26da4c2": "Les agents utilisent ces outils sans vous demander."
 }

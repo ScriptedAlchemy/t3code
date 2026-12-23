@@ -29121,7 +29121,6 @@
   "73c2ae7a56f0cb77": "Funktionstillägg",
   "a4969565290fdef2": "Startar fortfarande. Det blir tillgängligt här när det är klart.",
   "78945b092c503d2d": "Väntar på ett annat insticksprogram som det är beroende av.",
-  "9dddf2448abea6b7": "Startade inte. Serverloggen visar vilket steg som misslyckades.",
   "8629b6a1f81cbaa5": "Startade inte. Starta om T3 Code för att försöka igen.",
   "35f731166a75fa9f": "Ändrades under starten. Starta om T3 Code för att tillämpa ändringen.",
   "02219ce936e20269": "Klart. Ladda om för att använda det här.",
@@ -42106,5 +42105,14 @@
     ". Om det har alternativ ställer du in dem på den här sidan."
   ],
   "97f2e1a8a95c7c51": "Starta om den här miljön för att använda Peekaboo-pluginet.",
-  "bc74a5a861b9f496": "När Peekaboo inaktiverades stängdes även dess åtkomst av. Slå på åtkomsten igen när du har aktiverat pluginet och startat om."
+  "bc74a5a861b9f496": "När Peekaboo inaktiverades stängdes även dess åtkomst av. Slå på åtkomsten igen när du har aktiverat pluginet och startat om.",
+  "345dd7e8462fbf7a": "Startade inte. Om det behöver konfigureras i den här miljön gör du klart det och startar om T3 Code. Serverloggen visar vilket steg som misslyckades.",
+  "1b94344a40d3b431": "Den här miljön kan inte köra det. Serverloggen visar varför.",
+  "399045ffedf327fd": "Modellanvändning",
+  "1528be0563b08f97": "Agentkörningar som det startar i trådar begränsas eller räknas inte här.",
+  "1cebc07daa63a1ba": "Modellanrop i bakgrunden",
+  "d8aa7e66e97ef5d5": "Pausat för alla insticksprogram.",
+  "4470088f510e74ee": "Gränser för alla insticksprogram",
+  "ee1f3ff02fb64ddf": "Alltid tillåtna verktyg",
+  "9dd7bb18a26da4c2": "Agenter använder de här verktygen utan att fråga dig."
 }
