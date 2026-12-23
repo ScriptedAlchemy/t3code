@@ -117,11 +117,13 @@ import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
+import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import { createPreparedProviderInputs } from "./plugins/providerPreparation.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -607,6 +609,68 @@ it.effect("reports a rejected settings file as it changes, with its path only to
     yield* settings.updateSettings({ defaultAutoPull: true });
     assert.deepEqual(yield* nextIssues(reader), []);
     assert.deepEqual(yield* nextIssues(writer), []);
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect("a saved plugin option reaches connected clients without a reload", () =>
+  Effect.gen(function* () {
+    const choices: Array<{ id: string; label: string }> = [];
+    const onChange = new Set<() => void>();
+    const unused = () => Effect.die("unused");
+    const catalog = Layer.succeed(ProviderDriverCatalog.ProviderDriverCatalog, {
+      drivers: [],
+      usageDrivers: [],
+      providerPlugins: [
+        {
+          pluginId: "example/route",
+          releaseId: "1",
+          hostApiVersion: "1",
+          driverKinds: [],
+          available: true,
+          preparationPresets: [{ driverKinds: [ProviderDriverKind.make("codex")], choices }],
+        },
+      ],
+      preparedInputs: createPreparedProviderInputs(
+        new Map([
+          [
+            "example/route",
+            {
+              choices,
+              onChange,
+              read: () => ({ pluginId: "example/route", fields: [], values: {}, lists: {} }),
+              change: unused,
+              resolve: unused,
+              hold: unused,
+            },
+          ],
+        ]),
+      ),
+    });
+    const scopes = [AuthOrchestrationReadScope];
+    const client = yield* RpcTest.makeClient(pickWsRpcs([WS_METHODS.subscribeServerConfig])).pipe(
+      Effect.provide(
+        makeServerConfigRpcLayer("plugin-options", scopes).pipe(
+          Layer.provide(Layer.merge(layerServerConfigRpcServices("plugin-options"), catalog)),
+          Layer.merge(RpcAuthorization.layer(scopes)),
+        ),
+      ),
+    );
+    const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
+    yield* client[WS_METHODS.subscribeServerConfig]({}).pipe(
+      Stream.runForEach((event) => Queue.offer(events, event)),
+      Effect.forkScoped,
+    );
+    const nextChoices = Effect.gen(function* () {
+      const event = yield* Queue.take(events);
+      return event.type === "snapshot"
+        ? event.config.providerPlugins?.[0]?.preparationPresets?.[0]?.choices
+        : event.type;
+    });
+    assert.deepEqual(yield* nextChoices, []);
+
+    choices.push({ id: "home", label: "Home" });
+    for (const notify of onChange) notify();
+    assert.deepEqual(yield* nextChoices, [{ id: "home", label: "Home" }]);
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
