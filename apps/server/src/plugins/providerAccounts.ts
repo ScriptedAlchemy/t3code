@@ -19,7 +19,6 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
-import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import type { ExpectedRelease } from "./pluginDistribution.ts";
 
 export interface AccountRequest {
@@ -80,7 +79,13 @@ const add = (allowed: ReadonlyArray<AllowedSource>, grants: ReadonlyArray<Allowe
     return [...all.filter((item) => !same(item)), { ...grant, driverKinds: [...kinds] }];
   }, allowed);
 
-const isBuiltIn = (kind: string) => BUILT_IN_DRIVERS.some(({ driverKind }) => driverKind === kind);
+// The drivers import much of the server, which reads this decision while it is still loading.
+const builtInKinds = Effect.promise(() => import("../provider/builtInDrivers.ts")).pipe(
+  Effect.map(
+    ({ BUILT_IN_DRIVERS }): ReadonlySet<string> =>
+      new Set(BUILT_IN_DRIVERS.map(({ driverKind }) => driverKind)),
+  ),
+);
 
 /** A source that was replaced before it had an account. It is known, but allowed nothing. */
 const formerSource = (key: string) => "former:" + key;
@@ -94,6 +99,7 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
 ) {
   const sources = yield* readProviderSources(stateDir, selection, expected);
   const instances = yield* readProviderAccounts(stateDir);
+  const builtIn = yield* builtInKinds;
   const requests: Array<AccountRequest> = [];
   const grants: Array<AllowedSource> = [];
   for (const { enabled, release } of selection.plugins) {
@@ -112,7 +118,7 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
       // Another source may have used a sign-in that is kept outside T3 Code.
       (current !== undefined || own.every((item) => item.source === formerSource(source.key))) &&
       !source.uncertain &&
-      !missing.some((kind) => isBuiltIn(kind));
+      !missing.some((kind) => builtIn.has(kind));
     if (nothingToProtect) {
       grants.push({ pluginId, source: source.key, driverKinds: missing });
     } else {
@@ -139,7 +145,7 @@ const describeSource = ({ origin, publisher, registry, url }: ProviderSource) =>
 
 /** Shown on each held account. */
 export const heldAccountReason = ({ title, source }: AccountRequest) =>
-  `${plain(title)} now comes from ${describeSource(source)}. T3 Code keeps this account from it until you allow it under Settings > Providers > Plugins.`;
+  `Needs your permission under Settings > Providers > Plugins. ${plain(title)} now comes from ${describeSource(source)}, so T3 Code keeps this account from it until you allow it.`;
 
 /** The plugins T3 must not load. Runs once per start, before any plugin code. */
 export const holdUnapprovedProviders = Effect.fn("ProviderAccounts.holdUnapproved")(function* (
