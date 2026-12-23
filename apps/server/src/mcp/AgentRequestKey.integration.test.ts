@@ -590,6 +590,26 @@ describe("an agent's request key", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect("a launch retry with a renamed parent replays and a changed parent id is refused", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup();
+      const launch = (delegatedFrom: Record<string, unknown>) =>
+        call("t3_thread_launch", { delegatedFrom });
+      const parent = {
+        environmentId: EnvironmentId.make("environment-laptop"),
+        threadId: ThreadId.make("thread:parent"),
+        title: "Before",
+      };
+      const first = yield* launch(parent);
+      accepted(first);
+      const renamed = yield* launch({ ...parent, title: "After" });
+      replayed(renamed);
+      assert.equal(renamed.value.threadId, first.value.threadId);
+      const moved = yield* launch({ ...parent, threadId: ThreadId.make("thread:other") });
+      refused(moved, different);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("a replay does not rename the thread again", () =>
     Effect.gen(function* () {
       const { call, uiRename, state } = yield* setup();
