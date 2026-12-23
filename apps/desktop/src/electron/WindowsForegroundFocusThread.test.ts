@@ -1,10 +1,10 @@
-import { assert, beforeEach, it } from "@effect/vitest";
+import { assert, beforeEach, it } from "effect-rstest";
 import * as NodeEvents from "node:events";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-const workerConstructorMock = vi.hoisted(() => vi.fn());
+const workerConstructorMock = rs.hoisted(() => rs.fn());
 
-vi.mock("node:worker_threads", () => ({
+rs.mock("node:worker_threads", () => ({
   Worker: function Worker(...args: ReadonlyArray<unknown>) {
     return workerConstructorMock(...args);
   },
@@ -14,9 +14,9 @@ import { startWindowsForegroundFocusThread } from "./WindowsForegroundFocusThrea
 
 const makeWorker = () =>
   Object.assign(new NodeEvents.EventEmitter(), {
-    postMessage: vi.fn(),
-    terminate: vi.fn(async () => 0),
-    unref: vi.fn(),
+    postMessage: rs.fn(),
+    terminate: rs.fn(async () => 0),
+    unref: rs.fn(),
   });
 
 let worker = makeWorker();

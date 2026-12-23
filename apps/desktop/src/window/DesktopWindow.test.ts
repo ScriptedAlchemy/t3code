@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import { DesktopSnapShotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -10,24 +10,24 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Electron from "electron";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-vi.mock("electron", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("electron")>()),
+rs.mock("electron", () => ({
+  ...actualElectron,
   session: {
-    fromPartition: vi.fn(() => ({
-      getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
-      setPermissionRequestHandler: vi.fn(),
-      setUserAgent: vi.fn(),
+    fromPartition: rs.fn(() => ({
+      getUserAgent: rs.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
+      setPermissionRequestHandler: rs.fn(),
+      setUserAgent: rs.fn(),
     })),
   },
   screen: {
-    getAllDisplays: vi.fn(() => [
+    getAllDisplays: rs.fn(() => [
       {
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
       },
     ]),
-    getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
+    getDisplayMatching: rs.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
   },
 }));
 
@@ -54,6 +54,7 @@ import {
 } from "../preview/GuestProtocol.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
+import * as actualElectron from "electron" with { rstest: "importActual" };
 
 const environmentInput = {
   dirname: "/repo/apps/desktop/dist-electron",
@@ -74,73 +75,73 @@ function makeFakeBrowserWindow() {
   const webContents = {
     id: 1,
     session: {
-      setPermissionRequestHandler: vi.fn(),
+      setPermissionRequestHandler: rs.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
-      getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
-      setSpellCheckerLanguages: vi.fn(),
+      getSpellCheckerLanguages: rs.fn(() => ["en-US"]),
+      setSpellCheckerLanguages: rs.fn(),
       webRequest: {
-        onBeforeSendHeaders: vi.fn(),
+        onBeforeSendHeaders: rs.fn(),
       },
     },
-    copyImageAt: vi.fn(),
-    focus: vi.fn(),
-    isDestroyed: vi.fn(() => false),
-    getURL: vi.fn(() => "t3code-dev://app/"),
-    getZoomLevel: vi.fn(() => zoomLevel),
-    getZoomFactor: vi.fn(() => 1.2 ** zoomLevel),
-    setZoomLevel: vi.fn((level: number) => {
+    copyImageAt: rs.fn(),
+    focus: rs.fn(),
+    isDestroyed: rs.fn(() => false),
+    getURL: rs.fn(() => "t3code-dev://app/"),
+    getZoomLevel: rs.fn(() => zoomLevel),
+    getZoomFactor: rs.fn(() => 1.2 ** zoomLevel),
+    setZoomLevel: rs.fn((level: number) => {
       zoomLevel = level;
     }),
-    isLoadingMainFrame: vi.fn(() => false),
+    isLoadingMainFrame: rs.fn(() => false),
     navigationHistory: {
-      canGoBack: vi.fn(() => true),
-      canGoForward: vi.fn(() => true),
-      goBack: vi.fn(),
-      goForward: vi.fn(),
+      canGoBack: rs.fn(() => true),
+      canGoForward: rs.fn(() => true),
+      goBack: rs.fn(),
+      goForward: rs.fn(),
     },
-    on: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
+    on: rs.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
       webContentsListeners.set(eventName, listener);
     }),
-    once: vi.fn<(eventName: string, listener: (...args: readonly unknown[]) => void) => void>(),
-    openDevTools: vi.fn(),
-    reload: vi.fn(),
-    reloadIgnoringCache: vi.fn(),
-    replaceMisspelling: vi.fn(),
-    send: vi.fn(),
-    setBackgroundThrottling: vi.fn(),
-    setIgnoreMenuShortcuts: vi.fn(),
-    setWindowOpenHandler: vi.fn(),
-    toggleDevTools: vi.fn(),
+    once: rs.fn<(eventName: string, listener: (...args: readonly unknown[]) => void) => void>(),
+    openDevTools: rs.fn(),
+    reload: rs.fn(),
+    reloadIgnoringCache: rs.fn(),
+    replaceMisspelling: rs.fn(),
+    send: rs.fn(),
+    setBackgroundThrottling: rs.fn(),
+    setIgnoreMenuShortcuts: rs.fn(),
+    setWindowOpenHandler: rs.fn(),
+    toggleDevTools: rs.fn(),
   };
 
   const window = {
-    close: vi.fn(),
-    focus: vi.fn(),
-    getBackgroundColor: vi.fn(() => "#000000"),
-    getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
-    getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
-    isDestroyed: vi.fn(() => false),
-    isFullScreen: vi.fn(() => false),
-    isMaximized: vi.fn(() => false),
-    isMinimized: vi.fn(() => false),
-    isVisible: vi.fn(() => true),
-    loadURL: vi.fn<(url: string) => Promise<void>>(() => Promise.resolve()),
-    maximize: vi.fn(),
-    on: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
+    close: rs.fn(),
+    focus: rs.fn(),
+    getBackgroundColor: rs.fn(() => "#000000"),
+    getBounds: rs.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    getNormalBounds: rs.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    isDestroyed: rs.fn(() => false),
+    isFullScreen: rs.fn(() => false),
+    isMaximized: rs.fn(() => false),
+    isMinimized: rs.fn(() => false),
+    isVisible: rs.fn(() => true),
+    loadURL: rs.fn<(url: string) => Promise<void>>(() => Promise.resolve()),
+    maximize: rs.fn(),
+    on: rs.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
       windowListeners.set(eventName, listener);
     }),
-    once: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
+    once: rs.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
       windowListeners.set(eventName, listener);
     }),
-    restore: vi.fn(),
-    setBackgroundColor: vi.fn(),
-    setAutoHideCursor: vi.fn(),
-    setFullScreen: vi.fn(),
-    setOpacity: vi.fn(),
-    setTitle: vi.fn(),
-    setTitleBarOverlay: vi.fn(),
-    setWindowButtonPosition: vi.fn(),
-    show: vi.fn(),
+    restore: rs.fn(),
+    setBackgroundColor: rs.fn(),
+    setAutoHideCursor: rs.fn(),
+    setFullScreen: rs.fn(),
+    setOpacity: rs.fn(),
+    setTitle: rs.fn(),
+    setTitleBarOverlay: rs.fn(),
+    setWindowButtonPosition: rs.fn(),
+    show: rs.fn(),
     webContents,
   };
 
@@ -488,7 +489,7 @@ describe("DesktopWindow", () => {
         const fake = makeFakeBrowserWindow();
         const createCount = yield* Ref.make(0);
         const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        const reveal = vi.fn();
+        const reveal = rs.fn();
         const painted = Promise.withResolvers<void>();
         yield* Effect.gen(function* () {
           const windows = yield* DesktopWindow.DesktopWindow;
@@ -721,7 +722,7 @@ describe("DesktopWindow", () => {
       Effect.gen(function* () {
         const displayOne = { x: 0, y: 0, width: 1920, height: 1080 };
         const displayTwo = { x: 1920, y: 0, width, height };
-        const getAllDisplays = vi.mocked(Electron.screen.getAllDisplays);
+        const getAllDisplays = rs.mocked(Electron.screen.getAllDisplays);
         getAllDisplays.mockReturnValue([
           { bounds: displayOne, workArea: displayOne },
           { bounds: displayTwo, workArea: displayTwo },
@@ -876,7 +877,7 @@ describe("DesktopWindow", () => {
           ["t3code-dev://other/", true],
           ["t3code://app/", true],
         ] as const) {
-          const preventDefault = vi.fn();
+          const preventDefault = rs.fn();
           willNavigate({ preventDefault }, url);
           assert.equal(preventDefault.mock.calls.length, expectedPrevented ? 1 : 0, url);
         }
@@ -914,7 +915,7 @@ describe("DesktopWindow", () => {
         const desktopWindow = yield* DesktopWindow.DesktopWindow;
         yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
 
-        const openHandler = vi.mocked(fakeWindow.window.webContents.setWindowOpenHandler).mock
+        const openHandler = rs.mocked(fakeWindow.window.webContents.setWindowOpenHandler).mock
           .lastCall?.[0];
         if (!openHandler) {
           return yield* Effect.die("window open handler was not registered");
@@ -956,14 +957,14 @@ describe("DesktopWindow", () => {
         );
         assert.deepEqual(openHandler(popout), { action: "deny" });
 
-        const answerPermission = vi.mocked(
+        const answerPermission = rs.mocked(
           fakeWindow.window.webContents.session.setPermissionRequestHandler,
         ).mock.lastCall?.[0];
         if (!answerPermission) {
           return yield* Effect.die("permission request handler was not registered");
         }
         const answers = (["openExternal", "media"] as const).map((permission) => {
-          const callback = vi.fn();
+          const callback = rs.fn();
           answerPermission(fakeWindow.window.webContents, permission, callback, {
             isMainFrame: false,
             requestingUrl: "http://127.0.0.1:3773/api/assets/token/page.html",

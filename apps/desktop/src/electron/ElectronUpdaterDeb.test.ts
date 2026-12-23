@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A synchronous fs watcher proves the main thread stays free.
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,11 +8,11 @@ import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { autoUpdater, DebUpdater } from "electron-updater";
 import * as NodeFS from "node:fs";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 // electron-updater requires Electron natively and picks its autoUpdater class from
 // resources/package-type the first time the singleton is read.
-const electronApp = vi.hoisted(() => {
+const electronApp = rs.hoisted(() => {
   const NodeModule = process.getBuiltinModule("node:module");
   const NodeEvents = process.getBuiltinModule("node:events");
   const NodeHoistedFS = process.getBuiltinModule("node:fs");
@@ -77,8 +77,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           yield* fileSystem.chmod(path.join(bin, name), 0o755);
         }
         yield* Effect.acquireRelease(
-          Effect.sync(() => vi.stubEnv("PATH", `${bin}:${inheritedPath}`)),
-          () => Effect.sync(() => vi.unstubAllEnvs()),
+          Effect.sync(() => rs.stubEnv("PATH", `${bin}:${inheritedPath}`)),
+          () => Effect.sync(() => rs.unstubAllEnvs()),
         );
 
         assert.instanceOf(autoUpdater, DebUpdater);

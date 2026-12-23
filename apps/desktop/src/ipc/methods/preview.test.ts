@@ -1,4 +1,4 @@
-import { it as effectIt } from "@effect/vitest";
+import { it as effectIt } from "effect-rstest";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
@@ -6,28 +6,28 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import * as PreviewManager from "../../preview/Manager.ts";
 import * as PreviewIpc from "./preview.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 
-const { fromPartition } = vi.hoisted(() => ({
-  fromPartition: vi.fn(() => {
+const { fromPartition } = rs.hoisted(() => ({
+  fromPartition: rs.fn(() => {
     throw new Error("Session can only be received when app is ready");
   }),
 }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   BrowserWindow: {
-    getAllWindows: vi.fn(() => []),
+    getAllWindows: rs.fn(() => []),
   },
   session: {
     fromPartition,
   },
   webContents: {
-    fromId: vi.fn(() => null),
+    fromId: rs.fn(() => null),
   },
 }));
 
@@ -43,12 +43,12 @@ describe("preview IPC methods", () => {
         let listener: DesktopIpc.DesktopIpcHandleListener | undefined;
         const ipc = DesktopIpc.make(
           {
-            removeHandler: vi.fn(),
+            removeHandler: rs.fn(),
             handle: (_channel, registered) => {
               listener = registered;
             },
-            removeAllListeners: vi.fn(),
-            on: vi.fn(),
+            removeAllListeners: rs.fn(),
+            on: rs.fn(),
           },
           () => Effect.succeed(true),
         );

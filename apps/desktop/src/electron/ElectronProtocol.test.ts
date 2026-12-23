@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Act as the Rsbuild middleware with a real ML-DSA key.
 import * as NodeCrypto from "node:crypto";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import {
@@ -14,15 +14,15 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
-const { handleMock, netFetchMock, unhandleMock } = vi.hoisted(() => ({
-  handleMock: vi.fn(),
-  netFetchMock: vi.fn(),
-  unhandleMock: vi.fn(),
+const { handleMock, netFetchMock, unhandleMock } = rs.hoisted(() => ({
+  handleMock: rs.fn(),
+  netFetchMock: rs.fn(),
+  unhandleMock: rs.fn(),
 }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   net: { fetch: netFetchMock },
   protocol: { handle: handleMock, unhandle: unhandleMock },
 }));

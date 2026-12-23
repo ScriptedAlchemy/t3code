@@ -1,10 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Isolated child-process streams; no desktop session is touched.
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 
-const spawn = vi.hoisted(() => vi.fn());
-vi.mock("node:child_process", () => ({ spawn }));
+const spawn = rs.hoisted(() => rs.fn());
+rs.mock("node:child_process", () => ({ spawn }));
 import { startNativeCaptureFeedback } from "./NativeCaptureFeedback.ts";
 
 const options = {
@@ -16,23 +16,23 @@ const options = {
 let child: NodeEvents.EventEmitter & {
   stdin: NodeStream.PassThrough;
   stdout: NodeStream.PassThrough;
-  kill: ReturnType<typeof vi.fn>;
+  kill: ReturnType<typeof rs.fn>;
 };
 let commands: string[];
 beforeEach(() => {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
   commands = [];
   child = Object.assign(new NodeEvents.EventEmitter(), {
     stdin: new NodeStream.PassThrough(),
     stdout: new NodeStream.PassThrough(),
-    kill: vi.fn(),
+    kill: rs.fn(),
   });
   child.stdin.on("data", (value: Buffer) => commands.push(value.toString()));
   spawn.mockReturnValue(child);
 });
 afterEach(() => {
   child.emit("close");
-  vi.useRealTimers();
+  rs.useRealTimers();
 });
 function event(value: unknown) {
   child.stdout.write(`${JSON.stringify(value)}\n`);
@@ -66,5 +66,5 @@ it("waits for compositor readiness and landing, then waits for cleanup on acknow
   await complete;
   expect(completed).toBe(true);
   expect(child.kill).not.toHaveBeenCalled();
-  expect(vi.getTimerCount()).toBe(0);
+  expect(rs.getTimerCount()).toBe(0);
 });

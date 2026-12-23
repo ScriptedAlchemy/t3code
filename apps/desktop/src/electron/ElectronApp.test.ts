@@ -1,12 +1,12 @@
-import { assert, describe, it } from "@effect/vitest";
-import { beforeEach, vi } from "vite-plus/test";
+import { assert, describe, it } from "effect-rstest";
+import { beforeEach, rs } from "@rstest/core";
 
-const { getSystemLocaleMock, getUserDefaultMock } = vi.hoisted(() => ({
-  getSystemLocaleMock: vi.fn(() => "en-GB"),
-  getUserDefaultMock: vi.fn((_key: string) => false),
+const { getSystemLocaleMock, getUserDefaultMock } = rs.hoisted(() => ({
+  getSystemLocaleMock: rs.fn(() => "en-GB"),
+  getUserDefaultMock: rs.fn((_key: string) => false),
 }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   app: {
     getSystemLocale: getSystemLocaleMock,
   },
