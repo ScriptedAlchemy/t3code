@@ -323,7 +323,13 @@ export function createProposal(input: {
 
 export const expiryCommand = (scope: ThreadPolicyScope, now: DateTime.Utc) => ({
   commandId: CommandId.make(
-    stableId("thread-policy-approval-expiry", scope.threadId, DateTime.formatIso(now)),
+    // A moved thread can have approvals from both projects due at once.
+    stableId(
+      "thread-policy-approval-expiry",
+      scope.projectId,
+      scope.threadId,
+      DateTime.formatIso(now),
+    ),
   ),
   threadId: scope.threadId,
   commandType: "thread.policy.approvals.expire" as const,

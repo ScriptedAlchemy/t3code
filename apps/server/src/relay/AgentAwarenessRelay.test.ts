@@ -1466,6 +1466,126 @@ describe("a waiting approval across restarts", () => {
   );
 });
 
+describe("a wait that began before this server kept a record", () => {
+  const old = shell({
+    status: "completed",
+    latestRunId: RunId.make("run-1"),
+    latestRunCompletedAt: DateTime.makeUnsafe(10_000),
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("old"),
+      kind: "user_input",
+      createdAt: DateTime.makeUnsafe(20_000),
+      blocking: false,
+      userOnly: true,
+    },
+  });
+  type Relay = Effect.Success<ReturnType<typeof makeTestRelay>>;
+  const link = (relay: Relay, credential: string) =>
+    Effect.forEach(
+      [
+        [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+        [RELAY_URL_SECRET, "https://relay.example.test"],
+        [RELAY_ISSUER_SECRET, "https://relay.example.test"],
+        [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, credential],
+      ] as const,
+      ([name, value]) => relay.secrets.set(name, new TextEncoder().encode(value)),
+    ).pipe(Effect.andThen(relay.relay.requestCatchUp()));
+  const settle = (relay: Relay) =>
+    TestClock.adjust("2 minutes").pipe(Effect.andThen(relay.relay.drain));
+  const setPublishing = (relay: Relay, value: string) =>
+    relay.secrets
+      .set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode(value))
+      .pipe(Effect.andThen(relay.relay.requestCatchUp()), Effect.andThen(settle(relay)));
+
+  it.effect.each([
+    { change: "a first link", linked: false },
+    { change: "a new link", linked: true },
+    { change: "publishing turned off and on", linked: true },
+  ])("is published once after $change", ({ change, linked }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(60_000);
+      const relay = yield* makeTestRelay({ linked, catchUpThreads: [old] });
+      yield* Ref.set(relay.currentShell, old);
+      yield* relay.relay.start();
+      yield* settle(relay);
+      assert.isEmpty(relay.publications);
+
+      if (change === "publishing turned off and on") {
+        yield* setPublishing(relay, "false");
+        yield* setPublishing(relay, "true");
+      } else {
+        yield* link(relay, "credential-2");
+        yield* settle(relay);
+      }
+      yield* relay.relay.publishThread(THREAD_ID);
+      assert.deepEqual(
+        relay.publications.map(({ state }) => state?.phase),
+        ["waiting_for_input"],
+      );
+    }),
+  );
+});
+
+it.effect("keeps the record of published waits when a start cannot read it at first", () =>
+  Effect.gen(function* () {
+    const configContext = yield* Layer.build(
+      ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3code-agent-awareness-unread-record-test-",
+      }).pipe(Layer.provide(NodeServices.layer)),
+    );
+    const before = yield* makeTestRelay({ configContext });
+    const wait = shell({
+      status: "completed",
+      latestRunId: RunId.make("run-1"),
+      latestRunCompletedAt: DateTime.makeUnsafe(0),
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("policy"),
+        kind: "permission",
+        createdAt: DateTime.makeUnsafe(1_000),
+        blocking: false,
+        userOnly: true,
+      },
+    });
+    yield* Ref.set(before.currentShell, wait);
+    yield* before.relay.publishThread(THREAD_ID);
+    assert.lengthOf(before.publications, 1);
+    const saved = yield* before.secrets.get(AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET);
+
+    let readable = false;
+    const after = yield* makeTestRelay({
+      configContext,
+      sharedSecrets: ServerSecretStore.ServerSecretStore.of({
+        ...before.secrets,
+        get: (name) =>
+          name === AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET && !readable
+            ? Effect.fail(
+                new ServerSecretStore.SecretStoreReadError({
+                  resource: name,
+                  cause: "unavailable",
+                }),
+              )
+            : before.secrets.get(name),
+      }),
+    });
+    yield* TestClock.adjust("1 minute");
+    yield* Ref.set(after.currentShell, { ...wait, pendingRuntimeRequest: null });
+    yield* after.relay.start();
+    yield* TestClock.adjust("20 seconds");
+    assert.isEmpty(after.publications);
+    assert.deepEqual(yield* before.secrets.get(AGENT_ACTIVITY_PUBLISHED_WAITS_SECRET), saved);
+
+    readable = true;
+    yield* TestClock.adjust("6 seconds");
+    yield* after.relay.drain;
+    yield* TestClock.adjust("6 seconds");
+    yield* after.relay.drain;
+    assert.deepEqual(
+      after.publications.map(({ state }) => state),
+      [null],
+    );
+  }),
+);
+
 it.effect("catches up after startup without polling after success", () =>
   Effect.gen(function* () {
     const { relay, secrets, secretReads, catchUp, publications } = yield* makeTestRelay({

@@ -2480,7 +2480,8 @@ const layerBase: Layer.Layer<
               input.effects.length > 0
             )
               return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
-            yield* commandReceipts.assertPolicyScope(input.approvalExpiryScope);
+            // The thread may have become a project since it asked; its approval still runs out.
+            yield* commandReceipts.assertPolicyThread(input.approvalExpiryScope.threadId);
             for (const expired of yield* approvals.expire(input.approvalExpiryScope, resolvedAt))
               events.push(PolicyApproval.notice(expired, input.commandId, commitNow));
           }

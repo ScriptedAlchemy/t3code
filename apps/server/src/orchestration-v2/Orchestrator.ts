@@ -786,6 +786,10 @@ export interface OrchestratorV2Shape {
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, OrchestratorV2Error>;
+  /** A plugin approval belongs to the project it was asked in, so it blocks a move to another. */
+  readonly hasPendingPolicyApproval: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly getWorkspaceMoveBlocker: (
     records: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "runtimeRequests">,
   ) => Effect.Effect<"unfinished-work" | "checkpoint-capture" | null, OrchestratorProjectionError>;
@@ -4427,6 +4431,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
+  const hasPendingPolicyApproval: OrchestratorV2Shape["hasPendingPolicyApproval"] = Effect.fn(
+    "Orchestrator.hasPendingPolicyApproval",
+  )(function* (threadId) {
+    if (approvalStore === undefined) return false;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    return yield* approvalStore
+      .hasPending(threadId, now)
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+  });
+
   const getWorkspaceMoveBlocker: OrchestratorV2Shape["getWorkspaceMoveBlocker"] = Effect.fn(
     "Orchestrator.getWorkspaceMoveBlocker",
   )(function* (records) {
@@ -7298,6 +7312,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (thread.deletedAt !== null) return yield* reject("is deleted.");
     if (threadHasUnfinishedWork(projection)) {
       return yield* reject("still has work in progress. Finish or stop it first.");
+    }
+    if (yield* hasPendingPolicyApproval(command.threadId)) {
+      return yield* reject("is waiting for your approval. Approve or decline it first.");
     }
     const current = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
     const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -22210,7 +22227,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* authorizeThreadPolicy(input.scope, scopes, AuthOrchestrationReadScope);
       if (approvalStore === undefined)
         return yield* new ThreadPolicyOperationError({ code: "unavailable" });
-      yield* commandReceipts.assertPolicyScope(input.scope);
+      // An ended request keeps its message after the thread became a project.
+      yield* commandReceipts.assertPolicyThread(input.scope.threadId);
       const record = yield* approvalStore
         .get(input.proposalId, input.scope)
         .pipe(Effect.mapError((cause) => approvalOperationError(cause, input.scope.threadId)));
@@ -22837,6 +22855,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ),
     getWorkspaceMoveBlocker,
+    hasPendingPolicyApproval,
     hasUnsettledCheckpointCapture,
     hasUnreadSteer: Effect.fn("Orchestrator.hasUnreadSteer")(
       function* (threadId: ThreadId, messageId: MessageId) {

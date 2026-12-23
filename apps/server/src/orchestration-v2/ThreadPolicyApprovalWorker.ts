@@ -13,6 +13,12 @@ import * as EventSink from "./EventSink.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
+// Ticks are seconds apart. A brief fault clears within a few; a card that never works must not
+// warn on every one.
+const PROMPT_RETRIES = 3;
+const RETRY_DELAY_MS = 5_000;
+const RETRY_DELAY_MAX_MS = 60 * 60_000;
+
 /** Commits each expiry when it is due, so thread lists hear of it with no client asking. */
 export const makeSweep = Effect.gen(function* () {
   const approvals = yield* ThreadPolicyApprovalStore.ThreadPolicyApprovalStore;
@@ -20,7 +26,8 @@ export const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   // A proposal lasts far longer than the hint, so a new one never has to invalidate it.
   const due = DueHint.make();
-  let published = false;
+  let unpublished: Set<string> | null = null;
+  const retries = new Map<string, { readonly failures: number; readonly atMs: number }>();
 
   // A client that resumes from cached rows reads only threads with newer events, so it would
   // never see a request made before summaries carried them. The receipt keeps this to one event.
@@ -56,24 +63,38 @@ export const makeSweep = Effect.gen(function* () {
     const nowIso = DateTime.formatIso(now);
     const pending = yield* approvals.listPending;
     const waiting = pending.filter((entry) => entry.expiresAt > nowIso);
+    // Keyed by project too: a thread turned into a project may still have cards from the old one.
     const expired = new Map(
       pending
         .filter((entry) => entry.expiresAt <= nowIso)
-        .map(({ scope }) => [scope.threadId, scope] as const),
+        .map(({ scope }) => [`${scope.projectId}:${scope.threadId}`, scope] as const),
     );
-    let failed = false;
-    const attempt = <E, R>(threadId: string, work: Effect.Effect<unknown, E, R>) =>
-      work.pipe(
-        Effect.catch((cause) => {
-          failed = true;
-          return Effect.logWarning("Thread policy approval could not be updated", {
-            threadId,
-            cause,
-          });
-        }),
-      );
-    for (const scope of expired.values()) {
+    unpublished ??= new Set(waiting.map(({ id }) => id));
+    const live = new Set<string>();
+    const attempt = <E, R>(key: string, threadId: string, work: Effect.Effect<unknown, E, R>) =>
+      Effect.suspend(() => {
+        live.add(key);
+        const failures = retries.get(key)?.failures ?? 0;
+        if ((retries.get(key)?.atMs ?? nowMs) > nowMs) return Effect.succeed(false);
+        return work.pipe(
+          Effect.as(true),
+          Effect.tap(() => Effect.sync(() => retries.delete(key))),
+          Effect.catch((cause) => {
+            const delay = RETRY_DELAY_MS * 2 ** Math.max(0, failures + 1 - PROMPT_RETRIES);
+            retries.set(key, {
+              failures: failures + 1,
+              atMs: nowMs + Math.min(delay, RETRY_DELAY_MAX_MS),
+            });
+            return Effect.logWarning("Thread policy approval could not be updated", {
+              threadId,
+              cause,
+            }).pipe(Effect.as(false));
+          }),
+        );
+      });
+    for (const [key, scope] of expired) {
       yield* attempt(
+        key,
         scope.threadId,
         threads.withLock(
           scope.threadId,
@@ -81,13 +102,15 @@ export const makeSweep = Effect.gen(function* () {
         ),
       );
     }
-    if (!published) {
-      for (const { id, scope } of waiting) yield* attempt(scope.threadId, publish(id, scope));
+    for (const { id, scope } of waiting) {
+      if (!unpublished.has(id)) continue;
+      if (yield* attempt(id, scope.threadId, publish(id, scope))) unpublished.delete(id);
     }
-    // The next tick retries a failure.
-    if (failed) return;
-    published = true;
-    const next = waiting.map((entry) => Date.parse(entry.expiresAt));
+    for (const key of retries.keys()) if (!live.has(key)) retries.delete(key);
+    const next = [
+      ...waiting.map((entry) => Date.parse(entry.expiresAt)),
+      ...Array.from(retries.values(), ({ atMs }) => atMs),
+    ];
     yield* due.record(version, Math.min(...next), nowMs);
   });
 });

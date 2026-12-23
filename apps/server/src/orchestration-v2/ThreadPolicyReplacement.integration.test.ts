@@ -10,6 +10,7 @@ import {
   ComposerContextId,
   EventId,
   MessageId,
+  ProjectId,
   TurnItemId,
   RunId,
   RuntimeRequestId,
@@ -25,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -1389,6 +1391,142 @@ it.effect("publishes a waiting approval once after an upgrade and expires it whi
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const askFirst = Effect.fn(function* (id: string, overrides: { worktreePath?: string } = {}) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const { parent, source } = makeSource(id, "Review before starting");
+  yield* orchestrator.dispatch({ ...parent, ...overrides });
+  yield* orchestrator
+    .dispatch(source)
+    .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, "reviewer"));
+  return parent.threadId;
+});
+const cardStatuses = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const cards = yield* sql<{ readonly id: string; readonly status: string }>`
+    SELECT thread_id AS id, json_extract(payload_json, '$.policyApproval.status') AS status
+    FROM orchestration_v2_projection_turn_items
+    WHERE json_extract(payload_json, '$.policyApproval.status') IS NOT NULL
+  `;
+  return Object.fromEntries(cards.map(({ id, status }) => [id, status]));
+});
+
+it.effect(
+  "expires the other cards when one cannot be written, and retries that one less often",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* activate(routeReplacement, undefined, 21);
+      yield* createProject();
+      for (const id of ["card-a", "card-b", "card-c"]) yield* askFirst(id);
+      const sweep = yield* ThreadPolicyApprovalWorker.makeSweep;
+      yield* sweep();
+      yield* sql`CREATE TRIGGER bad BEFORE UPDATE ON plugin_thread_policy_approvals
+      WHEN NEW.thread_id = 'card-a' BEGIN SELECT RAISE(ABORT, 'bad'); END`;
+      yield* TestClock.adjust("24 hours");
+      let warnings = 0;
+      const counted = Logger.make(({ message }) => {
+        if (String(message).includes("Thread policy approval could not be updated")) warnings++;
+      });
+      const tick = sweep().pipe(Effect.provide(Logger.layer([counted])));
+      yield* tick;
+      const others = { "card-b": "expired", "card-c": "expired" };
+      assert.deepEqual(yield* cardStatuses, { "card-a": "pending", ...others });
+      // An hour of ticks, five seconds apart.
+      for (let count = 0; count < 720; count++) {
+        yield* TestClock.adjust("5 seconds");
+        yield* tick;
+      }
+      assert.isAtLeast(warnings, 4);
+      assert.isAtMost(warnings, 13);
+
+      yield* sql`DROP TRIGGER bad`;
+      yield* TestClock.adjust("1 hour");
+      yield* tick;
+      assert.deepEqual(yield* cardStatuses, { "card-a": "expired", ...others });
+    }).pipe(
+      Effect.provide(Layer.merge(layerRuntime("bad-card"), ThreadCommandExecutor.layer)),
+      Effect.scoped,
+    ),
+);
+
+it.effect.each(["asks first", "was moved by an earlier version"] as const)(
+  "turning a thread that %s into a project leaves no card waiting and keeps its message",
+  (move) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* activate(routeReplacement, undefined, 21);
+      yield* createProject();
+      const threadId = yield* askFirst("moving", { worktreePath: "/fixture-moved" });
+      const { scope } = identity(threadId);
+      const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+      const [proposal] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      if (proposal === undefined) return yield* Effect.die("Expected a pending approval");
+      const now = yield* DateTime.now;
+      const occurredAt = DateTime.formatIso(now);
+      const projectId = ProjectId.make("moved-project");
+      const commandId = CommandId.make("moved-project:create");
+      yield* sink.commitProjectCommand({
+        commandId,
+        projectId,
+        commandType: "project.create",
+        acceptedAt: now,
+        event: {
+          eventId: EventId.make("moved-project:created"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          commandId,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          occurredAt,
+          type: "project.created",
+          payload: {
+            projectId,
+            title: "Moved",
+            workspaceRoot: "/fixture-moved",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: occurredAt,
+            updatedAt: occurredAt,
+          },
+        },
+      });
+      const adopt = (id: string) =>
+        orchestrator.dispatch({
+          type: "thread.project.adopt-folder",
+          threadId,
+          projectId,
+          commandId: CommandId.make(id),
+        });
+      const sweep = yield* ThreadPolicyApprovalWorker.makeSweep;
+      yield* sweep();
+      if (move === "asks first") {
+        const refused = yield* adopt("adopt-waiting").pipe(Effect.flip);
+        assert.include(
+          String("cause" in refused ? refused.cause : refused),
+          "is waiting for your approval. Approve or decline it first.",
+        );
+      } else {
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET project_id = ${projectId} WHERE thread_id = ${threadId}`;
+      }
+      yield* TestClock.adjust("24 hours");
+      yield* sweep();
+      assert.deepEqual(yield* cardStatuses, { [threadId]: "expired" });
+      if (move === "asks first") yield* adopt("adopt-expired");
+      const held = yield* orchestrator.getThreadPolicyApprovalMessage(
+        { scope, proposalId: proposal.id },
+        scopes,
+      );
+      assert.strictEqual(held?.text, "Review before starting");
+    }).pipe(
+      Effect.provide(Layer.merge(layerRuntime("moved-card"), ThreadCommandExecutor.layer)),
+      Effect.scoped,
+    ),
 );
 
 it.effect("bounds database work for ordinary and routed message dispatch", () =>
