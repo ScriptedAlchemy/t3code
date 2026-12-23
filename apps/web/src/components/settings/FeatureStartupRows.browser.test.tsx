@@ -49,8 +49,8 @@ it("offers only the action that can bring each plugin back", async () => {
 
   // One button each: a plugin whose code failed to load gets none.
   expect(page.getByRole("button").elements()).toHaveLength(2);
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Try again: Flaky page", exact: true }).click();
   expect(onRetry).toHaveBeenCalledExactlyOnceWith("example/Flaky");
-  await page.getByRole("button", { name: "Reload" }).click();
+  await page.getByRole("button", { name: "Reload to use Late page", exact: true }).click();
   expect(onReload).toHaveBeenCalledOnce();
 });

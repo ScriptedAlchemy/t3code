@@ -166,7 +166,7 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   await expect.element(page.getByText(/^Enable the Peekaboo plugin/)).toBeVisible();
   await expect.element(enable).not.toBeInTheDocument();
   await screen.rerender(details("absent", missing, "enabled"));
-  await expect.element(page.getByText(/Restart this environment to use/)).toBeVisible();
+  await expect.element(page.getByText(/Restart T3 Code to use/)).toBeVisible();
   await expect.element(enable).toBeVisible();
   await screen.rerender(
     details("installed", { state: "unknown", reason: "peekaboo-companion-unavailable" }),
