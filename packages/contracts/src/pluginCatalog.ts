@@ -95,7 +95,7 @@ const PluginKindFlags = Schema.Struct({ provider: Schema.Boolean, feature: Schem
 export const PluginCatalog = Schema.Struct({
   registries: Schema.Array(PluginRegistryStatus),
   plugins: Schema.Array(PluginCatalogEntry),
-  /** True for every client until the server restarts. */
+  /** True when a restart is still needed to apply the saved selection. */
   restartRequired: Schema.Boolean,
   canRollback: PluginKindFlags,
   /** An environment variable replaces the saved selection, so changes are refused. */

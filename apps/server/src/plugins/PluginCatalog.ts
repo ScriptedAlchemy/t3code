@@ -34,11 +34,14 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
+import { PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
 import * as PluginRegistries from "./PluginRegistries.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
 import { preparationMarker } from "./providerPreparationSelection.ts";
@@ -82,6 +85,25 @@ interface Installed {
 const fail = (problem: string) => new ProviderInstallationError({ problem });
 const unknownSelection = "unreadable" as const;
 
+// Re-enabling a local plugin can re-encode its embedded selection in a different key order.
+const decodeSelection = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+function selectionKey(
+  pin: FeatureInstallPointer | ProviderInstallPointer | "none" | "unreadable",
+): string {
+  if (typeof pin === "string") return pin;
+  if (pin.format === 1) {
+    const json =
+      "T3CODE_PROVIDER_PLUGINS" in pin.environment
+        ? pin.environment.T3CODE_PROVIDER_PLUGINS
+        : pin.environment.T3CODE_FEATURE_PLUGINS;
+    return canonicalizeJson([pin.lockSha256, Option.getOrElse(decodeSelection(json), () => json)]);
+  }
+  if ("remotes" in pin)
+    return canonicalizeJson([pin.local && selectionKey(pin.local), pin.remotes]);
+  if (pin.entries) return canonicalizeJson([pin.entries.map(selectionKey), pin.selectedEditor]);
+  return canonicalizeJson(pin);
+}
+
 const builtFor = (release: {
   readonly hostApiVersion: string;
   readonly effectVersion?: string | undefined;
@@ -121,6 +143,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   stateDir: string,
   /** The selections this process loaded, when something else read them first. */
   running: {
+    readonly companionDisabled?: () => boolean;
     readonly provider?: ProviderInstallPointer | "none" | "unreadable" | undefined;
     readonly feature?: FeatureInstallPointer | "none" | "unreadable" | undefined;
   },
@@ -143,17 +166,21 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   }).pipe(Effect.provide(files));
   const saved = yield* savedSelections;
   const loaded = {
-    provider: canonicalizeJson(running.provider ?? saved.provider),
-    feature: canonicalizeJson(running.feature ?? saved.feature),
+    provider: selectionKey(running.provider ?? saved.provider),
+    feature: selectionKey(running.feature ?? saved.feature),
   };
-  let restartRequired = false;
-  const checkRestart = Effect.gen(function* () {
+  const checkRestart = Effect.fn("PluginCatalog.checkRestart")(function* (
+    plugins: ReadonlyArray<Installed>,
+  ) {
     const now = yield* savedSelections;
-    // Sticky, because undoing a change does not undo what it stopped in the running server.
-    restartRequired ||=
-      (!overridden.provider && canonicalizeJson(now.provider) !== loaded.provider) ||
-      (!overridden.feature && canonicalizeJson(now.feature) !== loaded.feature);
-    return restartRequired;
+    // Enabling Peekaboo again does not revive the native runtime stopped by disabling it.
+    return (
+      (!overridden.provider && selectionKey(now.provider) !== loaded.provider) ||
+      (!overridden.feature &&
+        (selectionKey(now.feature) !== loaded.feature ||
+          (running.companionDisabled?.() === true &&
+            plugins.some(({ pluginId, enabled }) => pluginId === PEEKABOO_PLUGIN_ID && enabled))))
+    );
   });
 
   const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* (previous?: PluginKind) {
@@ -368,7 +395,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
             })),
         ),
       ],
-      restartRequired: yield* checkRestart,
+      restartRequired: yield* checkRestart(installed.plugins),
       canRollback: installed.canRollback,
       overridden,
     };
