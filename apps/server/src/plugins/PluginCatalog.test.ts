@@ -47,10 +47,8 @@ const setup = Effect.gen(function* () {
   const site = yield* fs.makeTempDirectoryScoped();
   const registries = new Map<string, unknown>();
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
-  const requests: string[] = [];
   const fetch: typeof globalThis.fetch = (input) => {
     const url = input instanceof Request ? input.url : String(input);
-    requests.push(url);
     if (registries.has(url)) return Promise.resolve(Response.json(registries.get(url)));
     const bytes = files.get(new URL(url).pathname);
     return Promise.resolve(new Response(bytes ?? null, { status: bytes ? 200 : 404 }));
@@ -89,8 +87,6 @@ const setup = Effect.gen(function* () {
     activation: fs.readFileString(path.join(stateDir, "feature-artifacts", "activation.json")),
     installed: path.join(stateDir, "feature-artifacts", "installed"),
     saved: path.join(stateDir, "plugin-registries.json"),
-    requests,
-    installedOnly: online(service.list({ installedOnly: true })),
     list: (refresh = false) => online(service.list({ refresh })),
     change: (input: Parameters<typeof service.change>[0]) => online(service.change(input)),
   };
@@ -100,17 +96,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
   it.effect("updates a plugin only from its own registry and only with the listed files", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
-      const {
-        site,
-        registries,
-        publish,
-        publishFiles,
-        activation,
-        list,
-        change,
-        installedOnly,
-        requests,
-      } = yield* setup;
+      const { site, registries, publish, publishFiles, activation, list, change } = yield* setup;
       const first = yield* writeCompanion(path.join(site, "v1"), { hosted: true });
       const second = yield* writeCompanion(path.join(site, "v2"), {
         hosted: true,
@@ -120,8 +106,6 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
       const { pluginId } = first;
       publish(official, [listing(first, "v1")]);
       publish(community, [listing(second, "v2")]);
-      expect((yield* installedOnly).plugins).toEqual([]);
-      expect(requests).toEqual([]);
       const added = yield* change({ action: "addRegistry", url: community });
       const communityId = added.registries.find(({ url }) => url === community)!.id;
       expect(added.plugins.map(({ installed }) => installed)).toEqual([undefined, undefined]);
@@ -134,7 +118,6 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         installed: { digest: first.pin },
       });
       expect(row(installed, communityId)).toMatchObject({ update: "none" });
-      expect((yield* installedOnly).plugins).toMatchObject([{ pluginId, title: first.pluginId }]);
 
       // Someone turned it off on purpose, so new files must not start running with the update.
       yield* change({ action: "disable", pluginId });

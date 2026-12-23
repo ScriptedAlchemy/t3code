@@ -153,7 +153,7 @@ const NO_ENTRIES: ReadonlyArray<PluginSearchEntry> = [];
 const pluginSearchEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ReadonlyArray<PluginSearchEntry> => {
     const catalog = AsyncResult.getOrElse(
-      get(serverEnvironment.pluginCatalog({ environmentId, input: { installedOnly: true } })),
+      get(serverEnvironment.pluginCatalog({ environmentId, input: PLUGIN_LIST_INPUT })),
       () => null,
     );
     const canReadSettings = get(serverEnvironment.pluginSettings.permissionAtom(environmentId));

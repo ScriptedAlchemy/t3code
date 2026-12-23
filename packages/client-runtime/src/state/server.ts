@@ -2054,12 +2054,9 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:change-plugins",
       tag: WS_METHODS.serverChangePlugins,
       onSuccess: ({ environmentId, input }, registry) =>
-        Effect.suspend(() => {
-          if (input.action === "previewRegistry" || input.action === "previewRollback")
-            return Effect.void;
-          registry.refresh(pluginCatalog({ environmentId, input: { installedOnly: true } }));
-          return rereadPluginCatalog(registry, environmentId);
-        }),
+        input.action === "previewRegistry" || input.action === "previewRollback"
+          ? Effect.void
+          : rereadPluginCatalog(registry, environmentId),
     }),
     pluginSettings,
     changePluginSettings: createEnvironmentRpcCommand(runtime, {
