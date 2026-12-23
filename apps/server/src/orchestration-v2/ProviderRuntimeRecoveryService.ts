@@ -1,3 +1,4 @@
+import { UNCONFIRMED_DELIVERY_TITLES } from "@t3tools/shared/orchestrationV2Timeline";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -912,7 +913,7 @@ export const make = Effect.gen(function* () {
             ordinal: 0,
             status: "completed",
             title: uncertainPrompt
-              ? "Message delivery not confirmed"
+              ? UNCONFIRMED_DELIVERY_TITLES.message
               : trigger === "startup"
                 ? "Server restarted"
                 : "Server shut down",

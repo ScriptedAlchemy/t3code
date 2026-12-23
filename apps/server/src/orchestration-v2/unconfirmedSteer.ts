@@ -1,3 +1,4 @@
+import { UNCONFIRMED_DELIVERY_TITLES } from "@t3tools/shared/orchestrationV2Timeline";
 import { type OrchestrationV2TurnItem, type MessageId, TurnItemId } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
 
@@ -98,7 +99,7 @@ const unconfirmedSteerNotice = (
   ordinal: 0,
   type: "system_notice",
   status: "completed",
-  title: "Steer delivery not confirmed",
+  title: UNCONFIRMED_DELIVERY_TITLES.steer,
   // The action comes first, because a collapsed notice shows only its first line.
   message: input.stopped
     ? `Resend your steer if you still need it. The agent did not confirm reading it before Stop, so it may not have been delivered: "${input.text}"`
