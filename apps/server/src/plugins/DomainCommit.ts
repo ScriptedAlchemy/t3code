@@ -32,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -40,7 +41,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
-import { COMMIT_WAIT, leaveOnInterrupt } from "./FeatureProjectStorageStore.ts";
+import { leaveOnInterrupt, waitForCommit } from "./FeatureProjectStorageStore.ts";
 import { hostTracingContext } from "./FeatureServiceBindings.ts";
 import type { FeaturePrincipal } from "./FeatureRuntime.ts";
 
@@ -222,21 +223,21 @@ export const layer = Layer.effect(
     ) => DomainPlanner.stableId(command.pluginId, command.domainId, command.commandId);
     // The sink refuses a plugin that is no longer current right before COMMIT. Past that point
     // the write lands, so turning the plugin off waits for it, but not on a stuck database.
-    const commitPlan = (compiled: DomainPlanner.CompiledDomainPlan) =>
+    const commitPlan = (plugin: Scope.Scope, compiled: DomainPlanner.CompiledDomainPlan) =>
       leaveOnInterrupt(sink.commitFeatureCommand(compiled), (fiber) =>
-        Effect.timeoutOrElse(Effect.asVoid(Fiber.await(fiber)), {
-          duration: COMMIT_WAIT,
-          orElse: () =>
-            Effect.suspend(() => {
-              const key = commandKeyOf(compiled.write);
-              unsettledCommands.add(key);
-              fiber.addObserver(() => unsettledCommands.delete(key));
-              return Effect.logWarning("Plugin command or task ended before its commit settled", {
-                pluginId: compiled.write.pluginId,
-                commandId: compiled.write.commandId,
-              });
-            }),
-        }),
+        waitForCommit(
+          plugin,
+          Effect.asVoid(Fiber.await(fiber)),
+          Effect.suspend(() => {
+            const key = commandKeyOf(compiled.write);
+            unsettledCommands.add(key);
+            fiber.addObserver(() => unsettledCommands.delete(key));
+            return Effect.logWarning("Plugin command or task ended before its commit settled", {
+              pluginId: compiled.write.pluginId,
+              commandId: compiled.write.commandId,
+            });
+          }),
+        ),
       );
     const canonicalCommandKey = (request: PluginCommandInput) =>
       DomainPlanner.canonicalJson({
@@ -540,7 +541,7 @@ export const layer = Layer.effect(
                 sessionId: principal.sessionId,
                 plan,
               });
-              const outcome = yield* Effect.result(commitPlan(compiled));
+              const outcome = yield* Effect.result(commitPlan(registration.scope, compiled));
               if (Result.isSuccess(outcome))
                 return {
                   requestId,
@@ -679,7 +680,7 @@ export const layer = Layer.effect(
         plan,
         taskClaim: input.claim,
       });
-      return yield* commitPlan(compiled).pipe(
+      return yield* commitPlan(registration.scope, compiled).pipe(
         Effect.as(true),
         Effect.catchIf(
           (error) =>

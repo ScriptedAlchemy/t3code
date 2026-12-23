@@ -17,6 +17,7 @@ import {
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureStateMigrationDeclaration } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -62,8 +63,33 @@ export class ProjectStorageWorker extends Context.Service<
   }
 >()("t3/plugins/FeatureProjectStorageStore/ProjectStorageWorker") {}
 
-/** How long ending work waits for its own COMMIT before a stuck database stops holding it up. */
-export const COMMIT_WAIT = "5 seconds";
+const COMMIT_WAIT_MS = 5_000;
+const commitWaits = new WeakMap<Scope.Scope, { readonly since: number; waiting: number }>();
+
+/**
+ * Lets ending work wait for its COMMIT, but not on a stuck database. A plugin's scope ends its work
+ * one after another, so overlapping waits and all waits of a closed scope share one deadline.
+ */
+export const waitForCommit = (
+  plugin: Scope.Scope,
+  settled: Effect.Effect<void>,
+  onStuck: Effect.Effect<void>,
+) =>
+  Effect.acquireUseRelease(
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      const wait = commitWaits.get(plugin) ?? { since: now, waiting: 0 };
+      wait.waiting += 1;
+      commitWaits.set(plugin, wait);
+      const left = wait.since + COMMIT_WAIT_MS - now;
+      return { wait, left: Math.min(COMMIT_WAIT_MS, Math.max(0, left)) };
+    }),
+    ({ left }) => Effect.timeoutOrElse(settled, { duration: left, orElse: () => onStuck }),
+    ({ wait }) =>
+      Effect.sync(() => {
+        wait.waiting -= 1;
+        if (wait.waiting === 0 && plugin.state._tag !== "Closed") commitWaits.delete(plugin);
+      }),
+  );
 
 /** The latest claimed COMMIT of one owner. Only one transaction can reach COMMIT at a time. */
 export const trackCommits = () => {
@@ -83,8 +109,8 @@ export const trackCommits = () => {
     pending: () => latest !== undefined,
     settled,
     /** For an ending attempt, once it can claim nothing new. */
-    settledOrStuck: (onStuck: Effect.Effect<void>) =>
-      Effect.timeoutOrElse(settled, { duration: COMMIT_WAIT, orElse: () => onStuck }),
+    settledOrStuck: (plugin: Scope.Scope, onStuck: Effect.Effect<void>) =>
+      waitForCommit(plugin, settled, onStuck),
   };
 };
 

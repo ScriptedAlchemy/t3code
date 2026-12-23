@@ -453,6 +453,7 @@ const make = Effect.gen(function* () {
                   // No new COMMIT can be claimed now. One already claimed counts as before the end.
                   Effect.andThen(
                     ownCommits.settledOrStuck(
+                      owner,
                       Effect.logWarning("Project worker ended before its commit settled", {
                         pluginId: input.pluginId,
                         workerId: declaration.localId,

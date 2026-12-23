@@ -9,6 +9,7 @@ import {
 import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -677,5 +678,37 @@ describe("FeatureProjectStorageStore", () => {
         Effect.provideService(ProjectStorage.ProjectStorageTask, task()),
         Effect.provide(testLayer()),
       ),
+  );
+
+  it.effect("everything a closing plugin waits for shares one five-second limit", () =>
+    Effect.gen(function* () {
+      const plugin = yield* Scope.make("sequential");
+      const stuck: Array<string> = [];
+      const wait = (name: string) =>
+        ProjectStorage.waitForCommit(
+          plugin,
+          Effect.never,
+          Effect.sync(() => stuck.push(name)),
+        );
+      // A wait that has ended does not shorten a later one while the plugin stays on.
+      const earlier = yield* Effect.forkChild(wait("earlier"));
+      yield* TestClock.adjust("5 seconds");
+      expect(earlier.pollUnsafe()).toBeDefined();
+      yield* TestClock.adjust("1 minute");
+
+      yield* Scope.addFinalizer(plugin, wait("worker"));
+      yield* Scope.addFinalizer(plugin, wait("task"));
+      yield* Scope.addFinalizer(plugin, wait("command"));
+      // This one's own deadline passes two seconds before the plugin turns off.
+      const late = yield* Effect.forkChild(wait("late command"));
+      yield* TestClock.adjust("2 seconds");
+      const closing = yield* Effect.forkChild(Scope.close(plugin, Exit.void));
+      yield* TestClock.adjust("2 seconds");
+      expect(stuck).toEqual(["earlier"]);
+      yield* TestClock.adjust("1 second");
+      expect(late.pollUnsafe()).toBeDefined();
+      expect(closing.pollUnsafe()).toBeDefined();
+      expect(stuck.toSorted()).toEqual(["command", "earlier", "late command", "task", "worker"]);
+    }),
   );
 });

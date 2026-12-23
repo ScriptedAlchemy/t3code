@@ -44,6 +44,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -1391,7 +1392,10 @@ describe("durable domain tasks", () => {
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
-  const heldCommit = Effect.fnUntraced(function* (reached: "COMMIT" | "the last check") {
+  const heldCommit = Effect.fnUntraced(function* (
+    reached: "COMMIT" | "the last check",
+    then: Effect.Effect<void, SqlError.SqlError> = Effect.void,
+  ) {
     const waiting = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const hold = Deferred.succeed(waiting, undefined).pipe(
@@ -1405,7 +1409,9 @@ describe("durable domain tasks", () => {
         ...sink,
         commitFeatureCommand: (input) =>
           reached === "COMMIT"
-            ? sink.commitFeatureCommand(input).pipe(Effect.provideService(BeforeCommit, hold))
+            ? sink
+                .commitFeatureCommand(input)
+                .pipe(Effect.provideService(BeforeCommit, Effect.andThen(hold, then)))
             : Effect.andThen(hold, sink.commitFeatureCommand(input)),
       }),
     };
@@ -1418,7 +1424,7 @@ describe("durable domain tasks", () => {
           Effect.retry({
             while: (error) => error.code === "cancelled",
             schedule: Schedule.spaced("10 millis"),
-            times: 500,
+            times: 200,
           }),
         ),
       ),
@@ -1485,6 +1491,129 @@ describe("durable domain tasks", () => {
           Effect.scoped,
         );
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect.each([1, 2, 4])(
+    "turning a plugin off takes five seconds however many commands wait (%i)",
+    (count) =>
+      Effect.gen(function* () {
+        const held = yield* heldCommit("COMMIT");
+        const allArrived = yield* Deferred.make<void>();
+        let arrived = 0;
+        yield* Effect.gen(function* () {
+          const commits = yield* DomainCommit.DomainCommit;
+          const plugin = yield* Scope.fork(yield* Effect.scope, "sequential");
+          yield* seedThreads;
+          yield* register().pipe(Scope.provide(plugin));
+          const ids = Array.from({ length: count }, (_, index) => `held-${index}`);
+          const running = yield* Effect.forEach(ids, (id) =>
+            Effect.forkChild(Effect.result(commits.execute(command(id), principal))),
+          );
+          yield* held.waiting;
+          yield* Effect.addFinalizer(() => held.release);
+          // Lets the others reach the database writer, which the first one holds.
+          for (let step = 0; step < 200; step++) yield* Effect.yieldNow;
+          const closing = yield* Effect.forkChild(Scope.close(plugin, Exit.void));
+          yield* TestClock.adjust("4 seconds");
+          expect(closing.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("1 second");
+          const closed = yield* TestClock.withLive(
+            Effect.timeoutOption(Fiber.join(closing), "3 seconds"),
+          );
+          // An old wait would need more time on the clock; let it end so the test can clean up.
+          if (Option.isNone(closed)) yield* TestClock.adjust("30 seconds");
+          const answers = yield* Effect.forEach(running, Fiber.join);
+          yield* held.release;
+          expect(Option.isSome(closed)).toBe(true);
+          for (const answer of answers)
+            expect(Result.isFailure(answer) ? answer.failure.code : "saved").toMatch(
+              /^(cancelled|unavailable)$/,
+            );
+          expect(answers.filter(Result.isFailure).map(({ failure }) => failure)).toContainEqual(
+            expect.objectContaining({ code: "cancelled", retryable: true }),
+          );
+          // Only the command that had reached COMMIT is saved. The others run for the first time.
+          yield* register(domain(), "domain-generation-2");
+          const retries = yield* Effect.forEach(ids, (id) =>
+            retryUntilSettled(command(id, {}, { generation: "domain-generation-2" })),
+          );
+          expect(retries.filter(({ replayed }) => replayed)).toHaveLength(1);
+          expect((yield* commits.snapshot({ pluginId, domainId, scope })).revision).toBe(count);
+        }).pipe(
+          Effect.provide(
+            testLayer({
+              filename: yield* databaseFile,
+              pausable: true,
+              wrapSink: (sink) => ({
+                ...sink,
+                commitFeatureCommand: (input) =>
+                  Effect.gen(function* () {
+                    arrived += 1;
+                    const position = arrived;
+                    if (position > count) return yield* sink.commitFeatureCommand(input);
+                    if (position === count) yield* Deferred.succeed(allArrived, undefined);
+                    yield* Deferred.await(allArrived);
+                    // The first takes the writer; the rest queue behind it.
+                    if (position === 1)
+                      return yield* held.wrapSink(sink).commitFeatureCommand(input);
+                    yield* held.waiting;
+                    return yield* sink.commitFeatureCommand(input);
+                  }),
+              }),
+            }),
+          ),
+          Effect.scoped,
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("a command whose stuck COMMIT fails can be sent again and runs once", () =>
+    Effect.gen(function* () {
+      const held = yield* heldCommit(
+        "COMMIT",
+        Effect.fail(
+          new SqlError.SqlError({
+            reason: new SqlError.UnknownError({ cause: "The disk is full" }),
+          }),
+        ),
+      );
+      let first = true;
+      yield* Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const plugin = yield* Scope.fork(yield* Effect.scope, "sequential");
+        yield* seedThreads;
+        yield* register().pipe(Scope.provide(plugin));
+        const running = yield* Effect.forkChild(
+          Effect.flip(commits.execute(command("failed"), principal)),
+        );
+        yield* held.waiting;
+        yield* Effect.addFinalizer(() => held.release);
+        const closing = yield* Effect.forkChild(Scope.close(plugin, Exit.void));
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(closing);
+        expect(yield* Fiber.join(running)).toMatchObject({ code: "cancelled", retryable: true });
+        first = false;
+        yield* held.release;
+        yield* register(domain(), "domain-generation-2");
+        // It is only unknown until the COMMIT settles, not until the server restarts.
+        expect(
+          yield* retryUntilSettled(command("failed", {}, { generation: "domain-generation-2" })),
+        ).toMatchObject({ revision: 1, replayed: false });
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            filename: yield* databaseFile,
+            pausable: true,
+            wrapSink: (sink) => ({
+              ...sink,
+              commitFeatureCommand: (input) =>
+                (first ? held.wrapSink(sink) : sink).commitFeatureCommand(input),
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("a deadline is answered while the command's COMMIT is stuck", () =>

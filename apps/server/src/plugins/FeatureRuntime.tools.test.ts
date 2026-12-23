@@ -8,6 +8,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  PluginCommandError,
   PluginOperationJson,
   ProjectId,
   type RuntimeMode,
@@ -907,6 +908,105 @@ describe("feature tool dispatch", () => {
         ).toMatchObject({ code: "conflict" });
         expect(yield* rows).toHaveLength(1);
       }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  const pluginOff = "the plugin turns off";
+  it.effect.each([
+    [pluginOff, "saved", undefined],
+    [pluginOff, "unknown", { code: "cancelled", retryable: true }],
+    ["the session is replaced", "saved", { code: "unavailable", retryable: false }],
+    ["the permission is revoked", "saved", { code: "forbidden", retryable: false }],
+    ["the thread is archived", "saved", { code: "invalid-scope", retryable: false }],
+    ["the thread moves checkout", "saved", { code: "invalid-scope", retryable: false }],
+    ["the project moves", "saved", { code: "invalid-scope", retryable: false }],
+    ["the project is deleted", "saved", { code: "invalid-scope", retryable: false }],
+    [`${pluginOff} and the session is replaced`, "saved", { code: "unavailable" }],
+    [`${pluginOff} and the permission is revoked`, "unknown", { code: "forbidden" }],
+    [`${pluginOff} and the project moves`, "unknown", { code: "invalid-scope" }],
+  ] as const)("while a command tool runs, %s (%s)", ([change, outcome, refusal]) =>
+    Effect.gen(function* () {
+      const { runtime, save, state } = yield* setup();
+      const commits = yield* DomainCommit.DomainCommit;
+      const sink = yield* EventSink.EventSinkV2;
+      const principal = { ...operator, scopes: [...operator.scopes] };
+      const project = (type: "project.deleted" | "project.meta-updated") => {
+        const commandId = CommandId.make("change:project");
+        const at = DateTime.formatIso(now);
+        const event = {
+          eventId: EventId.make("change:project"),
+          aggregateKind: "project" as const,
+          aggregateId: projectId,
+          commandId,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          occurredAt: at,
+        };
+        return sink.commitProjectCommand({
+          commandId,
+          projectId,
+          commandType: type === "project.deleted" ? "project.delete" : "project.meta.update",
+          acceptedAt: now,
+          event:
+            type === "project.deleted"
+              ? { ...event, type, payload: { projectId, deletedAt: at } }
+              : { ...event, type, payload: { projectId, workspaceRoot: "/moved", updatedAt: at } },
+        });
+      };
+      const updateThread = (patch: { archivedAt: DateTime.Utc } | { worktreePath: string }) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make("change:thread"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...makeThread(threadId, now, { projectId }), ...patch },
+            },
+          ],
+        });
+      const apply = Effect.gen(function* () {
+        if (change.includes(pluginOff)) state.current = false;
+        if (change.includes("session is replaced")) principal.sessionId = "replaced";
+        if (change.includes("permission is revoked")) principal.scopes.length = 0;
+        if (change.includes("thread is archived")) yield* updateThread({ archivedAt: now });
+        if (change.includes("moves checkout")) yield* updateThread({ worktreePath: "/moved" });
+        if (change.includes("project moves")) yield* project("project.meta-updated");
+        if (change.includes("project is deleted")) yield* project("project.deleted");
+      }).pipe(Effect.orDie);
+      const request = save("queue");
+      const answer = yield* Effect.result(
+        runtime.invokeCommandTool(request, principal).pipe(
+          Effect.provideService(DomainCommit.DomainCommit, {
+            ...commits,
+            execute: (input, caller, options) =>
+              commits.execute(input, caller, options).pipe(
+                Effect.tap(() => apply),
+                Effect.filterOrFail(
+                  () => outcome === "saved",
+                  () =>
+                    new PluginCommandError({
+                      requestId: input.requestId,
+                      commandId: input.commandId,
+                      code: "cancelled",
+                      retryable: true,
+                    }),
+                ),
+              ),
+          }),
+        ),
+      );
+      if (refusal === undefined)
+        expect(answer).toMatchObject({
+          _tag: "Success",
+          success: { commandId: request.commandId, revision: 1, value: 1, replayed: false },
+        });
+      else
+        expect(answer).toMatchObject({
+          _tag: "Failure",
+          failure: { commandId: request.commandId, ...refusal },
+        });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });
 
