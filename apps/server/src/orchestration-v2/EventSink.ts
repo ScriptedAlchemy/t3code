@@ -3,6 +3,7 @@ import {
   EventId,
   ThreadPolicyRefusal,
   ThreadPolicyOperationError,
+  EventId,
   type ThreadPolicyApproval,
   type ThreadPolicyApprovalRespondRequest,
   type ThreadPolicyScope,
@@ -2616,7 +2617,7 @@ const layerBase: Layer.Layer<
             stopCapture === undefined
               ? [...input.events]
               : [...input.events, ...(yield* delegatedStopMarkers(input, stopCapture.stopSources))];
-          if (proposal !== undefined)
+          if (proposal !== undefined) {
             events.push(
               PolicyApproval.notice(
                 ThreadPolicyApprovalStore.toPublicApproval(proposal.record),
@@ -2624,6 +2625,25 @@ const layerBase: Layer.Layer<
                 commitNow,
               ),
             );
+            // Starting a run unsettles its thread, but a proposal starts none. Left settled, the
+            // thread would wait for its answer in the collapsed part of the list.
+            const thread = yield* projectionStore.getThread(input.threadId);
+            if (thread.settledOverride === "settled")
+              events.push({
+                type: "thread.unsettled",
+                id: EventId.make(`${input.commandId}:unsettle`),
+                threadId: thread.id,
+                providerInstanceId: thread.providerInstanceId,
+                occurredAt: commitNow,
+                payload: {
+                  ...thread,
+                  settledOverride: null,
+                  settledAt: null,
+                  unsettledAt: commitNow,
+                  updatedAt: commitNow,
+                },
+              });
+          }
           if (resolvingApproval !== undefined && resolution !== undefined)
             events.push(
               PolicyApproval.notice(
@@ -2647,7 +2667,8 @@ const layerBase: Layer.Layer<
               input.effects.length > 0
             )
               return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
-            yield* commandReceipts.assertPolicyScope(input.approvalExpiryScope);
+            // The thread may have become a project since it asked; its approval still runs out.
+            yield* commandReceipts.assertPolicyThread(input.approvalExpiryScope.threadId);
             for (const expired of yield* approvals.expire(input.approvalExpiryScope, resolvedAt))
               events.push(PolicyApproval.notice(expired, input.commandId, commitNow));
           }

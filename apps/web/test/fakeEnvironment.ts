@@ -454,6 +454,32 @@ export function publishFakeThreads(fixtures: ReadonlyArray<FakeThread>) {
   threads = fixtures;
   publishSnapshots();
 }
+let heldCatchUp: ThreadId | null = null;
+/** Sends a thread's missed updates without the marker that ends them, until `finish`. */
+export function holdCatchUp(threadId: ThreadId) {
+  heldCatchUp = threadId;
+  const finish = () => {
+    if (heldCatchUp !== threadId) return;
+    heldCatchUp = null;
+    const subscriber = threadSubscribers.get(threadId);
+    if (subscriber) Effect.runSync(Queue.offer(subscriber, { kind: "synchronized" }));
+  };
+  return { finish, [Symbol.dispose]: finish };
+}
+
+/** Replaces one thread and sends it to the subscription that has it open. */
+export function publishFakeThread(thread: FakeThread) {
+  threads = threads.map((candidate) => (candidate.id === thread.id ? thread : candidate));
+  sequence += 1;
+  const subscriber = threadSubscribers.get(thread.id);
+  if (!subscriber) throw new Error(`${thread.id} is not open.`);
+  Effect.runSync(
+    Queue.offerAll(subscriber, [
+      { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
+      { kind: "synchronized" },
+    ]),
+  );
+}
 const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
 const subscribeConfig = () =>
   subscribe([configSnapshot()], (queue) => {
@@ -545,7 +571,7 @@ const handlers: Record<string, (input: never) => unknown> = {
     return subscribe<OrchestrationV2ThreadStreamItem>(
       [
         { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
-        { kind: "synchronized" },
+        ...(heldCatchUp === thread.id ? [] : [{ kind: "synchronized" as const }]),
       ],
       (queue) => {
         threadSubscribers.set(thread.id, queue);

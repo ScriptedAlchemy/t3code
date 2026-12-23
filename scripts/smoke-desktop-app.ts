@@ -290,13 +290,12 @@ try {
     }
     step = "registering the fixture with the packaged CLI";
     const executableDir = NodePath.dirname(NodePath.resolve(executable));
+    const resourcesDir = NodePath.join(
+      executableDir,
+      NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
+    );
     const serverEntry =
-      values["server-entry"] ??
-      NodePath.join(
-        executableDir,
-        NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
-        "app.asar/apps/server/dist/bin.mjs",
-      );
+      values["server-entry"] ?? NodePath.join(resourcesDir, "app.asar/apps/server/dist/bin.mjs");
     const install = (command: string[]) =>
       NodeUtil.promisify(NodeChildProcess.execFile)(
         NodePath.resolve(executable),
@@ -318,7 +317,7 @@ try {
     await install(args);
     if (indexPin) {
       step = "installing the packaged index companion";
-      const source = NodePath.join(executableDir, "resources", "feature-companion");
+      const source = NodePath.join(resourcesDir, "feature-companion");
       const enable = (pin: string) =>
         install(["feature", "enable", source, "--manifest-sha256", pin]);
       await NodeAssert.rejects(
