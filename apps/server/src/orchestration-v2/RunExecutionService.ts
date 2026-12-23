@@ -873,7 +873,7 @@ export const layer: Layer.Layer<
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
-        readonly droppedSteerMessageIds?: ProviderAdapter.ProviderAdapterTurnMessage["carriedSteerMessageIds"];
+        readonly carriedSteerMessageIds?: ProviderAdapter.ProviderAdapterTurnMessage["carriedSteerMessageIds"];
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
@@ -1234,9 +1234,10 @@ export const layer: Layer.Layer<
               : {}),
             events: finalization.events,
             effects: finalization.effects,
-            ...(input.droppedSteerMessageIds === undefined
-              ? {}
-              : { droppedSteerMessageIds: input.droppedSteerMessageIds }),
+            ...(input.terminal.promptDropped &&
+              input.carriedSteerMessageIds && {
+                droppedSteerMessageIds: input.carriedSteerMessageIds,
+              }),
             // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
             ...(persistedStatus === "failed"
               ? {
@@ -1555,9 +1556,7 @@ export const layer: Layer.Layer<
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
-                ...(settledTerminal.promptDropped && {
-                  droppedSteerMessageIds: input.message.carriedSteerMessageIds,
-                }),
+                carriedSteerMessageIds: input.message.carriedSteerMessageIds,
                 terminal: settledTerminal,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
@@ -2593,6 +2592,7 @@ export const layer: Layer.Layer<
                     loadRunInterrupt: () => Effect.succeed(interrupt),
                     loadRunOpenItems: input.loadRunOpenItems,
                     lostToolCalls,
+                    carriedSteerMessageIds: input.message.carriedSteerMessageIds,
                     completedAt,
                     terminal: {
                       ...(detached
