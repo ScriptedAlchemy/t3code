@@ -2,8 +2,10 @@ import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopBridge } from "@t3tools/contr
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import { HttpClient } from "effect/http";
 
+import * as PrimaryEnvironmentHttpClient from "./httpClient";
 import * as PrimaryEnvironmentHttpLayer from "./httpLayer";
 
 function createSignal<A>() {
@@ -123,5 +125,32 @@ describe("primary environment HTTP layer", { concurrent: false }, () => {
         "http://127.0.0.1:3774/api/auth/session?a=1",
       );
     }).pipe(Effect.provide(PrimaryEnvironmentHttpLayer.layerForCurrentOrigin()));
+  });
+
+  it.effect("sends the typed client's relative paths to the current port, with the token", () => {
+    let port = 3773;
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json({}));
+    vi.stubGlobal("fetch", fetchMock);
+    stubDesktopWindow({ port: () => port, token: async () => "desktop-bearer-token" });
+
+    return Effect.gen(function* () {
+      const client = yield* PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient;
+      const readSession = client.auth.session({ headers: {} }).pipe(Effect.ignore);
+      yield* readSession;
+      port = 3774;
+      yield* readSession;
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+        "http://127.0.0.1:3773/api/auth/session",
+        "http://127.0.0.1:3774/api/auth/session",
+      ]);
+      const sent = new Request(fetchMock.mock.calls[1]?.[0], fetchMock.mock.calls[1]?.[1]);
+      expect(sent.headers.get("authorization")).toBe("Bearer desktop-bearer-token");
+    }).pipe(
+      Effect.provide(
+        PrimaryEnvironmentHttpClient.layer.pipe(
+          Layer.provide(PrimaryEnvironmentHttpLayer.layerForCurrentOrigin()),
+        ),
+      ),
+    );
   });
 });

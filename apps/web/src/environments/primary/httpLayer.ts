@@ -19,24 +19,26 @@ function isSameOriginBrowserPrimary(): boolean {
 }
 
 function withPrimaryBearerToken(client: HttpClient.HttpClient): HttpClient.HttpClient {
-  return client.pipe(
-    HttpClient.mapRequestEffect((request) =>
-      Effect.tryPromise({
-        try: async () => {
-          const bearerToken = await readDesktopPrimaryBearerToken();
-          return bearerToken === null
-            ? request
-            : request.pipe(
-                HttpClientRequest.setUrl(atCurrentPrimaryAddress(request.url)),
-                HttpClientRequest.bearerToken(bearerToken),
-              );
-        },
-        catch: (cause) =>
-          new HttpClientError.HttpClientError({
-            reason: new HttpClientError.TransportError({ request, cause }),
-          }),
-      }),
-    ),
+  const authorize = (request: HttpClientRequest.HttpClientRequest) =>
+    Effect.tryPromise({
+      try: async () => {
+        const bearerToken = await readDesktopPrimaryBearerToken();
+        return bearerToken === null
+          ? request
+          : request.pipe(
+              HttpClientRequest.setUrl(atCurrentPrimaryAddress(request.url)),
+              HttpClientRequest.bearerToken(bearerToken),
+            );
+      },
+      catch: (cause) =>
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request, cause }),
+        }),
+    });
+  // Not `mapRequestEffect`: a typed client adds its base URL after that, and this needs the result.
+  return HttpClient.makeWith(
+    (request) => client.postprocess(Effect.flatMap(request, authorize)),
+    client.preprocess,
   );
 }
 
