@@ -16,9 +16,9 @@ import { useEffect } from "react";
 import * as Schema from "effect/Schema";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { watchSideMessage } from "../../state/side-message-lookup";
+import { type SideMessageReceipt, watchSideMessage } from "../../state/side-message-lookup";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { readSideMessage, type SideMessageReceipt } from "./startSideChatTurn";
+import { readSideMessage } from "./startSideChatTurn";
 import {
   settleSentSideMessage,
   pendingSideMessageAtom,

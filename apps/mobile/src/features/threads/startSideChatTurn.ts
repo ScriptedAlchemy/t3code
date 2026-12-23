@@ -10,6 +10,7 @@ import { TurnItemId, OrchestrationV2DispatchCommandError } from "@t3tools/contra
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type { SideMessageAttempt } from "../../state/sent-side-messages";
+import type { SideMessageReceipt } from "../../state/side-message-lookup";
 import type { SideMessageIds } from "../../state/use-composer-drafts";
 import type {
   ScopedThreadRef,
@@ -96,9 +97,6 @@ type SideChatShell = {
   readonly latestRun: unknown;
   readonly latestUserMessageAt: unknown;
 };
-
-/** Only an explicit absence can distinguish a reusable empty fork from a missing or used one. */
-export type SideMessageReceipt = boolean | null | "missing" | "used";
 
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 // Schema.Defect keeps the server error's name across RPC, but drops its tagged fields.
