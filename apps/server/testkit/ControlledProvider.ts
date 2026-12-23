@@ -8,6 +8,7 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -36,6 +37,8 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
     readonly supportsExact?: boolean;
     readonly supportsInterrupt?: boolean;
     readonly supportsSteering?: boolean;
+    /** Waits before answering a start; the provider goes on even if its caller gives up. */
+    readonly answerStart?: (input: ProviderAdapter.ProviderAdapterTurnInput) => Effect.Effect<void>;
   } = {},
 ) {
   const driver = ProviderDriverKind.make("codex");
@@ -194,12 +197,20 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
               };
               executions.set(input.runId, { input, turn, events });
               yield* options.beforeStart?.(input) ?? Effect.void;
-              yield* Queue.offer(events, {
-                type: "provider_turn.updated",
-                driver,
-                threadId: input.threadId,
-                providerTurn: turn,
-              });
+              const answered = yield* Effect.forkDetach(
+                (options.answerStart?.(input) ?? Effect.void).pipe(
+                  Effect.andThen(
+                    Queue.offer(events, {
+                      type: "provider_turn.updated",
+                      driver,
+                      threadId: input.threadId,
+                      providerTurn: turn,
+                    }),
+                  ),
+                ),
+                { startImmediately: true },
+              );
+              yield* Fiber.join(answered);
             }),
           // Like Codex, reports the steer as waiting to be read before sending it.
           steerTurn: (input) =>

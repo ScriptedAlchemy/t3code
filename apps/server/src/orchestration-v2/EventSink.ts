@@ -66,6 +66,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { policyChildRuns } from "./PolicyChildRuns.ts";
 import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -1489,6 +1490,7 @@ const layerBase: Layer.Layer<
       const threads: Array<DelegatedStopScope["threads"][number]> = [];
       const policyWork: Array<PolicyWorkStopTarget> = [];
       const stopSources = new Map<RunId, OrchestrationV2Run>();
+      const policySources = new Set<RunId>();
       const pendingChildSources = new Set<RunId>();
       const visited = new Map<ThreadId, Set<RunId> | null>();
       const capturedRuns = new Set<RunId>();
@@ -1608,21 +1610,19 @@ const layerBase: Layer.Layer<
             if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
             continue;
           }
-          // Legacy initial runs carry no immutable execution ownership. They never
-          // acquire broad control authority through a Stop replay.
           if (task.childThreadId === null || task.runId === null) continue;
           const child = yield* projectionStore.findThread(task.childThreadId);
           if (child === null || child.deletedAt !== null) continue;
-          const owned = yield* projectionStore.getThreadRecords(task.childThreadId, ["runs"], {
-            runPolicyWork: {
-              parentThreadId: next.threadId,
-              parentRunId: task.runId,
-              taskId: task.id,
-              owner: task.policyOwnership,
-              includeInitial: true,
-            },
-          });
-          for (const run of owned.runs) {
+          const records = yield* projectionStore.getThreadRecords(
+            task.childThreadId,
+            ["runs", "messages"],
+            { messageRoles: ["user"] },
+          );
+          const taskRuns = policyChildRuns(records, task.id);
+          // A turn a person wrote in keeps running, with everything it started.
+          const owned = taskRuns.flatMap(({ run, personal }) => (personal ? [] : [run]));
+          for (const run of owned) policySources.add(run.id);
+          for (const run of owned) {
             if (
               run.policyWork === undefined ||
               capturedRuns.has(run.id) ||
@@ -1650,8 +1650,15 @@ const layerBase: Layer.Layer<
           }
           // Descendants belong to the captured executions, not to later user runs
           // that happen to reuse this same child thread.
-          if (owned.runs.length > 0) {
-            pending.push({ threadId: task.childThreadId, runIds: owned.runs.map((run) => run.id) });
+          if (owned.length > 0) {
+            pending.push({ threadId: task.childThreadId, runIds: owned.map((run) => run.id) });
+          } else if (taskRuns.length > 0 && !visited.has(task.childThreadId)) {
+            // Cleanup still tells the parent why this child keeps running.
+            threads.push({
+              threadId: task.childThreadId,
+              lastRunOrdinal: Math.max(0, ...records.runs.map((run) => run.ordinal)),
+              runs: taskRuns.map(({ run }) => ({ runId: run.id, attemptId: run.activeAttemptId })),
+            });
           }
         }
       }
@@ -1664,14 +1671,17 @@ const layerBase: Layer.Layer<
             ? {}
             : { pendingChildSources: [...pendingChildSources] }),
         } satisfies DelegatedStopScope,
-        stopSources: Array.from(stopSources.values()),
+        stopSources: Array.from(stopSources.values(), (run) => ({
+          run,
+          policy: policySources.has(run.id),
+        })),
         modeLimit,
       };
     });
 
     const delegatedStopMarkers = Effect.fn("EventSink.delegatedStopMarkers")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
-      sources: ReadonlyArray<OrchestrationV2Run>,
+      sources: ReadonlyArray<{ readonly run: OrchestrationV2Run; readonly policy: boolean }>,
     ) {
       const stop = input.effects.find((effect) => effect.request.type === "delegated-tasks.stop");
       const reason =
@@ -1685,7 +1695,7 @@ const layerBase: Layer.Layer<
         ),
       );
       const ordinals = new Map<ThreadId, number>();
-      for (const run of sources) {
+      for (const { run, policy } of sources) {
         if (
           planned.has(run.id) ||
           (yield* projectionStore.hasRunInterruptRequest(run.threadId, run.id))
@@ -1707,7 +1717,7 @@ const layerBase: Layer.Layer<
           runId: run.id,
           ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
           providerInstanceId: run.providerInstanceId,
-          ...(run.policyWork === undefined ? { cleanup: true as const } : {}),
+          ...(policy ? {} : { cleanup: true as const }),
           occurredAt: input.acceptedAt,
           payload: {
             id: idAllocator.derive.runSignalTurnItem({
@@ -1730,7 +1740,7 @@ const layerBase: Layer.Layer<
             type: "run_interrupt_request",
             message: reason ?? "Stopped with its parent.",
             // A wake that arrives before the child's interrupt lands must not start it again.
-            ...(run.policyWork === undefined ? {} : { stopsThread: true as const }),
+            ...(policy ? { stopsThread: true as const } : {}),
           },
         });
       }

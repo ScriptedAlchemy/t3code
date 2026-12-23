@@ -2178,7 +2178,7 @@ const make = Effect.gen(function* () {
         );
       for (const { threadId } of input.scope.threads)
         yield* withinWait((lockWaitMs) =>
-          orchestrator.stopPolicyWakes({ ...stop, threadId, lockWaitMs }),
+          orchestrator.stopPolicyChildRuns({ ...stop, threadId, lockWaitMs }),
         );
       // The transaction captured the entire authorized subtree. A retry never
       // walks newly discovered tasks beneath one of these historical children.
