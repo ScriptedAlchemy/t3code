@@ -158,6 +158,18 @@ export function visibleConversationItems(
   return items.filter(visible);
 }
 
+/** A queued message whose run never started: still waiting, or deleted. A stopped run keeps its input. */
+function isUnsentQueuedMessage(
+  item: OrchestrationV2TurnItem,
+  run: OrchestrationV2Run | undefined,
+): boolean {
+  return (
+    item.type === "user_message" &&
+    item.inputIntent === "queued_turn" &&
+    (run?.status === "queued" || (run?.status === "cancelled" && run.startedAt === null))
+  );
+}
+
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
 /** Visible rows of `source`'s own runs through `throughRun` since its latest `/clear` boundary. */
@@ -644,11 +656,18 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           ),
         );
       const runsById = new Map(input.runs?.map((run) => [run.id, run]));
+      const items = input.items.filter(
+        (item) =>
+          "skipped" in item ||
+          item.runId === null ||
+          !isUnsentQueuedMessage(item, runsById.get(item.runId)),
+      );
       const coverage = handoffCoverage({
         ...input,
+        items,
         threadId: input.sourceThreadId ?? input.threadId,
       });
-      const messages = input.items.flatMap((item) => {
+      const messages = items.flatMap((item) => {
         if ("skipped" in item) return [];
         const message = historicalMessage(limitCommandOutput(withReplySources(item)));
         if (message === null) return [];
