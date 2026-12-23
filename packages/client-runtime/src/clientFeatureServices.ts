@@ -1,4 +1,5 @@
 import {
+  FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   type EnvironmentId,
   type ProjectId,
@@ -23,6 +24,7 @@ import {
   type FeatureServiceToken,
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -56,22 +58,35 @@ interface ActivatedService {
   readonly handle: Effect.Success<FeatureServiceImplementation["acquire"]>;
 }
 
+/** How far one plugin's start has come for one owner. */
+interface PluginStart {
+  /** The host waits no longer: the plugin started, never will, or takes too long. */
+  readonly settled: Deferred.Deferred<void>;
+  /** The attempt is over, which can be after it settled. Only then is it certain whether it started. */
+  readonly over: Deferred.Deferred<void>;
+  readonly withdrawn: Deferred.Deferred<void>;
+  /** Stops the plugin, and finishes once everything it opened is closed. */
+  cleanup: Effect.Effect<void>;
+}
+
 interface ScopedClientServices {
   readonly owner: ClientServiceOwner;
-  /** Completes when a plugin started, failed to start, timed out or lost its owner. */
-  readonly settled: ReadonlyMap<string, Deferred.Deferred<void>>;
+  readonly starts: ReadonlyMap<string, PluginStart>;
   readonly activations: Map<string, ReadonlyMap<string, ActivatedService>>;
-  /** Stops a plugin that began starting, and finishes once everything it opened is closed. */
-  readonly cleanups: Map<string, Effect.Effect<void>>;
   // Snapshots for `useSyncExternalStore`: replaced on change, never mutated.
   blocked: ReadonlySet<string>;
   withheld: ReadonlySet<string>;
 }
 
+type BoundClientServices = FeatureServices["Service"] & {
+  /** Whether the provider behind a declared service still serves this owner. */
+  readonly isCurrent: (localId: string) => boolean;
+};
+
 interface RetainedOwner {
   readonly scoped: ScopedClientServices;
   readonly controller: AbortController;
-  acquired: Promise<unknown>;
+  running: Promise<unknown>;
   leases: number;
 }
 
@@ -79,7 +94,7 @@ export interface ClientServiceContainer<Owner extends ClientServiceOwner = Clien
   readonly hasServiceValidators: boolean;
   /** Holds the owner's providers until the returned release. The last release closes them. */
   readonly retain: (owner: Owner) => () => void;
-  /** Settles once every provider of a retained owner has started, failed or timed out. */
+  /** Settles once the host waits for none of a retained owner's providers. Slow ones may still start. */
   readonly whenAcquired: (owner: Owner) => Promise<void>;
   /** Null unless the owner is retained. Only required consumers of unavailable providers are withheld. */
   readonly withheld: (owner: Owner) => ReadonlySet<string> | null;
@@ -87,8 +102,10 @@ export interface ClientServiceContainer<Owner extends ClientServiceOwner = Clien
   readonly blocked: (owner: Owner) => ReadonlySet<string> | null;
   readonly subscribe: (listener: () => void) => () => void;
   /** Resolves a consumer's declared services. A resolution waits only for the provider it names. */
-  readonly bind: (owner: Owner, pluginId: string) => FeatureServices["Service"];
-  /** Closes every owner. Unloading the composition calls this so no provider outlives it. */
+  readonly bind: (owner: Owner, pluginId: string) => BoundClientServices;
+  /** Ends the unfinished starts of plugins whose host has withdrawn them. */
+  readonly stopWithdrawn: () => void;
+  /** Closes every owner, and settles once they are closed. Unloading the composition calls this. */
   readonly dispose: () => Promise<void>;
 }
 
@@ -116,6 +133,29 @@ const sanitize =
       ),
       Effect.mapError(() => new FeatureServiceError({ reason })),
     );
+
+/** Built-in errors a crash may be logged as. A plugin can put anything in an error's own name. */
+const crashTypes = [TypeError, RangeError, ReferenceError, SyntaxError, Error];
+const crashType = (error: unknown) =>
+  crashTypes.find((type) => error instanceof type)?.name ?? typeof error;
+
+/** A crash while a plugin stops must not keep others from closing, or fail whoever closed them. */
+const reportCrash =
+  (pluginId: string) =>
+  <A, E>(cleanup: Effect.Effect<A, E>): Effect.Effect<void> =>
+    cleanup.pipe(
+      Effect.asVoid,
+      Effect.catchCause((cause) => {
+        return Effect.logWarning("Client service provider did not close cleanly", {
+          pluginId,
+          errorType: crashType(Cause.squash(cause)),
+        });
+      }),
+    );
+
+/** A start the host stopped fails as expected. One that crashed while it stopped did not. */
+const reportStopped = <A, E>(pluginId: string, start: Exit.Exit<A, E>) =>
+  Exit.hasDies(start) ? reportCrash(pluginId)(start) : Effect.void;
 
 function scopeFor(
   token: FeatureServiceToken,
@@ -182,130 +222,178 @@ export function createClientServiceContainer(
     );
   const listeners = new Set<() => void>();
   const publish = () => {
-    for (const listener of listeners) listener();
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (error) {
+        // It must not keep other listeners from hearing, or the caller from closing its view.
+        Effect.runSync(
+          Effect.logWarning("Client service listener failed", { errorType: crashType(error) }),
+        );
+      }
+    }
   };
   let disposed = false;
   const isRetained = (scoped: ScopedClientServices) =>
     live.get(ownerKey(scoped.owner))?.scoped === scoped;
+  const isActive = (pluginId: string) => planned.get(pluginId)?.isActive?.() !== false;
+  /** Ends unfinished starts of withdrawn plugins, and answers those who wait for them. */
+  const settleWithdrawn = ({ starts }: ScopedClientServices) => {
+    for (const [pluginId, { settled, withdrawn }] of starts)
+      if (!isActive(pluginId))
+        Effect.runSync(
+          Effect.andThen(
+            Deferred.succeed(withdrawn, undefined),
+            Deferred.succeed(settled, undefined),
+          ),
+        );
+  };
   const awaitProvider = (scoped: ScopedClientServices, pluginId: string) => {
-    const settled = scoped.settled.get(pluginId);
-    return settled === undefined ? Effect.void : Deferred.await(settled);
+    const provider = scoped.starts.get(pluginId);
+    return provider === undefined ? Effect.void : Deferred.await(provider.settled);
   };
 
-  const bindScoped = (
-    current: ScopedClientServices,
-    pluginId: string,
-  ): FeatureServices["Service"] => ({
-    resolve: Effect.fn("ClientServices.resolve")(function* (localId, token) {
-      if (current.withheld.has(pluginId)) return yield* unavailable();
-      const binding = planned.get(pluginId)?.services.find((entry) => entry.localId === localId);
-      if (binding === undefined) return yield* new FeatureServiceError({ reason: "undeclared" });
-      if (featureServiceKey(binding.token) !== featureServiceKey(token))
-        return yield* new FeatureServiceError({ reason: "incompatible" });
-      const identity = binding.provider;
-      if (identity !== undefined) yield* awaitProvider(current, identity.pluginId);
-      const service =
-        identity === undefined
-          ? undefined
-          : current.activations.get(identity.pluginId)?.get(identity.localId);
-      if (identity === undefined || service === undefined)
-        return binding.required
-          ? yield* unavailable()
-          : Object.freeze({ status: "absent" as const });
-      const provider = planned.get(identity.pluginId);
-      const isCurrent = () =>
-        !disposed &&
-        live.get(ownerKey(current.owner))?.scoped === current &&
-        provider?.isActive?.() !== false;
-      const decodeInput = Schema.decodeUnknownEffect(service.definition.input);
-      const encodeOutput = Schema.encodeEffect(service.definition.output);
-      const encodeError = Schema.encodeEffect(service.definition.error);
-      return Object.freeze({
-        status: "bound" as const,
-        provider: Object.freeze({
-          pluginId: identity.pluginId,
-          releaseId: provider?.releaseId ?? "",
-        }),
-        invoke: Effect.fn("ClientServices.invoke")(function* (value: unknown) {
-          if (!isCurrent()) return yield* unavailable();
-          const invocation = yield* FeatureServiceInvocation;
-          const caller = invocation.scope;
-          if (
-            invocation.pluginId !== pluginId ||
-            caller.environmentId !== current.owner.environmentId ||
-            (caller.type !== "environment" && caller.projectId !== current.owner.projectId) ||
-            (caller.type === "thread" && caller.threadId !== current.owner.threadId)
-          )
-            return yield* unavailable();
-          const narrowed = scopeFor(binding.token, caller);
-          if (narrowed === null) return yield* new FeatureServiceError({ reason: "incompatible" });
-          // The consumer's SDK encoded the input; the provider's codecs decode it and encode replies.
-          const decoded = yield* decodeInput(value).pipe(sanitize("invalid-input"));
-          if (!isCurrent()) return yield* unavailable();
-          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The provider's declared error is encoded at this boundary.
-          const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
-            Effect.mapError((cause) => new ClientServiceHandlerError({ cause })),
-            clientCapabilities,
-            Effect.provideService(FeatureServiceInvocation, {
-              scope: Object.freeze(narrowed),
-              principal: invocation.principal,
-              pluginId: identity.pluginId,
-              consumerPluginId: pluginId,
-            }),
-            Effect.catchTags({
-              ClientServiceHandlerError: ({ cause }) =>
-                isFeatureServiceError(cause)
-                  ? Effect.fail(cause)
-                  : encodeError(cause).pipe(
-                      sanitize("internal"),
-                      Effect.flatMap((encodedError) =>
-                        Effect.fail(
-                          new FeatureServiceError({ reason: "provider-error", encodedError }),
+  const bindingOf = (pluginId: string, localId: string) =>
+    planned.get(pluginId)?.services.find((entry) => entry.localId === localId);
+
+  const bindScoped = (current: ScopedClientServices, pluginId: string): BoundClientServices => {
+    const serves = (localId: string) => {
+      const provider = bindingOf(pluginId, localId)?.provider;
+      return (
+        !disposed && isRetained(current) && provider !== undefined && isActive(provider.pluginId)
+      );
+    };
+    return {
+      isCurrent: serves,
+      resolve: Effect.fn("ClientServices.resolve")(function* (localId, token) {
+        if (current.withheld.has(pluginId)) return yield* unavailable();
+        const binding = bindingOf(pluginId, localId);
+        if (binding === undefined) return yield* new FeatureServiceError({ reason: "undeclared" });
+        if (featureServiceKey(binding.token) !== featureServiceKey(token))
+          return yield* new FeatureServiceError({ reason: "incompatible" });
+        const identity = binding.provider;
+        if (identity !== undefined) yield* awaitProvider(current, identity.pluginId);
+        const service =
+          identity === undefined
+            ? undefined
+            : current.activations.get(identity.pluginId)?.get(identity.localId);
+        if (identity === undefined || service === undefined)
+          return binding.required
+            ? yield* unavailable()
+            : Object.freeze({ status: "absent" as const });
+        const provider = planned.get(identity.pluginId);
+        const isCurrent = () => serves(localId);
+        const decodeInput = Schema.decodeUnknownEffect(service.definition.input);
+        const encodeOutput = Schema.encodeEffect(service.definition.output);
+        const encodeError = Schema.encodeEffect(service.definition.error);
+        return Object.freeze({
+          status: "bound" as const,
+          isCurrent,
+          provider: Object.freeze({
+            pluginId: identity.pluginId,
+            releaseId: provider?.releaseId ?? "",
+          }),
+          invoke: Effect.fn("ClientServices.invoke")(function* (value: unknown) {
+            // Decoding the input runs the provider's code, so a withdrawn one is refused before that.
+            if (!isCurrent()) return yield* unavailable();
+            const invocation = yield* FeatureServiceInvocation;
+            const caller = invocation.scope;
+            if (
+              invocation.pluginId !== pluginId ||
+              caller.environmentId !== current.owner.environmentId ||
+              (caller.type !== "environment" && caller.projectId !== current.owner.projectId) ||
+              (caller.type === "thread" && caller.threadId !== current.owner.threadId)
+            )
+              return yield* unavailable();
+            const narrowed = scopeFor(binding.token, caller);
+            if (narrowed === null)
+              return yield* new FeatureServiceError({ reason: "incompatible" });
+            // The consumer's SDK encoded the input; the provider's codecs decode it and encode replies.
+            const decoded = yield* decodeInput(value).pipe(sanitize("invalid-input"));
+            if (!isCurrent()) return yield* unavailable();
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The provider's declared error is encoded at this boundary.
+            const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
+              Effect.mapError((cause) => new ClientServiceHandlerError({ cause })),
+              clientCapabilities,
+              Effect.provideService(FeatureServiceInvocation, {
+                scope: Object.freeze(narrowed),
+                principal: invocation.principal,
+                pluginId: identity.pluginId,
+                consumerPluginId: pluginId,
+              }),
+              Effect.catchTags({
+                ClientServiceHandlerError: ({ cause }) =>
+                  isFeatureServiceError(cause)
+                    ? Effect.fail(cause)
+                    : encodeError(cause).pipe(
+                        sanitize("internal"),
+                        Effect.flatMap((encodedError) =>
+                          Effect.fail(
+                            new FeatureServiceError({ reason: "provider-error", encodedError }),
+                          ),
                         ),
                       ),
-                    ),
-            }),
-            Effect.scoped,
-          );
-          const encoded = yield* encodeOutput(result).pipe(sanitize("invalid-output"));
-          if (!isCurrent()) return yield* unavailable();
-          return encoded;
-        }),
-      });
-    }),
-  });
+              }),
+              Effect.scoped,
+            );
+            const encoded = yield* encodeOutput(result).pipe(sanitize("invalid-output"));
+            if (!isCurrent()) return yield* unavailable();
+            return encoded;
+          }),
+        });
+      }),
+    };
+  };
 
   const start = Effect.fn("ClientServices.start")(function* (
     scoped: ScopedClientServices,
     plugin: ClientServicePlugin,
   ) {
-    const settled = (required: boolean) =>
+    const { pluginId } = plugin;
+    const own = scoped.starts.get(pluginId)!;
+    const awaitProviders = (
+      required: boolean,
+      wait: (start: PluginStart) => Effect.Effect<unknown>,
+    ) =>
       Effect.forEach(
         plugin.services,
-        (binding) =>
-          binding.required === required && binding.provider
-            ? awaitProvider(scoped, binding.provider.pluginId)
-            : Effect.void,
+        (binding) => {
+          const provider = binding.provider && scoped.starts.get(binding.provider.pluginId);
+          return binding.required === required && provider ? wait(provider) : Effect.void;
+        },
         { discard: true },
       );
-    if (scoped.blocked.has(plugin.pluginId)) {
-      yield* settled(true);
-      // Closing an owner settles its providers too. Nothing may start or publish after that.
-      if (!isRetained(scoped)) return;
-      // A missing required dependency is transitive. Optional bindings stay absent.
-      const missing = plugin.services.some(
+    // Closing an owner settles its providers too. Nothing may start or publish after that.
+    const isWanted = () => isRetained(scoped) && isActive(pluginId);
+    // Missing a required provider is transitive. One that was withdrawn after it started is missing
+    // too. Optional bindings stay absent.
+    const isMissingProvider = () =>
+      plugin.services.some(
         ({ required, provider }) =>
           required &&
-          (!provider || !scoped.activations.get(provider.pluginId)?.has(provider.localId)),
+          (!provider ||
+            !isActive(provider.pluginId) ||
+            !scoped.activations.get(provider.pluginId)?.has(provider.localId)),
       );
-      if (missing) scoped.withheld = new Set([...scoped.withheld, plugin.pluginId]);
-      else scoped.blocked = without(scoped.blocked, plugin.pluginId);
+    if (scoped.blocked.has(pluginId)) {
+      yield* awaitProviders(true, ({ settled }) => Deferred.await(settled));
+      if (!isRetained(scoped)) return;
+      if (!isWanted() || isMissingProvider()) {
+        scoped.withheld = new Set([...scoped.withheld, pluginId]);
+        publish();
+        yield* Deferred.succeed(own.settled, undefined);
+        // A provider can still start in the background. This plugin then follows it.
+        yield* awaitProviders(true, ({ over }) => Deferred.await(over));
+        if (!isWanted() || isMissingProvider()) return;
+        scoped.withheld = without(scoped.withheld, pluginId);
+      }
+      scoped.blocked = without(scoped.blocked, pluginId);
       publish();
-      if (missing) return;
     }
     if (plugin.implementations.length === 0) return;
-    yield* settled(false);
-    if (!isRetained(scoped)) return;
+    yield* awaitProviders(false, ({ settled }) => Deferred.await(settled));
+    // Checked again after the last wait, during which a required provider can be withdrawn.
+    if (!isWanted() || isMissingProvider()) return;
     const resources = Scope.makeUnsafe();
     const services = new Map<string, ActivatedService>();
     const activate = Effect.forEach(
@@ -313,7 +401,7 @@ export function createClientServiceContainer(
       (implementation) =>
         // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Remote acquisition errors stay inside the owner.
         implementation.acquire.pipe(
-          Effect.provideService(FeatureServices, bindScoped(scoped, plugin.pluginId)),
+          Effect.provideService(FeatureServices, bindScoped(scoped, pluginId)),
           clientCapabilities,
           sanitize("unavailable"),
           Effect.flatMap((handle) =>
@@ -331,40 +419,77 @@ export function createClientServiceContainer(
     ).pipe(Scope.provide(resources));
     yield* Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
+        // On record before the factory runs, because the factory itself can end its owner.
+        const begun = Deferred.makeUnsafe<Fiber.Fiber<void, FeatureServiceError>>();
+        own.cleanup = Deferred.await(begun).pipe(
+          Effect.flatMap((fiber) => Effect.andThen(Fiber.interrupt(fiber), Fiber.await(fiber))),
+          // Its owner ended first, so even a factory that finished never counted as started.
+          Effect.flatMap((exit) =>
+            Effect.andThen(
+              reportStopped(pluginId, exit),
+              Scope.close(resources, Exit.isSuccess(exit) ? Exit.interrupt() : exit),
+            ),
+          ),
+          reportCrash(pluginId),
+        );
         // Detached, so an acquisition that ignores interruption cannot hold up its dependents.
         const fiber = yield* Effect.forkDetach(activate, { startImmediately: true });
-        const cancel = Fiber.interrupt(fiber).pipe(
-          Effect.andThen(Fiber.await(fiber)),
-          Effect.flatMap((exit) => Scope.close(resources, exit)),
+        yield* Deferred.succeed(begun, fiber);
+        const failed = Exit.fail(unavailable());
+        const outcome = Effect.raceFirst(
+          Fiber.await(fiber),
+          Effect.as(Deferred.await(own.withdrawn), failed),
         );
-        scoped.cleanups.set(plugin.pluginId, cancel);
-        // The factory itself can end its owner before the cleanup above exists.
-        if (!isRetained(scoped)) return yield* cancel;
-        const acquired = yield* restore(
-          Fiber.await(fiber).pipe(Effect.timeoutOption(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS)),
+        let ended = yield* restore(
+          outcome.pipe(Effect.timeoutOption(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS)),
         );
+        if (Option.isNone(ended)) {
+          yield* Effect.logWarning("Client service provider is still starting", {
+            pluginId,
+            elapsedMs: FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
+          });
+          yield* Deferred.succeed(own.settled, undefined);
+          ended = yield* restore(
+            outcome.pipe(
+              Effect.timeoutOption(
+                FEATURE_PLUGIN_START_LIMIT_MS - FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
+              ),
+            ),
+          );
+          if (Option.isNone(ended))
+            yield* Effect.logWarning("Client service provider did not start in time", {
+              pluginId,
+              timeoutMs: FEATURE_PLUGIN_START_LIMIT_MS,
+            });
+        }
+        const exit = Option.getOrElse(ended, () => failed);
         // Publish a plugin's handlers together. A failed factory rolls back just that plugin.
-        if (Option.isSome(acquired) && Exit.isSuccess(acquired.value)) {
-          scoped.activations.set(plugin.pluginId, services);
-          scoped.cleanups.set(plugin.pluginId, Scope.close(resources, Exit.void));
+        if (Exit.isSuccess(exit) && isWanted()) {
+          scoped.activations.set(pluginId, services);
+          own.cleanup = Scope.close(resources, Exit.void).pipe(reportCrash(pluginId));
           return;
         }
-        if (Option.isNone(acquired))
-          yield* Effect.logWarning("Client service provider did not start in time", {
-            pluginId: plugin.pluginId,
-            timeoutMs: FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
-          });
+        // On record first here too, because a finalizer can end the owner as well.
+        const rolledBack = Deferred.makeUnsafe<void>();
+        own.cleanup = Deferred.await(rolledBack);
         // A late acquisition may never end, so its scope closes now and finalizes what still arrives.
-        const rollback = yield* Effect.forkDetach(
-          Option.isSome(acquired)
-            ? Scope.close(resources, acquired.value)
-            : Effect.all(
-                [Fiber.interrupt(fiber), Scope.close(resources, Exit.fail(unavailable()))],
-                { concurrency: "unbounded", discard: true },
+        yield* Effect.forkDetach(
+          Effect.all(
+            [
+              Effect.andThen(Fiber.interrupt(fiber), Fiber.await(fiber)).pipe(
+                // One that ended by itself was not stopped, so its failure is not a crash to report.
+                Effect.flatMap((end) =>
+                  exit === failed ? reportStopped(pluginId, end) : Effect.void,
+                ),
               ),
+              Scope.close(resources, Exit.isSuccess(exit) ? failed : exit).pipe(
+                reportCrash(pluginId),
+              ),
+            ],
+            { concurrency: "unbounded", discard: true },
+          ).pipe(Effect.ensuring(Deferred.succeed(rolledBack, undefined))),
           { startImmediately: true },
         );
-        scoped.cleanups.set(plugin.pluginId, Fiber.join(rollback));
       }),
     );
   });
@@ -372,39 +497,51 @@ export function createClientServiceContainer(
   /** Starts every provider at once. Each waits only for the providers it declares. */
   const open = (owner: ClientServiceOwner, key: string) => {
     const controller = new AbortController();
-    const settled = new Map(
-      plugins.map(({ pluginId }) => [pluginId, Deferred.makeUnsafe<void>()] as const),
+    const starts = new Map(
+      plugins.map(({ pluginId }): [string, PluginStart] => [
+        pluginId,
+        {
+          settled: Deferred.makeUnsafe(),
+          over: Deferred.makeUnsafe(),
+          withdrawn: Deferred.makeUnsafe(),
+          cleanup: Effect.void,
+        },
+      ]),
     );
     const scoped: ScopedClientServices = {
       owner,
-      settled,
+      starts,
       activations: new Map(),
-      cleanups: new Map(),
       blocked: consumers,
       withheld: new Set(),
     };
     const startAll = Effect.forEach(
       plugins,
-      (plugin) =>
-        start(scoped, plugin).pipe(
-          Effect.ensuring(Deferred.succeed(settled.get(plugin.pluginId)!, undefined)),
-        ),
+      (plugin) => {
+        const { settled, over } = starts.get(plugin.pluginId)!;
+        return start(scoped, plugin).pipe(
+          Effect.ensuring(
+            Effect.andThen(Deferred.succeed(settled, undefined), Deferred.succeed(over, undefined)),
+          ),
+        );
+      },
       { concurrency: "unbounded", discard: true },
     );
     const retained: RetainedOwner = {
       scoped,
       controller,
-      acquired: Promise.resolve(),
+      running: Promise.resolve(),
       leases: 0,
     };
+    settleWithdrawn(scoped);
     // Registered first, because providers can start and publish before the next line returns.
     live.set(key, retained);
-    retained.acquired = Effect.runPromiseExit(startAll, { signal: controller.signal });
+    retained.running = Effect.runPromiseExit(startAll, { signal: controller.signal });
     return retained;
   };
 
   /** Stops each provider after its dependents. One that never stops holds up only its dependencies. */
-  const stopAll = ({ cleanups }: ScopedClientServices) => {
+  const stopAll = ({ starts }: ScopedClientServices) => {
     const stopped = new Map(
       plugins.map(({ pluginId }) => [pluginId, Deferred.makeUnsafe<void>()] as const),
     );
@@ -416,21 +553,38 @@ export function createClientServiceContainer(
           (dependent) => Deferred.await(stopped.get(dependent.pluginId)!),
           { discard: true },
         ).pipe(
-          Effect.andThen(Effect.suspend(() => cleanups.get(pluginId) ?? Effect.void)),
-          Effect.exit,
-          Effect.tap(() => Deferred.succeed(stopped.get(pluginId)!, undefined)),
+          Effect.andThen(Effect.suspend(() => starts.get(pluginId)!.cleanup)),
+          Effect.andThen(Deferred.succeed(stopped.get(pluginId)!, undefined)),
         ),
-      { concurrency: "unbounded" },
-    ).pipe(Effect.flatMap(Exit.asVoidAll));
+      { concurrency: "unbounded", discard: true },
+    );
   };
 
-  const close = async (key: string, { scoped, controller, acquired }: RetainedOwner) => {
+  const closing = new Set<Deferred.Deferred<void>>();
+  /** A finalizer can end another view, so this skips an owner that is already closing. */
+  const close = (key: string, retained: RetainedOwner) => {
+    if (live.get(key) !== retained) return;
     live.delete(key);
+    const { scoped, controller } = retained;
+    // On record before anything else runs, because a listener or finalizer can call `dispose`.
+    const closed = Deferred.makeUnsafe<void>();
+    closing.add(closed);
     controller.abort();
-    // Views that never saw a consumer settle have nothing to update.
-    if (scoped.blocked !== consumers || scoped.withheld.size > 0) publish();
-    await Effect.runPromise(stopAll(scoped));
-    await acquired;
+    void Effect.runPromise(
+      Effect.suspend(() => {
+        // Views that never saw a consumer settle have nothing to update.
+        if (scoped.blocked !== consumers || scoped.withheld.size > 0) publish();
+        return stopAll(scoped);
+      }).pipe(
+        Effect.andThen(Effect.promise(() => retained.running)),
+        Effect.ensuring(
+          Effect.suspend(() => {
+            closing.delete(closed);
+            return Deferred.succeed(closed, undefined);
+          }),
+        ),
+      ),
+    );
   };
 
   return Object.freeze({
@@ -455,22 +609,31 @@ export function createClientServiceContainer(
       return () => {
         if (released) return;
         released = true;
-        if (live.get(key) !== held || --held.leases > 0) return;
-        void close(key, held);
+        if (--held.leases > 0) return;
+        close(key, held);
       };
     },
     whenAcquired: async (owner: ClientServiceOwner) => {
-      await live.get(ownerKey(owner))?.acquired;
+      const starts = live.get(ownerKey(owner))?.scoped.starts.values() ?? [];
+      await Effect.runPromise(
+        Effect.forEach(starts, ({ settled }) => Deferred.await(settled), { discard: true }),
+      );
     },
     bind: (owner: ClientServiceOwner, pluginId: string) => {
       const scoped = live.get(ownerKey(owner))?.scoped;
       return scoped === undefined
-        ? { resolve: () => Effect.fail(unavailable()) }
+        ? { resolve: () => Effect.fail(unavailable()), isCurrent: () => false }
         : bindScoped(scoped, pluginId);
+    },
+    stopWithdrawn: () => {
+      for (const { scoped } of live.values()) settleWithdrawn(scoped);
     },
     dispose: async () => {
       disposed = true;
-      await Promise.all([...live].map(([key, retained]) => close(key, retained)));
+      for (const [key, retained] of live) close(key, retained);
+      await Effect.runPromise(
+        Effect.forEach([...closing], (closed) => Deferred.await(closed), { discard: true }),
+      );
       listeners.clear();
     },
   });
@@ -501,8 +664,9 @@ export async function invokeClientService<Owner extends ClientServiceOwner, Inpu
       : threadId === null
         ? { type: "project", environmentId, projectId }
         : { type: "thread", environmentId, projectId, threadId };
+  const services = container.bind(owner, pluginId);
   const request = resolveFeatureService(localId, definition).pipe(
-    Effect.provideService(FeatureServices, container.bind(owner, pluginId)),
+    Effect.provideService(FeatureServices, services),
     Effect.flatMap((binding) =>
       binding.status === "bound"
         ? binding.invoke(input).pipe(
@@ -522,6 +686,10 @@ export async function invokeClientService<Owner extends ClientServiceOwner, Inpu
   if (signal.aborted) return { ok: false, code: "cancelled", retryable: false };
   if (Exit.isFailure(exit)) return { ok: false, code: "internal", retryable: false };
   const result = exit.value;
+  // The plugin API checks after decoding, but the provider can still be withdrawn before this runs.
+  const answered = Result.isSuccess(result) || !isFeatureServiceError(result.failure);
+  if (answered && !services.isCurrent(localId))
+    return { ok: false, code: "unavailable", retryable: false };
   if (Result.isSuccess(result)) return { ok: true, value: result.success };
   const error = result.failure;
   if (!isFeatureServiceError(error))

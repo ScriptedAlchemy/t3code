@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
@@ -64,7 +65,6 @@ import { ContextRegistry, layer as layerContextRegistry } from "./ContextRegistr
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { DomainRegistry, layer as layerDomainRegistry } from "./DomainRegistry.ts";
 import {
-  FEATURE_PLUGIN_START_LIMIT_MS,
   type FeatureCompanionLookup,
   FeatureCompanions,
   FeatureSelectionCheck,

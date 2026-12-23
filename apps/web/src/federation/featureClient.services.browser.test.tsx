@@ -321,7 +321,8 @@ it("runs only live validators for a draft and keeps pending input independent", 
   expect(events).toEqual([other.pluginId]);
 });
 
-it("runs healthy extensions while another plugin's provider never starts, then reports that one", async () => {
+it("runs healthy extensions beside a slow one, reports that one, and adds it once it starts", async () => {
+  const slow = Promise.withResolvers<void>();
   const events: string[] = [];
   const ui = (pluginId: string) => ({
     format: 1 as const,
@@ -354,7 +355,7 @@ it("runs healthy extensions while another plugin's provider never starts, then r
   const installed = await initializeFederatedUiPlugins(
     {
       format: 1,
-      plugins: [...pair("healthy", 0), ...pair("stuck", 1)].map((release) => ({
+      plugins: [...pair("healthy", 0), ...pair("slow", 1)].map((release) => ({
         enabled: true,
         release,
       })),
@@ -385,8 +386,10 @@ it("runs healthy extensions while another plugin's provider never starts, then r
             implementFeatureService({
               localId: "label",
               definition: { ...label, id: release.providedServices[0]!.token.id },
-              acquire: release.pluginId.includes("stuck")
-                ? Effect.never
+              acquire: release.pluginId.includes("slow")
+                ? Effect.promise(() => slow.promise).pipe(
+                    Effect.as((text: string) => Effect.succeed(text)),
+                  )
                 : Effect.succeed((text: string) => Effect.succeed(text)),
             }),
           ],
@@ -417,7 +420,7 @@ it("runs healthy extensions while another plugin's provider never starts, then r
   await setSession(Object.freeze({}) as RpcSession);
   const refusal = {
     decision: "reject",
-    message: expect.stringMatching(/^Required composer validation '.*stuck.*' is unavailable\.$/),
+    message: expect.stringMatching(/^Required composer validation '.*slow.*' is unavailable\.$/),
   };
   const intent: ComposerIntent = {
     submissionTarget: "provider-turn",
@@ -438,7 +441,7 @@ it("runs healthy extensions while another plugin's provider never starts, then r
   };
   // `act` has flushed every update, so these need no retrying and fail at once.
   expect(screen.getByText("example/healthy").elements()).toHaveLength(1);
-  expect(screen.getByText("example/stuck").elements()).toHaveLength(0);
+  expect(screen.getByText("example/slow").elements()).toHaveLength(0);
   expect(installed.registry.validate(intent)).toMatchObject(refusal);
   expect(events).toEqual(["example/healthy"]);
   expect(screen.getByRole("status").elements()).toHaveLength(0);
@@ -450,10 +453,21 @@ it("runs healthy extensions while another plugin's provider never starts, then r
       .elements()
       .map((element) => element.textContent),
   ).toEqual([
-    "The example/stuck extension is unavailable because a plugin providing a service it needs is unavailable.",
+    "The example/slow extension is unavailable because a plugin providing a service it needs is unavailable.",
   ]);
   expect(screen.getByText("example/healthy", { exact: true }).elements()).toHaveLength(1);
   expect(installed.registry.validate(intent)).toMatchObject(refusal);
+  expect(screen.getByText("example/slow", { exact: true }).elements()).toHaveLength(0);
+
+  await act(async () => {
+    slow.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(screen.getByText("example/slow", { exact: true }).elements()).toHaveLength(1);
+  expect(screen.getByRole("status").elements()).toHaveLength(0);
+  events.length = 0;
+  expect(installed.registry.validate(intent)).toEqual({ decision: "allow" });
+  expect(events).toEqual(["example/healthy", "example/slow"]);
 });
 
 it("answers an optional service called from a layout effect, on mount and after a session change", async () => {

@@ -1,6 +1,7 @@
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
+  FEATURE_PLUGIN_START_LIMIT_MS,
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   PLUGIN_NAVIGATION_SEARCH_PAGE_LIMIT,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
@@ -144,8 +145,6 @@ import {
 
 export type { FeatureToolBinding } from "./FeatureToolDispatch.ts";
 
-/** How long that same attempt may go on in the background before it is stopped. */
-export const FEATURE_PLUGIN_START_LIMIT_MS = 120_000;
 /** How often the saved selection is read while Settings offers to start a failed plugin again. */
 const RETRY_SELECTION_POLL_MS = 2_000;
 const MAX_DESCENDANT_DEPTH = 16;

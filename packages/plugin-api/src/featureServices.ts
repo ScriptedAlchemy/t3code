@@ -137,6 +137,8 @@ interface BoundService {
   readonly invoke: (
     input: unknown,
   ) => Effect.Effect<unknown, FeatureServiceError, FeatureServiceInvocation | Scope.Scope>;
+  /** Whether the provider still serves this consumer. Absent on hosts that check it in `invoke`. */
+  readonly isCurrent?: () => boolean;
 }
 
 export class FeatureServices extends Context.Service<
@@ -192,6 +194,12 @@ export const resolveFeatureService: <Input, Output, Error>(
   const services = yield* FeatureServices;
   const binding = yield* services.resolve(localId, definition);
   if (binding.status === "absent") return binding;
+  // Decoding a reply can take time, and its provider can be withdrawn meanwhile.
+  const stillServed = Effect.suspend(() =>
+    binding.isCurrent?.() === false
+      ? Effect.fail(new FeatureServiceError({ reason: "unavailable" }))
+      : Effect.void,
+  );
   return Object.freeze({
     status: "bound" as const,
     provider: binding.provider,
@@ -214,6 +222,7 @@ export const resolveFeatureService: <Input, Output, Error>(
             Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" })),
           ),
         ),
+        Effect.tap(() => stillServed),
         Effect.catchTags({
           FeatureServiceError: (error) =>
             error.reason === "provider-error"
@@ -224,7 +233,7 @@ export const resolveFeatureService: <Input, Output, Error>(
                     }),
                   ),
                   Effect.mapError(() => new FeatureServiceError({ reason: "incompatible" })),
-                  Effect.flatMap((decoded) => Effect.fail(decoded)),
+                  Effect.flatMap((decoded) => Effect.andThen(stillServed, Effect.fail(decoded))),
                 )
               : Effect.fail(error),
         }),
