@@ -5,7 +5,7 @@ import {
   type ChatAttachment,
   type MessageId,
   type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2TurnItem,
   type RunId,
   type ServerSettingsError,
   TextGenerationError,
@@ -23,12 +23,16 @@ import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { asInheritedRun, visibleConversationItems } from "./ContextHandoffService.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
-import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
+import {
+  formatThreadTitleContext,
+  type ThreadTitleMessage,
+} from "@t3tools/provider-core/server/threadTitleContext";
 import { timeoutResponse } from "@t3tools/provider-core/server/textGenerationOperations";
 
 export class ThreadTitleRegenerationService extends Context.Service<
@@ -83,6 +87,15 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
   return `${detail.slice(0, end)}…`;
 }
 
+const titleMessages = (
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+): ReadonlyArray<ThreadTitleMessage> =>
+  items.flatMap((item): ReadonlyArray<ThreadTitleMessage> => {
+    if (item.type === "user_message") return [{ ...item, role: "user" }];
+    if (item.type !== "assistant_message" || item.streaming) return [];
+    return [{ role: "assistant", text: item.text, attachments: item.attachments }];
+  });
+
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -114,20 +127,31 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.asVoid);
 
+  const messageItems = (threadId: ThreadId) =>
+    threads
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message", "assistant_message"],
+      })
+      .pipe(Effect.map(({ turnItems }) => turnItems));
+
   const messagesThroughRun = Effect.fn("ThreadTitleRegenerationService.messagesThroughRun")(
     function* (threadId: ThreadId, runId: RunId, forkCreatedAt: DateTime.Utc) {
-      const source = yield* threads.getThreadRecords(threadId, ["messages", "runs"], {
-        messageRoles: ["user", "assistant"],
-      });
+      const source = yield* threads.getThreadRecords(threadId, ["runs", "attempts"]);
       const ordinals = forkInheritedRunOrdinals(source.runs, forkCreatedAt);
       const forkOrdinal = ordinals.get(runId);
       if (forkOrdinal === undefined) return undefined;
-      const messages = source.messages.filter((message) => {
-        if (message.streaming) return false;
-        if (message.runId === null) return source.thread.historyOrigin === "v1_import";
-        return (ordinals.get(message.runId) ?? Infinity) <= forkOrdinal;
-      });
-      return { thread: source.thread, messages };
+      const items = (yield* messageItems(threadId)).filter((item) =>
+        item.runId === null
+          ? source.thread.historyOrigin === "v1_import"
+          : (ordinals.get(item.runId) ?? Infinity) <= forkOrdinal,
+      );
+      const runs = source.runs.map(asInheritedRun);
+      return {
+        thread: source.thread,
+        messages: titleMessages(
+          visibleConversationItems({ runs, attempts: source.attempts }, items),
+        ),
+      };
     },
   );
 
@@ -136,7 +160,7 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
   ) {
     let title: string | undefined;
-    const history: Array<ReadonlyArray<OrchestrationV2ConversationMessage>> = [];
+    const history: Array<ReadonlyArray<ThreadTitleMessage>> = [];
     const seen = new Set([thread.id]);
     let current = thread;
     while (
@@ -164,10 +188,8 @@ const make = Effect.gen(function* () {
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
-        ["messages"],
-        input.kind.type === "initial"
-          ? { messageIds: [input.kind.messageId] }
-          : { messageRoles: ["user", "assistant"] },
+        ["messages", "runs", "attempts"],
+        { messageIds: input.kind.type === "initial" ? [input.kind.messageId] : [] },
       );
       if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
         return { status: "stale" as const };
@@ -195,8 +217,9 @@ const make = Effect.gen(function* () {
                 attachments: message.attachments,
               };
       } else {
+        // The whole thread the user sees, so unlike an agent's history it goes back past a clear.
         context = formatThreadTitleContext(
-          projection.messages.filter((message) => !message.streaming),
+          titleMessages(visibleConversationItems(projection, yield* messageItems(input.threadId))),
         );
       }
       // A deleted source should not cost the fork its title.

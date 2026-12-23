@@ -170,6 +170,12 @@ function isUnsentQueuedMessage(
   );
 }
 
+/** A run as a fork that inherited it has it, even after the source rolls it back. */
+export const asInheritedRun = (run: OrchestrationV2Run): OrchestrationV2Run =>
+  run.status === "rolled_back"
+    ? { ...run, status: run.startedAt === null ? "cancelled" : "completed" }
+    : run;
+
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
 
 /** Visible rows of `source`'s own runs through `throughRun` since its latest `/clear` boundary. */
@@ -183,14 +189,7 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     const inheritedRunIds = new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
     const throughRuns = source.runs
       .filter((run) => run.ordinal <= throughRun.ordinal && inheritedRunIds.has(run.id))
-      .map((run) =>
-        run.status === "rolled_back"
-          ? {
-              ...run,
-              status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
-            }
-          : run,
-      );
+      .map(asInheritedRun);
     const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
       turnItemRunIds: [
         ...throughRuns.map((run) => run.id),
