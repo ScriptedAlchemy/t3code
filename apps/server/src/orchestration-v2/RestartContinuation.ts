@@ -173,6 +173,27 @@ function hasOpenAwaitedWork(
   );
 }
 
+/** A restart continuation that no newer work or provider change has replaced. */
+export function isCurrentContinuation(
+  projection: Pick<ProjectionRuntimeRecoveryState, "thread" | "runs">,
+  run: OrchestrationV2Run,
+): boolean {
+  return (
+    run.restartContinuationOfRunId !== undefined &&
+    projection.thread.providerInstanceId === run.providerInstanceId &&
+    !hasNewerRun(projection.runs, run)
+  );
+}
+
+const hasNewerRun = (runs: ReadonlyArray<OrchestrationV2Run>, source: OrchestrationV2Run) =>
+  runs.some(
+    (run) =>
+      run.id !== source.id &&
+      run.status !== "queued" &&
+      !cancelledBeforeStart(run) &&
+      runRanAfter(run, source),
+  );
+
 /** Settled runs require a live session so stale crash records cannot wake them. */
 export function restartContinuationRun(
   projection: Pick<
@@ -197,8 +218,11 @@ export function restartContinuationRun(
     undefined,
   );
   if (!run) return;
+  // Recovery resends a continuation that never started, rather than continuing it.
   const preparedContinuation =
-    run.status === "starting" && run.restartContinuationOfRunId !== undefined;
+    run.status === "starting" &&
+    run.restartContinuationOfRunId !== undefined &&
+    run.startedAt !== null;
   const settled = run.status === "completed" || run.status === "waiting";
   if (run.status !== "running" && !preparedContinuation && !settled) return;
   if (restartContinuationBlocked(projection, run, now, settled)) return;
@@ -286,16 +310,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       isRestartNoteSource(source, projection.providerTurns),
     );
     if (reason) return yield* skip(reason);
-    if (
-      projection.runs.some(
-        (run) =>
-          run.id !== source.id &&
-          run.status !== "queued" &&
-          !cancelledBeforeStart(run) &&
-          runRanAfter(run, source),
-      )
-    )
-      return yield* skip("newer-run");
+    if (hasNewerRun(projection.runs, source)) return yield* skip("newer-run");
     if (projection.thread.providerInstanceId !== source.providerInstanceId)
       return yield* skip("provider-changed");
     // A turn that keeps crashing the server would otherwise restart it forever.

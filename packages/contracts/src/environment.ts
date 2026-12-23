@@ -153,6 +153,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   skillsLibrary: Schema.optionalKey(Schema.Boolean),
   providerPluginManagement: Schema.optionalKey(Schema.Boolean),
   featureCompanionManagement: Schema.optionalKey(Schema.Boolean),
+  /** Serves `server.listPlugins` and `server.changePlugins`; hide the Plugins page where absent. */
+  pluginCatalog: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which keep the user's Peekaboo consent for that Mac. */
   peekabooAccess: Schema.optionalKey(Schema.Boolean),
   /** Settings patches take `{ update }` text generator entries; older servers reject them. */

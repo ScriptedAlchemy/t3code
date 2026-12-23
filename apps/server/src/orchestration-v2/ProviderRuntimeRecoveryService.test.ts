@@ -526,6 +526,7 @@ it.effect.each([
   "running",
   "running-delegated",
   "running-delegated-capped",
+  "running-delegated-shut-down",
   "running-delegated-snoozed",
   "running-delegated-stopped",
   "running-resume",
@@ -535,7 +536,10 @@ it.effect.each([
     : scenario.startsWith("running")
       ? "running"
       : scenario;
-  const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
+  const resent =
+    scenario === "starting-scheduled" ||
+    scenario === "running-delegated" ||
+    scenario === "running-delegated-shut-down";
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
@@ -735,11 +739,14 @@ it.effect.each([
           runRecoveryOnce: Effect.succeed(false),
         }),
         Layer.mock(EffectOutbox.EffectOutboxV2)({
-          // Three earlier restarts each cut a resend the worker had claimed.
+          // Three earlier restarts each cut a resend the worker had claimed. Only crashes count.
           listByCommandId: () =>
             Effect.succeed(
-              scenario === "running-delegated-capped"
-                ? ([1, 1, 1].map((attemptCount) => ({ attemptCount })) as never)
+              scenario === "running-delegated-capped" || scenario === "running-delegated-shut-down"
+                ? ([1, 1, 1].map((attemptCount) => ({
+                    attemptCount,
+                    lastError: `Cancelled because the server ${scenario === "running-delegated-capped" ? "restarted" : "shut down"} before the provider work completed.`,
+                  })) as never)
                 : [],
             ),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
