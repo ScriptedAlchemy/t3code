@@ -1,5 +1,5 @@
-import { assert, describe, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { assert, describe, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 
 import {
   activateWindowsForegroundWithApi,
@@ -21,22 +21,22 @@ function makeApi(input: {
   readonly activated?: boolean;
 }) {
   return {
-    getCurrentThreadId: vi.fn(() => input.currentThreadId ?? 10),
-    getForegroundWindow: vi.fn(() => input.foregroundWindow ?? 99n),
-    getWindowClassName: vi.fn(() => "Chrome_WidgetWin_1"),
-    getWindowThreadId: vi.fn(() => input.foregroundThreadId ?? 20),
-    getWindowThreadAndProcessId: vi.fn(() => ({
+    getCurrentThreadId: rs.fn(() => input.currentThreadId ?? 10),
+    getForegroundWindow: rs.fn(() => input.foregroundWindow ?? 99n),
+    getWindowClassName: rs.fn(() => "Chrome_WidgetWin_1"),
+    getWindowThreadId: rs.fn(() => input.foregroundThreadId ?? 20),
+    getWindowThreadAndProcessId: rs.fn(() => ({
       threadId: input.foregroundThreadId ?? 20,
       processId: 500,
     })),
-    getWindowText: vi.fn(() => ""),
-    getWindowRect: vi.fn(() => undefined),
-    getProcessImagePath: vi.fn(() => ""),
-    isKeyDown: vi.fn(() => false),
-    attachThreadInput: vi.fn((_source, _target, attach) =>
+    getWindowText: rs.fn(() => ""),
+    getWindowRect: rs.fn(() => undefined),
+    getProcessImagePath: rs.fn(() => ""),
+    isKeyDown: rs.fn(() => false),
+    attachThreadInput: rs.fn((_source, _target, attach) =>
       attach ? (input.attached ?? true) : true,
     ),
-    setForegroundWindow: vi.fn(() => input.activated ?? true),
+    setForegroundWindow: rs.fn(() => input.activated ?? true),
   } satisfies WindowsForegroundApi;
 }
 

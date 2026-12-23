@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 import * as NodeURL from "node:url";
 import { build } from "vite-plus/pack";
-import { assert, it } from "vite-plus/test";
+import { assert, it } from "@rstest/core";
 
 import desktopConfig from "../vite.config.ts";
 

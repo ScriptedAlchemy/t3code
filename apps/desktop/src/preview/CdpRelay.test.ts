@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   createCdpRelayConnection,
@@ -31,7 +31,7 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 describe("CDP relay", () => {
   it("announces only the tab's page, under its real target id", async () => {
     const written: Array<Record<string, unknown>> = [];
-    const relay = makeRelay(makeTarget(vi.fn()), (raw) => written.push(JSON.parse(raw)));
+    const relay = makeRelay(makeTarget(rs.fn()), (raw) => written.push(JSON.parse(raw)));
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
     relay.receive(JSON.stringify({ id: 2, method: "Target.createTarget", params: {} }));
     await settle();
@@ -54,7 +54,7 @@ describe("CDP relay", () => {
 
   it("forwards page commands to the tab and lets a slow one finish last", async () => {
     const pending: Array<() => void> = [];
-    const send = vi.fn(
+    const send = rs.fn(
       (method: string) =>
         new Promise<unknown>((resolve) => pending.push(() => resolve({ method }))),
     );
@@ -81,7 +81,7 @@ describe("CDP relay", () => {
   });
 
   it("resumes paused child frames, so cross-site iframes run", async () => {
-    const send = vi.fn(async () => ({}));
+    const send = rs.fn(async () => ({}));
     const relay = makeRelay(makeTarget(send), () => {});
     relay.receive(
       JSON.stringify({
@@ -105,7 +105,7 @@ describe("CDP relay", () => {
 
   it("routes tab events to the page session once the page is announced", async () => {
     const written: Array<Record<string, unknown>> = [];
-    const relay = makeRelay(makeTarget(vi.fn()), (raw) => written.push(JSON.parse(raw)));
+    const relay = makeRelay(makeTarget(rs.fn()), (raw) => written.push(JSON.parse(raw)));
     relay.event("Page.loadEventFired", {}, undefined);
     expect(written).toEqual([]);
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
@@ -129,7 +129,7 @@ describe("CDP relay", () => {
       // Adds wait here while `hold` is set, so a test can act before the tab answers.
       const held: Array<() => void> = [];
       const control = { hold: false, refuseRemoval: false };
-      const send = vi.fn(async (method: string, params: Record<string, unknown>) => {
+      const send = rs.fn(async (method: string, params: Record<string, unknown>) => {
         const name = String(params["name"]);
         if (method === "Runtime.addBinding" || method === "Runtime.removeBinding")
           calls.push([method, name]);
@@ -156,7 +156,7 @@ describe("CDP relay", () => {
       const holds = new Set<string>();
       const held: Array<() => void> = [];
       let replies = Promise.resolve();
-      const send = vi.fn((method: string, params: Record<string, unknown>) => {
+      const send = rs.fn((method: string, params: Record<string, unknown>) => {
         if (method !== "Runtime.addBinding" && method !== "Runtime.removeBinding")
           return Promise.resolve({});
         const name = String(params["name"]);
@@ -193,7 +193,7 @@ describe("CDP relay", () => {
       const calls: Array<[string, string]> = [];
       const holds = new Set<string>();
       const replies: Array<() => void> = [];
-      const send = vi.fn((method: string, params: Record<string, unknown>) => {
+      const send = rs.fn((method: string, params: Record<string, unknown>) => {
         if (method !== "Runtime.addBinding" && method !== "Runtime.removeBinding")
           return Promise.resolve({});
         const name = String(params["name"]);
@@ -308,7 +308,7 @@ describe("CDP relay", () => {
 
     it("does not record an add that detach or a removal overtook", async () => {
       const releases: Array<() => void> = [];
-      const send = vi.fn(
+      const send = rs.fn(
         (method: string) =>
           new Promise<unknown>((resolve) => {
             if (method === "Runtime.addBinding") releases.push(() => resolve({}));
@@ -675,7 +675,7 @@ describe("CDP relay", () => {
   it("delivers page events after the frame-tree snapshot only once Playwright has its reply", async () => {
     let answerFrameTree = () => {};
     let relay: CdpRelayConnection | undefined;
-    const send = vi.fn<CdpRelayTarget["send"]>((method, _params, _sessionId, _owner, received) => {
+    const send = rs.fn<CdpRelayTarget["send"]>((method, _params, _sessionId, _owner, received) => {
       if (method !== "Page.getFrameTree") return Promise.resolve({ method });
       return new Promise((resolve) => {
         answerFrameTree = () => {
@@ -717,7 +717,7 @@ describe("CDP relay", () => {
 
 describe("CDP relay extra sessions", () => {
   it("gives a second page session the page's commands and events", async () => {
-    const send = vi.fn<CdpRelayTarget["send"]>(async () => ({}));
+    const send = rs.fn<CdpRelayTarget["send"]>(async () => ({}));
     const written: Array<Record<string, unknown>> = [];
     const nativeAcks: Array<number> = [];
     const relay = makeRelay(
@@ -815,7 +815,7 @@ describe("CDP relay extra sessions", () => {
 
 describe("CDP relay downloads", () => {
   it("captures preview downloads without changing the default browser context", async () => {
-    const send = vi.fn(async () => ({}));
+    const send = rs.fn(async () => ({}));
     const directories: Array<string | null> = [];
     const written: Array<Record<string, unknown>> = [];
     const relay = makeRelay(
@@ -856,7 +856,7 @@ describe("CDP relay payload budget", () => {
 
   it("fails only an oversized reply and still returns a large screenshot", async () => {
     const screenshot = "A".repeat(16 * 1024 * 1024);
-    const send = vi.fn(async (method: string) =>
+    const send = rs.fn(async (method: string) =>
       method === "DOM.getDocument" ? { nodes: oversized } : { data: screenshot },
     );
     const written: Array<Record<string, unknown>> = [];
@@ -884,9 +884,9 @@ describe("CDP relay payload budget", () => {
     "closes instead of dropping an oversized event (%#)",
     async ({ args }) => {
       const written: Array<Record<string, unknown>> = [];
-      const close = vi.fn();
+      const close = rs.fn();
       const relay = createCdpRelayConnection(
-        makeTarget(vi.fn()),
+        makeTarget(rs.fn()),
         (raw) => written.push(JSON.parse(raw)),
         close,
       );
@@ -913,7 +913,7 @@ describe("CDP relay reconnects", () => {
     const context = {
       context: { id: 1, origin: "null", name: "", auxData: { isDefault: true, frameId: "F" } },
     };
-    const send = vi.fn(async (method: string) => {
+    const send = rs.fn(async (method: string) => {
       if (method === "Runtime.disable") runtimeEnabled = false;
       if (method === "Runtime.enable" && !runtimeEnabled) {
         runtimeEnabled = true;
@@ -945,7 +945,7 @@ describe("CDP relay reconnects", () => {
 
   it("skips Network and Runtime events for extra page sessions that never enabled those domains", async () => {
     const written: Array<Record<string, unknown>> = [];
-    const send = vi.fn(async () => ({}));
+    const send = rs.fn(async () => ({}));
     const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
     relay.receive(
@@ -986,7 +986,7 @@ describe("CDP relay reconnects", () => {
 
   it("sends a binding's calls only to the page sessions that added it", async () => {
     const written: Array<Record<string, unknown>> = [];
-    const send = vi.fn(async () => ({}));
+    const send = rs.fn(async () => ({}));
     const relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
     relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
     relay.receive(

@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { WindowsPathRegistry, type WindowsPathReader } from "@t3tools/shared/shell";
 import * as Duration from "effect/Duration";
@@ -18,12 +18,12 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeOS from "node:os";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopShellEnvironment from "./DesktopShellEnvironment.ts";
 
-vi.mock("node:os", { spy: true });
+rs.mock("node:os", { spy: true });
 
 const textEncoder = new TextEncoder();
 const cacheCodec = Schema.fromJsonString(
@@ -171,7 +171,7 @@ function runShellEnvironment(input: {
 
   return Effect.acquireUseRelease(
     Effect.sync(() =>
-      vi.spyOn(NodeOS, "userInfo").mockReturnValue({
+      rs.spyOn(NodeOS, "userInfo").mockReturnValue({
         ...NodeOS.userInfo(),
         shell: input.userShell ?? null,
       }),

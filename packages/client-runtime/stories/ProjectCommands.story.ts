@@ -1,5 +1,5 @@
 import { AuthFilesystemWriteScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, it } from "effect-rstest";
 
 import type { EnvironmentProject } from "../src/state/models.ts";
 import * as Story from "../testkit/story/Story.ts";

@@ -12,7 +12,7 @@ import {
   compileResolvedKeybindingsConfig,
 } from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import {
   applyServerConfigProjection,

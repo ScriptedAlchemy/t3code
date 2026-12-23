@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import {
@@ -18,7 +18,7 @@ const signal = () => new AbortController().signal;
 
 function fixture() {
   const records = new Map<string, ProjectFaviconEntry>();
-  const load = vi.fn(async () => image);
+  const load = rs.fn(async () => image);
   const storage: ProjectFaviconStorage = {
     list: async () => [...records.values()],
     put: async (key, entry) => {
@@ -91,8 +91,8 @@ describe("persistent project favicon cache", () => {
     const cache = createProjectFaviconCache({
       storage: {
         ...storage,
-        list: vi.fn(storage.list).mockRejectedValueOnce(blocked),
-        put: vi.fn(storage.put).mockRejectedValueOnce(blocked),
+        list: rs.fn(storage.list).mockRejectedValueOnce(blocked),
+        put: rs.fn(storage.put).mockRejectedValueOnce(blocked),
       },
       load: async () => fresh,
     });
@@ -105,7 +105,7 @@ describe("persistent project favicon cache", () => {
 
   it("evicts a stale cached icon when the replacement exceeds cache limits while keeping it on transient failures", async () => {
     const svgHeaders = { "content-type": "image/svg+xml" };
-    const fetch = vi.fn(async () => new Response("<svg/>", { headers: svgHeaders }));
+    const fetch = rs.fn(async () => new Response("<svg/>", { headers: svgHeaders }));
     const { storage, records } = fixture();
     const load = createProjectFaviconImageLoader({ fetch, downscale: async () => image });
     const cache = createProjectFaviconCache({ storage, load });

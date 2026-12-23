@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,17 +6,17 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
 import { resolveChromiumKeys, unwrapWindowsDpapiKey } from "./ChromiumKeys.ts";
 import { LinuxBrowserSecretPath } from "./LinuxBrowserSecret.ts";
 import { BROWSER_IMPORT_SOURCES } from "./Sources.ts";
 
-const { getPassword } = vi.hoisted(() => ({
-  getPassword: vi.fn<() => Promise<string | undefined>>(),
+const { getPassword } = rs.hoisted(() => ({
+  getPassword: rs.fn<() => Promise<string | undefined>>(),
 }));
 
-vi.mock("@napi-rs/keyring", () => ({
+rs.mock("@napi-rs/keyring", () => ({
   Entry: class {
     getPassword() {
       throw new Error("synchronous keychain read");

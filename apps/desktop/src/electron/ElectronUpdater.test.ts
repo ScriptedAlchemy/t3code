@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Intercepts the spawn electron-updater requires natively.
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -11,11 +11,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { autoUpdater } from "electron-updater";
 import type * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 // electron-updater requires Electron natively, outside vi.mock's reach, and builds its
 // autoUpdater singleton as soon as it is imported.
-const nativeUpdater = vi.hoisted(() => {
+const nativeUpdater = rs.hoisted(() => {
   const NodeModule = process.getBuiltinModule("node:module");
   const NodeEvents = process.getBuiltinModule("node:events");
   const require = NodeModule.createRequire(import.meta.url);
@@ -59,12 +59,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           const updater = yield* ElectronUpdater.ElectronUpdater;
           autoUpdater.logger = null;
           yield* updater.setAutoInstallOnAppQuit(false);
-          const checkForUpdates = vi
+          const checkForUpdates = rs
             .fn(() => nativeUpdater.emit("update-downloaded"))
             .mockImplementationOnce(() =>
               nativeUpdater.emit("error", new Error("Local feed unavailable")),
             );
-          const quitAndInstall = vi.fn().mockImplementationOnce(() => {
+          const quitAndInstall = rs.fn().mockImplementationOnce(() => {
             nativeUpdater.emit("error", new Error("Installer refused to relaunch"));
           });
           Object.assign(nativeUpdater, { checkForUpdates, quitAndInstall });
@@ -86,7 +86,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           yield* Fiber.join(retry);
           assert.equal(nativeUpdater.listenerCount("update-downloaded"), before);
           assert.equal(quitAndInstall.mock.calls.length, 0);
-          const onError = vi.fn();
+          const onError = rs.fn();
           yield* updater.on("error", onError);
           const install = updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
           yield* install;
@@ -131,8 +131,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         yield* fileSystem.chmod(stagedPath, 0o755);
 
         yield* Effect.acquireRelease(
-          Effect.sync(() => vi.stubEnv("APPIMAGE", appImagePath)),
-          () => Effect.sync(() => vi.unstubAllEnvs()),
+          Effect.sync(() => rs.stubEnv("APPIMAGE", appImagePath)),
+          () => Effect.sync(() => rs.unstubAllEnvs()),
         );
 
         autoUpdater.logger = null;

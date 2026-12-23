@@ -1,19 +1,19 @@
 import * as Effect from "effect/Effect";
-import { beforeEach, expect, vi } from "vite-plus/test";
-import { it } from "@effect/vitest";
+import { beforeEach, expect, rs } from "@rstest/core";
+import { it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-const native = vi.hoisted(() => ({
-  setBadgeCount: vi.fn(),
-  setOverlayIcon: vi.fn(),
-  isDestroyed: vi.fn(() => false),
-  getFocusedWindow: vi.fn(() => null as object | null),
-  image: { isEmpty: vi.fn(() => false) },
-  createFromDataURL: vi.fn(),
-  webContents: { send: vi.fn() },
+const native = rs.hoisted(() => ({
+  setBadgeCount: rs.fn(),
+  setOverlayIcon: rs.fn(),
+  isDestroyed: rs.fn(() => false),
+  getFocusedWindow: rs.fn(() => null as object | null),
+  image: { isEmpty: rs.fn(() => false) },
+  createFromDataURL: rs.fn(),
+  webContents: { send: rs.fn() },
   listeners: new Map<string, () => void>(),
 }));
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   app: {
     setBadgeCount: native.setBadgeCount,
     on: (event: string, listener: () => void) => native.listeners.set(event, listener),
@@ -33,7 +33,7 @@ import { installNotificationBadge } from "./notificationBadge.ts";
 const badge = { count: 2, image: "data:image/png;base64,aGVsbG8=" };
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   native.getFocusedWindow.mockReturnValue(null);
   native.isDestroyed.mockReturnValue(false);
   native.image.isEmpty.mockReturnValue(false);
@@ -87,8 +87,8 @@ it.effect("validates IPC and clears on native focus, quit, and disposal", () =>
           removeHandler: (channel) => {
             handlers.delete(channel);
           },
-          on: vi.fn(),
-          removeAllListeners: vi.fn(),
+          on: rs.fn(),
+          removeAllListeners: rs.fn(),
         }),
       ]),
     );

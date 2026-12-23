@@ -3,9 +3,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   nativeImage: {
     createFromBuffer: () => ({
       isEmpty: () => false,
@@ -93,14 +93,14 @@ beforeEach(async () => {
     server.once("error", reject);
     server.listen(socketPath, resolve);
   });
-  vi.stubEnv("NIRI_SOCKET", socketPath);
-  vi.stubEnv("XDG_CURRENT_DESKTOP", "niri");
-  vi.stubEnv("FLATPAK_ID", "");
-  vi.stubEnv("SNAP", "");
+  rs.stubEnv("NIRI_SOCKET", socketPath);
+  rs.stubEnv("XDG_CURRENT_DESKTOP", "niri");
+  rs.stubEnv("FLATPAK_ID", "");
+  rs.stubEnv("SNAP", "");
 });
 afterEach(async () => {
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
+  rs.useRealTimers();
+  rs.unstubAllEnvs();
   for (const socket of sockets) socket.destroy();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await NodeFSP.rm(directory, { recursive: true, force: true });

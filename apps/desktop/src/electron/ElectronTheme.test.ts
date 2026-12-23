@@ -1,14 +1,14 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import type { LinuxColorScheme } from "./LinuxColorScheme.ts";
 
-const { nativeTheme } = vi.hoisted(() => ({
+const { nativeTheme } = rs.hoisted(() => ({
   nativeTheme: { themeSource: "system" as "system" | "light" | "dark" },
 }));
 
-vi.mock("electron", () => ({ nativeTheme }));
+rs.mock("electron", () => ({ nativeTheme }));
 
 import * as ElectronTheme from "./ElectronTheme.ts";
 

@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { createPluginPreviewViewerAtoms } from "../state/pluginPreviews.ts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { createPluginPreviewImageClient } from "./pluginPreviewImage.ts";
 
 const observation = {
@@ -37,22 +37,22 @@ const options = () => ({
     credentials: false,
     query: { wsTicket: "private-ticket" },
   },
-  onFrame: vi.fn(),
-  onStatus: vi.fn(),
-  onUnauthorized: vi.fn(),
+  onFrame: rs.fn(),
+  onStatus: rs.fn(),
+  onUnauthorized: rs.fn(),
 });
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
+  rs.unstubAllGlobals();
+  rs.useRealTimers();
 });
 describe("scoped plugin preview image transport", () => {
   it("fetches the selected remote media with its ticket and reports the exact image observation", async () => {
-    vi.useFakeTimers();
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(imageResponse());
-    vi.stubGlobal("fetch", fetcher);
+    rs.useFakeTimers();
+    const fetcher = rs.fn<typeof fetch>().mockResolvedValueOnce(imageResponse());
+    rs.stubGlobal("fetch", fetcher);
     const callbacks = options();
     const client = createPluginPreviewImageClient(callbacks);
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     const url = new URL(String(fetcher.mock.calls[0]?.[0]));
     expect(url.origin + url.pathname).toBe(callbacks.access.httpBase + "/frame");
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -63,59 +63,59 @@ describe("scoped plugin preview image transport", () => {
     expect(callbacks.onFrame.mock.calls[0]?.[0].observation).toEqual(observation);
     expect(callbacks.onStatus).toHaveBeenLastCalledWith("live");
     client.stop();
-    await vi.advanceTimersByTimeAsync(1000);
+    await rs.advanceTimersByTimeAsync(1000);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("keeps one pending request and ignores a frame arriving after the view closes", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     const pending = Promise.withResolvers<Response>();
-    const fetcher = vi.fn<typeof fetch>().mockReturnValue(pending.promise);
-    vi.stubGlobal("fetch", fetcher);
+    const fetcher = rs.fn<typeof fetch>().mockReturnValue(pending.promise);
+    rs.stubGlobal("fetch", fetcher);
     const callbacks = options();
     const client = createPluginPreviewImageClient(callbacks);
-    await vi.advanceTimersByTimeAsync(5000);
+    await rs.advanceTimersByTimeAsync(5000);
     expect(fetcher).toHaveBeenCalledTimes(1);
     client.stop();
     expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     pending.resolve(imageResponse());
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(callbacks.onFrame).not.toHaveBeenCalled();
   });
   it("renews failed authorization once without replaying an operation", async () => {
-    vi.useFakeTimers();
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }));
-    vi.stubGlobal("fetch", fetcher);
+    rs.useFakeTimers();
+    const fetcher = rs.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 401 }));
+    rs.stubGlobal("fetch", fetcher);
     const callbacks = options();
     const client = createPluginPreviewImageClient(callbacks);
-    await vi.advanceTimersByTimeAsync(5000);
+    await rs.advanceTimersByTimeAsync(5000);
     expect(callbacks.onUnauthorized).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(callbacks.onStatus).toHaveBeenLastCalledWith("forbidden");
     client.stop();
   });
   it("rejects oversized streamed bodies before handing bytes to the renderer", async () => {
-    vi.useFakeTimers();
-    const fetcher = vi
+    rs.useFakeTimers();
+    const fetcher = rs
       .fn<typeof fetch>()
       .mockResolvedValueOnce(imageResponse(new Uint8Array(PLUGIN_PREVIEW_MAX_FRAME_BYTES + 1)));
-    vi.stubGlobal("fetch", fetcher);
+    rs.stubGlobal("fetch", fetcher);
     const callbacks = options();
     const client = createPluginPreviewImageClient(callbacks);
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(callbacks.onFrame).not.toHaveBeenCalled();
     expect(callbacks.onStatus).toHaveBeenLastCalledWith("capture-failed");
     client.stop();
   });
   it("does not capture while hidden and cancels in-flight work when hidden", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     const visibility = Object.assign(new EventTarget(), { visibilityState: "hidden" });
-    vi.stubGlobal("document", visibility);
+    rs.stubGlobal("document", visibility);
     const pending = Promise.withResolvers<Response>();
-    const fetcher = vi.fn<typeof fetch>().mockReturnValue(pending.promise);
-    vi.stubGlobal("fetch", fetcher);
+    const fetcher = rs.fn<typeof fetch>().mockReturnValue(pending.promise);
+    rs.stubGlobal("fetch", fetcher);
     const callbacks = options();
     const client = createPluginPreviewImageClient(callbacks);
-    await vi.advanceTimersByTimeAsync(5000);
+    await rs.advanceTimersByTimeAsync(5000);
     expect(fetcher).not.toHaveBeenCalled();
     visibility.visibilityState = "visible";
     visibility.dispatchEvent(new Event("visibilitychange"));
@@ -124,7 +124,7 @@ describe("scoped plugin preview image transport", () => {
     visibility.dispatchEvent(new Event("visibilitychange"));
     expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
     pending.resolve(imageResponse());
-    await vi.advanceTimersByTimeAsync(5000);
+    await rs.advanceTimersByTimeAsync(5000);
     expect(callbacks.onFrame).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalledTimes(1);
     client.stop();
@@ -138,11 +138,11 @@ describe("plugin preview viewer lifetime", () => {
     [404, "ended"],
     [410, "ended"],
   ] as const)("removes the rendered frame when HTTP %i closes access", async (status, expected) => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     const { access, input } = options();
     const mediaAccess = Atom.make(AsyncResult.success({ ...access, credentials: true }));
-    const dispose = vi.fn();
-    const fetchFrame = vi
+    const dispose = rs.fn();
+    const fetchFrame = rs
       .fn<typeof fetch>()
       .mockResolvedValueOnce(imageResponse())
       .mockResolvedValue(new Response(null, { status }));
@@ -154,15 +154,15 @@ describe("plugin preview viewer lifetime", () => {
     const registry = AtomRegistry.make();
     const unmount = registry.mount(atom);
     try {
-      await vi.advanceTimersByTimeAsync(0);
+      await rs.advanceTimersByTimeAsync(0);
       expect(registry.get(atom)).toMatchObject({
         status: "live",
         frame: { image: "rendered-frame" },
       });
-      await vi.advanceTimersByTimeAsync(1000);
+      await rs.advanceTimersByTimeAsync(1000);
       expect(registry.get(atom)).toEqual({ status: expected, frame: null });
       expect(dispose).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(5000);
+      await rs.advanceTimersByTimeAsync(5000);
       expect(fetchFrame).toHaveBeenCalledTimes(2);
     } finally {
       unmount();
@@ -171,7 +171,7 @@ describe("plugin preview viewer lifetime", () => {
   });
 
   it.each([false, true])("renews once, with recovery=%s on the fresh ticket", async (recover) => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     const { access, input } = options();
     let tickets = 0;
     const mediaAccess = Atom.make(() =>
@@ -181,7 +181,7 @@ describe("plugin preview viewer lifetime", () => {
       }),
     );
     const denied = () => new Response(null, { status: 401 });
-    const fetchFrame = vi
+    const fetchFrame = rs
       .fn<typeof fetch>()
       .mockResolvedValueOnce(denied())
       .mockResolvedValueOnce(recover ? imageResponse() : denied())
@@ -194,11 +194,11 @@ describe("plugin preview viewer lifetime", () => {
     const registry = AtomRegistry.make();
     const unmount = registry.mount(atom);
     try {
-      await vi.advanceTimersByTimeAsync(0);
+      await rs.advanceTimersByTimeAsync(0);
       expect(fetchFrame).toHaveBeenCalledTimes(2);
       expect(new URL(String(fetchFrame.mock.calls[1]?.[0])).searchParams.get("wsTicket")).toBe("2");
       expect(registry.get(atom).status).toBe(recover ? "live" : "forbidden");
-      await vi.advanceTimersByTimeAsync(5000);
+      await rs.advanceTimersByTimeAsync(5000);
       expect(fetchFrame).toHaveBeenCalledTimes(recover ? 4 : 2);
       expect(registry.get(atom)).toEqual({ status: "forbidden", frame: null });
     } finally {

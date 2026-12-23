@@ -3,12 +3,12 @@ import {
   type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
 } from "@t3tools/contracts/relay";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { AtomRegistry } from "effect/reactivity";
-import { afterEach, vi } from "vite-plus/test";
+import { afterEach, rs } from "@rstest/core";
 
 import * as ManagedRelay from "./managedRelay.ts";
 import {
@@ -105,7 +105,7 @@ describe("createManagedRelayQueryManager", () => {
 
   it.effect("rejects deregistration after the account changes", () =>
     Effect.gen(function* () {
-      const unlinkEnvironment = vi.fn(() => Effect.succeed({ ok: true }));
+      const unlinkEnvironment = rs.fn(() => Effect.succeed({ ok: true }));
       setSession();
 
       const error = yield* deregisterManagedRelayEnvironment(registry, {
@@ -125,7 +125,7 @@ describe("createManagedRelayQueryManager", () => {
     Effect.gen(function* () {
       const token = clerkToken(4_102_444_800);
       let resolveToken!: (value: string) => void;
-      const readClerkToken = vi.fn(
+      const readClerkToken = rs.fn(
         () =>
           new Promise<string>((resolve) => {
             resolveToken = resolve;
@@ -152,7 +152,7 @@ describe("createManagedRelayQueryManager", () => {
   it.effect("replaces a Clerk token read that has not answered after 4 seconds", () =>
     Effect.gen(function* () {
       const token = clerkToken(4_102_444_800);
-      const readClerkToken = vi
+      const readClerkToken = rs
         .fn<() => Promise<string | null>>()
         .mockReturnValueOnce(new Promise(() => {}))
         .mockResolvedValue(token);
@@ -172,7 +172,7 @@ describe("createManagedRelayQueryManager", () => {
 
   it.effect("updates the token provider without replacing a same-account session", () =>
     Effect.gen(function* () {
-      const firstRead = vi.fn(() => Promise.resolve<string | null>(null));
+      const firstRead = rs.fn(() => Promise.resolve<string | null>(null));
       setManagedRelaySession(registry, {
         accountId: "account-1",
         readClerkToken: firstRead,
@@ -181,7 +181,7 @@ describe("createManagedRelayQueryManager", () => {
       expect(firstSession).not.toBeNull();
       expect(yield* firstSession!.readClerkToken()).toBeNull();
 
-      const secondRead = vi.fn(() => Promise.resolve<string | null>("refreshed-token"));
+      const secondRead = rs.fn(() => Promise.resolve<string | null>("refreshed-token"));
       setManagedRelaySession(registry, {
         accountId: "account-1",
         readClerkToken: secondRead,

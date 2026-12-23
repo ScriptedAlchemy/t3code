@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { compileBrowserOriginPolicy } from "@t3tools/plugin-api/ui-release";
@@ -8,51 +8,51 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as NodeEvents from "node:events";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
-const { fromPartition, sessions } = vi.hoisted(() => ({
-  fromPartition: vi.fn(),
+const { fromPartition, sessions } = rs.hoisted(() => ({
+  fromPartition: rs.fn(),
   sessions: new Map<
     string,
     {
-      readonly clearCache: ReturnType<typeof vi.fn>;
-      readonly clearStorageData: ReturnType<typeof vi.fn>;
-      readonly closeAllConnections: ReturnType<typeof vi.fn>;
+      readonly clearCache: ReturnType<typeof rs.fn>;
+      readonly clearStorageData: ReturnType<typeof rs.fn>;
+      readonly closeAllConnections: ReturnType<typeof rs.fn>;
       readonly storagePath: string | null;
-      readonly getUserAgent: ReturnType<typeof vi.fn<() => string>>;
-      readonly setPermissionRequestHandler: ReturnType<typeof vi.fn>;
-      readonly setPermissionCheckHandler: ReturnType<typeof vi.fn>;
-      readonly setUserAgent: ReturnType<typeof vi.fn>;
-      readonly getSpellCheckerLanguages: ReturnType<typeof vi.fn<() => string[]>>;
+      readonly getUserAgent: ReturnType<typeof rs.fn<() => string>>;
+      readonly setPermissionRequestHandler: ReturnType<typeof rs.fn>;
+      readonly setPermissionCheckHandler: ReturnType<typeof rs.fn>;
+      readonly setUserAgent: ReturnType<typeof rs.fn>;
+      readonly getSpellCheckerLanguages: ReturnType<typeof rs.fn<() => string[]>>;
       readonly availableSpellCheckerLanguages: string[];
-      readonly setSpellCheckerLanguages: ReturnType<typeof vi.fn>;
-      readonly webRequest: { readonly onBeforeSendHeaders: ReturnType<typeof vi.fn> };
+      readonly setSpellCheckerLanguages: ReturnType<typeof rs.fn>;
+      readonly webRequest: { readonly onBeforeSendHeaders: ReturnType<typeof rs.fn> };
     }
   >(),
 }));
 
-const storage = vi.hoisted(() => ({ root: "" }));
+const storage = rs.hoisted(() => ({ root: "" }));
 
-const { fromWebContents } = vi.hoisted(() => ({
-  fromWebContents: vi.fn<(webContents: unknown) => unknown>(() => null),
+const { fromWebContents } = rs.hoisted(() => ({
+  fromWebContents: rs.fn<(webContents: unknown) => unknown>(() => null),
 }));
 
-const { appListeners } = vi.hoisted(() => ({
+const { appListeners } = rs.hoisted(() => ({
   appListeners: new Map<string, (...args: unknown[]) => void>(),
 }));
 
-const { getMediaAccessStatus, askForMediaAccess } = vi.hoisted(() => ({
-  getMediaAccessStatus: vi.fn<(device: string) => string>(() => "granted"),
-  askForMediaAccess: vi.fn<(device: string) => Promise<boolean>>(() => Promise.resolve(true)),
+const { getMediaAccessStatus, askForMediaAccess } = rs.hoisted(() => ({
+  getMediaAccessStatus: rs.fn<(device: string) => string>(() => "granted"),
+  askForMediaAccess: rs.fn<(device: string) => Promise<boolean>>(() => Promise.resolve(true)),
 }));
 
-const electronApp = vi.hoisted(() => ({
+const electronApp = rs.hoisted(() => ({
   userAgentFallback: "",
   preferredSystemLanguages: [] as string[],
 }));
-const defaultSession = vi.hoisted(() => ({ setUserAgent: vi.fn() }));
+const defaultSession = rs.hoisted(() => ({ setUserAgent: rs.fn() }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   app: {
     get userAgentFallback() {
       return electronApp.userAgentFallback;
@@ -81,14 +81,14 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as PreviewOriginPolicy from "./PreviewOriginPolicy.ts";
 
-const { showMessageBox, showErrorBox } = vi.hoisted(() => ({
-  showMessageBox: vi.fn<
+const { showMessageBox, showErrorBox } = rs.hoisted(() => ({
+  showMessageBox: rs.fn<
     (
       options: Electron.MessageBoxOptions,
       owner?: Electron.BrowserWindow,
     ) => number | Promise<number>
   >(() => 1),
-  showErrorBox: vi.fn<(title: string, content: string) => void>(),
+  showErrorBox: rs.fn<(title: string, content: string) => void>(),
 }));
 const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
   pickFolder: () => Effect.die("unused"),
@@ -143,9 +143,9 @@ const certificateError = (
     hostWebContents: null,
     isDestroyed: () => false,
   });
-  const event = { preventDefault: vi.fn() };
+  const event = { preventDefault: rs.fn() };
   const decision = Deferred.makeUnsafe<boolean>();
-  const callback = vi.fn((trusted: boolean) => {
+  const callback = rs.fn((trusted: boolean) => {
     Deferred.doneUnsafe(decision, Effect.succeed(trusted));
   });
   listener(
@@ -176,23 +176,23 @@ describe("BrowserSession", () => {
     fromPartition.mockReset();
     fromPartition.mockImplementation((partition: string) => {
       const browserSession = {
-        clearCache: vi.fn(() => Promise.resolve()),
-        clearStorageData: vi.fn(() => Promise.resolve()),
-        closeAllConnections: vi.fn(() => Promise.resolve()),
+        clearCache: rs.fn(() => Promise.resolve()),
+        clearStorageData: rs.fn(() => Promise.resolve()),
+        closeAllConnections: rs.fn(() => Promise.resolve()),
         // Like Electron, only a `persist:` partition has storage on disk.
         storagePath:
           storage.root !== "" && partition.startsWith("persist:")
             ? `${storage.root}/Partitions/${partition}`
             : null,
-        getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/0.0.27"),
-        setPermissionRequestHandler: vi.fn(),
-        setPermissionCheckHandler: vi.fn(),
-        setUserAgent: vi.fn(),
+        getUserAgent: rs.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/0.0.27"),
+        setPermissionRequestHandler: rs.fn(),
+        setPermissionCheckHandler: rs.fn(),
+        setUserAgent: rs.fn(),
         // Like Electron, a new session starts on the packaged en-US dictionary.
-        getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
+        getSpellCheckerLanguages: rs.fn(() => ["en-US"]),
         availableSpellCheckerLanguages: ["de-DE", "en-GB", "en-US", "fr-FR"],
-        setSpellCheckerLanguages: vi.fn(),
-        webRequest: { onBeforeSendHeaders: vi.fn() },
+        setSpellCheckerLanguages: rs.fn(),
+        webRequest: { onBeforeSendHeaders: rs.fn() },
       };
       sessions.set(partition, browserSession);
       return browserSession;
@@ -243,18 +243,18 @@ describe("BrowserSession", () => {
         // Like Electron, a new session starts from the app-wide fallback.
         const userAgent = electronApp.userAgentFallback;
         const browserSession = {
-          clearCache: vi.fn(() => Promise.resolve()),
-          clearStorageData: vi.fn(() => Promise.resolve()),
-          closeAllConnections: vi.fn(() => Promise.resolve()),
+          clearCache: rs.fn(() => Promise.resolve()),
+          clearStorageData: rs.fn(() => Promise.resolve()),
+          closeAllConnections: rs.fn(() => Promise.resolve()),
           storagePath: null,
-          getUserAgent: vi.fn(() => userAgent),
-          setPermissionRequestHandler: vi.fn(),
-          setPermissionCheckHandler: vi.fn(),
-          setUserAgent: vi.fn(),
-          getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
+          getUserAgent: rs.fn(() => userAgent),
+          setPermissionRequestHandler: rs.fn(),
+          setPermissionCheckHandler: rs.fn(),
+          setUserAgent: rs.fn(),
+          getSpellCheckerLanguages: rs.fn(() => ["en-US"]),
           availableSpellCheckerLanguages: ["en-US"],
-          setSpellCheckerLanguages: vi.fn(),
-          webRequest: { onBeforeSendHeaders: vi.fn() },
+          setSpellCheckerLanguages: rs.fn(),
+          webRequest: { onBeforeSendHeaders: rs.fn() },
         };
         sessions.set(partition, browserSession);
         return browserSession;
@@ -357,7 +357,7 @@ describe("BrowserSession", () => {
       const request = browserSession.setPermissionRequestHandler.mock.calls[0]![0];
       assert.isFalse(check(null, "fullscreen", "https://blocked.example", {}));
       assert.isTrue(check(null, "fullscreen", "https://allowed.example", {}));
-      const settled = vi.fn();
+      const settled = rs.fn();
       request(null, "fullscreen", settled, { requestingUrl: "https://blocked.example/" });
       assert.deepStrictEqual(settled.mock.calls, [[false]]);
     }).pipe(
@@ -656,7 +656,7 @@ describe("BrowserSession", () => {
       assert.deepStrictEqual(created.clearStorageData.mock.calls[0]?.[0], {
         storages: ["cookies", "localstorage", "indexdb", "serviceworkers", "cachestorage"],
       });
-      assert.strictEqual(vi.mocked(other.clearStorageData).mock.calls.length, 0);
+      assert.strictEqual(rs.mocked(other.clearStorageData).mock.calls.length, 0);
     }).pipe(Effect.provide(layer)),
   );
 

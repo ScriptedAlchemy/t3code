@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Spawns a real process tree for /proc.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 
 import { stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
 

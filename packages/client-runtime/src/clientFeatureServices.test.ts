@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import type * as Scope from "effect/Scope";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
 
 import { createClientServiceContainer, invokeClientService } from "./clientFeatureServices.ts";
 
@@ -98,10 +98,10 @@ interface Provider {
 
 /** Retains one owner. Every provider `x` also gets a consumer `x-user` that requires it. */
 function compose(providers: Readonly<Record<string, Provider>>) {
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  rs.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const log = rs.spyOn(console, "log").mockImplementation(() => {});
   onTestFinished(() => {
-    vi.useRealTimers();
+    rs.useRealTimers();
     log.mockRestore();
   });
   const events: string[] = [];
@@ -192,7 +192,7 @@ function compose(providers: Readonly<Record<string, Provider>>) {
 }
 const reports = (log: { readonly mock: { readonly calls: unknown[][] } }, text: string) =>
   log.mock.calls.filter((entry) => JSON.stringify(entry).includes(text));
-const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+const advance = (ms = 0) => rs.advanceTimersByTimeAsync(ms);
 const stops = (events: readonly string[]) => events.filter((event) => event.startsWith("stop"));
 
 describe("client service startup", () => {
