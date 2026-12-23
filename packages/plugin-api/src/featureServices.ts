@@ -26,7 +26,7 @@ export const FeatureServiceToken = Schema.Struct({
 export type FeatureServiceToken = typeof FeatureServiceToken.Type;
 export type FeatureServiceTarget = FeatureServiceToken["target"];
 
-/** No installed host runs native feature services, so releases cannot declare them. */
+/** Feature releases carry no native artifact. A `NativePluginRelease` declares these services. */
 export { NATIVE_SERVICE_TARGET_REFUSAL } from "./featureReleaseDeclarations.ts";
 
 export const FeatureProvidedService = Schema.Struct({
