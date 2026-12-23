@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import migrateContextDeliveries from "../persistence/FederationMigrations/137_FeatureContextDeliveries.ts";
 import migrateContextHistory from "../persistence/FederationMigrations/143_FeatureContextHistory.ts";
@@ -396,6 +397,29 @@ describe("context native sessions", () => {
         yield* restarted.recordHostEvents(events);
       expect(yield* restarted.readNativeSession(request("kept"))).toEqual(session);
       expect((yield* restarted.query(scope, pluginId, { nativeSession })).items).toHaveLength(1);
+    }).pipe(Effect.provide(storageLayer())),
+  );
+
+  it.effect("reads history holding a boundary reason from a newer build", () =>
+    Effect.gen(function* () {
+      const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+      const sql = yield* SqlClient.SqlClient;
+      const turn = { ...request("newer"), nativeThreadId: "native:rewound" };
+      yield* projectContextTurn(turn);
+      yield* store.settle(yield* store.begin(turn, plan), "accepted");
+      yield* store.recordHostEvents([rolledBackEvent(1, "newer")]);
+      yield* sql`UPDATE plugin_context_history SET observation_json =
+        json_set(observation_json, '$.nativeBoundary.reason', 'added-later')
+        WHERE json_extract(observation_json, '$.kind') = 'native-boundary'`;
+
+      const session = yield* store.readNativeSession(turn);
+      const boundary = {
+        kind: "native-boundary",
+        nativeSession: { continuityEpoch: 0 },
+        nativeBoundary: { reason: "unknown", session },
+      };
+      expect(yield* store.query(scope, pluginId, {})).toMatchObject({ items: [boundary] });
+      expect((yield* store.observations(scope, pluginId, {})).items.at(-1)).toMatchObject(boundary);
     }).pipe(Effect.provide(storageLayer())),
   );
 

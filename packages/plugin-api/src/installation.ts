@@ -381,6 +381,64 @@ const readDistributionPointer = Effect.fn("PluginInstallation.readDistributionPo
   return pointer;
 });
 
+/** Reads a lock that a verified installation already matched to its pin. */
+export const readPluginLock = (bytes: Uint8Array) => decodeLock(parseJson(bytes), strict);
+
+/**
+ * Copies a published distribution into an empty directory. The pin covers the lock, and the lock
+ * covers every other file, so nothing unverified reaches the directory except `selection.json`,
+ * which `readProviderDistribution` and `readFeatureDistribution` check against the lock.
+ */
+export const downloadDistribution = Effect.fn("PluginInstallation.downloadDistribution")(function* <
+  E,
+  R,
+>(
+  directory: string,
+  pin: string,
+  readFile: (file: string, limit: number, exactSize?: number) => Effect.Effect<Uint8Array, E, R>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const write = Effect.fnUntraced(function* (file: string, bytes: Uint8Array, mode = 0o600) {
+    const target = path.join(directory, file);
+    yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+    yield* fs.writeFile(target, bytes, { mode });
+  });
+  const verify = Effect.fnUntraced(function* (bytes: Uint8Array, sha256: string) {
+    if ((yield* digest.digestHex(Digest.sha256, bytes)) !== sha256) {
+      return yield* new ProviderInstallationError({
+        problem: "The downloaded files do not match the published SHA-256.",
+      });
+    }
+  });
+  const lockBytes = yield* readFile("lock.json", MAX_METADATA_BYTES);
+  yield* verify(lockBytes, pin);
+  const lock = yield* decodeMetadata("Invalid plugin lock.", () => readPluginLock(lockBytes));
+  yield* write("lock.json", lockBytes);
+  yield* write("selection.json", yield* readFile("selection.json", MAX_METADATA_BYTES));
+  let remainingBytes = MAX_INSTALLATION_BYTES;
+  for (const { inventorySha256 } of lock.plugins) {
+    const base = `installed/${inventorySha256}`;
+    const inventoryBytes = yield* readFile(`${base}/inventory.json`, MAX_METADATA_BYTES);
+    yield* verify(inventoryBytes, inventorySha256);
+    const { files } = yield* decodeMetadata("Invalid plugin inventory.", () => {
+      const inventory = decodeInventory(parseJson(inventoryBytes), strict);
+      validateArtifactPaths(inventory.files, remainingBytes, false);
+      return inventory;
+    });
+    yield* write(`${base}/inventory.json`, inventoryBytes);
+    // One at a time: simple static servers reset parallel connections.
+    for (const file of files) {
+      const name = `${base}/files/${file.path}`;
+      const bytes = yield* readFile(name, file.size, file.size);
+      yield* verify(bytes, file.sha256);
+      yield* write(name, bytes, file.mode);
+      remainingBytes -= file.size;
+    }
+  }
+});
+
 export const readProviderDistribution = Effect.fn("ProviderInstallation.readDistribution")(
   function* (root: string, pin?: string) {
     const pointer = yield* readDistributionPointer(root, pin, decodeLocalProviderPointer);
