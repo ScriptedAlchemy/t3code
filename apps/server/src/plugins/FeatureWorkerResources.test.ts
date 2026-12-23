@@ -52,6 +52,12 @@ const hangs = [
   "console.log(JSON.stringify(process.pid));",
   "setInterval(() => {}, 1000);",
 ].join("\n");
+const printsOwnPath = [
+  "#!/bin/sh",
+  "while read -r _; do :; done",
+  `printf '"%s"\\n' "$0"`,
+  "",
+].join("\n");
 const pidFromFrame = Schema.decodeUnknownSync(Schema.Int);
 const signalExistence = (pid: number) => process.kill(pid, 0);
 
@@ -227,6 +233,46 @@ describe("verified project worker resources", () => {
         yield* fs.rename(outside, sibling);
         yield* fs.symlink(sibling, original);
         expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("integrity");
+      }),
+    ),
+  );
+
+  it.live.each([
+    ["not executable", 0o644],
+    ["setuid", 0o4755],
+  ] as const)("refuses a native worker that is %s", ([, mode]) =>
+    live(
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const { fs, path, releases, add, prepare } = yield* setup();
+        const resource = yield* add("engine", "engine", printsOwnPath, { kind: "native-worker" });
+        const source = path.join(releases, resource.path);
+        yield* fs.chmod(source, 0o755);
+        yield* prepare([resource]);
+        yield* fs.chmod(source, mode);
+        expect((yield* fs.stat(source)).mode & 0o7777).toBe(mode);
+        expect((yield* prepare([resource]).pipe(Effect.flip)).code).toBe("integrity");
+      }),
+    ),
+  );
+
+  it.live("runs a native worker from its verified private copy", () =>
+    live(
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const { fs, path, staging, releases, worker, add, prepare } = yield* setup();
+        const resource = yield* add("engine", "engine", printsOwnPath, { kind: "native-worker" });
+        const source = path.join(releases, resource.path);
+        yield* fs.chmod(source, 0o755);
+        const prepared = yield* prepare([resource]);
+        yield* fs.writeFileString(source, `#!/bin/sh\necho '"replaced"'\n`);
+        const output = yield* prepared
+          .bind(worker, () => true, yield* Effect.scope)
+          .open("engine", null)
+          .pipe(Stream.runCollect);
+        expect(output).toEqual([expect.stringContaining(staging + path.sep)]);
+        const [executable] = output;
+        expect((yield* fs.stat(String(executable))).mode & 0o7777).toBe(0o500);
       }),
     ),
   );

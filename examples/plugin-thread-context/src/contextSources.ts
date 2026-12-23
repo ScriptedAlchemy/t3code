@@ -16,7 +16,12 @@ export const setSource = defineFeatureCommand({
   error: Schema.Never,
 });
 
-function source(localId: string, policy: FeatureContextDeclaration["policy"], order: number) {
+function source(
+  localId: string,
+  policy: FeatureContextDeclaration["policy"],
+  order: number,
+  options: Pick<FeatureContextDeclaration, "sessionTransition"> = {},
+) {
   const identity = {
     pluginId: `t3/context-${localId}-fixture`,
     releaseId: `context-${localId}-v1`,
@@ -29,20 +34,22 @@ function source(localId: string, policy: FeatureContextDeclaration["policy"], or
     events: [],
     tasks: [],
   };
-  const declaration = {
+  const declaration: FeatureContextDeclaration = {
     localId,
     version: 1,
     order,
     policy,
     maxTokens: 64,
     phases: ["start", "steer"],
-  } as const satisfies FeatureContextDeclaration;
+    ...options,
+  };
   const release = (entry: string): FeaturePluginRelease => ({
     format: 29,
     ...identity,
     ...featureHostCompatibility,
     domains: [domain],
     contexts: [declaration],
+    ...(declaration.sessionTransition && { evidence: { version: "2" as const } }),
     operations: [],
     contributions: [],
     artifacts: { node: { entry, expose: "./feature" } },
@@ -50,5 +57,5 @@ function source(localId: string, policy: FeatureContextDeclaration["policy"], or
   return { identity, domain, declaration, release };
 }
 
-export const notes = source("notes", "optional", 20);
+export const notes = source("notes", "optional", 20, { sessionTransition: "1" });
 export const policy = source("policy", "required", 10);

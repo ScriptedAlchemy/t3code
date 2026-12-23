@@ -484,9 +484,19 @@ Install and enable a feature release on the server that owns the checkout. Its r
 
 Set `T3CODE_THREAD_CODE_PLUGIN=tracedecay/workspace` in the server environment (or use your plugin ID) and restart the server. Run `t3_project_code_query` with a project ID, a saved thread ID and a symbols query for a known function. Check the returned checkout path and symbol. The same selection applies to WebSocket queries with a thread ID.
 
-The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use this route. Queries for archived threads or projects fail while it is selected. A failed plugin query is never retried against the built-in index. The error names the plugin and says whether it timed out (after 18 seconds), found more than fits in 64 KB, is missing or not running, lacks the tool, cannot read the thread, or failed itself. If the selected ID cannot answer queries, the server also warns once at startup. For a refused plugin call, the server log records the plugin error code under `Thread code plugin query failed`. An answer for the wrong checkout or in the wrong shape fails as `invalid-result`. Queries without a thread ID, including draft search, still use that index. Background indexing, index events and checkpoint file history are unchanged.
+The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use this route. Queries for archived threads or projects fail while it is selected. A failed plugin query is never retried against the built-in index. The error names the plugin and says whether it timed out (after 18 seconds), found more than fits in 64 KB, is missing or not running, lacks the tool, cannot read the thread, or failed itself. If the selected ID cannot answer queries, the server also warns once at startup. For a refused plugin call, the server log records the plugin error code under `Thread code plugin query failed`. An answer for the wrong checkout or in the wrong shape fails as `invalid-result`.
+
+Queries without a thread ID, including draft search, still use the built-in project index. With a plugin selected, agent runs only build or refresh that index in registered project roots. This includes a worktree added as a project. Other worktrees skip both steps even if the plugin is unavailable or a previous index exists. Normal cache cleanup, index events and checkpoint file history are unchanged.
 
 Unset `T3CODE_THREAD_CODE_PLUGIN` and restart the server to restore built-in queries for all threads. This switch leaves both stores intact.
+
+### Open a request from a project page
+
+On web and desktop, a `navigation.page` opened for a project can take the user to a pending approval or question in any thread of that project. Call `actions.openRuntimeRequest({ kind: "runtime-request", environmentId, threadId, requestId })` with the request's canonical owning thread. The thread does not have to be loaded or appear in Activity. [Page contract](../../packages/plugin-api/src/ui.ts)
+
+`actions` is present only while the connection has `orchestration:read` and its server is running the page's exact release. Pages without a project and browser-only releases do not receive it, so handle its absence. No project worker or execution evidence is required.
+
+Before and after loading the owner, the host confirms with the server that it belongs to the page's project. A page that also has a thread scope needs that thread in the same project. The host then opens the exact request in the owner's thread or its pop-out. The promise resolves to `completed` once the request has focus, to `refused` with a reason when the host will not open it, or to `failed` if opening it throws. For example, the host refuses when the request is no longer pending, or when the page, release or connection has changed. Opening never answers the request. The user responds with the host's controls, which still require `orchestration:operate`.
 
 ### Read canonical execution evidence
 
@@ -792,7 +802,7 @@ node apps/server/scripts/check-feature-transaction-runtime.ts
 (cd apps/web && vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx)
 ```
 
-The Node check loads both releases into the host with temporary SQLite storage. It verifies command replay, rejects a changed payload and a different session, then simulates a lost worker claim. It reopens the database without the plugin and restores the release to finish the task. The browser test loads the emitted default and compact composer controls. It checks that Attach still works with a focused draft and an image, then simulates a lost reply, denied access and a command conflict before a successful retry.
+The Node check loads both releases into the host with temporary SQLite storage. It verifies command replay, rejects a changed payload and a different session, then simulates a lost worker claim. It reopens the database without the plugin and restores the release to finish the task. A sibling thread then reads the project record that the first task saved. The check also calls the example's `remember` command tool over MCP, covering read-only access, stale revisions and replay after reopening. The browser test loads the emitted default and compact composer controls. It checks that Attach still works with a focused draft and an image, then simulates a lost reply, denied access and a command conflict before a successful retry.
 
 To try the action, follow the paired release steps above. Select both plugins before you start the web app and server.
 
@@ -803,6 +813,20 @@ export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts 
 In an existing thread, type a draft, attach an image, and choose **Post notice**. Look for **Transaction 1 committed** and **Transaction 1 completed**. The draft and attachment stay in place. If the result is uncertain, choose **Retry notice**. The client reuses the command ID with a fresh request ID. It keeps that ID across thread navigation until confirmation. Reloading the page clears the in-memory ID. To turn off the example, omit `--transaction` and restart both processes with the new selection.
 
 The packaged Linux job builds with both `--transaction` and `--scoring`. Its transaction launch adds `--feature-transaction-smoke` to `--federated-grok --composer-plugins --feature-plugins`. In the `available` artifact directory, inspect `transaction-before.png`, `transaction-after.png`, `feature-transaction.json`, and `feature-transaction-trace.json`. Expect two attributed notices, two journal events, two receipts, revision 2, and one successful task on attempt 1. The missing and mismatched server checks run without the transaction flag.
+
+#### Keep records for a project
+
+A format 23 or later release can declare `projectStorage` collections. The host stores their records per plugin and project, so every thread in the project reads the same ones. They remain in the host database when the plugin is disabled. Deleting the project blocks access without erasing them.
+
+Every write names the collection revision it read, and a stale revision is refused. A command returns its writes in `projectWrites`. They commit with its state and receipt, or not at all. A task can also write through `FeatureProjectStorageWriter` while it holds its lease. That write commits before the task finishes, so a retry must reuse the same mutation ID and changes. The example's `settled` collection uses a task and `notes` uses a command.
+
+#### Offer a command as an agent tool
+
+A format 24 or later release can list a domain command in `tools` with `access: "command"`. T3 serves it over MCP.
+
+- **Retry ID:** The caller supplies a `commandId`. The same caller gets the saved result by repeating that ID with the same input. Changed input is refused, and a new ID requests a new change. `expectedRevision` optionally refuses the call if the plugin's state for that thread has moved on.
+- **Effects:** A `data` command may change only the plugin's own state and project records. T3 refuses its plan if it posts notices, queues tasks or asks for any other host action. Declare `host` for those.
+- **Access:** Read-only MCP clients and linked environments cannot run command tools. A `data` command needs write access to the thread it targets. A `host` command needs full access.
 
 ### Run the index progress example
 
@@ -978,6 +1002,21 @@ the current store. External vault writes and rotation would require an explicit 
 capability and separate verification.
 LastPass and Chrome extension compatibility are outside the pilot. Verify compatibility against
 the exact packaged browser and extension before claiming support.
+
+## Export the feature build inputs
+
+A plugin author can build a feature release without a T3 Code checkout. Give them the feature SDK, which holds the public contracts, the plugin API and the exact installed versions of the build tools. It has no running host, native addon or credentials, and it does not cover provider or secret-provider development.
+
+After a full `pnpm install`, run these at the repository root on the same platform the author builds on. `$OUTPUT` must be outside the checkout, and `sdk-archive` must not exist yet.
+
+```sh
+node scripts/pack-feature-sdk.ts "$OUTPUT/sdk-archive" --revision "$(git rev-parse HEAD)"
+node scripts/check-feature-sdk-archive.ts "$OUTPUT"/sdk-archive/*.tgz
+```
+
+The first command writes a tarball and `SHA256SUMS`. The second extracts the tarball, builds a remote from two different locations and fails if the results differ or an import reaches outside the SDK. CI does not run either command, so run both before you share an archive.
+
+The author checks the hash and extracts the tarball with `tar -xzf`. `npm install` drops the links it needs. For a plain directory instead of a tarball, use `node scripts/export-feature-sdk.ts "$OUTPUT/feature-sdk"`. Make a new export when the host API, runtime versions, patches or target platform change.
 
 ## Native mobile UI releases
 

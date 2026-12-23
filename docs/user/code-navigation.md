@@ -4,7 +4,11 @@ Open a file from a thread's file browser and expand **Code relationships** below
 see how it connects to the rest of the project. Results come from the thread's own checkout, its
 worktree when it has one.
 
-A project in a git repository starts indexing in the background when you add it, or the first time
+If your server uses a plugin for code queries in saved threads, the plugin handles those searches.
+T3 Code still indexes project folders for drafts. Agent runs in a separate worktree skip the
+built-in index unless you also added that worktree as a project.
+
+By default, a project in a git repository starts indexing when you add it, or the first time
 you open or run a thread in it. A worktree has its own index, built and kept current while an agent
 works in it, or the first time something asks it a code question, such as expanding this section or
 an agent using the code graph. An idle worktree is not refreshed until an agent is active in it

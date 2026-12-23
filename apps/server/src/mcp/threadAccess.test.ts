@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
   ThreadPolicyRefusal,
 } from "@t3tools/contracts";
@@ -161,3 +162,19 @@ it.effect("tells callers when an environmentId was passed as threadId", () =>
     expect(error.message).not.toContain("t3_environment_links");
   }),
 );
+
+it("tells an agent why a thread cannot take its message", () => {
+  const send = { commandId: CommandId.make("command:send"), threadId: bareId };
+  for (const error of [
+    new Orchestrator.OrchestratorSteerBlockedByQuestionError({
+      ...send,
+      requestIds: [RuntimeRequestId.make("request:question")],
+    }),
+    new Orchestrator.OrchestratorSubagentThreadReadOnlyError(send),
+  ]) {
+    expect(dispatchFailure(error)).toMatchObject({
+      code: "thread_not_sendable",
+      message: error.message,
+    });
+  }
+});

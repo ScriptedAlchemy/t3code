@@ -1065,12 +1065,9 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     const file = yield* withService(
       ({ service, stored, dispatched }) =>
         Effect.gen(function* () {
-          const file = yield* service.savePasted({
-            threadId,
-            requestNamespace: "session-a",
-            requestKey: "key-1",
-            value: pasted,
-          });
+          const save = (requestKey: string, value: string, requestNamespace = "session-a") =>
+            service.savePasted({ threadId, requestNamespace, requestKey, value });
+          const file = Option.getOrThrow(yield* save("key-1", pasted));
           assert.equal(path.dirname(file), path.join(directory, "files"));
           assert.match(path.basename(file), /^[0-9a-f]{32}$/);
           assert.equal(yield* fs.readFileString(file), pasted);
@@ -1081,32 +1078,20 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
           // No card and no stored copy: the thread never hears of it.
           assert.deepEqual(dispatched, []);
           assert.deepEqual(valuesOf(stored), []);
-          // A retry with the same key gets the same file, unchanged even if the value differs.
-          assert.equal(
-            yield* service.savePasted({
-              threadId,
-              requestNamespace: "session-a",
-              requestKey: "key-1",
-              value: "other",
-            }),
-            file,
-          );
+          // A retry with the same key and value gets the same file. Another value gets none, and
+          // the file stays unchanged for a command already holding its path.
+          assert.deepEqual(yield* save("key-1", pasted), Option.some(file));
+          assert.isTrue(Option.isNone(yield* save("key-1", "other")));
+          for (const [index, value] of ["\uFEFFmarked", "broken\uD800", "\uFEFF"].entries()) {
+            const saved = yield* save(`bytes-${index}`, value);
+            assert.isTrue(Option.isSome(saved));
+            assert.deepEqual(yield* save(`bytes-${index}`, value), saved);
+            assert.isTrue(Option.isNone(yield* save(`bytes-${index}`, "marked")));
+          }
           assert.equal(yield* fs.readFileString(file), pasted);
           // Another key, or the same key from another provider session, gets its own file.
-          const other = yield* service.savePasted({
-            threadId,
-            requestNamespace: "session-a",
-            requestKey: "key-2",
-            value: "x",
-          });
-          assert.notEqual(other, file);
-          const otherSession = yield* service.savePasted({
-            threadId,
-            requestNamespace: "session-b",
-            requestKey: "key-1",
-            value: "y",
-          });
-          assert.notEqual(otherSession, file);
+          assert.notDeepEqual(yield* save("key-2", "x"), Option.some(file));
+          assert.notDeepEqual(yield* save("key-1", "y", "session-b"), Option.some(file));
           assert.equal(yield* fs.readFileString(file), pasted);
           // Its name is not a ref to the value.
           const ref = SecretRef.make(`secret-ref:${path.basename(file)}`);

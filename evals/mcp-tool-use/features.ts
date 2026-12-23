@@ -6,36 +6,78 @@ import type { Tool } from "effect/ai";
 import * as FeatureToolkit from "../../apps/server/src/mcp/toolkits/features/toolkit.ts";
 import { compileFeatureOperations } from "../../apps/server/src/plugins/FeatureRuntime.ts";
 import { compileFeatureTools } from "../../apps/server/src/plugins/FeatureToolDispatch.ts";
+import {
+  transactionDomain,
+  transactionNoteRead,
+  transactionRelease,
+  transactionRemember,
+} from "../../examples/plugin-thread-context/src/transactionMetadata.ts";
+import { implementFeatureDomainCommand } from "../../packages/plugin-api/src/featureDomain.ts";
 import { implementFeatureOperation } from "../../packages/plugin-api/src/featureServer.ts";
-import { resultsOperation, tlaRelease as release } from "../../apps/server/testkit/FeatureTools.ts";
+import { resultsOperation, tlaRelease } from "../../apps/server/testkit/FeatureTools.ts";
 import type { SampleRun } from "./run.ts";
 
+const entry = "file:///fixture/mf-manifest.json";
 const offline = () => Effect.die("An offline eval must never run a feature operation.");
-const bindings = compileFeatureTools(
-  release,
-  "eval",
-  compileFeatureOperations([implementFeatureOperation(resultsOperation, offline)], release),
-  undefined,
-  () => true,
-);
-const { toolkit } = FeatureToolkit.make(
-  { tools: bindings, invokeTool: offline, invokeCommandTool: offline },
-  undefined,
-);
+const neverDecide = () => {
+  throw new Error("An offline eval must never decide a feature command.");
+};
+const advertise = (bindings: ReturnType<typeof compileFeatureTools>): ReadonlyArray<Tool.Any> =>
+  Object.values(
+    FeatureToolkit.make(
+      { tools: bindings, invokeTool: offline, invokeCommandTool: offline },
+      undefined,
+    ).toolkit.tools,
+  );
+const transaction = transactionRelease(entry);
 
-export const tlaTools: ReadonlyArray<Tool.Any> = Object.values(toolkit.tools);
+/** The tools each `setup.features` entry installs, built by the host's own MCP adapter. */
+export const featureTools = {
+  "tla-ts": advertise(
+    compileFeatureTools(
+      tlaRelease,
+      "eval",
+      compileFeatureOperations([implementFeatureOperation(resultsOperation, offline)], tlaRelease),
+      undefined,
+      () => true,
+    ),
+  ),
+  "project-note": advertise(
+    compileFeatureTools(
+      transaction,
+      "eval",
+      new Map([[transactionNoteRead.localId, transactionNoteRead]]),
+      [
+        {
+          declaration: transactionDomain,
+          state: Schema.Unknown,
+          initialState: {},
+          commands: [implementFeatureDomainCommand(transactionRemember, neverDecide)],
+          events: [],
+          tasks: [],
+        },
+      ],
+      () => true,
+    ),
+  ),
+} as const;
+export const FeatureFixture = Schema.Literals(["tla-ts", "project-note"]);
+export type FeatureFixture = typeof FeatureFixture.Type;
+
 export const featureToolCodecs = new Map(
-  tlaTools.map((tool) => [
-    tool.name,
-    {
-      input: Schema.decodeUnknownOption(
-        Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
-      ),
-      output: Schema.decodeUnknownOption(
-        Schema.toCodecJson(tool.successSchema as Schema.Codec<unknown, unknown>),
-      ),
-    },
-  ]),
+  Object.values(featureTools)
+    .flat()
+    .map((tool) => [
+      tool.name,
+      {
+        input: Schema.decodeUnknownOption(
+          Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
+        ),
+        output: Schema.decodeUnknownOption(
+          Schema.toCodecJson(tool.successSchema as Schema.Codec<unknown, unknown>),
+        ),
+      },
+    ]),
 );
 
 export const TlaResultExpect = Schema.Union([
