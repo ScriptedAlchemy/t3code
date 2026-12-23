@@ -126,7 +126,7 @@ export interface FeatureOpenPullRequest {
 }
 
 /** Repositories in the project folder that T3 records as another project's are left out without
- * notice, unless this project also has a checkout of them. */
+ * notice. One stays when someone added it here, or another folder of the project is a clone of it. */
 export interface FeatureOpenPullRequests {
   /** Most recently updated first. No link to a thread, branch or worktree is implied. */
   readonly pullRequests: ReadonlyArray<FeatureOpenPullRequest>;

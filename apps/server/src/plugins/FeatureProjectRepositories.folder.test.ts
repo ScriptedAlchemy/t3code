@@ -942,31 +942,38 @@ it.live.each(["claimed", "released", "replaced"] as const)(
     ),
 );
 
-it.live.each(["repository claimed", "folder claimed", "folder released"] as const)(
-  "answers nothing when a %s while the folder is read",
-  (change) =>
-    withFixture((built) =>
-      Effect.gen(function* () {
-        const { hook, inside, path, read, root, write } = built;
-        yield* write("team/readme.md");
-        const target = path.join(root, change === "repository claimed" ? "beta" : "team");
-        const project = yield* makeProject(root);
-        const other = ProjectId.make("project:other");
-        if (change === "folder released") yield* makeProject(target, other);
-        const services = yield* Effect.context<ProjectStore.ProjectStoreV2>();
-        let changed = false;
-        // Reached last, after both the repositories and the folder were listed.
-        hook.path = path.join(root, "docs", "deep", "plan.txt");
-        hook.run = Effect.gen(function* () {
-          changed = true;
-          if (change === "folder released") yield* moveProject(other, inside("elsewhere"));
-          else yield* makeProject(target, other);
-        }).pipe(Effect.provide(services), Effect.asVoid, Effect.orDie);
-        expect(yield* Effect.flip(read(project))).toMatchObject({ reason: "unavailable" });
-        expect(changed).toBe(true);
-        yield* read(project);
-      }),
-    ),
+it.live.each([
+  "repository claimed",
+  "repository replaced",
+  "folder claimed",
+  "folder released",
+] as const)("answers nothing with a %s while the folder is read", (change) =>
+  withFixture((built) =>
+    Effect.gen(function* () {
+      const { fs, hook, init, inside, path, read, root, write } = built;
+      yield* write("team/readme.md");
+      yield* init(inside("theirs"));
+      const target = path.join(root, change.startsWith("repository") ? "beta" : "team");
+      const project = yield* makeProject(root);
+      const other = ProjectId.make("project:other");
+      if (change === "folder released") yield* makeProject(target, other);
+      const services = yield* Effect.context<ProjectStore.ProjectStoreV2>();
+      let changed = false;
+      // Reached last, after both the repositories and the folder were listed.
+      hook.path = path.join(root, "docs", "deep", "plan.txt");
+      hook.run = Effect.gen(function* () {
+        changed = true;
+        if (change === "folder released") yield* moveProject(other, inside("elsewhere"));
+        else if (change === "repository replaced") {
+          yield* fs.rename(target, inside("moved"));
+          yield* fs.rename(inside("theirs"), target);
+        } else yield* makeProject(target, other);
+      }).pipe(Effect.provide(services), Effect.asVoid, Effect.orDie);
+      expect(yield* Effect.flip(read(project))).toMatchObject({ reason: "unavailable" });
+      expect(changed).toBe(true);
+      yield* read(project);
+    }),
+  ),
 );
 
 it.live("does not take another folder for the one ownership was decided about", () =>

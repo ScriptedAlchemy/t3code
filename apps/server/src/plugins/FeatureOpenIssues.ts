@@ -54,7 +54,7 @@ export function readOpenIssues(
     // Only the project's own folder names a repository here. Its issues are read for the very
     // checkout that was proven, and given out only if the folder is still that checkout.
     const look = repositories
-      ?.readableFolders(before, [before.workspaceRoot])
+      ?.readableFolders(before, new Map([[before.workspaceRoot, undefined]]))
       .pipe(Effect.map(({ folders }) => folders.get(before.workspaceRoot) ?? null));
     const checkout = look && (yield* look);
     const page = yield* service
