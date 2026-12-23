@@ -29,6 +29,7 @@ import {
   WS_METHODS,
   WsRpcGroup,
   WsProjectCodeRpcGroup,
+  clientRpcRequiredScopes,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -1224,6 +1225,13 @@ it.effect("manages provider plugins only with terminal, provider and maintenance
     const full = yield* clientWith(...all);
     for (const input of inputs) yield* full[WS_METHODS.serverManageProviderPlugins](input);
     expect(handled).toEqual(["status", "add", "disable", "rollback"]);
+    // The plugin catalog also runs publisher code, and adding a registry offers it.
+    expect(
+      clientRpcRequiredScopes(WS_METHODS.serverChangePlugins, {
+        action: "addRegistry",
+        url: "https://plugins.example/registry.json",
+      }),
+    ).toEqual(all);
   }),
 );
 
