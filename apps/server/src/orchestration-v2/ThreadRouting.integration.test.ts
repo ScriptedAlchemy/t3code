@@ -373,11 +373,21 @@ it.effect("refuses a routed message whose command ID is one T3 derives for a too
     for (const command of [first, later]) {
       if (command === later) yield* api.dispatch(thread);
       const before = yield* sink.latestSequence();
-      const refusal = yield* api.dispatch(command).pipe(Effect.flip);
-      assert.ok(isOperationError(refusal));
-      assert.strictEqual(refusal.code, "command-conflict");
+      const outcome = yield* api.dispatch(command).pipe(
+        Effect.match({
+          onFailure: (error) => (isOperationError(error) ? error.code : error._tag),
+          onSuccess: () => "accepted",
+        }),
+      );
+      assert.strictEqual(outcome, "command-conflict");
       yield* checkRollback(command, before);
     }
+    // Without routing a message saves no plugin receipt, so the ID is nobody else's to lose.
+    const { policySelection: _policy, ...unrouted } = create("unrouted");
+    yield* api.dispatch({ ...unrouted, commandId: derived });
+    yield* api.dispatch(
+      send(unrouted.threadId, stableId("mcp-thread", "unrouted"), "Take another ID"),
+    );
     yield* api.dispatch(send(thread.threadId, "ordinary-id", "Send normally"));
     const domains = yield* DomainStore.DomainStore;
     const { pluginId, domainId } = identity(thread.threadId);
