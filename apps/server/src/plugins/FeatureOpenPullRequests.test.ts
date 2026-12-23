@@ -384,8 +384,10 @@ describe("readOpenPullRequests", () => {
         readonly row?: Partial<ProjectRow>;
         readonly own?: typeof ownsEvery;
         readonly revoke?: true;
+        readonly revokeDuringDecision?: true;
       }> = [
         { revoke: true },
+        { revokeDuringDecision: true },
         { row: { archivedAt: now } },
         { row: { deletedAt: now } },
         { row: { createdAt: "2026-12-18T00:01:00.000Z" } },
@@ -413,7 +415,14 @@ describe("readOpenPullRequests", () => {
               }),
             repositoryFolders,
           },
-          { ...allReadable, ownFolders: () => Effect.sync(() => own) },
+          {
+            ...allReadable,
+            ownFolders: () =>
+              Effect.sync(() => {
+                if (change.revokeDuringDecision && calls > 0) current = false;
+                return own;
+              }),
+          },
           Effect.sync(() => current),
         );
         expect(yield* Effect.flip(attempt)).toMatchObject({ reason: "unavailable" });

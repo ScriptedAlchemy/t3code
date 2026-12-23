@@ -140,7 +140,10 @@ export const makeProjectWorkerQueries = (input: ProjectWorkerQueryInput): Projec
       repositoryId,
       input.withholdOthers,
     );
-    yield* verifyProject;
+    const after = yield* verifyProject;
+    if (!sameProjectFolders(before.trackedFolders, after.trackedFolders)) {
+      return yield* serviceUnavailable();
+    }
     return listed;
   });
   const refused = verifyProject.pipe(

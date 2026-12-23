@@ -163,10 +163,11 @@ export function readOpenPullRequests(
       pullRequests.push(entry);
       if (row.observedAt !== undefined) oldest = Math.min(oldest ?? Infinity, row.observedAt);
     }
+    const latest = yield* ownFolders(before);
     const after = yield* verifyProject;
     if (
       !sameProjectFolders(before.trackedFolders, after.trackedFolders) ||
-      describe(yield* ownFolders(after)) !== describe(own)
+      describe(latest) !== describe(own)
     ) {
       return yield* unavailable();
     }

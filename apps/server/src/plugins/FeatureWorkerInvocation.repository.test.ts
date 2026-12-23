@@ -260,6 +260,24 @@ function assertUnavailable(error: FeatureProjectWorkerError) {
   assert.equal(error.reason, "unavailable");
 }
 
+it.live("withdraws a repository removed during the list", () =>
+  Effect.gen(function* () {
+    const { makeProjectQueries, zeroThreadProject } = yield* fixture;
+    let first = true;
+    const read = makeProjectQueries(
+      () => Effect.die("unused"),
+      Effect.sync(() => {
+        const row = first ? zeroThreadProject : { ...zeroThreadProject, trackedFolders: [] };
+        first = false;
+        return row;
+      }),
+    );
+    expect(yield* Effect.flip(read.readProjectRepositories)).toMatchObject({
+      reason: "unavailable",
+    });
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.live(
   "discards the worker reply if the selected tracked repository is replaced during the call",
   () =>
