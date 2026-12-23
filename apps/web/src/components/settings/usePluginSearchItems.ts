@@ -15,11 +15,17 @@ export function useWithPluginSearchItems(
 ): ReadonlyArray<SettingsSearchItem> {
   const primary = usePrimaryEnvironment();
   const { environments } = useEnvironments();
-  const shown = useOptionalSettingsScope()?.environment;
+  const scope = useOptionalSettingsScope();
   const environment =
-    environments.find(({ environmentId }) => environmentId === machine) ?? shown ?? primary;
+    machine !== undefined
+      ? environments.find(({ environmentId }) => environmentId === machine)
+      : scope
+        ? scope.environment
+        : primary;
   const entries = usePluginSearchEntries(
-    searching && environment?.serverConfig?.environment.capabilities.pluginCatalog === true
+    searching &&
+      environment?.connection.phase === "connected" &&
+      environment.serverConfig?.environment.capabilities.pluginCatalog === true
       ? environment.environmentId
       : null,
   );

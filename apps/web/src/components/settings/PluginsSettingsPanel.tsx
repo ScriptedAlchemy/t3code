@@ -20,14 +20,13 @@ import { Switch } from "../ui/switch";
 import { AddPluginSourceDialog } from "./AddPluginSourceDialog";
 import { FeatureStartupSection } from "./FeatureStartupRows";
 import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
-import { usePluginCatalog } from "./pluginCatalog";
+import { usePluginCatalog, usePluginEnvironment } from "./pluginCatalog";
 import { isOfficialPlugin, pluginLists, pluginOrigin } from "./pluginCatalog.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-import { useSettingsScope } from "./SettingsScopeContext";
 import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
 
 export function PluginsSettingsPanel() {
-  const { environment } = useSettingsScope();
+  const environment = usePluginEnvironment();
   if (!environment) {
     return (
       <SettingsPageContainer>
@@ -160,7 +159,11 @@ function PluginList({
         canChange={api.canChange}
         environmentLabel={environmentLabel}
       />
-      <FeatureStartupSection environmentId={environmentId} catalog={catalog} />
+      <FeatureStartupSection
+        environmentId={environmentId}
+        catalog={catalog}
+        onError={actions.reportError}
+      />
       <InputGroup>
         <InputGroupAddon>
           <SearchIcon aria-hidden />

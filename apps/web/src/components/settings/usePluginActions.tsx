@@ -48,26 +48,21 @@ export function usePluginActions(
     setConfirmation(next);
     setOpen(true);
   };
+  const reportError = (title: string, message: string) => {
+    toastManager.add({
+      type: "error",
+      title,
+      description: [environmentLabel, message].join(" · "),
+    });
+  };
   const run = async (...args: Parameters<typeof api.change>) => {
     const result = await api.change(...args);
-    if (!result.ok) {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not change plugins`,
-        description: result.message,
-      });
-    }
+    if (!result.ok) reportError(gt`Could not change plugins`, result.message);
     return result.ok;
   };
   const checkForUpdates = async () => {
     const result = await api.checkForUpdates();
-    if (!result.ok) {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not check for updates`,
-        description: result.message,
-      });
-    }
+    if (!result.ok) reportError(gt`Could not check for updates`, result.message);
   };
   const sourceName = (plugin: PluginCatalogEntry) =>
     api.catalog?.registries.find(({ id }) => id === plugin.registryId)?.name ?? null;
@@ -204,6 +199,7 @@ export function usePluginActions(
   );
   return {
     ask,
+    reportError,
     run,
     checkForUpdates,
     install,

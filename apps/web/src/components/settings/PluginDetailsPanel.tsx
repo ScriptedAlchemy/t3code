@@ -38,7 +38,7 @@ import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
 import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
 import { PluginSettingsForm } from "./PluginSettingsForm";
-import { usePluginCatalog, usePluginSettings } from "./pluginCatalog";
+import { usePluginCatalog, usePluginEnvironment, usePluginSettings } from "./pluginCatalog";
 import {
   findCatalogPlugin,
   isOfficialPlugin,
@@ -52,7 +52,6 @@ import {
   SettingsSearchTarget,
   SettingsSection,
 } from "./settingsLayout";
-import { useSettingsScope } from "./SettingsScopeContext";
 import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
 import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
 
@@ -72,7 +71,7 @@ interface PluginDetailsProps {
 }
 
 export function PluginDetailsPanel(props: PluginDetailsProps) {
-  const { environment } = useSettingsScope();
+  const environment = usePluginEnvironment();
   if (!environment) {
     return (
       <SettingsPageContainer>
@@ -87,8 +86,14 @@ export function PluginDetailsPanel(props: PluginDetailsProps) {
       {environment.serverConfig?.environment.capabilities.pluginCatalog === true ? (
         <PluginDetails {...props} environment={environment} />
       ) : (
-        // An older server can't describe the plugin, but its options still belong here.
-        <PluginOptions {...props} environment={environment} />
+        <>
+          <p className="px-3 text-sm text-muted-foreground sm:px-4">
+            <T>
+              Update T3 Code on <Var>{environment.label}</Var> to manage its plugins here.
+            </T>
+          </p>
+          <PluginOptions {...props} environment={environment} />
+        </>
       )}
     </SettingsPageContainer>
   );
@@ -140,7 +145,12 @@ function PluginDetails(props: ScopedProps) {
         actions={actions}
         environmentLabel={label}
       />
-      <FeatureStartupSection environmentId={environmentId} catalog={catalog} pluginId={pluginId} />
+      <FeatureStartupSection
+        environmentId={environmentId}
+        catalog={catalog}
+        pluginId={pluginId}
+        onError={actions.reportError}
+      />
       {plugin.installed ? (
         <InstalledPluginOptions
           {...props}
