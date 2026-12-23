@@ -43,6 +43,7 @@ import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
 import { PluginModelUse } from "./PluginGenerationSettings";
 import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
 import { PluginSettingsForm } from "./PluginSettingsForm";
+import { PluginToolApprovals } from "./PluginToolApprovals";
 import { usePluginCatalog, usePluginSettings } from "./pluginCatalog";
 import {
   findCatalogPlugin,
@@ -399,6 +400,9 @@ function InstalledPluginOptions(
       <PluginOptions {...props} />
       {usesModels ? (
         <PluginModelUse pluginId={plugin.pluginId} environmentId={environmentId} />
+      ) : null}
+      {plugin.kind === "feature" ? (
+        <PluginToolApprovals pluginId={plugin.pluginId} environmentId={environmentId} />
       ) : null}
       {plugin.kind === "feature" && pages.length === 0 && (!enabled || catalog.restartRequired) ? (
         <p className="px-3 text-sm text-muted-foreground sm:px-4">

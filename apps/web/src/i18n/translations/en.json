@@ -17884,6 +17884,8 @@
   "6d08f0285e2bbf34": "Add folder",
   "b7820a37d8ff1918": "Repositories inside this folder are part of the project as soon as they are there. Add a folder to bring in one from somewhere else.",
   "111a44209dc6e701": "Remove",
+  "ee1f3ff02fb64ddf": "Always allowed tools",
+  "9dd7bb18a26da4c2": "Agents use these tools without asking you.",
   "daafb41c2b3c066f": "In workspace file",
   "2c5c798252f91fdc": "Add",
   "7e4d1ce9725c2327": "Track a repository or folder anywhere on this project's machine.",

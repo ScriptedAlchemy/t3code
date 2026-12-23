@@ -33,6 +33,8 @@ their options too.
   then restart T3 Code. **Try again** starts one without a restart.
 - **Model use** appears if a plugin can call a model in the background. Turn that on or off, or set a
   daily limit.
+- **Always allowed tools** lists the plugin's tools that agents use without asking you. Select
+  **Revoke** to be asked again.
 - **Update** appears when a newer version is available. Updates never install by themselves, and
   a disabled plugin stays disabled.
 - **Files changed** means the source replaced the files of the version you installed. Your copy is
