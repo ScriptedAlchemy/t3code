@@ -17,7 +17,6 @@ import {
   ProjectId as ProjectIdSchema,
   FeatureCompanionManagementError,
   PluginCatalogError,
-  PluginSettingsError,
   ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
   ThreadPolicyOperationError,
@@ -50,6 +49,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -268,6 +268,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
+import * as ProviderPluginSettings from "./plugins/ProviderPluginSettings.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./plugins/PluginCatalog.ts";
 import { PluginSettingsLock } from "./plugins/pluginPermissions.ts";
@@ -275,6 +276,7 @@ import { PEEKABOO_PLUGIN_ID } from "./plugins/Peekaboo.ts";
 import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+import type * as ProviderInstanceRegistryMutator from "./provider/ProviderInstanceRegistryMutator.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -3864,6 +3866,11 @@ const layerWsRpc = (
         const skillsLibrary = yield* SkillsLibrary.SkillsLibrary;
         const secretCheck = yield* SecretCheck.SecretCheck;
         const providerPlugins = yield* ProviderPluginInstaller.ProviderPluginInstaller;
+        const pluginSettingsContext = yield* Effect.context<
+          | ServerSettings.ServerSettingsService
+          | SecretResolver.SecretResolver
+          | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator
+        >();
         const featureInstaller = yield* FeaturePluginInstaller.FeaturePluginInstaller;
         const pluginCatalog = yield* PluginCatalog.PluginCatalog;
         const settingsLock: typeof PluginSettingsLock.Service = (edit) =>
@@ -4897,6 +4904,9 @@ const layerWsRpc = (
               },
             ).pipe(
               Effect.provideService(PluginSettingsLock, settingsLock),
+              input.action === "status" || input.action === "retry"
+                ? identity
+                : pluginCatalog.exclusive,
               Effect.mapError(
                 (error) =>
                   new FeatureCompanionManagementError({
@@ -4912,13 +4922,12 @@ const layerWsRpc = (
               installed: installedFeatures,
             }),
           [WS_METHODS.serverManageProviderPlugins]: (input) =>
-            providerPlugins
-              .manage(input)
-              .pipe(
-                Effect.mapError(
-                  ({ problem }) => new ProviderPluginManagementError({ message: problem }),
-                ),
+            providerPlugins.manage(input).pipe(
+              input.action === "status" ? identity : pluginCatalog.exclusive,
+              Effect.mapError(
+                ({ problem }) => new ProviderPluginManagementError({ message: problem }),
               ),
+            ),
           [WS_METHODS.serverListPlugins]: ({ refresh }) =>
             serverSettings.getSettings.pipe(
               Effect.flatMap((settings) => pluginCatalog.list({ refresh, settings })),
@@ -4938,13 +4947,13 @@ const layerWsRpc = (
               Effect.provideService(PluginSettingsLock, settingsLock),
               Effect.mapError(({ message }) => new PluginCatalogError({ message })),
             ),
-          [WS_METHODS.serverReadPluginSettings]: (_input) =>
-            Effect.fail(
-              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+          [WS_METHODS.serverReadPluginSettings]: (input) =>
+            ProviderPluginSettings.readPluginSettings(input).pipe(
+              Effect.provide(pluginSettingsContext),
             ),
-          [WS_METHODS.serverChangePluginSettings]: (_input) =>
-            Effect.fail(
-              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+          [WS_METHODS.serverChangePluginSettings]: (input) =>
+            ProviderPluginSettings.changePluginSettings(input).pipe(
+              Effect.provide(pluginSettingsContext),
             ),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({

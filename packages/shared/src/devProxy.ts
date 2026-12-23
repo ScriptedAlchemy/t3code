@@ -8,6 +8,7 @@ export const DEV_PROXIED_PATH_PREFIXES = [
   "/federation/provider-plugins.json",
   "/federation/feature-plugins.json",
   "/federation/installed",
+  "/federation/t3_api",
 ] as const;
 
 export const DESKTOP_FRONTEND_HEADER = "x-t3code-desktop-frontend";

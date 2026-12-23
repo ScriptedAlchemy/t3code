@@ -100,6 +100,10 @@ export class PluginCatalog extends Context.Service<
         readonly beforeChange?: BeforeChange;
       },
     ) => Effect.Effect<PluginChangeResult, ProviderInstallationError>;
+    /** Runs a change that goes to an installer directly, so that no other plugin change overlaps it. */
+    readonly exclusive: <A, E, R>(
+      change: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | ProviderInstallationError, R>;
   }
 >()("t3/plugins/PluginCatalog") {}
 
@@ -441,11 +445,10 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       registryName: status.name,
       ...PluginRegistries.presentation(entry),
     };
-    const isPending = (item: PluginRegistries.InstallRecord) =>
-      item.kind === entry.kind && item.pluginId === pluginId && item.artifact === undefined;
+    const isPending = (item: PluginRegistries.InstallRecord) => item.artifact === undefined;
     yield* registries.saveInstalls((saved) => [
-      ...saved.filter((item) => !isPending(item)),
-      source,
+      ...saved,
+      { ...source, ...(current?.artifact === undefined ? {} : { replaces: current.artifact }) },
     ]);
     yield* installer.pipe(
       Effect.tapError(() =>
@@ -482,9 +485,30 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       );
   });
 
+  /** An install that crashed left a record without files. Ties it to them while they are still the active ones. */
+  const settleInstalls = Effect.fn("PluginCatalog.settleInstalls")(
+    function* () {
+      const records = yield* registries.installs;
+      if (records.every(({ artifact }) => artifact !== undefined)) return;
+      const settled = (yield* readInstalled()).plugins.flatMap((plugin) => {
+        const record = recordOf(records, plugin);
+        if (!record || record.artifact !== undefined || plugin.artifact === undefined) return [];
+        const { replaces: _, ...source } = record;
+        return [{ ...source, artifact: plugin.artifact }];
+      });
+      yield* registries.saveInstalls((saved) => [
+        ...saved.filter(({ artifact }) => artifact !== undefined),
+        ...settled,
+      ]);
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not finish an interrupted install record.", { cause }),
+    ),
+  );
+
   // An install decides from what is installed, so nothing may change that until it finishes. The
   // file lock covers the CLI, which changes the same selection from another process.
-  const exclusive = <A, E, R>(change: Effect.Effect<A, E, R>) =>
+  const exclusive: PluginCatalog["Service"]["exclusive"] = (change) =>
     Effect.acquireRelease(
       Effect.tryPromise({
         try: () => acquireServiceSelectionLock(lockFile),
@@ -492,7 +516,12 @@ const make = Effect.fn("PluginCatalog.make")(function* (
       }),
       (release) =>
         Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
-    ).pipe(Effect.andThen(change), Effect.scoped, changes.withPermits(1));
+    ).pipe(
+      Effect.andThen(settleInstalls()),
+      Effect.andThen(change),
+      Effect.scoped,
+      changes.withPermits(1),
+    );
 
   const applyPlugin = Effect.fn("PluginCatalog.applyPlugin")(function* (
     input: PluginChange,
@@ -573,7 +602,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
     return yield* listed;
   });
 
-  return PluginCatalog.of({ list, change });
+  return PluginCatalog.of({ list, change, exclusive });
 });
 
 export const layer = (stateDir: string, running: Parameters<typeof make>[1] = {}) =>
