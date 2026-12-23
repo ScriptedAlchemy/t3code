@@ -44,6 +44,12 @@ interface RowTest {
   readonly result: TestResult | null;
 }
 
+/** Outside the components, because React Compiler can't compile a computed key in a pattern. */
+const omitKey = <Value,>(record: Readonly<Record<string, Value>>, key: string) => {
+  const { [key]: _omitted, ...rest } = record;
+  return rest;
+};
+
 /** The options a provider plugin declares. The host draws, saves and tests them. */
 export function PluginSettingsForm({
   environmentId,
@@ -105,8 +111,7 @@ export function PluginSettingsForm({
       : { ok: false, message: response.message };
     setTests((current) => {
       if (current[row.rowId] !== started) return current;
-      const { [row.rowId]: _started, ...others } = current;
-      return result ? { ...others, [row.rowId]: { row, result } } : others;
+      return result ? { ...current, [row.rowId]: { row, result } } : omitKey(current, row.rowId);
     });
   };
   const save = async (edit: PluginSettingsEdit) => {
@@ -496,10 +501,7 @@ function RowForm({
   const [error, setError] = useState<string | null>(null);
   const values = { ...row?.values, ...draft };
   const set = (id: string, value: PluginSettingsInputValue) => setDraft({ ...draft, [id]: value });
-  const reset = (id: string) => {
-    const { [id]: _value, ...rest } = draft;
-    setDraft(rest);
-  };
+  const reset = (id: string) => setDraft(omitKey(draft, id));
   const missing = field.fields.some((entry) => {
     const value = values[entry.key];
     if (entry.type === "boolean" || !entry.required) return false;
