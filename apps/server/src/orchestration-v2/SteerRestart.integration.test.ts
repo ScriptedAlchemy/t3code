@@ -384,8 +384,8 @@ it.live.each([
 // A restart replaces the run's prompt with the user's typed message. A crash after that
 // prompt was handed over, before the provider acknowledged it, is a typed prompt without
 // an acknowledgement: never send it again, and tell the user once.
-it.live.each(["crash", "quit"] as const)(
-  "a server %s during a restart's unacknowledged handover reports the typed message once",
+it.live.each(["crash", "quit", "crash before handover"] as const)(
+  "a server %s settles only the current restart prompt",
   (how) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -461,6 +461,7 @@ it.live.each(["crash", "quit"] as const)(
             createdBy: "user",
             creationSource: "web",
           });
+          if (how === "crash before handover") return;
           const delivery = yield* worker.drain().pipe(Effect.forkChild);
           yield* Deferred.await(handingOver);
           if (how === "quit") {
@@ -491,7 +492,16 @@ it.live.each(["crash", "quit"] as const)(
               (item) => item.type === "system_notice" && item.message.includes('"restart"'),
             ).length,
           };
-          assert.deepEqual(outcome, { restartStarts: 1, continuations: 0, notices: 1 });
+          if (how === "crash before handover") {
+            assert.deepEqual(outcome, { restartStarts: 0, continuations: 0, notices: 0 });
+            assert.deepInclude(
+              runs.find((run) => run.userMessageId === "message:restart"),
+              {
+                status: "queued",
+                queueHeld: true,
+              },
+            );
+          } else assert.deepEqual(outcome, { restartStarts: 1, continuations: 0, notices: 1 });
         }),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

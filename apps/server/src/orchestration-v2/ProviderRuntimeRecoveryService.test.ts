@@ -616,7 +616,6 @@ it.effect.each([
     scenario === "running" ||
     status === "preparing" ||
     scenario === "starting-own-request" ||
-    scenario === "starting-steered" ||
     scenario === "running-delegated-capped" ||
     scenario === "running-delegated-snoozed" ||
     scenario === "running-delegated-stopped" ||
@@ -842,7 +841,8 @@ it.effect.each([
     const nodeEvent = command.events.find((event) => event.type === "node.updated");
     assert.deepInclude(runEvent?.type === "run.updated" ? runEvent.payload : null, {
       status: terminalized ? "cancelled" : resent ? "starting" : "queued",
-      startedAt: scenario === "starting-steered" ? startedAt : null,
+      // The interrupted attempt had started, but the typed replacement is still unsent.
+      startedAt: null,
     });
     assert.isEmpty(command.effects);
     assert.deepEqual(

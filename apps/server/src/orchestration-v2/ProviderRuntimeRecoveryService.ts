@@ -245,10 +245,8 @@ export const make = Effect.gen(function* () {
       };
       accept(projection.providerTurns);
       if (unaccepted.size === 0) return projection;
-      for (const attempt of projection.attempts) {
-        if (unaccepted.has(attempt.runId)) runIdByAttempt.set(attempt.id, attempt.runId);
-      }
-      // The recovery projection omits ended provider turns, such as one a steer replaced.
+      // The recovery projection omits ended provider turns. Only a turn for the current
+      // attempt acknowledges its prompt. A superseded attempt acknowledged different input.
       accept(
         (yield* projections
           .getThreadRecords(projection.thread.id, ["providerTurns"], {
