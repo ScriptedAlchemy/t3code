@@ -2485,6 +2485,125 @@ it.effect("cancel ends the task here even when the link is gone", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("an aborted linked cancel is finished by its identical retry", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, a } = yield* setupDelegation();
+      const delegated = yield* delegateToBox(a);
+      const cancel = () =>
+        a.call("task_cancel", { taskId: delegated.taskId, clientRequestId: "cancel-abort" });
+      yield* Ref.set(thread.holdFirstStop, true);
+      const pending = yield* cancel().pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(thread.stopStarted);
+      yield* Fiber.interrupt(pending);
+      yield* Deferred.succeed(thread.releaseStop, undefined);
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      const retry = yield* cancel();
+      expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "cancelled" });
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked cancel whose server restarted after the stop is finished by its retry", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const delegated = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const before = yield* makeLaptop(database, offers, linking);
+          yield* linkTo(before.links, b, "full-access");
+          yield* seedParent(before);
+          const task = yield* delegateToBox(before);
+          yield* Ref.set(thread.holdFirstStop, true);
+          const pending = yield* before
+            .call("task_cancel", {
+              taskId: task.taskId,
+              clientRequestId: "cancel-restart",
+            })
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(thread.stopStarted);
+          yield* Fiber.interrupt(pending);
+          return task;
+        }),
+      );
+      yield* Deferred.succeed(thread.releaseStop, undefined);
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      const after = yield* makeLaptop(database, offers, linking);
+      const retry = yield* after.call("task_cancel", {
+        taskId: delegated.taskId,
+        clientRequestId: "cancel-restart",
+      });
+      expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+      expect(yield* taskResult(after, delegated.taskId)).toMatchObject({ status: "cancelled" });
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked cancel whose local record failed is finished by its identical retry", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, database, a } = yield* setupDelegation();
+      const delegated = yield* delegateToBox(a);
+      const sql = Context.get(database, SqlClient.SqlClient);
+      yield* sql`CREATE TEMP TRIGGER block_complete BEFORE INSERT ON orchestration_command_receipts
+        WHEN NEW.command_type = 'delegated_task.remote.complete'
+        BEGIN SELECT RAISE(ABORT,'disk full'); END`;
+      const cancel = () =>
+        a.call("task_cancel", { taskId: delegated.taskId, clientRequestId: "cancel-record" });
+      const first = yield* cancel();
+      expect(first.isError).toBe(true);
+      yield* sql`DROP TRIGGER block_complete`;
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      const retry = yield* cancel();
+      expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "cancelled" });
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("new work in the thread survives a retry of the old linked cancel", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, database, a } = yield* setupDelegation();
+      const delegated = yield* delegateToBox(a);
+      const sql = Context.get(database, SqlClient.SqlClient);
+      yield* sql`CREATE TEMP TRIGGER block_complete BEFORE INSERT ON orchestration_command_receipts
+        WHEN NEW.command_type = 'delegated_task.remote.complete'
+        BEGIN SELECT RAISE(ABORT,'disk full'); END`;
+      const cancel = () =>
+        a.call("task_cancel", { taskId: delegated.taskId, clientRequestId: "cancel-record" });
+      expect((yield* cancel()).isError).toBe(true);
+      yield* sql`DROP TRIGGER block_complete`;
+      const sent = yield* a.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "New work",
+        clientRequestId: "new-work",
+      });
+      expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+      const retry = yield* cancel();
+      expect(retry.isError, JSON.stringify(retry.content)).toBe(false);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ status: "cancelled" });
+      expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      expect(yield* Ref.get(thread.sent)).toContain("New work");
+      const followUp = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+        (task) => task.id !== delegated.taskId,
+      );
+      if (followUp !== undefined) expect(followUp.status).not.toBe("cancelled");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect.each([
   "active task",
   "in-flight follow-up",

@@ -209,8 +209,7 @@ const make = Effect.gen(function* () {
       !request.previous &&
       typeof args.clientRequestId === "string" &&
       (request.tool === toolName ||
-        (request.tool === "delegate_task" && toolName === "t3_thread_launch") ||
-        (request.tool === "task_cancel" && toolName === "t3_thread_interrupt"))
+        (request.tool === "delegate_task" && toolName === "t3_thread_launch"))
         ? {
             reserve: request.commit({ pending: true }).pipe(Effect.mapError(unavailable)),
             release: request.release.pipe(Effect.mapError(unavailable), Effect.uninterruptible),
