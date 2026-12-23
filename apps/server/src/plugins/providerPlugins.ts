@@ -32,6 +32,7 @@ import {
   type BuiltInUsageReadersEnv,
 } from "../provider/builtInDrivers.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
+import * as ProviderPluginSettings from "./ProviderPluginSettings.ts";
 import { ProviderPluginError } from "./ProviderPluginError.ts";
 import {
   createPreparedProviderInputs,
@@ -174,6 +175,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
   );
   const providerPlugins: Array<ServerProviderPlugin> = [];
   const preparations: Array<ProviderPreparationBinding<BuiltInDriversEnv>> = [];
+  const pluginSettings = new Map<string, ProviderPluginSettings.PluginSettingsRuntime>();
   const secretFields = new Map<string, ReadonlyArray<string>>();
 
   for (const { enabled, release } of selection.plugins) {
@@ -217,8 +219,26 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
       [];
     for (const implementation of contribution?.preparations ?? []) {
       const { declaration, listPresets } = implementation;
-      const choices =
-        listPresets && source
+      const settings =
+        declaration.settings && source
+          ? yield* ProviderPluginSettings.make(
+              release.pluginId,
+              declaration.settings,
+              implementation.settings,
+              source.stateDir,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, source.fs),
+              Effect.provideService(Path.Path, source.path),
+              Effect.timeout("5 seconds"),
+              Effect.catchCause((cause) =>
+                Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.undefined,
+              ),
+            )
+          : undefined;
+      if (settings) pluginSettings.set(release.pluginId, settings);
+      const choices = declaration.settings
+        ? (settings?.choices ?? [])
+        : listPresets && source
           ? yield* Effect.suspend(() => listPresets({ stateDir: source.stateDir })).pipe(
               Effect.provideService(FileSystem.FileSystem, source.fs),
               Effect.provideService(Path.Path, source.path),
@@ -235,7 +255,14 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
       if (declaration.presets) {
         preparationPresets.push({ driverKinds: declaration.driverKinds, choices });
       }
-      preparations.push({ ...release, declaration, presets: choices, implementation });
+      if (!declaration.settings || settings)
+        preparations.push({
+          ...release,
+          declaration,
+          presets: choices,
+          implementation,
+          ...(settings ? { settings } : {}),
+        });
     }
     providerPlugins.push({
       pluginId: release.pluginId,
@@ -263,7 +290,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
               : 0),
       )
       .map(({ driver }) => driver);
-  const preparedInputs = createPreparedProviderInputs();
+  const preparedInputs = createPreparedProviderInputs(pluginSettings);
   return {
     drivers: ordered(drivers).map((driver) =>
       withProviderPreparations(driver, preparations, preparedInputs),
