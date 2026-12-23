@@ -930,7 +930,7 @@ const makeLaptop = (
       },
     };
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
-      Layer.provide(AgentRequests.layer),
+      Layer.provide(AgentRequests.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(
@@ -1260,6 +1260,7 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       });
       // A retry with the same key launches nothing new and records nothing new.
       const retried = yield* delegateToBox(a);
+      expect(retried).toMatchObject({ replay: expect.stringContaining("Earlier result") });
       expect(retried.taskId).toBe(delegated.taskId);
       expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
 
@@ -1372,6 +1373,13 @@ it.effect("replays a completed remote task after SQLite closes and the credentia
       const fileSystem = yield* FileSystem.FileSystem;
       const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-remote-retry-" });
       const databasePath = `${directory}/state.sqlite`;
+      // Reopen the signing store with the database, but start with fresh links each time.
+      const freshLinks = layerLinkingEnvironment(
+        laptop,
+        ServerSecretStore.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), directory)),
+        ),
+      ).pipe(Layer.build);
       const thread = yield* makeBoxThread;
       const b = yield* serveBox(thread);
       const offers = yield* SubscriptionRef.make<
@@ -1380,7 +1388,7 @@ it.effect("replays a completed remote task after SQLite closes and the credentia
       const delegated = yield* Effect.scoped(
         Effect.gen(function* () {
           const database = yield* SqlitePersistence.layerFromPath(databasePath).pipe(Layer.build);
-          const before = yield* makeLaptop(database, offers);
+          const before = yield* makeLaptop(database, offers, yield* freshLinks);
           yield* linkTo(before.links, b, "full-access");
           yield* seedParent(before);
           const task = yield* delegateToBox(before);
@@ -1392,7 +1400,7 @@ it.effect("replays a completed remote task after SQLite closes and the credentia
         }),
       );
       const database = yield* SqlitePersistence.layerFromPath(databasePath).pipe(Layer.build);
-      const after = yield* makeLaptop(database, offers);
+      const after = yield* makeLaptop(database, offers, yield* freshLinks);
       // No outgoing link exists in this fixture after restart; the task's durable result is local.
       const retried = yield* delegateToBox(after, {
         ...parentScope,
@@ -1400,6 +1408,7 @@ it.effect("replays a completed remote task after SQLite closes and the credentia
         thread: { ...parentScope.thread!, providerSessionId: "provider-session:after-restart" },
       });
       expect(retried.taskId).toBe(delegated.taskId);
+      expect(retried).toMatchObject({ replay: expect.stringContaining("Earlier result") });
       expect(retried.status).toBe("completed");
       expect(retried.remoteChild).toEqual(delegated.remoteChild);
       expect(yield* Ref.get(thread.launchCount)).toBe(1);
