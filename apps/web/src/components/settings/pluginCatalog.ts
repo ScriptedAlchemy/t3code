@@ -18,6 +18,7 @@ import { deriveProviderInstanceEntry } from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { findCatalogPlugin } from "./pluginCatalog.logic";
 
 export type PluginResult<A> =
   | { readonly ok: true; readonly value: A }
@@ -117,11 +118,12 @@ export interface PluginSearchEntry {
   readonly pluginId: string;
   readonly title: string;
   readonly terms: ReadonlyArray<string>;
+  readonly installed: boolean;
 }
 
 const NO_ENTRIES: ReadonlyArray<PluginSearchEntry> = [];
 
-/** The installed plugins of one environment, with the labels of the options they declare. */
+/** The plugins one environment has or can install, with the labels of the options they declare. */
 const pluginSearchEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ReadonlyArray<PluginSearchEntry> => {
     const catalog = AsyncResult.getOrElse(
@@ -129,10 +131,14 @@ const pluginSearchEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
       () => null,
     );
     const canReadSettings = get(serverEnvironment.pluginSettings.permissionAtom(environmentId));
-    return (catalog?.plugins ?? []).flatMap((plugin) => {
-      if (!plugin.installed) return [];
+    if (!catalog) return NO_ENTRIES;
+    // Two sources can list one plugin; a result opens the listing its page shows by default.
+    const pluginIds = new Set(catalog.plugins.map(({ pluginId }) => pluginId));
+    return [...pluginIds].flatMap((pluginId) => {
+      const plugin = findCatalogPlugin(catalog, pluginId);
+      if (!plugin) return [];
       const settings =
-        plugin.hasSettings && canReadSettings
+        plugin.installed && plugin.hasSettings && canReadSettings
           ? AsyncResult.getOrElse(
               get(
                 serverEnvironment.pluginSettings({
@@ -153,6 +159,7 @@ const pluginSearchEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
           pluginId: plugin.pluginId,
           title: plugin.title,
           terms: [plugin.description, plugin.pluginId, ...labels],
+          installed: plugin.installed !== undefined,
         },
       ];
     });

@@ -1,11 +1,14 @@
 import { useEnvironments, usePrimaryEnvironment } from "../../state/environments";
 import { usePluginSearchEntries } from "./pluginCatalog";
+import { PEEKABOO_PLUGIN_ID } from "./pluginCatalog.logic";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { SettingsSearchItem } from "./settingsSearch";
+import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
 
 /**
- * `items` and, while a search is open, the installed plugins, found by name or by the options they
- * declare. A plugin that `items` already opens is not listed twice.
+ * `items` and, while a search is open, the plugins the machine has or can install, found by name
+ * or by the options they declare. Those not installed come last. A plugin that `items` already
+ * opens is not listed twice.
  */
 export function useWithPluginSearchItems(
   items: ReadonlyArray<SettingsSearchItem>,
@@ -23,11 +26,19 @@ export function useWithPluginSearchItems(
       ? environment.environmentId
       : null,
   );
-  if (entries.length === 0) return items;
+  const peekabooMachines = useToolsSettingsEnvironments().get("peekaboo-access") ?? [];
+  if (!searching) return items;
+  const peekabooMachine =
+    peekabooMachines.find((id) => id === environment?.environmentId) ?? peekabooMachines[0];
   const listed = new Set(items.map((item) => item.pluginId));
   return [
-    ...items,
-    ...entries.flatMap(({ pluginId, title, terms }): SettingsSearchItem[] =>
+    // Only a Mac has Peekaboo's access, so its result can't open on whichever machine is shown.
+    ...items.map((item) =>
+      item.pluginId === PEEKABOO_PLUGIN_ID && peekabooMachine
+        ? { ...item, machine: peekabooMachine }
+        : item,
+    ),
+    ...entries.flatMap(({ pluginId, title, terms, installed }): SettingsSearchItem[] =>
       listed.has(pluginId)
         ? []
         : [
@@ -39,6 +50,7 @@ export function useWithPluginSearchItems(
               pluginId,
               ...(environment && { machine: environment.environmentId }),
               searchTerms: terms,
+              ...(!installed && { secondary: true }),
             },
           ],
     ),
