@@ -1930,6 +1930,9 @@ const PendingPolicyApproval = Schema.Struct({
 const decodePendingPolicyApproval = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PendingPolicyApproval),
 );
+const decodeOrdinals = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Number)),
+);
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
@@ -6317,6 +6320,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   JOIN orchestration_v2_projection_runs AS parent_run ON parent_run.thread_id = fence.thread_id
                   WHERE fence.thread_id = subagent.thread_id AND parent_run.run_id = subagent.run_id
                     AND parent_run.ordinal <= fence.stopped_run_ordinal
+                    AND NOT EXISTS (
+                      SELECT 1 FROM plugin_thread_policy_stop_exceptions AS exception
+                      WHERE exception.thread_id = fence.thread_id
+                        AND exception.run_ordinal = parent_run.ordinal
+                    )
                 )`
               }
               ${
@@ -8748,6 +8756,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly execution_json: string | null;
           readonly parent_stop: number;
           readonly child_stop: number;
+          readonly parent_exempt: string;
+          readonly child_exempt: string;
           readonly parent_interrupted: number;
           readonly child_interrupted: number;
         }>`
@@ -8756,6 +8766,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             execution.payload_json AS execution_json,
             COALESCE(parent_fence.stopped_run_ordinal, 0) AS parent_stop,
             COALESCE(child_fence.stopped_run_ordinal, 0) AS child_stop,
+            (SELECT json_group_array(run_ordinal) FROM plugin_thread_policy_stop_exceptions
+              WHERE thread_id = parent.thread_id) AS parent_exempt,
+            (SELECT json_group_array(run_ordinal) FROM plugin_thread_policy_stop_exceptions
+              WHERE thread_id = child.thread_id) AS child_exempt,
             EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
               WHERE interruption.thread_id = parent.thread_id AND interruption.run_id = source.run_id
@@ -8801,10 +8815,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (continued[0] !== undefined)
             source = yield* decodeRunPayload(continued[0].payload_json);
         }
-        const parentStopped = row.parent_interrupted === 1 || row.parent_stop >= source.ordinal;
+        const parentExempt = yield* decodeOrdinals(row.parent_exempt);
+        const childExempt = yield* decodeOrdinals(row.child_exempt);
+        const parentStopped =
+          row.parent_interrupted === 1 ||
+          (row.parent_stop >= source.ordinal && !parentExempt.includes(source.ordinal));
         // A parent's Stop marks its child's run too, so then only the child's own fence counts.
         const stopped =
-          row.child_stop >= work.queuedOrdinal || (row.child_interrupted === 1 && !parentStopped);
+          (row.child_stop >= work.queuedOrdinal && !childExempt.includes(work.queuedOrdinal)) ||
+          (row.child_interrupted === 1 && !parentStopped);
         const execution =
           row.execution_json === null ? undefined : yield* decodeRunPayload(row.execution_json);
         const binding = threadPolicyOf(parent);
