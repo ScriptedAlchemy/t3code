@@ -173,7 +173,7 @@ jobs:
           foreach ($temp in $env:TEMP, $env:RUNNER_TEMP) {
             $env:TEMP = $temp
             $env:TMP = $temp
-            vp test run src/compileCache.test.ts -t "the next server"
+            vp exec rs test run src/compileCache.test.ts -t "the next server"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
