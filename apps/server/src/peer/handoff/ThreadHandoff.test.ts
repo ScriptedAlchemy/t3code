@@ -2214,3 +2214,78 @@ it.live(
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
+
+it.live("a move tells a delivered message whose unsent replacement was deleted", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+      const releases = yield* Queue.unbounded<void>();
+      const a = yield* makeLaptop(laptopRepo, laptopTurns, Queue.take(releases));
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      const send = (text: string, type: "start_immediately" | "queue_after_active") =>
+        a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`command:send:${text}`),
+          threadId,
+          messageId: MessageId.make(`message:${text}`),
+          text,
+          attachments: [],
+          dispatchMode: { type },
+        });
+      yield* send("ASK_1", "start_immediately");
+      yield* send("ASK_QUEUED", "queue_after_active");
+      yield* Queue.offerAll(releases, [undefined, undefined]);
+      const view = yield* idle(a.orchestrator, threadId);
+      const run = view.runs[1]!;
+      const prompt = view.turnItems.find(
+        (row) => row.type === "user_message" && row.runId === run.id,
+      )!;
+      const replacementId = MessageId.make("message:ASK_REPLACEMENT");
+      const base = { threadId, runId: run.id, occurredAt: view.updatedAt };
+      // What a restart leaves when it caught a restarted turn before the new prompt went out, and
+      // the user then deleted that prompt.
+      yield* a.sink.write({
+        events: [
+          {
+            ...base,
+            id: EventId.make("replaced:item"),
+            type: "turn-item.updated",
+            payload: {
+              ...prompt,
+              id: TurnItemId.make("item:ASK_REPLACEMENT"),
+              ordinal: prompt.ordinal + 50,
+              messageId: replacementId,
+              text: "ASK_REPLACEMENT",
+              status: "pending",
+              startedAt: null,
+              completedAt: null,
+            } as OrchestrationV2TurnItem,
+          },
+          {
+            ...base,
+            id: EventId.make("replaced:run"),
+            type: "run.updated",
+            payload: {
+              ...run,
+              userMessageId: replacementId,
+              status: "cancelled",
+              startedAt: null,
+            },
+          },
+        ],
+      });
+      const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      if (moved.state !== "departed") return yield* Effect.die("not departed");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(storyThere(there).flatMap(requestsIn)).toEqual(["ASK_1", "ASK_QUEUED"]);
+      expect(requestsIn((yield* Ref.get(boxTurns))[0]!.text)).toEqual(["ASK_1", "ASK_QUEUED"]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);

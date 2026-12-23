@@ -37,7 +37,10 @@ import {
   messageProvenanceLabel,
 } from "@t3tools/provider-core/server/messageProvenance";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import {
+  createOrchestrationV2TurnItemVisibility,
+  isUndeliveredQueuedMessage,
+} from "@t3tools/shared/orchestrationV2Timeline";
 import { freshTailMessages } from "./ContextHandoffDelivery.ts";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
@@ -160,19 +163,6 @@ export function visibleConversationItems(
     items,
   });
   return items.filter(visible);
-}
-
-/** A restart can queue a new input on a run whose earlier prompt was already sent. */
-function isUnsentQueuedMessage(
-  item: OrchestrationV2TurnItem,
-  run: OrchestrationV2Run | undefined,
-): boolean {
-  return (
-    item.type === "user_message" &&
-    item.inputIntent === "queued_turn" &&
-    item.messageId === run?.userMessageId &&
-    (run.status === "queued" || (run.status === "cancelled" && run.startedAt === null))
-  );
 }
 
 /** A run as a fork that inherited it has it, even after the source rolls it back. */
@@ -694,7 +684,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         (item) =>
           "skipped" in item ||
           item.runId === null ||
-          !isUnsentQueuedMessage(item, runsById.get(item.runId)),
+          !isUndeliveredQueuedMessage(item, runsById.get(item.runId)),
       );
       const coverage = handoffCoverage({
         ...input,

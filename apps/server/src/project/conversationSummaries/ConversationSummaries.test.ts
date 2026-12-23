@@ -1861,12 +1861,27 @@ it.effect(
       yield* projections.apply(run);
       yield* summarize;
       const summary = yield* onlySummary;
+      const service = yield* ConversationSummaries.ConversationSummaries;
+      // A newer message restarted the run and was cancelled unsent: this one was delivered.
+      yield* projections.apply({
+        ...run,
+        id: EventId.make("queued-source-restarted"),
+        payload: {
+          ...run.payload,
+          userMessageId: MessageId.make("unsent-replacement"),
+          status: "cancelled",
+          startedAt: null,
+        },
+      });
+      assert.equal(
+        (yield* service.describe({ ...scope, summaryId: summary.id })).state,
+        "available",
+      );
       yield* projections.apply({
         ...run,
         id: EventId.make("queued-source-cancelled"),
         payload: { ...run.payload, status: "cancelled" },
       });
-      const service = yield* ConversationSummaries.ConversationSummaries;
       assert.equal((yield* service.describe({ ...scope, summaryId: summary.id })).state, "stale");
       assert.deepEqual(
         (yield* service.expand({ ...scope, summaryId: summary.id, limit: 1 })).sources[0]?.result,
