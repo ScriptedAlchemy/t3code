@@ -186,7 +186,7 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "test": "rs test run -c ../../rstack.config.ts"
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
@@ -199,6 +199,7 @@
   },
   "devDependencies": {
     "@module-federation/runtime": "2.9.4",
+    "@rstest/core": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "vite-plus": "catalog:"

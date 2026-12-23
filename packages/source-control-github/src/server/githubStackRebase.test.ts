@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, expect, it, vi } from "@effect/vitest";
+import { assert, expect, it, rs } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -103,8 +103,8 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
         "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n",
       );
       yield* Effect.acquireRelease(
-        Effect.sync(() => vi.stubEnv("GIT_CONFIG_GLOBAL", `${home}/gitconfig`)),
-        () => Effect.sync(() => vi.unstubAllEnvs()),
+        Effect.sync(() => rs.stubEnv("GIT_CONFIG_GLOBAL", `${home}/gitconfig`)),
+        () => Effect.sync(() => rs.unstubAllEnvs()),
       );
 
       const completed = yield* cascadeRebaseStack({

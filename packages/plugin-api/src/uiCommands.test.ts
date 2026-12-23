@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { createComposerController, type ComposerSnapshot } from "./ui.ts";
 import { runUiCommand, type UiCommandInvocation } from "./uiCommands.ts";

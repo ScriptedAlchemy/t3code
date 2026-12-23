@@ -1,7 +1,7 @@
 import * as React from "react";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { defineFeatureService, implementFeatureService } from "./featureServices.ts";
 import { defineNativePlugin, type NativePlugin, type NativePluginPage } from "./native.ts";
@@ -91,8 +91,8 @@ describe("native page registry", () => {
 
   it("rejects malformed or undeclared pages atomically without running plugin code", () => {
     const selected = release();
-    const Component = vi.fn(() => null);
-    const decodeParameters = vi.fn((parameters: NativePageParameters) => parameters);
+    const Component = rs.fn(() => null);
+    const decodeParameters = rs.fn((parameters: NativePageParameters) => parameters);
     const dashboard = { localId: "dashboard", Component, decodeParameters };
     const insert = { localId: "insert", Component };
     for (const pages of [
@@ -153,7 +153,7 @@ describe("native page registry", () => {
     const selected = release();
     const registry = createNativePluginRegistry(selection(selected), runtime);
     registry.register(selected, moduleFor(selected));
-    const notify = vi.fn();
+    const notify = rs.fn();
     registry.subscribe(notify);
     registry.dispose();
     const disposed = registry.getSnapshot();
