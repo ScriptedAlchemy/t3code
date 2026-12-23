@@ -1,5 +1,6 @@
 import {
   isSecretReference,
+  MAX_PLUGIN_SETTINGS_TEXT_LENGTH,
   type EnvironmentId,
   type PluginSettings,
   type PluginSettingsChangeResult,
@@ -96,7 +97,18 @@ export function PluginSettingsForm({
     );
   }
   // A replaced key looks the same as the old one here, so every save ends what was tested before.
-  const change = async (edit: PluginSettingsEdit) => {
+  const change: SettingsApi["change"] = async (edit) => {
+    const values =
+      edit.action === "set" ? [edit.value] : "values" in edit ? Object.values(edit.values) : [];
+    if (
+      values.some(
+        (value) => typeof value === "string" && value.length > MAX_PLUGIN_SETTINGS_TEXT_LENGTH,
+      )
+    )
+      return {
+        ok: false,
+        message: gt`Use at most ${{ count: MAX_PLUGIN_SETTINGS_TEXT_LENGTH }} characters.`,
+      };
     setTests({});
     const result = await api.change(edit);
     setTests({});
@@ -232,6 +244,9 @@ function ScalarControl({
         <DraftInput
           size="sm"
           type={field.type === "number" ? "number" : "text"}
+          min={field.type === "number" ? field.minimum : undefined}
+          max={field.type === "number" ? field.maximum : undefined}
+          step={field.type === "number" ? "any" : undefined}
           value={typeof value === "string" || typeof value === "number" ? String(value) : ""}
           placeholder={field.type === "text" ? field.placeholder : undefined}
           disabled={disabled}
@@ -496,7 +511,10 @@ function RowForm({
   const sources = useSecretSources(environmentId);
   // Only what the user changed, so an untouched secret is not sent back.
   const [draft, setDraft] = useState<Readonly<Record<string, PluginSettingsInputValue>>>({});
-  const [secretsReady, setSecretsReady] = useState(true);
+  const [secretValidity, setSecretValidity] = useState<Readonly<Record<string, boolean>>>({});
+  const secretsReady = Object.values(secretValidity).every(Boolean);
+  const validateSecret = (key: string, valid: boolean) =>
+    setSecretValidity((current) => ({ ...current, [key]: valid }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const values = { ...row?.values, ...draft };
@@ -508,7 +526,7 @@ function RowForm({
     if (entry.type === "secret") return !value && !hasSavedSecret(row?.values[entry.key]);
     return value === undefined || String(value).trim() === "";
   });
-  const submit = async () => {
+  const submit = async (form: HTMLFormElement) => {
     setSaving(true);
     setError(null);
     // An emptied secret field keeps what is saved. Only its Remove button sends a removal.
@@ -523,6 +541,16 @@ function RowForm({
         ? { action: "updateRow", list: field.key, rowId: row.rowId, values: updates }
         : { action: "addRow", list: field.key, values: updates },
     );
+    // A disconnect unmounts Settings before the save can report its failure.
+    if (!form.isConnected) {
+      if (!result.ok)
+        toastManager.add({
+          type: "error",
+          title: gt`Could not save this option`,
+          description: result.message,
+        });
+      return;
+    }
     setSaving(false);
     if (result.ok) onClose();
     else setError(result.message);
@@ -532,7 +560,7 @@ function RowForm({
       className="contents"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!saving && !missing && secretsReady) void submit();
+        if (!saving && !missing && secretsReady) void submit(event.currentTarget);
       }}
     >
       <DialogHeader>
@@ -558,7 +586,9 @@ function RowForm({
                 ) : entry.type === "secret" ? (
                   <>
                     <SecretSourceInput
+                      key={value === null ? "removed" : "active"}
                       id={id}
+                      disabled={value === null}
                       environmentId={environmentId}
                       sources={sources}
                       aria-label={entry.label}
@@ -568,7 +598,7 @@ function RowForm({
                         isSecretReference(value) ? value : typeof value === "string" ? value : ""
                       }
                       onChange={(event) => set(entry.key, event.currentTarget.value)}
-                      onValidityChange={setSecretsReady}
+                      onValidityChange={(valid) => validateSecret(entry.key, valid)}
                       onSecretChange={(secret) => set(entry.key, secret ?? "")}
                     />
                     {!entry.required && hasSavedSecret(row?.values[entry.key]) ? (
@@ -577,7 +607,11 @@ function RowForm({
                         size="xs"
                         variant="ghost-muted"
                         className="w-fit"
-                        onClick={() => (value === null ? reset(entry.key) : set(entry.key, null))}
+                        onClick={() => {
+                          validateSecret(entry.key, true);
+                          if (value === null) reset(entry.key);
+                          else set(entry.key, null);
+                        }}
                       >
                         {value === null ? gt`Keep the saved value` : gt`Remove the saved value`}
                       </Button>
@@ -602,6 +636,7 @@ function RowForm({
                     placeholder={entry.type === "text" ? entry.placeholder : undefined}
                     min={entry.type === "number" ? entry.minimum : undefined}
                     max={entry.type === "number" ? entry.maximum : undefined}
+                    step={entry.type === "number" ? "any" : undefined}
                     value={typeof value === "string" || typeof value === "number" ? value : ""}
                     onChange={(event) =>
                       set(

@@ -222,7 +222,8 @@ export const PluginSettingsValue = Schema.Union([
 ]);
 export type PluginSettingsValue = typeof PluginSettingsValue.Type;
 
-const SettingsText = Schema.String.check(Schema.isMaxLength(16_384));
+export const MAX_PLUGIN_SETTINGS_TEXT_LENGTH = 16_384;
+const SettingsText = Schema.String.check(Schema.isMaxLength(MAX_PLUGIN_SETTINGS_TEXT_LENGTH));
 /** A string sets a text field or a secret, a reference sets a secret, and null clears the field. */
 export const PluginSettingsInputValue = Schema.Union([
   SettingsText,
