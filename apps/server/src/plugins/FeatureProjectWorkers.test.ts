@@ -208,6 +208,8 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
   readonly resourceRoot: string;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly withThread?: boolean;
+  readonly projectFolder?: boolean;
+  readonly prepare?: (tmp: string, root: string) => Effect.Effect<void, unknown, any>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -215,6 +217,7 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
   const tmp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-workers-" }));
   const root = path.join(tmp, "project");
   yield* repository(root);
+  if (input.prepare) yield* Effect.orDie(input.prepare(tmp, root));
   yield* createProject(projectId, root, input.trackedFolders);
   if (input.withThread !== false) {
     yield* threads.apply(
@@ -239,6 +242,7 @@ const setup = Effect.fn("FeatureProjectWorkersTest.setup")(function* (input: {
         workers: input.workers,
         evidence,
         resourceRoot: input.resourceRoot,
+        ...(input.projectFolder && { projectFolder: true }),
         state,
         isCurrent: () => true,
       })
@@ -621,6 +625,12 @@ for await (const line of createInterface({ input: process.stdin })) {
 
 const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function* (
   maxFrameBytes: number,
+  options: {
+    readonly run?: FeatureProjectWorkerImplementation["run"];
+    readonly projectFolder?: boolean;
+    readonly withThread?: boolean;
+    readonly prepare?: (tmp: string, root: string) => Effect.Effect<void, unknown, any>;
+  } = {},
 ) {
   const identity = {
     pluginId: "test/scripted-worker",
@@ -660,7 +670,14 @@ const scriptedWorkers = Effect.fn("FeatureProjectWorkersTest.scripted")(function
       },
     ],
   };
-  return yield* setup({ identity, workers: [{ declaration, run: Effect.never }], resourceRoot });
+  return yield* setup({
+    identity,
+    workers: [{ declaration, run: options.run ?? Effect.never }],
+    resourceRoot,
+    ...(options.projectFolder && { projectFolder: true }),
+    ...(options.withThread === false && { withThread: false }),
+    ...(options.prepare && { prepare: options.prepare }),
+  });
 });
 
 const isInterrupted = <A, E>(exit: Exit.Exit<A, E>) =>
@@ -708,6 +725,87 @@ it.live("accepts a reply of exactly 65536 bytes before the newline and refuses o
     const over = yield* query(projectId, null, "project", "engine", 65_537).pipe(Effect.flip);
     assert.strictEqual(over.reason, "unavailable");
     assert.isNumber(yield* query(projectId, null, "project", "engine", "pid"));
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("H3: a projectFolder worker's thread list leaves out a worktree inside another project", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const threads = yield* ProjectionStore.ProjectionStoreV2;
+    const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
+    const run = Effect.gen(function* () {
+      yield* Queue.offer(started, yield* FeatureProjectWorker);
+      return yield* Effect.never;
+    });
+    const { tmp, root, registration } = yield* scriptedWorkers(4096, {
+      run,
+      projectFolder: true,
+      withThread: false,
+    });
+    const worker = yield* Queue.take(started);
+    const other = path.join(tmp, "other-project");
+    yield* fs.makeDirectory(other, { recursive: true });
+    yield* createProject(ProjectId.make("project:other"), other);
+    const own = path.join(tmp, "own-worktree");
+    const theirs = path.join(other, "inside");
+    yield* git(root, "worktree", "add", "-b", "own", own);
+    yield* git(root, "worktree", "add", "-b", "theirs", theirs);
+    for (const [id, worktreePath] of [["own", own], ["theirs", theirs]] as const) {
+      const thread = ThreadId.make(`thread:h3:${id}`);
+      yield* threads.apply(
+        threadCreatedEvent(`event:h3:${id}`, makeThread(thread, DateTime.makeUnsafe(at), { projectId, worktreePath })),
+      );
+    }
+    const page = yield* worker.worktrees({});
+    assert.deepEqual(
+      page.items.map((item) => item.threadId).toSorted(),
+      [ThreadId.make("thread:h3:own")],
+    );
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("H3b: a projectFolder worker is not queried in a worktree inside another project", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { tmp, root, query, registration } = yield* scriptedWorkers(4096, { projectFolder: true });
+    const other = path.join(tmp, "other-project");
+    yield* fs.makeDirectory(other, { recursive: true });
+    yield* createProject(ProjectId.make("project:other"), other);
+    const own = path.join(tmp, "own-worktree");
+    const theirs = path.join(other, "inside");
+    yield* git(root, "worktree", "add", "-b", "own", own);
+    yield* git(root, "worktree", "add", "-b", "theirs", theirs);
+    assert.isNumber(yield* query(projectId, own, "project", "engine", "pid"));
+    const refused = yield* query(projectId, theirs, "project", "engine", "pid").pipe(Effect.flip);
+    assert.strictEqual(refused.reason, "unavailable");
+    yield* Scope.close(registration, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live("H3c: a projectFolder worker starts without another project's nested repository", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
+    const run = Effect.gen(function* () {
+      yield* Queue.offer(started, yield* FeatureProjectWorker);
+      return yield* Effect.never;
+    });
+    const { root, registration } = yield* scriptedWorkers(4096, {
+      run,
+      projectFolder: true,
+      prepare: (_tmp, root) =>
+        Effect.gen(function* () {
+          yield* repository(path.join(root, "nested"));
+          yield* createProject(ProjectId.make("project:nested-owner"), path.join(root, "nested"));
+        }),
+    });
+    let worker = yield* Queue.take(started);
+    while (worker.project.projectId !== projectId) worker = yield* Queue.take(started);
+    assert.deepEqual(worker.project.repositories.map((entry) => entry.root), [root]);
     yield* Scope.close(registration, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
