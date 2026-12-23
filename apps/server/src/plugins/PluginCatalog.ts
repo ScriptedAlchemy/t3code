@@ -7,6 +7,7 @@ import {
   type PluginChangeResult,
   type PluginInstallSource,
   type PluginKind,
+  type PluginListInput,
   type ProviderInstallPointer,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -89,10 +90,11 @@ const incompatible = (release: ProviderPluginRelease) => {
 export class PluginCatalog extends Context.Service<
   PluginCatalog,
   {
-    readonly list: (options?: {
-      readonly refresh?: boolean | undefined;
-      readonly settings?: Pick<ServerSettings, "providerInstances">;
-    }) => Effect.Effect<PluginCatalogResult, ProviderInstallationError>;
+    readonly list: (
+      options?: PluginListInput & {
+        readonly settings?: Pick<ServerSettings, "providerInstances">;
+      },
+    ) => Effect.Effect<PluginCatalogResult, ProviderInstallationError>;
     readonly change: (
       input: PluginChangeInput,
       options?: {
@@ -253,9 +255,9 @@ const make = Effect.fn("PluginCatalog.make")(function* (
   const list: PluginCatalog["Service"]["list"] = Effect.fn("PluginCatalog.list")(function* (
     options = {},
   ) {
-    const { refresh, settings } = options;
+    const { refresh, installedOnly, settings } = options;
     const [sources, records, installed] = yield* Effect.all([
-      registries.read({ refresh }),
+      installedOnly ? Effect.succeed([]) : registries.read({ refresh }),
       registries.installs,
       readInstalled(),
     ]);
@@ -318,7 +320,7 @@ const make = Effect.fn("PluginCatalog.make")(function* (
           ...(digest === undefined ? {} : { digest }),
           enabled: plugin.enabled,
           ...(plugin.unavailable === undefined ? {} : { unavailable: plugin.unavailable }),
-          source,
+          ...(installedOnly ? {} : { source }),
         },
         ...(listing ? { available: PluginRegistries.availableRelease(listing) } : {}),
         update,

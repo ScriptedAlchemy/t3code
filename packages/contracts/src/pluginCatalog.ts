@@ -104,6 +104,8 @@ export const PluginCatalog = Schema.Struct({
 export type PluginCatalog = typeof PluginCatalog.Type;
 
 export const PluginListInput = Schema.Struct({
+  /** Search the local selection without contacting registries or checking for updates. */
+  installedOnly: Schema.optionalKey(Schema.Boolean),
   /** Read every registry again instead of answering from the last read. */
   refresh: Schema.optionalKey(Schema.Boolean),
 });
