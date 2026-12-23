@@ -1641,11 +1641,20 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
             ],
           })
           .pipe(Effect.result, Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(sourceChecked);
+        // Bounded in real time, so a check that never runs before the lane fails instead of hanging.
+        const checkedBeforeLane = yield* Deferred.await(sourceChecked).pipe(
+          Effect.timeoutOption("3 seconds"),
+          TestClock.withLive,
+        );
         if (unload) current = false;
         yield* Deferred.succeed(releaseLane, undefined);
         yield* Fiber.join(holder);
         const result = yield* Fiber.join(transition);
+        // Asserted only after the lane is free: the paused holder cannot be interrupted.
+        assert.isTrue(
+          Option.isSome(checkedBeforeLane),
+          "the source check must run before the lane wait",
+        );
         return {
           result,
           status: (yield* projections.getThreadProjection(threadId)).runs[0]?.status,
