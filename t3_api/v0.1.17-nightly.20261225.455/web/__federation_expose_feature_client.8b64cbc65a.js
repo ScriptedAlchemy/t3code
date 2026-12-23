@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["ru"],{Wl(l,r,t){t.N(r);var u=t.r("qK"),a={};for(let l in u)"default"!==l&&(a[l]=()=>u[l]);t.d(r,a)}}]);

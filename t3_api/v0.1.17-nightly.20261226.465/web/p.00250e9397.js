@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["p"],{zE(i,n,t){function e(i,n,t){return{combine:i,initialValue:n,combineAll:t??(t=>{let e=n;for(let n of t)e=i(e,n);return e})}}t.N(n),t.d(n,{},{flip:function(i){return e((n,t)=>i.combine(t,n),i.initialValue)},make:e})}}]);

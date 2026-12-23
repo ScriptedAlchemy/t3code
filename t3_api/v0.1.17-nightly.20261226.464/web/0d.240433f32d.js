@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["0d"],{qt(t,e,r){r.N(e);let s="4.2.0";r.d(e,{},{getCurrentVersion:()=>s,setCurrentVersion:t=>{s=t}})}}]);

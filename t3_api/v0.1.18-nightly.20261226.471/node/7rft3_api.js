@@ -1,0 +1,1 @@
+"use strict";exports.ids=["7rf"],exports.modules={xH(r,e,t){t.N(e);var o=t.r("A2"),s=t.r("L1"),a=t.r("w9");t.d(e,{DatagramSocket:()=>o,Socket:()=>s,SocketServer:()=>a})}};

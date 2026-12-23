@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["uq"],{ID(e,r,a){a.N(r);var t=a.r("iI"),u=a.r("bj");let i=t.dual(2,(e,{onEqual:r,onGreaterThan:a,onLessThan:t})=>-1===e?t():0===e?r():a()),l=u.make((e,r)=>0!==e?e:r,0,e=>{let r=0;for(r of e)if(0!==r)break;return r});a.d(r,{},{Reducer:l,match:i,reverse:e=>-1===e?1:1===e?-1:0})}}]);

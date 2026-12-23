@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["f"],{f8g(r,t,i){i.N(t);var l=i.r("lb"),e=i.r("ZB");let n=l.Ou,u=l.Rr,a=l.yY,s=l.Tq,p=l.JJ,A=l.VH,o=l.oS,h=l.Q0,b=l.VM,g=l.E7;i.d(t,{},{await:n,awaitAll:u,getCurrent:b,interrupt:p,interruptAll:o,interruptAllAs:h,interruptAs:A,isFiber:r=>(0,e.hasProperty)(r,l.Q),join:a,joinAll:s,runIn:g})}}]);

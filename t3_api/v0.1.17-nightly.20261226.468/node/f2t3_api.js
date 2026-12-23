@@ -1,0 +1,1 @@
+"use strict";exports.ids=["f2"],exports.modules={FY(r,e,s){s.N(e);var t=s.r("rqB"),d={};for(let r in t)"default"!==r&&(d[r]=()=>t[r]);s.d(e,d)}};

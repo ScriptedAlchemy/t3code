@@ -1,0 +1,1 @@
+"use strict";exports.ids=["fr"],exports.modules={JES(r,e,s){s.N(e);var t=s.r("PV"),d={};for(let r in t)"default"!==r&&(d[r]=()=>t[r]);s.d(e,d)}};

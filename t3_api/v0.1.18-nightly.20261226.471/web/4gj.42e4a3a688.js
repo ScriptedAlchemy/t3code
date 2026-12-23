@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["4gj"],{S6(t,e,r){r.N(e),r.d(e,{},{unprepend:t=>{let e=t[Symbol.iterator](),r=e.next();if(r.done)throw Error("BUG: NonEmptyIterator should not be empty - please report an issue at https://github.com/Effect-TS/effect/issues");return[r.value,e]}})}}]);

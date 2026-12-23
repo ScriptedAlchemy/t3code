@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["ux"],{YY(s,u,h){h.N(u)}}]);

@@ -1,0 +1,1 @@
+"use strict";exports.ids=["7r"],exports.modules={R8(e,r,t){t.N(r);var o=t.r("cz"),c=t.r("eoN");let s=o.Reference("effect/crypto/WebCrypto",{defaultValue:()=>globalThis.crypto});t.d(r,{},{WebCrypto:s,layer:e=>c.succeed(s,e)})}};

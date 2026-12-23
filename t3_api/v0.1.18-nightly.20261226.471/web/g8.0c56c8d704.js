@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["g8"],{q2(e,t,r){r.N(t);var n=r.r("hp");let u=(0,n.createContext)(null);r.d(t,{},{FeatureClientProvider:function(e){return(0,n.createElement)(u,{value:e.client},e.children)},useFeatureClient:function(){let e=(0,n.useContext)(u);if(null===e)throw Error("Feature operations require a host feature client.");return e}})}}]);

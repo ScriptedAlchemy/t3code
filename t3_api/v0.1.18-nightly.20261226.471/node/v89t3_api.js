@@ -1,0 +1,1 @@
+"use strict";exports.ids=["v89"],exports.modules={Zl(e,r,s){var l=s.r("Ny"),a=s.r("hr");class t extends(l.Service())("effect/workers/Transferable/Collector"){}s.d(r,{},{g:t,q:()=>{let e=[],r=r=>{e.push(...r)},s=()=>e,l=()=>{let r=e;return e=[],r};return t.of({addAllUnsafe:r,addAll:e=>a.sync(()=>r(e)),readUnsafe:s,read:a.sync(s),clearUnsafe:l,clear:a.sync(l)})}})}};

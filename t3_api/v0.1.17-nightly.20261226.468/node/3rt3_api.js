@@ -1,0 +1,1 @@
+"use strict";exports.ids=["3r"],exports.modules={l5q(e,r,s){var l=s.r("cz"),a=s.r("slL");class c extends(l.Service())("effect/workers/Transferable/Collector"){}s.d(r,{},{g:c,q:()=>{let e=[],r=r=>{e.push(...r)},s=()=>e,l=()=>{let r=e;return e=[],r};return c.of({addAllUnsafe:r,addAll:e=>a.sync(()=>r(e)),readUnsafe:s,read:a.sync(s),clearUnsafe:l,clear:a.sync(l)})}})}};

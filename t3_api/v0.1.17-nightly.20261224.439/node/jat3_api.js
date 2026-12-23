@@ -1,0 +1,1 @@
+"use strict";exports.ids=["ja"],exports.modules={Za(r,e,s){s.N(e);var t=s.r("rq"),a={};for(let r in t)"default"!==r&&(a[r]=()=>t[r]);s.d(e,a)}};

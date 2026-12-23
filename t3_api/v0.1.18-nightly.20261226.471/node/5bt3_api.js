@@ -1,0 +1,1 @@
+"use strict";exports.ids=["5b"],exports.modules={zc(r,e,t){t.N(e);var i=t.r("Ny"),o=t.r("j7"),s=t.r("Pfp");let a="~effect/Terminal",f="~effect/Terminal/QuitError";class l extends(s.Error("QuitError"))({_tag:s.tag("QuitError")}){[f]=f}let c=i.Service("effect/Terminal");t.d(e,{},{QuitError:l,Terminal:c,isQuitError:r=>o.hasProperty(r,f),make:r=>c.of({...r,[a]:a})})}};
