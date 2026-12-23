@@ -36,7 +36,7 @@ function harness() {
   let time = 0;
   const queue: Array<{ document: Document; check: () => void }> = [];
   const requests: Array<{ target: WorkspaceFocusTarget; document: Document }> = [];
-  const lifetimes: Array<number | undefined> = [];
+  const lifetimes: Array<number | null | undefined> = [];
   const results: string[] = [];
   const port = createRuntimeRequestFocusPort({
     timeoutMs: 100,
@@ -199,7 +199,7 @@ describe("runtime request focus port", () => {
       onSettled: (r) => results.push(r),
     });
 
-    frame(400);
+    for (let index = 0; index < 8; index++) frame(50);
     main.state.viewerShown = true;
     frame(50);
     frame(50);
@@ -209,8 +209,29 @@ describe("runtime request focus port", () => {
     frame(40);
 
     expect(results).toEqual(["focused"]);
-    // The focus request itself must last as long as the port may wait for it.
-    expect(lifetimes).toEqual([1_100]);
+    // The port ends the focus request, so it must not end by itself before that.
+    expect(lifetimes).toEqual([null]);
+  });
+
+  // The page froze just after it showed the thread, for longer than the whole allowance.
+  it("does not count the time a page is frozen", () => {
+    const { port, results, frame } = harness();
+    const main = fakeDocument("main");
+    port(target, main.document, {
+      isAvailable: () => true,
+      viewer: "#thread",
+      onSettled: (r) => results.push(r),
+    });
+
+    main.state.viewerShown = true;
+    frame();
+    frame(5_000);
+    expect(results).toEqual([]);
+    main.state.rendered = true;
+    main.state.activeElement = main.state.button;
+    frame();
+
+    expect(results).toEqual(["focused"]);
   });
 
   it("leaves the thread open when its request never takes focus", () => {
@@ -222,10 +243,11 @@ describe("runtime request focus port", () => {
       onSettled: (r) => results.push(r),
     });
 
-    frame(400);
+    for (let index = 0; index < 8; index++) frame(50);
     main.state.viewerShown = true;
-    frame();
-    frame(99);
+    frame(50);
+    frame(50);
+    frame(49);
     expect(results).toEqual([]);
     frame(1);
     expect(results).toEqual(["shown"]);
@@ -241,7 +263,8 @@ describe("runtime request focus port", () => {
       onSettled: (r) => results.push(r),
     });
 
-    frame(999);
+    for (let index = 0; index < 19; index++) frame(50);
+    frame(49);
     expect(results).toEqual([]);
     frame(1);
     expect(results).toEqual(["unavailable"]);

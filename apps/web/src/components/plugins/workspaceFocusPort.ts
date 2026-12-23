@@ -22,6 +22,8 @@ export type RuntimeRequestFocusPort = (
 const RUNTIME_REQUEST_FOCUS_TIMEOUT_MS = 1_500;
 /** How long the thread itself may take to appear, such as on a slow page right after a reload. */
 const RUNTIME_REQUEST_OPEN_TIMEOUT_MS = 10_000;
+/** The most one check counts as waiting. Nothing can appear while the page is frozen. */
+const LONGEST_COUNTED_FRAME_MS = 50;
 
 interface FocusPortOptions {
   readonly request?: typeof requestWorkspaceFocus;
@@ -76,7 +78,8 @@ export function createRuntimeRequestFocusPort(
     lifecycle.signal?.addEventListener("abort", onAbort, { once: true });
     const { viewer } = lifecycle;
     let viewerShown = false;
-    let deadline = now() + (viewer ? openTimeoutMs : timeoutMs);
+    let left = viewer ? openTimeoutMs : timeoutMs;
+    let checkedAt = now();
     const check = () => {
       cancelCheck = undefined;
       if (settled) return;
@@ -84,20 +87,18 @@ export function createRuntimeRequestFocusPort(
       if (!lifecycle.isAvailable()) return settle("unavailable");
       if (focusIsWithin(document, target.selector)) return settle("focused");
       if (lifecycle.isTyping?.()) return settle("shown");
+      const time = now();
+      left -= Math.min(time - checkedAt, LONGEST_COUNTED_FRAME_MS);
+      checkedAt = time;
       if (viewer && !viewerShown && document.querySelector(viewer)) {
         viewerShown = true;
-        deadline = now() + timeoutMs;
+        left = timeoutMs;
       }
-      if (now() >= deadline)
+      if (left <= 0)
         return settle(viewer && document.querySelector(viewer) ? "shown" : "unavailable");
       cancelCheck = schedule(document, check);
     };
-    cancelFocus = request(
-      target,
-      document,
-      lifecycle.isAvailable,
-      viewer ? openTimeoutMs + timeoutMs : timeoutMs,
-    );
+    cancelFocus = request(target, document, lifecycle.isAvailable, null);
     if (!settled) cancelCheck = schedule(document, check);
   };
 }
