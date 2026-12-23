@@ -69,6 +69,11 @@ const makeClaude = Effect.gen(function* () {
     adapter,
     selection,
     prompts: () => fake.controller.offers().map((offer) => JSON.stringify(offer.message)),
+    /** The result names no prompt, so nothing shows that Claude will still read a waiting steer. */
+    endWithoutEcho: Effect.suspend(() =>
+      fake.controller.emitAndWait(F.result({ result: "Built." })),
+    ),
+    exit: Effect.suspend(() => fake.controller.endStream),
     end: Effect.suspend(() =>
       fake.controller.emitAndWait(
         F.result({ result: "Built.", userMessageUuid: fake.controller.promptUuid(0) }),
@@ -414,4 +419,54 @@ it.live("sends a steer that Codex keeps refusing once, after the turn completes"
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live("accounts for a steer that Claude never confirmed before its turn ended", () =>
+  Effect.gen(function* () {
+    const name = "unconfirmed-steer-claude";
+    const cwd = yield* checkpointWorkspace(name);
+    const provider = yield* makeClaude;
+    yield* withHost(
+      name,
+      provider.adapter,
+      Effect.gen(function* () {
+        const host = yield* startRun(name, cwd, provider.selection);
+        yield* host.steer();
+        yield* host.worker.drain();
+        const done = yield* host.runEnded("completed");
+        yield* provider.endWithoutEcho;
+        yield* Fiber.join(done);
+        // Claude exits without reading the steer it still held.
+        yield* provider.exit;
+        yield* host.settleQueue;
+        const { runs, notices } = yield* host.outcome;
+        assert.equal(runs.length - 1 + notices, 1, "it runs next or the user gets one notice");
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live.each(["before it is asked", "after it accepted the steer"] as const)(
+  "accounts once for a steer when Codex exits %s",
+  (when) =>
+    Effect.gen(function* () {
+      const name = `exit-codex-${when.replaceAll(" ", "-")}`;
+      const cwd = yield* checkpointWorkspace(name);
+      const provider = yield* makeCodex(name);
+      yield* withHost(
+        name,
+        provider.adapter,
+        Effect.gen(function* () {
+          const host = yield* startRun(name, cwd, provider.selection);
+          yield* host.steer();
+          if (when === "after it accepted the steer") yield* host.worker.drain();
+          const failed = yield* host.runEnded("failed");
+          yield* provider.exit;
+          yield* Fiber.join(failed);
+          yield* host.settleQueue;
+          const { runs, notices } = yield* host.outcome;
+          assert.equal(runs.length - 1 + notices, 1, "it runs next or the user gets one notice");
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );

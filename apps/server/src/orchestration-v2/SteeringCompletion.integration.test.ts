@@ -4854,3 +4854,323 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
     );
   }),
 );
+
+// Every way a waiting steer can end, with what the user must see. `read` counts the agent's copies.
+type SteerEnding = {
+  readonly ending: string;
+  readonly end:
+    | "completes"
+    | "stop, then completes"
+    | "stop while parked"
+    | "stop during the attempt"
+    | "archive, then completes"
+    | "delete"
+    | "restart";
+  readonly adapter:
+    | "refuses"
+    | "never sends"
+    | "accepts unread"
+    | "leaves it pending and reports a lost reply"
+    | "loses the reply of a steer it read"
+    | "reads after its last lost reply";
+  readonly askedFirst?: boolean;
+  readonly runsNext: boolean;
+  readonly notices: number;
+  readonly readBefore?: boolean;
+};
+it.effect.each<SteerEnding>([
+  {
+    ending: "Stop, then the turn completes before the provider is asked",
+    end: "stop, then completes",
+    adapter: "refuses",
+    runsNext: false,
+    notices: 1,
+  },
+  {
+    ending: "Stop while it waits between attempts",
+    end: "stop while parked",
+    adapter: "never sends",
+    askedFirst: true,
+    runsNext: false,
+    notices: 1,
+  },
+  {
+    ending: "Stop during an attempt that is then refused",
+    end: "stop during the attempt",
+    adapter: "refuses",
+    runsNext: false,
+    notices: 1,
+  },
+  {
+    ending: "archived before the provider is asked",
+    end: "archive, then completes",
+    adapter: "refuses",
+    runsNext: false,
+    notices: 1,
+  },
+  {
+    ending: "deleted before the provider is asked",
+    end: "delete",
+    adapter: "refuses",
+    runsNext: false,
+    notices: 0,
+  },
+  {
+    ending: "the run restarts before the provider is asked",
+    end: "restart",
+    adapter: "refuses",
+    runsNext: true,
+    notices: 0,
+  },
+  {
+    ending: "the run restarts before the agent reads it",
+    end: "restart",
+    adapter: "accepts unread",
+    askedFirst: true,
+    runsNext: true,
+    notices: 0,
+  },
+  // The host's notice does not complete the item, so a pending one is sent again after its notice.
+  {
+    ending: "its reply is lost while the adapter leaves it pending",
+    end: "completes",
+    adapter: "leaves it pending and reports a lost reply",
+    askedFirst: true,
+    runsNext: false,
+    notices: 1,
+  },
+  // OpenCode v2 reports a lost reply without `deliveryUnknown`, so the host treats it as unsent.
+  {
+    ending: "the agent read it, its reply was lost and the turn completes before the retry",
+    end: "completes",
+    adapter: "loses the reply of a steer it read",
+    askedFirst: true,
+    runsNext: false,
+    notices: 0,
+    readBefore: true,
+  },
+  {
+    ending: "the agent reads it after the last lost reply",
+    end: "completes",
+    adapter: "reads after its last lost reply",
+    askedFirst: true,
+    runsNext: false,
+    notices: 0,
+    readBefore: true,
+  },
+])("accounts once for a steer: $ending", (scenario) =>
+  Effect.gen(function* () {
+    let duringAttempt: Effect.Effect<void> = Effect.void;
+    let asked = 0;
+    let latest: ProviderAdapter.ProviderAdapterSteerInput | undefined;
+    let events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
+    const report = (
+      turn: ProviderAdapter.ProviderAdapterSteerInput,
+      status: "pending" | "completed",
+    ) =>
+      Queue.offer(events, {
+        type: "steer.updated",
+        driver,
+        threadId: turn.threadId,
+        runId: turn.runId,
+        messageId: turn.message.messageId,
+        status,
+      });
+    const harness = yield* nextTurnSelectionHarness(
+      `steer-ending-${scenario.ending.replaceAll(/[^a-z]+/gi, "-").slice(0, 60)}`,
+      true,
+      true,
+      Effect.void,
+      true,
+      undefined,
+      (turn) =>
+        Effect.gen(function* () {
+          asked += 1;
+          latest = turn;
+          yield* duringAttempt;
+          const target = {
+            driver,
+            providerThreadId: turn.providerThread.id,
+            providerTurnId: turn.providerTurnId,
+          };
+          switch (scenario.adapter) {
+            case "refuses":
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError(target);
+            case "accepts unread":
+              yield* report(turn, "pending");
+              return;
+            case "leaves it pending and reports a lost reply":
+              yield* report(turn, "pending");
+              return yield* new ProviderAdapter.ProviderAdapterSteerRunError({
+                ...target,
+                deliveryUnknown: true,
+              });
+            case "loses the reply of a steer it read":
+              yield* report(turn, "pending");
+              yield* TestClock.adjust("1 second");
+              yield* report(turn, "completed");
+              break;
+            case "reads after its last lost reply":
+              if (asked === 1) yield* report(turn, "pending");
+              break;
+            case "never sends":
+              break;
+          }
+          return yield* new ProviderAdapter.ProviderAdapterSteerRunError(target);
+        }),
+    );
+    events = harness.events;
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = yield* harness.startFirstTurn;
+      const first = harness.started[0]!;
+      const messageId = MessageId.make("message:ending");
+      const drain = (passes: number) =>
+        Effect.gen(function* () {
+          for (let pass = 0; pass < passes; pass += 1) {
+            yield* TestClock.adjust("30 seconds");
+            yield* worker.drain();
+            yield* orchestrator.resumeQueuedRuns;
+          }
+        });
+      const stop = orchestrator
+        .dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("stop"),
+          threadId,
+          runId: first.runId,
+          holdQueue: true,
+        })
+        .pipe(Effect.asVoid, Effect.orDie);
+      const restart = orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("restart"),
+        threadId,
+        messageId: MessageId.make("message:restart"),
+        text: "start over",
+        attachments: [],
+        modelSelection: composerSelection,
+        dispatchMode: { type: "restart_active", targetRunId: first.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const complete = Effect.gen(function* () {
+        const live = harness.started.at(-1)!;
+        const { providerTurns } = yield* orchestrator.getThreadProjection(threadId);
+        const turn = providerTurns.find((candidate) => candidate.runAttemptId === live.attemptId)!;
+        const ended = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === live.runId &&
+              event.payload.completedAt !== null,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          runOrdinal: live.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(ended);
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("ending"),
+        threadId,
+        messageId,
+        text: "redirect",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: first.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      if (scenario.askedFirst === true) yield* worker.drain();
+      if (scenario.adapter === "reads after its last lost reply") {
+        yield* drain(4);
+        yield* report(latest!, "completed");
+      }
+      switch (scenario.end) {
+        case "completes":
+          yield* complete;
+          break;
+        case "stop, then completes":
+          yield* stop;
+          yield* complete;
+          break;
+        case "stop while parked":
+          yield* stop;
+          break;
+        case "stop during the attempt":
+          duringAttempt = stop;
+          break;
+        case "archive, then completes":
+          yield* orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("archive"),
+            threadId,
+          });
+          yield* complete;
+          break;
+        case "delete":
+          yield* orchestrator.dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make("delete"),
+            threadId,
+          });
+          break;
+        case "restart":
+          const replaced = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" &&
+                event.payload.status === "running" &&
+                event.payload.runAttemptId !== first.attemptId,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* restart;
+          yield* drain(6);
+          yield* Fiber.join(replaced);
+          yield* complete;
+          break;
+      }
+      yield* drain(6);
+
+      assert.isEmpty(yield* outbox.listUnsettledSteerEffectIds(threadId));
+      const startsOfSteer = harness.started.filter(
+        (input) => input.message.messageId === messageId,
+      ).length;
+      assert.equal(
+        startsOfSteer,
+        scenario.runsNext ? 1 : 0,
+        `turns started for it, ${scenario.readBefore === true ? "which the agent had read" : "which it had not confirmed"}`,
+      );
+      if (scenario.end === "delete") return;
+      const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(
+        turnItems.filter(
+          (item) => item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+        ),
+        scenario.notices,
+      );
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);

@@ -2692,6 +2692,35 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("does not decline a retried steer that OpenCode read before its turn ended", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...req("session.prompt", "<any>", {
+          status: 500,
+          body: { _tag: "UnknownError", message: "Lost reply" },
+        }),
+        delivered(STEER_ID),
+        textEnded(ASSISTANT, "Got it"),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      const send = turn.steer("follow up", { messageId: STEER_MSG_ID }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(yield* send));
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending", "completed"],
+      );
+      // Declined means it was provably never sent, and the host then runs it again.
+      const retry = yield* send;
+      assert.notDeepInclude(Exit.isFailure(retry) ? Cause.squash(retry.cause) : {}, {
+        _tag: "ProviderAdapterSteerDeclinedError",
+      });
+    }),
+  );
+
   it.effect.each(["delivered", "pending"] as const)(
     "reconciles a %s steer after reconnect without losing its execution",
     (delivery) =>

@@ -23,6 +23,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 const threadId = ThreadId.make("steer-restart");
 const modelSelection: ModelSelection = {
@@ -50,14 +51,19 @@ const send = (id: string, dispatchMode: "start_immediately" | "steer_active") =>
     });
   });
 
-it.live.each([
+const restarts = [
   { when: "before a steer is sent", sentLater: true },
   { when: "after a steer was refused", sentLater: true },
   { when: "while a steer is being sent", sentLater: false },
   // regression: the agent can have read it just before, so sending it again could repeat it.
   { when: "before the agent recorded an accepted steer", sentLater: false },
   { when: "after the agent read a steer", sentLater: false },
-] as const)("a server restart $when neither loses nor repeats it", ({ when, sentLater }) =>
+] as const;
+
+it.live.each([
+  ...restarts.map((restart) => ({ ...restart, how: "crash" as const })),
+  ...restarts.map((restart) => ({ ...restart, how: "quit" as const })),
+])("a server $how $when neither loses nor repeats it", ({ when, sentLater, how }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const database = SqlitePersistence.layerFromPath(
@@ -149,6 +155,13 @@ it.live.each([
           yield* worker.drain();
           yield* Fiber.join(pending);
         }
+        if (how === "quit") {
+          // The same order as the finalizer in serverRuntimeStartup.
+          const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+          const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+          yield* recovery.prepareForShutdown.pipe(Effect.ensuring(sessions.shutdown));
+          yield* recovery.reconcile("shutdown");
+        }
       }),
     );
 
@@ -166,7 +179,10 @@ it.live.each([
 
         const read = orchestrator.getThreadProjection(threadId).pipe(
           Effect.map(({ runs, turnItems }) => ({
-            runs: runs.map((run) => [run.userMessageId, run.status]),
+            // A quit continues the turn it cut in a run of its own.
+            runs: runs
+              .filter((run) => run.restartContinuationOfRunId === undefined)
+              .map((run) => [run.userMessageId, run.status]),
             notices: turnItems.filter(
               (item) =>
                 item.type === "system_notice" && item.title === "Steer delivery not confirmed",
@@ -185,6 +201,23 @@ it.live.each([
         yield* worker.drain();
         assert.deepEqual(yield* read, recovered);
 
+        if (how === "quit") {
+          const continued = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.restartContinuationOfRunId !== undefined &&
+                event.payload.status === "completed",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* provider.finish(started.at(-1)!.runId, "completed");
+          yield* Fiber.join(continued);
+          yield* worker.drain();
+        }
+
         const nextEnded = yield* orchestrator.streamDomainEvents.pipe(
           Stream.filter(
             (event) => event.type === "run.updated" && event.payload.status === "completed",
@@ -201,7 +234,9 @@ it.live.each([
         yield* orchestrator.resumeQueuedRuns;
         yield* worker.drain();
         assert.deepEqual(
-          started.map((input) => String(input.message.messageId)),
+          started
+            .map((input) => String(input.message.messageId))
+            .filter((id) => !id.startsWith("message:restart-continuation:")),
           ["message:first", "message:next", ...(sentLater ? ["message:steer"] : [])],
         );
       }),
