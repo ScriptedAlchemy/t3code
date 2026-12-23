@@ -35,6 +35,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -6553,6 +6554,162 @@ describe("orchestration v2 provider switching", () => {
         );
       }),
     ),
+  );
+
+  it.live("moves a running turn to another provider without the runs that were rolled back", () =>
+    Effect.gen(function* () {
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const failResumeOnce = yield* Ref.make(false);
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* unverifiedReplacementHarness(
+        "moved-turn-rollback",
+        [
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilities,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            rollback: "truncates",
+            holdFirstTurn: started,
+            releaseFirstTurn: release,
+            holdRunOrdinal: 3,
+            heldRunningToolCall: {
+              id: TurnItemId.make("moved-turn-rollback:tool"),
+              toolName: "Read",
+            },
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilities,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            rollback: "truncates",
+            failResumeOnce,
+            nativeThreadGeneration: yield* Ref.make(0),
+          }),
+        ],
+        ({ orchestrator, worker, dispatchRequest }) =>
+          Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const settle = waitForIdle(threadId).pipe(
+              Effect.andThen(worker.drain()),
+              Effect.andThen(orchestrator.getThreadProjection(threadId)),
+            );
+            // Asks for a rollback and returns a wait for its outcome: rolled back, or refused.
+            const rollbackTo = Effect.fn("rollbackTo")(function* (name: string, ordinal: number) {
+              const { checkpoints } = yield* orchestrator.getThreadProjection(threadId);
+              const target = checkpoints.find(
+                ({ appRunOrdinal, status }) => appRunOrdinal === ordinal && status === "ready",
+              )!;
+              const commandId = CommandId.make(`moved-turn-rollback:${name}`);
+              const afterSequence = yield* eventSink.latestSequence();
+              yield* orchestrator.dispatch({
+                type: "checkpoint.rollback",
+                commandId,
+                threadId,
+                scopeId: target.scopeId,
+                checkpointId: target.id,
+                restoreFiles: false,
+              });
+              return eventSink.stream({ afterSequence }).pipe(
+                Stream.filter(
+                  ({ event }) =>
+                    (event.type === "run.updated" &&
+                      event.payload.status === "rolled_back" &&
+                      event.payload.ordinal === ordinal + 1) ||
+                    (event.type === "thread.metadata-updated" &&
+                      event.payload.rollbackFailure?.requestId === commandId),
+                ),
+                Stream.runHead,
+              );
+            });
+            const requestsIn = (text: string) =>
+              [...text.matchAll(/^Request \d$/gm)].map(([request]) => request);
+
+            yield* dispatchRequest(1, CODEX_MODEL_SELECTION);
+            yield* settle;
+            yield* dispatchRequest(2, CODEX_MODEL_SELECTION);
+            yield* settle;
+            yield* yield* rollbackTo("before", 1);
+            yield* worker.drain();
+            yield* dispatchRequest(3, CODEX_MODEL_SELECTION);
+            // The turn can only be moved once its provider turn is stored.
+            yield* orchestrator.streamStoredEvents.pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "turn-item.updated" && event.payload.type === "dynamic_tool",
+              ),
+              Stream.runHead,
+            );
+            const running = yield* orchestrator.getThreadProjection(threadId);
+            assert.deepEqual(
+              running.runs.map(({ status }) => status),
+              ["completed", "rolled_back", "running"],
+            );
+            // The turn is moved before this rollback gets to run.
+            const refusal = yield* rollbackTo("during", 1);
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("moved-turn-rollback:move"),
+              threadId,
+              messageId: MessageId.make("moved-turn-rollback:move"),
+              createdBy: "user",
+              creationSource: "web",
+              text: "Request 4",
+              attachments: [],
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              dispatchMode: { type: "restart_active", targetRunId: running.runs[2]!.id },
+            });
+            yield* Deferred.succeed(release, undefined);
+            assert.equal(
+              Option.getOrThrow(yield* refusal).event.type,
+              "thread.metadata-updated",
+              "a rollback asked for before the move must not apply after it",
+            );
+            const afterMove = yield* settle;
+            assert.deepEqual(
+              afterMove.runs.map(({ status }) => status),
+              ["completed", "rolled_back", "completed"],
+            );
+            const moved = (yield* Ref.get(capturedTurns)).at(-1)!;
+            assert.equal(moved.driver, CLAUDE_DRIVER);
+            assert.deepEqual(requestsIn(moved.text), ["Request 1", "Request 3", "Request 4"]);
+            assert.include(moved.text, "codex response for run 1");
+            assert.notInclude(moved.text, "codex response for run 2");
+
+            // A run rolled back after the move leaves the history too, and the moved turn stays.
+            yield* dispatchRequest(5, CLAUDE_MODEL_SELECTION);
+            yield* settle;
+            yield* yield* rollbackTo("after", 3);
+            const { providerThreads, thread } = yield* settle;
+            yield* orchestrator.dispatch({
+              type: "provider-session.detach",
+              commandId: CommandId.make("moved-turn-rollback:detach"),
+              threadId,
+              providerSessionId: providerThreads.find(
+                ({ id }) => id === thread.activeProviderThreadId,
+              )!.providerSessionId!,
+            });
+            yield* worker.drain();
+            yield* Ref.set(failResumeOnce, true);
+            yield* dispatchRequest(6, CLAUDE_MODEL_SELECTION);
+            yield* settle;
+            const fresh = (yield* Ref.get(capturedTurns)).at(-1)!;
+            assert.notEqual(fresh.nativeThreadId, moved.nativeThreadId);
+            assert.deepEqual(requestsIn(fresh.text), [
+              "Request 1",
+              "Request 3",
+              "Request 4",
+              "Request 6",
+            ]);
+          }),
+      );
+    }),
   );
 
   it.effect.each([
