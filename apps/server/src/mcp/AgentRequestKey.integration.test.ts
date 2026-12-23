@@ -965,6 +965,57 @@ describe("a request key for delegated work and links", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
+  it.effect(
+    "an orphaned follow-up whose parent stop fails once is still cancelled by its retry",
+    () =>
+      Effect.gen(function* () {
+        const { call, orchestrator } = yield* setup();
+        const sql = yield* SqlClient.SqlClient;
+        const started = yield* call("delegate_task", { task: "Parent", clientRequestId: "parent" });
+        accepted(started);
+        const childThreadId = started.value.childThreadId as ThreadId;
+        accepted(
+          yield* call("task_cancel", {
+            taskId: started.value.taskId,
+            clientRequestId: "stop-parent",
+          }),
+        );
+        const follow = yield* call("t3_thread_send", {
+          threadId: childThreadId,
+          message: "Follow up",
+          clientRequestId: "follow",
+        });
+        accepted(follow);
+        // The follow-up's run finished and lost its task binding, while its parent task still runs.
+        yield* sql`UPDATE orchestration_v2_projection_runs
+        SET status = 'completed',
+          payload_json = json_set(json_remove(payload_json, '$.delegatedTaskId'), '$.status', 'completed')
+        WHERE run_id = ${follow.value.runId as string}`;
+        const task = () =>
+          orchestrator
+            .getThreadProjection(callerId)
+            .pipe(
+              Effect.map(
+                ({ subagents }) => subagents.find(({ id }) => id === follow.value.taskId)?.status,
+              ),
+            );
+        assert.equal(yield* task(), "running");
+        const cancel = call("task_cancel", {
+          taskId: follow.value.taskId,
+          clientRequestId: "cancel-follow",
+        });
+        yield* sql`CREATE TEMP TRIGGER fail_orphan_stop BEFORE INSERT ON orchestration_command_receipts
+        WHEN NEW.command_type = 'subagent.stop' BEGIN SELECT RAISE(ABORT,'stop failed'); END`;
+        const first = yield* cancel;
+        assert.isTrue(first.failed, first.text);
+        yield* sql`DROP TRIGGER fail_orphan_stop`;
+        const retry = yield* cancel;
+        accepted(retry);
+        assert.equal(retry.value.status, "cancelled");
+        assert.equal(yield* task(), "cancelled");
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
   it.effect("an empty worktree launch retries setup on its existing thread", () => {
     const attempts: ThreadId[] = [];
     return Effect.gen(function* () {

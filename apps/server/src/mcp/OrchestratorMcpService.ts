@@ -3807,6 +3807,10 @@ const make = Effect.gen(function* () {
       const parentTask = (yield* loadTasks(scope.thread.threadId, [input.taskId])).find(
         (task) => task.id === input.taskId && task.origin === "app_owned",
       );
+      // Worked out once before stopping: if the parent still runs this task, only the
+      // orphan's own stop may record its cancellation.
+      const orphanStop =
+        parentTask?.runId != null && isOrchestrationV2WorkActive(parentTask.status);
       const disposeCompletionDelivery =
         parentTask?.completionDelivery?.state === "disposed"
           ? Effect.void
@@ -3845,32 +3849,38 @@ const make = Effect.gen(function* () {
           stopDelegatedTasks: false,
           reason,
         };
-        yield* threadManagement
-          .cancelDelegatedTask({
-            parentThreadId: scope.thread.threadId,
-            taskId: input.taskId,
-            childRunId: current.childRunId,
-            command,
-            stopDescendants: (remoteDispatch) =>
-              threadManagement.stopDelegatedTasks({
-                threadId: childThreadId,
-                commandId,
-                reason,
-                remoteDispatch,
-              }),
-          })
-          .pipe(
-            Effect.provideService(AgentRequest.CancelTarget, {
+        const stopped = threadManagement.cancelDelegatedTask({
+          parentThreadId: scope.thread.threadId,
+          taskId: input.taskId,
+          childRunId: current.childRunId,
+          command,
+          stopDescendants: (remoteDispatch) =>
+            threadManagement.stopDelegatedTasks({
+              threadId: childThreadId,
               commandId,
-              status: isTerminalTaskStatus(current.status) ? current.status : "cancel_requested",
+              reason,
+              remoteDispatch,
             }),
-            Effect.mapError((error) =>
-              failure(
-                "task_not_cancellable",
-                `Unable to stop delegated task ${input.taskId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-              ),
+        });
+        yield* (
+          orphanStop
+            ? stopped
+            : stopped.pipe(
+                Effect.provideService(AgentRequest.CancelTarget, {
+                  commandId,
+                  status: isTerminalTaskStatus(current.status)
+                    ? current.status
+                    : "cancel_requested",
+                }),
+              )
+        ).pipe(
+          Effect.mapError((error) =>
+            failure(
+              "task_not_cancellable",
+              `Unable to stop delegated task ${input.taskId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
             ),
-          );
+          ),
+        );
       });
       // Checked above; a user raising one of these threads meanwhile is
       // caught again under that thread's lock, which leaves it running.
@@ -3899,8 +3909,7 @@ const make = Effect.gen(function* () {
       // A follow-up that lost its child run stays running on the parent, while its
       // status here comes from the child's last run. Stop on the parent cancels that task.
       const cancelOrphan = Effect.gen(function* () {
-        if (parentTask?.runId == null || !isOrchestrationV2WorkActive(parentTask.status))
-          return false;
+        if (!orphanStop) return false;
         const commandId = stableCommandId({
           scope,
           requestKey: key,
