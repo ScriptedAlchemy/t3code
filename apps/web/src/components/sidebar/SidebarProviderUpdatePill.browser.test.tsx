@@ -3,11 +3,10 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
-import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
 
 const state = rs.hoisted(() => ({ providers: [] as ServerProvider[] }));
 rs.mock("@effect/atom-react", () => ({
-  ...actualEffectAtomReact,
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: () => state.providers,
 }));
 rs.mock("../../state/server", () => ({ primaryServerProvidersAtom: {} }));

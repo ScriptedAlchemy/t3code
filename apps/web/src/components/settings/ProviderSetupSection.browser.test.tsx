@@ -28,7 +28,7 @@ const setup = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -47,18 +47,20 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((command: unknown) => command) as never,
 }));
 const queryListeners = rs.hoisted(() => new Set<() => void>());
 rs.mock(import("../../state/query"), () => {
-  const { useSyncExternalStore } = react2;
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const subscribe = (listener: () => void) => {
     queryListeners.add(listener);
     return () => queryListeners.delete(listener);
   };
   return {
-    ...actualStateQuery,
+    ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
     useEnvironmentQuery: ((atom: string) => ({
       data: useSyncExternalStore(subscribe, () =>
         atom === "auth" ? setup.auth : setup.installation,
@@ -74,19 +76,13 @@ const publish = () =>
     for (const listener of queryListeners) listener();
   });
 rs.mock(import("../../localApi"), () => ({
-  ...actualLocalApi,
+  ...rs.requireActual<typeof import("../../localApi")>("../../localApi"),
   ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
 }));
 
 import { CodexManagedRuntimeFields } from "./CodexSetupSection";
 import { ProviderSetupSection } from "./ProviderSetupSection";
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as react2 from "react" with { rstest: "importActual" };
-import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
-import * as actualLocalApi from "../../localApi" with { rstest: "importActual" };
+
 import { asLocator } from "../../../test/browserActions";
 
 const environmentId = EnvironmentId.make("remote-google");

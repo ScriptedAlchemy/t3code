@@ -64,8 +64,10 @@ const state = rs.hoisted(() => ({
 
 rs.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
 rs.mock(import("~/state/use-atom-command"), () => {
-  const actual = actualStateUseAtomCommand;
-  const { issueEnvironment } = stateIssues;
+  const actual = rs.requireActual<typeof import("~/state/use-atom-command")>(
+    "~/state/use-atom-command",
+  );
+  const { issueEnvironment } = rs.requireActual<typeof import("~/state/issues")>("~/state/issues");
   return {
     useAtomCommand: ((command, options) =>
       command.label === issueEnvironment.comment.label
@@ -76,12 +78,12 @@ rs.mock(import("~/state/use-atom-command"), () => {
   };
 });
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   useEnvironmentScope: () => true,
 }));
 rs.mock(import("~/state/issues"), () => {
-  const { Atom } = effectReactivity;
-  const actual = actualStateIssues;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const actual = rs.requireActual<typeof import("~/state/issues")>("~/state/issues");
   const detailAtom = Atom.make(AsyncResult.success(detail));
   const serviceDeskDetail = {
     ...detail,
@@ -134,13 +136,7 @@ rs.mock(import("~/state/issues"), () => {
   };
 });
 import { IssueDetailPanel } from "./IssueDetailPanel";
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as stateIssues from "~/state/issues" with { rstest: "importActual" };
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateIssues from "~/state/issues" with { rstest: "importActual" };
+
 import { accessibleName, asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 

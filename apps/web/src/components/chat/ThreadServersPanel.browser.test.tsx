@@ -6,7 +6,7 @@ const shell = rs.hoisted(() => ({ openExternal: rs.fn(async (_url: string) => un
 
 rs.mock("~/env", () => ({ isElectron: true }));
 rs.mock(import("../../state/portForwards"), () => ({
-  ...actualStatePortForwards,
+  ...rs.requireActual<typeof import("../../state/portForwards")>("../../state/portForwards"),
   canForwardPorts: () => true,
   useForwardLocality: () => "remote" as const,
   usePortForwards: () => [],
@@ -17,11 +17,11 @@ rs.mock(import("../../state/portForwards"), () => ({
   })) as never,
 }));
 rs.mock(import("../../state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   useEnvironmentScope: () => true,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: (() => ({
     connection: { phase: "connected" },
     entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
@@ -29,12 +29,12 @@ rs.mock(import("../../state/environments"), () => ({
   })) as never,
 }));
 rs.mock(import("../../localApi"), () => ({
-  ...actualLocalApi,
+  ...rs.requireActual<typeof import("../../localApi")>("../../localApi"),
   readLocalApi: (() => ({ shell })) as never,
 }));
 
 rs.mock(import("../../portDiscoveryState"), () => ({
-  ...actualPortDiscoveryState,
+  ...rs.requireActual<typeof import("../../portDiscoveryState")>("../../portDiscoveryState"),
   useThreadDiscoveredPorts: () =>
     Array.from(
       { length: 10 },
@@ -51,13 +51,6 @@ rs.mock(import("../../portDiscoveryState"), () => ({
 
 import { render } from "../../../test/render";
 import { ThreadServersPanel } from "./ThreadServersPanel";
-import * as actualStatePortForwards from "../../state/portForwards" with { rstest: "importActual" };
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualLocalApi from "../../localApi" with { rstest: "importActual" };
-import * as actualPortDiscoveryState from "../../portDiscoveryState" with {
-  rstest: "importActual",
-};
 
 const panel = (threadId: string) => (
   <ThreadServersPanel

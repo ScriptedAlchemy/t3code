@@ -35,19 +35,19 @@ const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
 
 rs.mock(import("@tanstack/react-router"), () => ({
-  ...actualTanstackReactRouter,
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
   useNavigate: (() => state.navigate) as never,
   useSearch: (() => state.search ?? selectedIssue) as never,
 }));
 rs.mock(import("~/state/server"), () => {
-  const { Atom } = effectReactivity;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
-    ...actualStateServer,
+    ...rs.requireActual<typeof import("~/state/server")>("~/state/server"),
     primaryServerKeybindingsAtom: Atom.make(DEFAULT_RESOLVED_KEYBINDINGS) as never,
   };
 });
 rs.mock(import("~/state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useEnvironments: (() => ({
     environments: [
       {
@@ -60,11 +60,11 @@ rs.mock(import("~/state/environments"), () => ({
   useIssuesSupported: () => true,
 }));
 rs.mock(import("~/state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
   useProjects: () => [],
 }));
 rs.mock(import("~/state/issues"), () => {
-  const actual = actualStateIssues;
+  const actual = rs.requireActual<typeof import("~/state/issues")>("~/state/issues");
   return {
     ...actual,
     issueEnvironment: {
@@ -100,8 +100,10 @@ rs.mock(import("~/state/issues"), () => {
   };
 });
 rs.mock(import("~/state/use-atom-command"), () => {
-  const { useAtomCommand } = actualStateUseAtomCommand;
-  const { issueEnvironment } = stateIssues;
+  const { useAtomCommand } = rs.requireActual<typeof import("~/state/use-atom-command")>(
+    "~/state/use-atom-command",
+  );
+  const { issueEnvironment } = rs.requireActual<typeof import("~/state/issues")>("~/state/issues");
   return {
     useAtomCommand: (command, options) =>
       Object.is(command, issueEnvironment.listPage)
@@ -116,16 +118,7 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { IssuesPage } from "./IssuesPage";
-import * as actualTanstackReactRouter from "@tanstack/react-router" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
-import * as actualStateEnvironments from "~/state/environments" with { rstest: "importActual" };
-import * as actualStateEntities from "~/state/entities" with { rstest: "importActual" };
-import * as actualStateIssues from "~/state/issues" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as stateIssues from "~/state/issues" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
 
 function setup() {

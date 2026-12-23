@@ -12,7 +12,7 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -23,16 +23,14 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((command: "mutateProviderInstance") => state[command]) as never,
 }));
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
 
 const environmentId = EnvironmentId.make("primary");
 const prompt = (driver: string): UsageAccessPrompt => ({

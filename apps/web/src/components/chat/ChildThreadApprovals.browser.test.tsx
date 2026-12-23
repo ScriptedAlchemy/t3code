@@ -9,7 +9,7 @@ import { render } from "../../../test/render";
 const state = rs.hoisted(() => ({ respond: rs.fn(), approvalsAtom: null as unknown }));
 
 rs.mock("../../state/session", () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   useEnvironmentScope: () => true,
 }));
 rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.respond }));
@@ -19,7 +19,6 @@ rs.mock("../../state/threads", () => ({
 }));
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
 
 function setup() {
   state.respond.mockReset();

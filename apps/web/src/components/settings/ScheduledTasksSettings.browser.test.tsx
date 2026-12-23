@@ -21,16 +21,7 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import { act, render } from "../../../test/render";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
-import * as actualSettingsScopeContext from "./SettingsScopeContext" with {
-  rstest: "importActual",
-};
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateThreads from "../../state/threads" with { rstest: "importActual" };
-import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
-import * as actualHooksUseSettings from "../../hooks/useSettings" with { rstest: "importActual" };
+
 import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
@@ -116,7 +107,7 @@ function secondaryEnvironment() {
 }
 
 rs.mock(import("../../state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   readEnvironmentScope: () => true,
 }));
 
@@ -149,12 +140,12 @@ rs.mock(import("./SettingsScopeContext"), () => {
     };
   };
   return {
-    ...actualSettingsScopeContext,
+    ...rs.requireActual<typeof import("./SettingsScopeContext")>("./SettingsScopeContext"),
     useSettingsScope: scope as never,
   };
 });
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
 
   return {
     ...actual,
@@ -176,7 +167,7 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/threads"), () => {
-  const actual = actualStateThreads;
+  const actual = rs.requireActual<typeof import("../../state/threads")>("../../state/threads");
   return {
     ...actual,
     threadFamilies: { ...actual.threadFamilies, familyAtom: (() => threadFamilyRead) as never },
@@ -184,7 +175,7 @@ rs.mock(import("../../state/threads"), () => {
 });
 // Mirrors the real query: a null request (disconnected environment) has no data.
 rs.mock(import("../../state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: ((request: unknown) => ({
     data:
       request === null || request === threadFamilyRead
@@ -196,16 +187,16 @@ rs.mock(import("../../state/query"), () => ({
   })) as never,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: ((id: EnvironmentId) =>
     id === secondaryId ? secondaryEnvironment() : environment()) as never,
 }));
 rs.mock(import("../../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
 }));
 rs.mock(import("../../hooks/useSettings"), () => ({
-  ...actualHooksUseSettings,
+  ...rs.requireActual<typeof import("../../hooks/useSettings")>("../../hooks/useSettings"),
   useEnvironmentSettings: (() => state.settings) as never,
 }));
 

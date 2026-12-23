@@ -3,41 +3,37 @@ import { expect, it, rs } from "@rstest/core";
 
 const state = rs.hoisted(() => ({ allowed: true, toggle: rs.fn(), run: rs.fn() }));
 rs.mock(import("../../state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   useEnvironmentScope: () => state.allowed,
   readEnvironmentScope: () => state.allowed,
 }));
 rs.mock(import("@effect/atom-react"), () => ({
-  ...actualEffectAtomReact,
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: (() => state.allowed) as never,
 }));
 rs.mock(import("@tanstack/react-router"), () => ({
-  ...actualTanstackReactRouter,
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
   useNavigate: () => rs.fn(),
 }));
 rs.mock(import("../../state/use-atom-command"), () => {
-  const { serverEnvironment } = stateServer;
+  const { serverEnvironment } =
+    rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
-    ...actualStateUseAtomCommand,
+    ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+      "../../state/use-atom-command",
+    ),
     useAtomCommand: ((command: unknown) =>
       command === serverEnvironment.setScheduledTaskEnabled ? state.toggle : state.run) as never,
   };
 });
 rs.mock(import("../../state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
 }));
 
 import { act, render as renderUi } from "../../../test/render";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
-import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
-import * as actualTanstackReactRouter from "@tanstack/react-router" with { rstest: "importActual" };
-import * as stateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
+
 const environmentId = EnvironmentId.make("remote");
 const threadId = ThreadId.make("thread");
 const task = {

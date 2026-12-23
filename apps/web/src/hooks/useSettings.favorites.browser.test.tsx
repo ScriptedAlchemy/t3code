@@ -34,8 +34,8 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("~/connection/catalog"), () => {
-  const actual = actualConnectionCatalog;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("~/connection/catalog")>("~/connection/catalog");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   state.catalog = Atom.keepAlive(
     Atom.make<{ readonly isReady: boolean; readonly entries: ReadonlyMap<string, unknown> }>({
       isReady: true,
@@ -60,8 +60,8 @@ rs.mock("~/localApi", () => ({
 }));
 
 rs.mock(import("~/state/server"), () => {
-  const actual = actualStateServer;
-  const Effect = effectEffect;
+  const actual = rs.requireActual<typeof import("~/state/server")>("~/state/server");
+  const Effect = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
   return {
     ...actual,
     serverEnvironment: {
@@ -87,11 +87,11 @@ rs.mock(import("~/state/server"), () => {
   };
 });
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => state.persist) as never,
 }));
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: () => true,
 }));
 
@@ -102,14 +102,6 @@ import {
   useToggleEnvironmentModelFavorite,
   useUpdateEnvironmentSettings,
 } from "./useSettings";
-import * as actualConnectionCatalog from "~/connection/catalog" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
-import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
 
 const primaryId = EnvironmentId.make("primary");
 const remoteId = EnvironmentId.make("remote");

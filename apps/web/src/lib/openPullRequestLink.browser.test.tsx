@@ -16,11 +16,11 @@ const state = rs.hoisted(() => ({
 rs.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.preview }));
 rs.mock("../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
 rs.mock(import("../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../state/environments")>("../state/environments"),
   usePrimaryEnvironmentId: () => EnvironmentId.make("local"),
 }));
 rs.mock("../state/entities", () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   readProjects: () => state.projects ?? [project],
   useProjects: () => [project],
   readProject: () => project,
@@ -28,9 +28,9 @@ rs.mock("../state/entities", () => ({
     state.threadShells?.[scopedThreadKey(ref)] ?? { projectId: "project", worktreePath: null },
 }));
 rs.mock("../state/server", () => {
-  const { Atom } = effectReactivity;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
-    ...actualStateServer,
+    ...rs.requireActual<typeof import("../state/server")>("../state/server"),
     environmentServerConfigsAtom: Atom.make(new Map([["local", {}]])),
   };
 });
@@ -41,10 +41,6 @@ import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { useOpenChangeRequestLink } from "./openPullRequestLink";
-import * as actualStateEnvironments from "../state/environments" with { rstest: "importActual" };
-import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateServer from "../state/server" with { rstest: "importActual" };
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));

@@ -6,14 +6,13 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { act, render } from "../../../test/render";
 
 rs.mock(import("../../hooks/useTheme"), () => ({
-  ...actualHooksUseTheme,
+  ...rs.requireActual<typeof import("../../hooks/useTheme")>("../../hooks/useTheme"),
   useRenderedAppearance: (() => "dark") as never,
 }));
 
 import { buildFileDiffEntries, getRenderablePatch } from "../../lib/diffRendering";
 import { getDiffHeaderClickAction } from "./diffHeaderClick";
 import { StyledDiffCodeView } from "./StyledDiffCodeView";
-import * as actualHooksUseTheme from "../../hooks/useTheme" with { rstest: "importActual" };
 
 /** Records each worker pool's initialization so the test can wait for highlighting. */
 function captureWorkerPools() {

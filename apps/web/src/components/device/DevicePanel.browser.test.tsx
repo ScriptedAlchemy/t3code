@@ -13,8 +13,6 @@ import { act, render } from "../../../test/render";
 
 import { DevicePanel } from "./DevicePanel";
 import "~/index.css";
-import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 type CommandResult =
   | { _tag: "Success"; value: { hostId: string; deviceId: string } }
@@ -68,8 +66,9 @@ const deviceState: DeviceServiceState = {
 let currentState = deviceState;
 // One probe per environment, however many views mount it; each probe sends one list.
 rs.mock("~/state/device", () => {
-  const Effect = effectEffect;
-  const { AsyncResult, Atom } = effectReactivity;
+  const Effect = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
+  const { AsyncResult, Atom } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     deviceEnvironment: { list: "list", open: "open", close: "close", shutdown: "shutdown" },
     deviceHostProbeAtom: Atom.family((environmentId: string) =>

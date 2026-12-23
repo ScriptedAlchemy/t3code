@@ -28,7 +28,7 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: ((atom: unknown) =>
     atom === null
       ? { data: null, isSuccess: false, isPending: false }
@@ -48,7 +48,9 @@ rs.mock(import("../../state/query"), () => ({
 }));
 
 rs.mock(import("../../state/orchestration"), () => {
-  const actual = actualStateOrchestration;
+  const actual = rs.requireActual<typeof import("../../state/orchestration")>(
+    "../../state/orchestration",
+  );
   return {
     ...actual,
     orchestrationEnvironment: {
@@ -59,7 +61,7 @@ rs.mock(import("../../state/orchestration"), () => {
 });
 
 rs.mock(import("@effect/atom-react"), () => ({
-  ...actualEffectAtomReact,
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: (() => false) as never,
 }));
 
@@ -118,11 +120,7 @@ import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPane
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ToastProvider } from "../ui/toast";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
-import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
-import * as actualStateOrchestration from "../../state/orchestration" with {
-  rstest: "importActual",
-};
-import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
 import { requiredElement } from "../../../test/browserActions";
 
@@ -326,9 +324,7 @@ it("lays a right-to-left title out right to left in the Lineage row tooltip", as
   );
   await screen.getByText(parentTitle, { exact: true }).hover();
   const tooltipTitle = page.getByText(parentTitle, { exact: true }).last();
-  await rs.waitFor(() => {
-    expect(page.getByText(parentTitle, { exact: true }).all()).toHaveLength(2);
-  });
+  await expect.element(page.getByText(parentTitle, { exact: true })).toHaveCount(2);
   await expect.element(tooltipTitle).toBeVisible();
   expect(
     requiredElement(within(document.body).queryAllByText(parentTitle).at(-1)).closest("button"),

@@ -21,7 +21,9 @@ const mocks = rs.hoisted(() => ({
 }));
 
 rs.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), () => ({
-  ...actualT3toolsClientRuntimePreviewServerBrowserStream,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/preview/server-browser-stream")>(
+    "@t3tools/client-runtime/preview/server-browser-stream",
+  ),
   createPreviewStreamClient: mocks.createClient as never,
   createPreviewFramePainter: (_canvas, onPainted) => {
     mocks.painted = onPainted ?? null;
@@ -30,15 +32,12 @@ rs.mock(import("@t3tools/client-runtime/preview/server-browser-stream"), () => (
 }));
 
 rs.mock(import("~/state/previewStream"), () => ({
-  ...actualStatePreviewStream,
+  ...rs.requireActual<typeof import("~/state/previewStream")>("~/state/previewStream"),
   usePreviewStreamAccess: () => mocks.access as never,
 }));
 
 import { ServerBrowserSurface } from "./ServerBrowserSurface";
-import * as actualT3toolsClientRuntimePreviewServerBrowserStream from "@t3tools/client-runtime/preview/server-browser-stream" with {
-  rstest: "importActual",
-};
-import * as actualStatePreviewStream from "~/state/previewStream" with { rstest: "importActual" };
+
 import { asLocator, pressKeys } from "../../test/browserActions";
 
 function setup() {

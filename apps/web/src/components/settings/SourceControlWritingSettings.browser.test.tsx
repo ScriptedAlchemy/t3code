@@ -48,11 +48,11 @@ function environments() {
 }
 
 rs.mock(import("@tanstack/react-router"), () => ({
-  ...actualTanstackReactRouter,
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
   useNavigate: (() => rs.fn()) as never,
 }));
 rs.mock(import("./useScopedSettings"), () => ({
-  ...actualUseScopedSettings,
+  ...rs.requireActual<typeof import("./useScopedSettings")>("./useScopedSettings"),
   useScopedSettings: (() => ({
     ...state.settings,
     sourceControlWritingStyle: state.styles[0],
@@ -64,7 +64,7 @@ rs.mock(import("./useScopedSettings"), () => ({
   useUpdateScopedSettings: () => state.updateSettings,
 }));
 rs.mock(import("./SettingsScopeContext"), () => ({
-  ...actualSettingsScopeContext,
+  ...rs.requireActual<typeof import("./SettingsScopeContext")>("./SettingsScopeContext"),
   useSettingsScope: (() => {
     const selected = environment();
     const connected = environments();
@@ -85,7 +85,7 @@ rs.mock(import("./SettingsScopeContext"), () => ({
   }) as never,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironmentProviders: () =>
     new Map([
       [EnvironmentId.make("writing-settings"), state.providers],
@@ -96,7 +96,7 @@ rs.mock(import("../../state/environments"), () => ({
   useEnvironments: (() => ({ environments: environments() })) as never,
 }));
 rs.mock(import("./settingsLayout"), () => ({
-  ...actualSettingsLayout,
+  ...rs.requireActual<typeof import("./settingsLayout")>("./settingsLayout"),
   SettingsRow: ({ title, control, resetAction, children }) => (
     <div>
       <h3>{title}</h3>
@@ -109,13 +109,7 @@ rs.mock(import("./settingsLayout"), () => ({
 }));
 
 import { SourceControlWritingSettingsSection } from "./SourceControlWritingSettings";
-import * as actualTanstackReactRouter from "@tanstack/react-router" with { rstest: "importActual" };
-import * as actualUseScopedSettings from "./useScopedSettings" with { rstest: "importActual" };
-import * as actualSettingsScopeContext from "./SettingsScopeContext" with {
-  rstest: "importActual",
-};
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualSettingsLayout from "./settingsLayout" with { rstest: "importActual" };
+
 import { asLocator } from "../../../test/browserActions";
 
 const content = () => (

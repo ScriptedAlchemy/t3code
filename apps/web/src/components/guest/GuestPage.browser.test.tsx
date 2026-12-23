@@ -19,7 +19,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 
 import "~/index.css";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { GuestPage } from "./GuestPage";
 import { asLocator } from "../../../test/browserActions";
@@ -195,9 +195,10 @@ describe("GuestPage", () => {
     using _session = rs
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
-    using _stream = rs
-      .spyOn(window, "EventSource")
-      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    using _stream = stubGlobal(
+      "EventSource",
+      fakeEventSource(opening([run("run-1", 1, "completed")], items)),
+    );
     using socket = rs.spyOn(window, "WebSocket");
     const container = document.createElement("div");
     container.style.cssText = "height: 900px; width: 900px; display: flex; flex-direction: column;";
@@ -228,9 +229,10 @@ describe("GuestPage", () => {
     using fetchSpy = rs
       .spyOn(window, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
-    using _stream = rs
-      .spyOn(window, "EventSource")
-      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    using _stream = stubGlobal(
+      "EventSource",
+      fakeEventSource(opening([run("run-1", 1, "completed")], items)),
+    );
     await using screen = await render(<GuestPage />);
 
     await expect.element(screen.getByLabel("Attach files")).toBeVisible();
@@ -266,9 +268,10 @@ describe("GuestPage", () => {
           ? post.promise
           : Promise.resolve(new Response(null, { status: 204 })),
       );
-    using _stream = rs
-      .spyOn(window, "EventSource")
-      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    using _stream = stubGlobal(
+      "EventSource",
+      fakeEventSource(opening([run("run-1", 1, "completed")], items)),
+    );
     await using screen = await render(<GuestPage />);
 
     const composer = screen.getByRole("textbox");
@@ -341,13 +344,12 @@ describe("GuestPage", () => {
       }
       return new Response(null, { status: 204 });
     });
-    using _stream = rs
-      .spyOn(window, "EventSource")
-      .mockImplementation(
-        fakeEventSource(
-          opening([run("run-1", 1, "completed")], [reply("tail", 2, "Latest reply")], "cursor-2"),
-        ) as never,
-      );
+    using _stream = stubGlobal(
+      "EventSource",
+      fakeEventSource(
+        opening([run("run-1", 1, "completed")], [reply("tail", 2, "Latest reply")], "cursor-2"),
+      ),
+    );
     await using screen = await render(<GuestPage />);
     await expect.element(screen.getByText("Latest reply")).toBeAttached();
     await screen.getByRole("button", { name: "Load earlier turns" }).click();

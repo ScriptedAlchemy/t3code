@@ -8,7 +8,9 @@ const linking = rs.hoisted(() => ({
 }));
 
 rs.mock(import("~/hooks/usePullRequestLinking"), () => ({
-  ...actualHooksUsePullRequestLinking,
+  ...rs.requireActual<typeof import("~/hooks/usePullRequestLinking")>(
+    "~/hooks/usePullRequestLinking",
+  ),
   usePullRequestLinking: (() => ({
     mode: "multiple",
     canLink: () => true,
@@ -16,7 +18,7 @@ rs.mock(import("~/hooks/usePullRequestLinking"), () => ({
   })) as never,
 }));
 rs.mock(import("~/state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
   useProjects: () => [],
 }));
 
@@ -24,10 +26,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 import { LinkPullRequestDialogHost, openLinkPullRequestDialog } from "./LinkPullRequestDialog";
-import * as actualHooksUsePullRequestLinking from "~/hooks/usePullRequestLinking" with {
-  rstest: "importActual",
-};
-import * as actualStateEntities from "~/state/entities" with { rstest: "importActual" };
+
 import { pressKeys } from "../../../test/browserActions";
 
 const PR_URL = "https://github.com/acme/demo-app/pull/7";

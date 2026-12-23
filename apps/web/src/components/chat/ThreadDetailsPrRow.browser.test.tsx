@@ -38,7 +38,7 @@ rs.mock(import("~/state/use-atom-command"), () => ({
 }));
 
 rs.mock(import("~/state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
   // Rows render a pull request only with a project, so this does not reach tests that pass none.
   useServerConfigs: (() =>
     new Map([
@@ -83,7 +83,7 @@ const queryData = () => ({
   },
 });
 rs.mock(import("~/state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("~/state/query")>("~/state/query"),
   useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
     select(AsyncResult.success(queryData()))) as never,
   useEnvironmentQueryIsNewer: () => true,
@@ -100,17 +100,21 @@ rs.mock(import("~/state/query"), () => ({
   })) as never,
 }));
 rs.mock(import("../pullRequest/usePullRequestActions"), () => ({
-  ...actualPullRequestUsePullRequestActions,
+  ...rs.requireActual<typeof import("../pullRequest/usePullRequestActions")>(
+    "../pullRequest/usePullRequestActions",
+  ),
   usePullRequestDefaultMergeMethodResolver: ((_environmentId: unknown, projectId: unknown) => () =>
     state.projectMergeMethods[String(projectId)]) as never,
 }));
 
 rs.mock(import("~/hooks/useHandleNewThread"), () => ({
-  ...actualHooksUseHandleNewThread,
+  ...rs.requireActual<typeof import("~/hooks/useHandleNewThread")>("~/hooks/useHandleNewThread"),
   useNewThreadHandler: (() => state.newThread) as never,
 }));
 rs.mock(import("~/state/sourceControlActions"), () => ({
-  ...actualStateSourceControlActions,
+  ...rs.requireActual<typeof import("~/state/sourceControlActions")>(
+    "~/state/sourceControlActions",
+  ),
   usePreparePullRequestThreadAction: (() => ({
     run: state.prepareThread,
     isAllowed: true,
@@ -141,17 +145,7 @@ import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
-import * as actualStateEntities from "~/state/entities" with { rstest: "importActual" };
-import * as actualStateQuery from "~/state/query" with { rstest: "importActual" };
-import * as actualPullRequestUsePullRequestActions from "../pullRequest/usePullRequestActions" with {
-  rstest: "importActual",
-};
-import * as actualHooksUseHandleNewThread from "~/hooks/useHandleNewThread" with {
-  rstest: "importActual",
-};
-import * as actualStateSourceControlActions from "~/state/sourceControlActions" with {
-  rstest: "importActual",
-};
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,

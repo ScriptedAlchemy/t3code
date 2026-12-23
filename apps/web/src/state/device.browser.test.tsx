@@ -14,18 +14,16 @@ import {
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { deviceEnvironment, useDeviceState } from "./device";
-import * as actualPresentation from "./presentation" with { rstest: "importActual" };
-import * as actualServer from "./server" with { rstest: "importActual" };
 
 rs.mock(import("./presentation"), () => ({
-  ...actualPresentation,
+  ...rs.requireActual<typeof import("./presentation")>("./presentation"),
   environmentSummaries: {
-    ...actualPresentation.environmentSummaries,
+    ...rs.requireActual<typeof import("./presentation")>("./presentation").environmentSummaries,
     connectedEnvironmentIdsAtom: Atom.make([EnvironmentId.make("device-loading")]),
   },
 }));
 rs.mock(import("./server"), () => ({
-  ...actualServer,
+  ...rs.requireActual<typeof import("./server")>("./server"),
   environmentServerConfigsAtom: Atom.make(
     new Map([
       [

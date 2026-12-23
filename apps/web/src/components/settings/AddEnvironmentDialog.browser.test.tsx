@@ -18,16 +18,18 @@ const mocks = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((command: unknown) => command) as never,
 }));
 rs.mock(import("~/connection/onboarding"), () => ({
-  ...actualConnectionOnboarding,
+  ...rs.requireActual<typeof import("~/connection/onboarding")>("~/connection/onboarding"),
   connectSshEnvironment: mocks.connectSshEnvironment as never,
   connectPairing: mocks.connectPairing as never,
 }));
 rs.mock(import("~/state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("~/state/query")>("~/state/query"),
   useEnvironmentQuery: (() => ({
     data: [],
     isPending: false,
@@ -36,26 +38,18 @@ rs.mock(import("~/state/query"), () => ({
   })) as never,
 }));
 rs.mock(import("~/state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useRelayEnvironmentDiscovery: (() => ({ environments: new Map() })) as never,
 }));
 rs.mock(import("~/state/server"), () => ({
-  ...actualStateServer,
+  ...rs.requireActual<typeof import("~/state/server")>("~/state/server"),
   primaryServerKeybindingsAtom: Atom.make([]) as never,
 }));
 
 import { EnvironmentId } from "@t3tools/contracts";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualConnectionOnboarding from "~/connection/onboarding" with {
-  rstest: "importActual",
-};
-import * as actualStateQuery from "~/state/query" with { rstest: "importActual" };
-import * as actualStateEnvironments from "~/state/environments" with { rstest: "importActual" };
-import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
+
 import { asLocator } from "../../../test/browserActions";
 
 function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | null }) {

@@ -13,7 +13,7 @@ const mocks = rs.hoisted(() => ({
 const shellKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
 rs.mock(import("../../state/threads"), () => {
-  const actual = actualStateThreads;
+  const actual = rs.requireActual<typeof import("../../state/threads")>("../../state/threads");
   return {
     ...actual,
     environmentThreadShells: {
@@ -28,7 +28,6 @@ rs.mock(import("../../state/threads"), () => {
 });
 
 import { ThreadVisitWatermark } from "./ThreadVisitWatermark";
-import * as actualStateThreads from "../../state/threads" with { rstest: "importActual" };
 
 // Kept alive so a shell set before its tracker mounts is still there when it does.
 const shellAtom = Atom.family((_key: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));

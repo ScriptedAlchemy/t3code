@@ -31,32 +31,34 @@ rs.mock(import("./workflows/useWorkflowEnvironmentIds"), () => ({
   readWorkflowEnvironmentIds: () => state.workflowIds.map((id) => EnvironmentId.make(id)),
 }));
 rs.mock(import("./preview/openPreviewSession"), () => ({
-  ...actualPreviewOpenPreviewSession,
+  ...rs.requireActual<typeof import("./preview/openPreviewSession")>(
+    "./preview/openPreviewSession",
+  ),
   openPreviewSession: state.openPreview,
 }));
 rs.mock(import("@effect/atom-react"), () => ({
-  ...actualEffectAtomReact,
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: (() => state.keybindings) as never,
 }));
 rs.mock(import("@tanstack/react-router"), () => ({
-  ...actualTanstackReactRouter,
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
   useNavigate: (() => state.navigate) as never,
   useParams: (() => state.params) as never,
 }));
 rs.mock(import("../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../state/use-atom-command")>("../state/use-atom-command"),
   useAtomCommand: ((command: unknown) => command) as never,
 }));
 rs.mock(import("../state/preview"), () => {
-  const actual = actualStatePreview;
+  const actual = rs.requireActual<typeof import("../state/preview")>("../state/preview");
   return {
     ...actual,
     previewEnvironment: { ...actual.previewEnvironment, open: state.openPreview as never },
   };
 });
 rs.mock(import("../connection/catalog"), () => {
-  const actual = actualConnectionCatalog;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../connection/catalog")>("../connection/catalog");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     ...actual,
     environmentCatalog: {
@@ -69,8 +71,8 @@ rs.mock(import("../connection/catalog"), () => {
   };
 });
 rs.mock(import("../state/shell"), () => {
-  const actual = actualStateShell;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../state/shell")>("../state/shell");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const live = Atom.make({ status: "live" });
   const connecting = Atom.make({ status: "connecting" });
   return {
@@ -82,8 +84,8 @@ rs.mock(import("../state/shell"), () => {
   };
 });
 rs.mock(import("../state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const workflows = Atom.keepAlive(Atom.make<unknown>(null));
   return {
     ...actual,
@@ -94,7 +96,7 @@ rs.mock(import("../state/server"), () => {
   };
 });
 rs.mock(import("../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   readThreadShell: (() => ({ projectId: "project-1", worktreePath: null })) as never,
   readProject: (() =>
     state.workspaceAvailable ? { workspaceRoot: "/work/project" } : null) as never,
@@ -117,20 +119,7 @@ import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore"
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { writePullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { ReopenClosedViewShortcut } from "./ReopenClosedViewShortcut";
-import * as actualPreviewOpenPreviewSession from "./preview/openPreviewSession" with {
-  rstest: "importActual",
-};
-import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
-import * as actualTanstackReactRouter from "@tanstack/react-router" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStatePreview from "../state/preview" with { rstest: "importActual" };
-import * as actualConnectionCatalog from "../connection/catalog" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateShell from "../state/shell" with { rstest: "importActual" };
-import * as actualStateServer from "../state/server" with { rstest: "importActual" };
-import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,

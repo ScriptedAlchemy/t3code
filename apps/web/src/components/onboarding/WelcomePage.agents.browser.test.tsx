@@ -43,7 +43,9 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("@t3tools/client-runtime/state/session"), () => {
-  const actual = actualT3toolsClientRuntimeStateSession;
+  const actual = rs.requireActual<typeof import("@t3tools/client-runtime/state/session")>(
+    "@t3tools/client-runtime/state/session",
+  );
   return {
     ...actual,
     createEnvironmentSessionAtoms: ((runtime: never) => ({
@@ -53,18 +55,18 @@ rs.mock(import("@t3tools/client-runtime/state/session"), () => {
   };
 });
 rs.mock(import("../../cloud/publicConfig"), () => ({
-  ...actualCloudPublicConfig,
+  ...rs.requireActual<typeof import("../../cloud/publicConfig")>("../../cloud/publicConfig"),
   hasCloudPublicConfig: () => false,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironments: (() => ({
     environments: [{ environmentId: "primary", label: "primary" }],
   })) as never,
   usePrimaryEnvironmentId: (() => "primary") as never,
 }));
 rs.mock(import("../../localApi"), () => ({
-  ...actualLocalApi,
+  ...rs.requireActual<typeof import("../../localApi")>("../../localApi"),
   ensureLocalApi: (() => ({ shell: { openExternal: state.openExternal } })) as never,
 }));
 // Each instance's install and sign-in stream, which a test drives by setting its atom.
@@ -77,7 +79,7 @@ function liveAtom(map: Map<string, unknown>, instanceId: string) {
   return atom;
 }
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   type Target = { input: { instanceId: string } };
   return {
     ...actual,
@@ -101,7 +103,7 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/terminal"), () => {
-  const actual = actualStateTerminal;
+  const actual = rs.requireActual<typeof import("../../state/terminal")>("../../state/terminal");
   return {
     ...actual,
     terminalEnvironment: {
@@ -113,11 +115,13 @@ rs.mock(import("../../state/terminal"), () => {
   };
 });
 rs.mock(import("../ThreadTerminalDrawer"), () => ({
-  ...actualThreadTerminalDrawer,
+  ...rs.requireActual<typeof import("../ThreadTerminalDrawer")>("../ThreadTerminalDrawer"),
   TerminalViewport: () => <div />,
 }));
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((command: string) =>
     typeof command === "string"
       ? state[command as keyof typeof state]
@@ -127,20 +131,7 @@ rs.mock(import("../../state/use-atom-command"), () => ({
 import { createLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { WelcomePage } from "./WelcomePage";
-import * as actualT3toolsClientRuntimeStateSession from "@t3tools/client-runtime/state/session" with {
-  rstest: "importActual",
-};
-import * as actualCloudPublicConfig from "../../cloud/publicConfig" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualLocalApi from "../../localApi" with { rstest: "importActual" };
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateTerminal from "../../state/terminal" with { rstest: "importActual" };
-import * as actualThreadTerminalDrawer from "../ThreadTerminalDrawer" with {
-  rstest: "importActual",
-};
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
+
 import { typeKeys } from "../../../test/browserActions";
 
 const primaryId = EnvironmentId.make("primary");

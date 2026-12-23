@@ -1,6 +1,7 @@
 import * as NodeURL from "node:url";
 
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
+import { tanstackRouter } from "@tanstack/router-plugin/rspack";
 import * as Hash from "effect/Hash";
 import { defineInlineProject } from "rstack/test";
 
@@ -12,6 +13,7 @@ import {
 import { publicEnvDefine } from "./rsbuild/publicEnv";
 import { pluginReactCompiler } from "./rsbuild/reactCompiler";
 import { browserCommands } from "./test/browserCommands";
+import { browserWorkerFixture } from "./test/browserWorkerFixture";
 import { realTabFixture } from "./test/realTabFixture";
 
 const root = import.meta.dirname;
@@ -40,10 +42,15 @@ export const browserProject = defineInlineProject({
     pluginPdfjsGlobRealPath(root),
     pluginReactCompiler(),
     realTabFixture(root),
+    browserWorkerFixture(root),
   ],
   tools: {
     swc: { jsc: { transform: { react: { runtime: "automatic" } } } },
     rspack: {
+      plugins: [tanstackRouter({ target: "react", autoCodeSplitting: true })],
+      resolve: {
+        byDependency: { commonjs: { conditionNames: ["require", "import", "..."] } },
+      },
       module: {
         parser: { javascript: { worker: ["*audioWorklet.addModule()", "..."] } },
         rules: [

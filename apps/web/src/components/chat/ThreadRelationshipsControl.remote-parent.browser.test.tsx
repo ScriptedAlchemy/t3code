@@ -26,12 +26,12 @@ const child = {
 } as Partial<OrchestrationV2ThreadShell> as OrchestrationV2ThreadShell;
 
 rs.mock(import("../../state/orchestration"), () => {
-  const Effect = effectEffect;
+  const Effect = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
   type Reply =
     | { readonly _tag: "Success"; readonly value: unknown }
     | { readonly _tag: "Failure"; readonly cause: Cause.Cause<Error> };
   return {
-    ...actualStateOrchestration,
+    ...rs.requireActual<typeof import("../../state/orchestration")>("../../state/orchestration"),
     threadTitlesRead: {
       label: "thread-titles-read",
       run: (_registry: unknown, input: unknown) =>
@@ -44,14 +44,14 @@ rs.mock(import("../../state/orchestration"), () => {
   };
 });
 rs.mock(import("../../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   useThreadProjection: () => null,
   useThreadRelationshipShells: () => [child],
   // The parent is absent from this client's shell, as for a parent never loaded here.
   useQuietThreadShell: () => null,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: (() => ({ label: "Linked" })) as never,
 }));
 rs.mock(import("../ui/toast"), () => {
@@ -66,12 +66,7 @@ rs.mock(import("../ui/toast"), () => {
 });
 
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
-import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
-import * as actualStateOrchestration from "../../state/orchestration" with {
-  rstest: "importActual",
-};
-import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,

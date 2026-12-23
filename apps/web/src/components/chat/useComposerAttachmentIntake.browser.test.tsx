@@ -28,13 +28,10 @@ import {
   type LocalFilePathFallbackEntry,
   useComposerAttachmentIntake,
 } from "./useComposerAttachmentIntake";
-import * as actualLibImageCompression from "../../lib/imageCompression" with {
-  rstest: "importActual",
-};
 
 const compression = rs.hoisted(() => ({ prepare: rs.fn() }));
 rs.mock("../../lib/imageCompression", () => ({
-  ...actualLibImageCompression,
+  ...rs.requireActual<typeof import("../../lib/imageCompression")>("../../lib/imageCompression"),
   prepareImageForAttachment: compression.prepare,
 }));
 rs.mock("../../hooks/showThreadUndoNotice", () => ({ showThreadUndoNotice: rs.fn() }));

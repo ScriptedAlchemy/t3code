@@ -20,15 +20,18 @@ const mocks = rs.hoisted(() => ({
   getPreviewConfig: rs.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
 }));
 
-rs.mock(import("~/env"), () => ({ ...actualEnv, isElectron: true }));
+rs.mock(import("~/env"), () => ({
+  ...rs.requireActual<typeof import("~/env")>("~/env"),
+  isElectron: true,
+}));
 
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   useEnvironmentScope: () => true,
 }));
 
 rs.mock(import("~/localApi"), () => {
-  const actual = actualLocalApi;
+  const actual = rs.requireActual<typeof import("~/localApi")>("~/localApi");
   return {
     ...actual,
     ensureLocalApi: () => ({ ...actual.ensureLocalApi(), persistence: mocks as never }),
@@ -37,7 +40,9 @@ rs.mock(import("~/localApi"), () => {
 
 // The Electron desktop bridge; a browser has none.
 rs.mock(import("~/components/preview/previewBridge"), () => ({
-  ...actualComponentsPreviewPreviewBridge,
+  ...rs.requireActual<typeof import("~/components/preview/previewBridge")>(
+    "~/components/preview/previewBridge",
+  ),
   previewBridge: {
     createTab: mocks.createTab,
     closeTab: mocks.closeTab,
@@ -48,7 +53,9 @@ rs.mock(import("~/components/preview/previewBridge"), () => ({
 }));
 
 rs.mock(import("~/components/preview/usePreviewBridge"), () => ({
-  ...actualComponentsPreviewUsePreviewBridge,
+  ...rs.requireActual<typeof import("~/components/preview/usePreviewBridge")>(
+    "~/components/preview/usePreviewBridge",
+  ),
   usePreviewBridge: () => undefined,
 }));
 
@@ -59,15 +66,6 @@ import {
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
-import * as actualEnv from "~/env" with { rstest: "importActual" };
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualLocalApi from "~/localApi" with { rstest: "importActual" };
-import * as actualComponentsPreviewPreviewBridge from "~/components/preview/previewBridge" with {
-  rstest: "importActual",
-};
-import * as actualComponentsPreviewUsePreviewBridge from "~/components/preview/usePreviewBridge" with {
-  rstest: "importActual",
-};
 
 const threadRef = scopeThreadRef(
   EnvironmentId.make("host-webview-order"),

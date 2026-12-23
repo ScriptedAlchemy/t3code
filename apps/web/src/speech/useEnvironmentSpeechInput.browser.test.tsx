@@ -27,9 +27,7 @@ import {
   pendingCloudAudioChoice,
 } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
-import * as actualT3toolsClientRuntimeVoiceInput from "@t3tools/client-runtime/voice-input" with {
-  rstest: "importActual",
-};
+
 import { accessibleName } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
@@ -127,7 +125,9 @@ rs.mock("../hooks/useSettings", () => ({
 rs.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
 rs.mock("../components/ui/toast", () => ({ toastManager: { add: rs.fn() } }));
 rs.mock("@t3tools/client-runtime/voice-input", () => ({
-  ...actualT3toolsClientRuntimeVoiceInput,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/voice-input")>(
+    "@t3tools/client-runtime/voice-input",
+  ),
   getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
     Effect.sync(() => {
       mocks.statusRequests.push(prepared.environmentId);

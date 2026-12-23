@@ -21,12 +21,14 @@ const mocks = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/use-orchestration-command"), () => ({
-  ...actualStateUseOrchestrationCommand,
+  ...rs.requireActual<typeof import("../../state/use-orchestration-command")>(
+    "../../state/use-orchestration-command",
+  ),
   useOrchestrationCommand: (() => (value: unknown) => mocks.setModelSelection?.(value)) as never,
 }));
 
 rs.mock(import("../../state/threads"), () => {
-  const actual = actualStateThreads;
+  const actual = rs.requireActual<typeof import("../../state/threads")>("../../state/threads");
   return {
     ...actual,
     environmentThreadShells: {
@@ -40,10 +42,6 @@ import { render } from "../../../test/render";
 import { queuedRunEditDraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { useComposerSelection } from "./useComposerSelection";
-import * as actualStateUseOrchestrationCommand from "../../state/use-orchestration-command" with {
-  rstest: "importActual",
-};
-import * as actualStateThreads from "../../state/threads" with { rstest: "importActual" };
 
 // Kept alive so a shell set before the hook mounts is still there when it saves a pick.
 const shellAtom = Atom.family((_threadId: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));

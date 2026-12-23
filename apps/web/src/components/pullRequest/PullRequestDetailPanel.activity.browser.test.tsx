@@ -30,12 +30,14 @@ rs.mock(import("~/hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: (() => rs.fn()) as never,
 }));
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
 rs.mock(import("~/state/sourceControlActions"), () => ({
-  ...actualStateSourceControlActions,
+  ...rs.requireActual<typeof import("~/state/sourceControlActions")>(
+    "~/state/sourceControlActions",
+  ),
   usePreparePullRequestThreadAction: (() => ({
     isAllowed: true,
     run: rs.fn(),
@@ -43,7 +45,7 @@ rs.mock(import("~/state/sourceControlActions"), () => ({
   })) as never,
 }));
 rs.mock(import("~/state/usePullRequestStack"), () => ({
-  ...actualStateUsePullRequestStack,
+  ...rs.requireActual<typeof import("~/state/usePullRequestStack")>("~/state/usePullRequestStack"),
   usePullRequestStack: (() => ({
     data: null,
     isFresh: true,
@@ -53,12 +55,13 @@ rs.mock(import("~/state/usePullRequestStack"), () => ({
   })) as never,
 }));
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => harness.command) as never,
 }));
 rs.mock(import("~/state/pullRequests"), () => {
-  const actual = actualStatePullRequests;
-  const { AsyncResult: AR, Atom: At } = effectReactivity;
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
+  const { AsyncResult: AR, Atom: At } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const idle = At.make(AR.initial<never, never>(false));
   const allowed = At.make(true);
   const getDetailAtom = (number: number) => {
@@ -99,18 +102,7 @@ rs.mock(import("~/state/pullRequests"), () => {
 });
 
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualStateSourceControlActions from "~/state/sourceControlActions" with {
-  rstest: "importActual",
-};
-import * as actualStateUsePullRequestStack from "~/state/usePullRequestStack" with {
-  rstest: "importActual",
-};
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStatePullRequests from "~/state/pullRequests" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+
 import { accessibleName, asLocator } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 

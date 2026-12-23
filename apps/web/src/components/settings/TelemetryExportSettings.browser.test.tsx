@@ -21,11 +21,13 @@ const { state, updateSettings, checkOtlpEndpoint, checkOtlpEndpointCommand } = r
 }));
 
 rs.mock(import("@effect/atom-react"), () => ({
-  ...actualEffectAtomReact,
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: (() => true) as never,
 }));
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((command: unknown) =>
     command === "updateSettings"
       ? updateSettings
@@ -34,7 +36,7 @@ rs.mock(import("../../state/use-atom-command"), () => ({
         : rs.fn()) as never,
 }));
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -45,7 +47,7 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("./SettingsScopeContext"), () => ({
-  ...actualSettingsScopeContext,
+  ...rs.requireActual<typeof import("./SettingsScopeContext")>("./SettingsScopeContext"),
   useSettingsScope: (() => ({
     scope: { kind: "environment" },
     environment: {
@@ -56,20 +58,12 @@ rs.mock(import("./SettingsScopeContext"), () => ({
   })) as never,
 }));
 rs.mock(import("./useScopedSettings"), () => ({
-  ...actualUseScopedSettings,
+  ...rs.requireActual<typeof import("./useScopedSettings")>("./useScopedSettings"),
   useScopedSettings: ((select: (settings: typeof state) => unknown) => select(state)) as never,
 }));
 
 import { StatBlock } from "./DiagnosticsSettings";
-import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualSettingsScopeContext from "./SettingsScopeContext" with {
-  rstest: "importActual",
-};
-import * as actualUseScopedSettings from "./useScopedSettings" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
 
 it("names diagnostics stat details buttons in the selected language", async () => {

@@ -28,7 +28,6 @@ import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry
 import { useQueuedRunEdit } from "./useQueuedRunEdit";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 interface RunStatus {
   readonly id: RunId;
@@ -68,7 +67,7 @@ rs.mock("../../hooks/useSettings", () => ({
 const runsKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
 rs.mock("../../state/threads", () => {
-  const { Atom } = effectReactivity;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const key = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
   return {
     threadEnvironment: {

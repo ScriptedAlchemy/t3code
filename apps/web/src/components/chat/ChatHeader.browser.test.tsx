@@ -4,12 +4,14 @@ import { expect, it, rs } from "@rstest/core";
 const persisted = rs.hoisted(() => ({ title: "" }));
 const openMenu = rs.hoisted(() => rs.fn());
 rs.mock(import("../../state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   useEnvironmentScope: () => true,
   readEnvironmentScope: () => true,
 }));
 rs.mock(import("../../state/use-orchestration-command"), () => ({
-  ...actualStateUseOrchestrationCommand,
+  ...rs.requireActual<typeof import("../../state/use-orchestration-command")>(
+    "../../state/use-orchestration-command",
+  ),
   useOrchestrationCommand: (() =>
     async ({ input }: { input: { title: string } }) => {
       persisted.title = input.title;
@@ -22,10 +24,7 @@ rs.mock(import("~/hooks/useThreadActionMenu"), () => ({
 
 import { render } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
-import * as actualStateUseOrchestrationCommand from "../../state/use-orchestration-command" with {
-  rstest: "importActual",
-};
+
 import { pressKeys } from "../../../test/browserActions";
 
 function header(title: string) {

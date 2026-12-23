@@ -34,10 +34,13 @@ const preparedAgent = rs.hoisted((): AcpRegistrySearchAgent => ({
 
 // The Add dialog captures its options at import time, as it does after plugin bootstrap.
 rs.mock(import("./providerDriverMeta"), () => {
-  const actual = actualProviderDriverMeta;
-  const { ProviderDriverKind } = t3toolsContracts;
-  const { makeProviderClientRegistry } = t3toolsProviderCoreClient;
-  const Schema = effectSchema;
+  const actual = rs.requireActual<typeof import("./providerDriverMeta")>("./providerDriverMeta");
+  const { ProviderDriverKind } =
+    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
+  const { makeProviderClientRegistry } = rs.requireActual<
+    typeof import("@t3tools/provider-core/client")
+  >("@t3tools/provider-core/client");
+  const Schema = rs.requireActual<typeof import("effect/Schema")>("effect/Schema");
   return {
     ...actual,
     providerClients: makeProviderClientRegistry([
@@ -56,11 +59,13 @@ rs.mock(import("./providerDriverMeta"), () => {
 });
 
 rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
-  ...actualT3toolsClientRuntimeStateRuntime,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  ),
   squashAtomCommandFailure: () => new Error("The settings update failed."),
 }));
 rs.mock(import("../../hooks/useSettings"), () => ({
-  ...actualHooksUseSettings,
+  ...rs.requireActual<typeof import("../../hooks/useSettings")>("../../hooks/useSettings"),
   useEnvironmentSettings: settingsHooks.read as never,
   usePersistEnvironmentProviderInstanceMutation: settingsHooks.useMutation as never,
 }));
@@ -68,7 +73,7 @@ rs.mock(import("../../state/session"), () => {
   const hasScope = (environmentId: EnvironmentId, scope: string) =>
     environmentId === "remote-device" && scope === "providers:manage" && actions.canManageProviders;
   return {
-    ...actualStateSession,
+    ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
   };
@@ -84,7 +89,7 @@ rs.mock(import("../ui/toast"), () => {
   return { ...actual, toastManager: { ...actual.toastManager, add: actions.toast } };
 });
 rs.mock(import("./AcpRegistrySearchStep"), () => ({
-  ...actualAcpRegistrySearchStep,
+  ...rs.requireActual<typeof import("./AcpRegistrySearchStep")>("./AcpRegistrySearchStep"),
   AcpRegistrySearchStep: ((props: {
     onPrepared: (agent: AcpRegistrySearchAgent) => void;
     onManualConfiguration: () => void;
@@ -104,7 +109,9 @@ rs.mock(import("./AcpRegistrySearchStep"), () => ({
   )) as never,
 }));
 rs.mock(import("./ProviderWizardAuthenticationStep"), () => ({
-  ...actualProviderWizardAuthenticationStep,
+  ...rs.requireActual<typeof import("./ProviderWizardAuthenticationStep")>(
+    "./ProviderWizardAuthenticationStep",
+  ),
   ProviderWizardAuthenticationStep: (props: {
     environmentId: string;
     instanceId: string;
@@ -120,17 +127,7 @@ rs.mock(import("./ProviderWizardAuthenticationStep"), () => ({
 }));
 
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
-import * as actualProviderDriverMeta from "./providerDriverMeta" with { rstest: "importActual" };
-import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
-import * as t3toolsProviderCoreClient from "@t3tools/provider-core/client" with {
-  rstest: "importActual",
-};
-import * as effectSchema from "effect/Schema" with { rstest: "importActual" };
-import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
-  rstest: "importActual",
-};
-import * as actualHooksUseSettings from "../../hooks/useSettings" with { rstest: "importActual" };
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,
@@ -138,12 +135,7 @@ import {
   anchoredToastManager as actualAnchoredToastManager,
   stackedThreadToast as actualStackedThreadToast,
 } from "../ui/toast" with { rstest: "importActual" };
-import * as actualAcpRegistrySearchStep from "./AcpRegistrySearchStep" with {
-  rstest: "importActual",
-};
-import * as actualProviderWizardAuthenticationStep from "./ProviderWizardAuthenticationStep" with {
-  rstest: "importActual",
-};
+
 import { asLocator } from "../../../test/browserActions";
 
 const remoteEnvironmentId = EnvironmentId.make("remote-device");

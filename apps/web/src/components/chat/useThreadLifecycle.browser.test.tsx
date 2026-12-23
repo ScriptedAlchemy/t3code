@@ -12,45 +12,40 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   useEnvironmentScope: (() => true) as never,
   readEnvironmentScope: (() => true) as never,
 }));
 
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => (input: unknown) => state.switchRef(input)) as never,
 }));
 
 rs.mock(import("../../state/use-orchestration-command"), () => ({
-  ...actualStateUseOrchestrationCommand,
+  ...rs.requireActual<typeof import("../../state/use-orchestration-command")>(
+    "../../state/use-orchestration-command",
+  ),
   useOrchestrationCommand: (() => (input: unknown) => state.switchRef(input)) as never,
 }));
 
 rs.mock(import("../../hooks/useThreadActions"), () => ({
-  ...actualHooksUseThreadActions,
+  ...rs.requireActual<typeof import("../../hooks/useThreadActions")>(
+    "../../hooks/useThreadActions",
+  ),
   useThreadActions: (() => state.threadActions) as never,
   useMarkThreadVisited: (() => () => undefined) as never,
 }));
 
 rs.mock(import("../../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   useChildThreadInputs: (() => state.childThreadInputs) as never,
 }));
 
 import { render } from "../../../test/render";
 import { useThreadLifecycle } from "./useThreadLifecycle";
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStateUseOrchestrationCommand from "../../state/use-orchestration-command" with {
-  rstest: "importActual",
-};
-import * as actualHooksUseThreadActions from "../../hooks/useThreadActions" with {
-  rstest: "importActual",
-};
-import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
 
 const environmentId = EnvironmentId.make("environment:test");
 

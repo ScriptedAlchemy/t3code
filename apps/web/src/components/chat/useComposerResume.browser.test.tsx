@@ -8,7 +8,9 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/use-orchestration-command"), () => ({
-  ...actualStateUseOrchestrationCommand,
+  ...rs.requireActual<typeof import("../../state/use-orchestration-command")>(
+    "../../state/use-orchestration-command",
+  ),
   useOrchestrationCommand: (() => async (value: { readonly input: unknown }) => {
     state.startedTurn?.resolve(value.input);
     return AsyncResult.success(undefined);
@@ -18,9 +20,6 @@ rs.mock(import("../../state/use-orchestration-command"), () => ({
 import { render } from "../../../test/render";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { useComposerResume } from "./useComposerResume";
-import * as actualStateUseOrchestrationCommand from "../../state/use-orchestration-command" with {
-  rstest: "importActual",
-};
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

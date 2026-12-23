@@ -142,7 +142,7 @@ rs.mock("./diffs/DiffCommentAnnotation", () => ({
     ) : null,
 }));
 rs.mock(import("~/assets/assetUrls"), () => ({
-  ...actualAssetsAssetUrls,
+  ...rs.requireActual<typeof import("~/assets/assetUrls")>("~/assets/assetUrls"),
   useAssetUrlState: (
     environmentId: EnvironmentId | null,
     resource: AssetResource | null,
@@ -174,7 +174,7 @@ import DiffPanel from "./DiffPanel";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
-import * as actualAssetsAssetUrls from "~/assets/assetUrls" with { rstest: "importActual" };
+
 import { asLocator, typeKeys, pressKeys } from "../../test/browserActions";
 
 const cwd = "/project-worktree";

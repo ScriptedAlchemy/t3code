@@ -8,8 +8,7 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { TypographySection } from "./TypographySettings";
-import * as actualUseScopedSettings from "./useScopedSettings" with { rstest: "importActual" };
-import * as actualSettingsLayout from "./settingsLayout" with { rstest: "importActual" };
+
 import { pressKeys } from "../../../test/browserActions";
 import { page } from "@rstest/browser";
 
@@ -20,7 +19,7 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("./useScopedSettings"), () => ({
-  ...actualUseScopedSettings,
+  ...rs.requireActual<typeof import("./useScopedSettings")>("./useScopedSettings"),
   useScopedSettings: (() =>
     useSyncExternalStore(
       (listener) => {
@@ -41,7 +40,7 @@ rs.mock(import("./SettingsFontPreviews"), () => ({
   TerminalFontPreview: () => <div />,
 }));
 rs.mock(import("./settingsLayout"), () => ({
-  ...actualSettingsLayout,
+  ...rs.requireActual<typeof import("./settingsLayout")>("./settingsLayout"),
   useSettingsSearchTargetId: () => state.searchTargetId,
 }));
 

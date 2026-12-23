@@ -54,7 +54,9 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("@t3tools/client-runtime/state/session"), () => {
-  const actual = actualT3toolsClientRuntimeStateSession;
+  const actual = rs.requireActual<typeof import("@t3tools/client-runtime/state/session")>(
+    "@t3tools/client-runtime/state/session",
+  );
   return {
     ...actual,
     createEnvironmentSessionAtoms: ((runtime: never) => ({
@@ -64,25 +66,28 @@ rs.mock(import("@t3tools/client-runtime/state/session"), () => {
   };
 });
 rs.mock(import("../../cloud/publicConfig"), () => ({
-  ...actualCloudPublicConfig,
+  ...rs.requireActual<typeof import("../../cloud/publicConfig")>("../../cloud/publicConfig"),
   hasCloudPublicConfig: () => state.cloud,
 }));
 rs.mock(import("@clerk/react"), () => ({
-  ...actualClerkReact,
+  ...rs.requireActual<typeof import("@clerk/react")>("@clerk/react"),
   useAuth: (() => state.auth) as never,
 }));
 rs.mock(import("../clerk/clerkLoadFailure"), () => ({
-  ...actualClerkClerkLoadFailure,
+  ...rs.requireActual<typeof import("../clerk/clerkLoadFailure")>("../clerk/clerkLoadFailure"),
   useClerkLoadFailed: () => false,
 }));
 rs.mock(import("../clerk/useT3ConnectAuthPrompt"), () => ({
-  ...actualClerkUseT3ConnectAuthPrompt,
+  ...rs.requireActual<typeof import("../clerk/useT3ConnectAuthPrompt")>(
+    "../clerk/useT3ConnectAuthPrompt",
+  ),
   useT3ConnectAuthPrompt: (() => ({ openAuthPrompt: () => {} })) as never,
 }));
 rs.mock(import("../../cloud/cloudLinkState"), () => {
-  const { useAtomValue } = effectAtomReact;
+  const { useAtomValue } =
+    rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
-    ...actualCloudCloudLinkState,
+    ...rs.requireActual<typeof import("../../cloud/cloudLinkState")>("../../cloud/cloudLinkState"),
     useCloudLinkState: (() => ({
       data: useAtomValue(state.linkState as Atom.Atom<EnvironmentCloudLinkStateResult | null>),
       error: state.linkError,
@@ -92,18 +97,18 @@ rs.mock(import("../../cloud/cloudLinkState"), () => {
   };
 });
 rs.mock(import("../../onboarding/firstRun"), () => ({
-  ...actualOnboardingFirstRun,
+  ...rs.requireActual<typeof import("../../onboarding/firstRun")>("../../onboarding/firstRun"),
   completeOnboarding: state.completeOnboarding,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironments: (() => ({
     environments: [{ environmentId: "primary", label: "primary" }],
   })) as never,
   usePrimaryEnvironmentId: (() => "primary") as never,
 }));
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -116,26 +121,30 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/entities"), () => {
-  const { useAtomValue } = effectAtomReact;
+  const { useAtomValue } =
+    rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
-    ...actualStateEntities,
+    ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
     useProjects: (() => useAtomValue(state.projects as Atom.Atom<Project[]>)) as never,
     readProjects: (() => appAtomRegistry.get(state.projects as Atom.Atom<Project[]>)) as never,
     waitForProject: ((ref: unknown) => state.waitForProject(ref)) as never,
   };
 });
 rs.mock(import("../../state/projects"), () => ({
-  ...actualStateProjects,
+  ...rs.requireActual<typeof import("../../state/projects")>("../../state/projects"),
   projectEnvironment: { create: "createProject" } as never,
 }));
 rs.mock(import("../../state/agentSessions"), () => ({
-  ...actualStateAgentSessions,
+  ...rs.requireActual<typeof import("../../state/agentSessions")>("../../state/agentSessions"),
   agentSessionImport: "importThreads" as never,
 }));
 rs.mock(import("../../onboarding/useProjectScans"), () => {
-  const { useAtomValue } = effectAtomReact;
+  const { useAtomValue } =
+    rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
-    ...actualOnboardingUseProjectScans,
+    ...rs.requireActual<typeof import("../../onboarding/useProjectScans")>(
+      "../../onboarding/useProjectScans",
+    ),
     useProjectScans: (ids: readonly EnvironmentId[]) => {
       const candidates = useAtomValue(
         state.candidates as Atom.Atom<AgentSessionProjectCandidate[]>,
@@ -154,7 +163,7 @@ rs.mock(import("../../onboarding/useProjectScans"), () => {
   };
 });
 rs.mock(import("../../state/terminal"), () => {
-  const actual = actualStateTerminal;
+  const actual = rs.requireActual<typeof import("../../state/terminal")>("../../state/terminal");
   return {
     ...actual,
     terminalEnvironment: {
@@ -166,19 +175,24 @@ rs.mock(import("../../state/terminal"), () => {
   };
 });
 rs.mock(import("../../state/terminalSessions"), () => {
-  const { useAtomValue } = effectAtomReact;
+  const { useAtomValue } =
+    rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
-    ...actualStateTerminalSessions,
+    ...rs.requireActual<typeof import("../../state/terminalSessions")>(
+      "../../state/terminalSessions",
+    ),
     useThreadRunningTerminalIds: (() =>
       useAtomValue(state.runningTerminalIds as Atom.Atom<ReadonlyArray<string>>)) as never,
   };
 });
 rs.mock(import("../ThreadTerminalDrawer"), () => ({
-  ...actualThreadTerminalDrawer,
+  ...rs.requireActual<typeof import("../ThreadTerminalDrawer")>("../ThreadTerminalDrawer"),
   TerminalViewport: () => <div />,
 }));
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((
     command:
       | "createProject"
@@ -194,44 +208,6 @@ rs.mock(import("../../state/use-atom-command"), () => ({
 import { welcomeImportSelectionKey } from "../../onboarding/welcomeState";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { WelcomePage } from "./WelcomePage";
-import * as actualT3toolsClientRuntimeStateSession from "@t3tools/client-runtime/state/session" with {
-  rstest: "importActual",
-};
-import * as actualCloudPublicConfig from "../../cloud/publicConfig" with { rstest: "importActual" };
-import * as actualClerkReact from "@clerk/react" with { rstest: "importActual" };
-import * as actualClerkClerkLoadFailure from "../clerk/clerkLoadFailure" with {
-  rstest: "importActual",
-};
-import * as actualClerkUseT3ConnectAuthPrompt from "../clerk/useT3ConnectAuthPrompt" with {
-  rstest: "importActual",
-};
-import * as effectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
-import * as actualCloudCloudLinkState from "../../cloud/cloudLinkState" with {
-  rstest: "importActual",
-};
-import * as actualOnboardingFirstRun from "../../onboarding/firstRun" with {
-  rstest: "importActual",
-};
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
-import * as actualStateProjects from "../../state/projects" with { rstest: "importActual" };
-import * as actualStateAgentSessions from "../../state/agentSessions" with {
-  rstest: "importActual",
-};
-import * as actualOnboardingUseProjectScans from "../../onboarding/useProjectScans" with {
-  rstest: "importActual",
-};
-import * as actualStateTerminal from "../../state/terminal" with { rstest: "importActual" };
-import * as actualStateTerminalSessions from "../../state/terminalSessions" with {
-  rstest: "importActual",
-};
-import * as actualThreadTerminalDrawer from "../ThreadTerminalDrawer" with {
-  rstest: "importActual",
-};
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
 
 const primaryId = EnvironmentId.make("primary");
 const readyClaude: ServerProvider = {

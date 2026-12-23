@@ -8,10 +8,9 @@ import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
-import * as actualStateQuery from "~/state/query" with { rstest: "importActual" };
 
 rs.mock(import("~/state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("~/state/query")>("~/state/query"),
   useEnvironmentQuery: () => ({ data: null, error: null }) as never,
 }));
 const threadB: ScopedThreadRef = {

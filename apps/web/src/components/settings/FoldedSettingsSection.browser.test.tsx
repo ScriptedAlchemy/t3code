@@ -4,7 +4,6 @@ import { describe, expect, it, rs } from "@rstest/core";
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import * as actualSettingsLayout from "./settingsLayout" with { rstest: "importActual" };
 
 const state = rs.hoisted(() => ({
   searchTargetId: null as string | null,
@@ -12,7 +11,7 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("./settingsLayout"), () => ({
-  ...actualSettingsLayout,
+  ...rs.requireActual<typeof import("./settingsLayout")>("./settingsLayout"),
   useSettingsSearchTargetId: () =>
     useSyncExternalStore(
       (listener) => {

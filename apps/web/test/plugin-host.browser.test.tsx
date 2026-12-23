@@ -255,7 +255,7 @@ async function openHost(
   gates.filePane = undefined;
   gates.dialogPane = undefined;
   gates.sidePane = undefined;
-  const own = threadWithHistory("own", 1);
+  const own = threadWithHistory(`own-${foreignThreads + 1}`, 1);
   const foreign = withRequest(
     // T3 keeps a thread's details between tests, so each test has its own thread.
     {

@@ -7,8 +7,7 @@ import { page } from "@rstest/browser";
 import { act, render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { ProjectContentSearchDialog } from "./ProjectContentSearchDialog";
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualStateQueries from "~/state/queries" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
 import { pressKeys } from "../../../test/browserActions";
 
@@ -47,11 +46,11 @@ rs.mock("~/hooks/useTheme", () => ({
   useTheme: () => ({ theme: "t3-chat", resolvedTheme: "light", appearanceMode: "light" }),
 }));
 rs.mock("~/state/session", () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: () => true,
 }));
 rs.mock("~/state/queries", () => ({
-  ...actualStateQueries,
+  ...rs.requireActual<typeof import("~/state/queries")>("~/state/queries"),
   useProjectContentSearch: () => search,
 }));
 

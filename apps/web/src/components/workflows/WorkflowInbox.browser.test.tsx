@@ -12,14 +12,7 @@ import { page as browserPage } from "@rstest/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { WorkflowInbox } from "./WorkflowInbox";
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStatePeerLinks from "../../state/peerLinks" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualWorkflowRunFeed from "./WorkflowRunFeed" with { rstest: "importActual" };
+
 import { pressKeys } from "../../../test/browserActions";
 
 const environmentId = EnvironmentId.make("laptop");
@@ -71,7 +64,7 @@ const state = rs.hoisted(() => ({
 const canOperate = Atom.make(true);
 
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -87,7 +80,7 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: ((request: unknown) => {
     const answered = (data: unknown) => ({ data, error: null, isPending: false, refresh: rs.fn() });
     if (request === null) return answered(null);
@@ -113,7 +106,9 @@ rs.mock(import("../../state/query"), () => ({
   }) as never,
 }));
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => (value: { readonly input: unknown }) => {
     state.commands.push(value.input);
     if (state.fail === null) state.onAnswer?.();
@@ -152,17 +147,17 @@ rs.mock("./WorkflowThreadPane", () => ({
   useOpenThreadPage: () => rs.fn(),
 }));
 rs.mock(import("../../state/peerLinks"), () => ({
-  ...actualStatePeerLinks,
+  ...rs.requireActual<typeof import("../../state/peerLinks")>("../../state/peerLinks"),
   useLinkedEnvironments: (() => new Map()) as never,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: ((id: EnvironmentId | null) =>
     id === environmentId ? { environmentId, label: "Laptop" } : null) as never,
 }));
 // The run detail is the Runs view's own; here only where it shows and how it comes back matters.
 rs.mock(import("./WorkflowRunFeed"), () => ({
-  ...actualWorkflowRunFeed,
+  ...rs.requireActual<typeof import("./WorkflowRunFeed")>("./WorkflowRunFeed"),
   WorkflowRunFeed: (({
     node,
     onDecide,

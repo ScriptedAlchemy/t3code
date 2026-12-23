@@ -7,14 +7,14 @@ import { expect, it, rs } from "@rstest/core";
 import { act, render, stubGlobal } from "../../../test/render";
 
 rs.mock(import("~/state/device"), () => ({
-  ...actualStateDevice,
+  ...rs.requireActual<typeof import("~/state/device")>("~/state/device"),
   useDeviceHubAccess: () => access,
 }));
 rs.mock(import("./DevicePhoneViewport"), () => ({
   DevicePhoneViewport: () => <></>,
 }));
 import { DeviceStreamView } from "./DeviceStreamView";
-import * as actualStateDevice from "~/state/device" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
 import { page } from "@rstest/browser";
 

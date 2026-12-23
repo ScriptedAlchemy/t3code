@@ -14,14 +14,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
-import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
-import * as actualHooksUseSettings from "../hooks/useSettings" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../state/environments" with { rstest: "importActual" };
-import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
-import * as actualStateQueries from "../state/queries" with { rstest: "importActual" };
-import * as actualStateSession from "../state/session" with { rstest: "importActual" };
-import * as actualStateFilesystem from "../state/filesystem" with { rstest: "importActual" };
-import * as actualStateQuery from "../state/query" with { rstest: "importActual" };
+
 import { pressKeys } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
@@ -68,7 +61,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
 };
 
 rs.mock("@effect/atom-react", () => ({
-  ...actualEffectAtomReact,
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: (atom: unknown) =>
     atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
 }));
@@ -79,7 +72,7 @@ rs.mock("../hooks/useTheme", () => ({
 rs.mock("../hooks/useCustomThemes", () => ({ useCustomThemes: () => [] }));
 rs.mock("../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
 rs.mock("../hooks/useSettings", () => ({
-  ...actualHooksUseSettings,
+  ...rs.requireActual<typeof import("../hooks/useSettings")>("../hooks/useSettings"),
   useClientSettings: () => DEFAULT_CLIENT_SETTINGS,
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
@@ -117,7 +110,7 @@ rs.mock("../state/use-atom-query-runner", () => ({
     family === sourceControlEnvironment.repository ? scopes.lookupRepository : scopes.browse,
 }));
 rs.mock("../state/environments", () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../state/environments")>("../state/environments"),
   useEnvironments: () => ({
     environments: [
       {
@@ -151,7 +144,7 @@ rs.mock("../state/environments", () => ({
   useEnvironmentProviders: () => new Map(),
 }));
 rs.mock("../state/entities", () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   useProjects: () => scopes.projects,
   usePaletteThreadShells: () => [],
   readVisibleThreadShells: () => [],
@@ -162,7 +155,7 @@ rs.mock("../state/entities", () => ({
   waitForProject: scopes.waitForProject,
 }));
 rs.mock("../state/queries", () => ({
-  ...actualStateQueries,
+  ...rs.requireActual<typeof import("../state/queries")>("../state/queries"),
   useThreadSearch: (_environmentIds: unknown, query: string) => ({
     matches: [],
     query,
@@ -172,16 +165,16 @@ rs.mock("../state/queries", () => ({
   }),
 }));
 rs.mock("../state/session", () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../state/session")>("../state/session"),
   useEnvironmentScope: (_environmentId: unknown, scope: string) => scope !== scopes.denied,
   readEnvironmentScope: () => true,
 }));
 rs.mock("../state/filesystem", () => ({
-  ...actualStateFilesystem,
+  ...rs.requireActual<typeof import("../state/filesystem")>("../state/filesystem"),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
 rs.mock("../state/query", () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("../state/query")>("../state/query"),
   useEnvironmentQuery: (atom: unknown) => {
     const remoteBrowse = (partialPath: string) =>
       filesystemEnvironment.browse({

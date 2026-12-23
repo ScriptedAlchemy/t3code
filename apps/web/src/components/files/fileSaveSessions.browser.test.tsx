@@ -11,14 +11,16 @@ const { runAtomCommand, getUnsavedFile, sessionState } = rs.hoisted(() => ({
   sessionState: { atom: null as unknown },
 }));
 rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
-  ...actualT3toolsClientRuntimeStateRuntime,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  ),
   runAtomCommand: runAtomCommand as never,
 }));
 // The real session atom boots the connection runtime, whose endless discovery poll
 // would keep vi.runAllTimersAsync from ever draining once its timers are faked.
 rs.mock(import("~/state/session"), () => {
-  const actual = actualStateSession;
-  const reactivity = effectReactivity;
+  const actual = rs.requireActual<typeof import("~/state/session")>("~/state/session");
+  const reactivity = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const sessionAtom = reactivity.Atom.make(reactivity.AsyncResult.initial<AuthSessionState>());
   sessionState.atom = sessionAtom;
   return {
@@ -28,21 +30,13 @@ rs.mock(import("~/state/session"), () => {
   };
 });
 rs.mock(import("./projectFilesQueryState"), () => ({
-  ...actualProjectFilesQueryState,
+  ...rs.requireActual<typeof import("./projectFilesQueryState")>("./projectFilesQueryState"),
   confirmProjectFileQueryData: () => true,
   getUnsavedProjectFileQueryData: getUnsavedFile,
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
-import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
-  rstest: "importActual",
-};
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualProjectFilesQueryState from "./projectFilesQueryState" with {
-  rstest: "importActual",
-};
 
 const target = {
   environmentId: EnvironmentId.make("file-save-sessions-browser"),

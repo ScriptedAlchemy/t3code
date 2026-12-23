@@ -10,7 +10,6 @@ import { isMacPlatform } from "../../lib/utils";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 const HERE = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("here"));
 const panel = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, HERE);
@@ -23,7 +22,8 @@ const state = rs.hoisted(() => ({
   connected: [] as Array<string>,
 }));
 rs.mock(import("../../state/threads"), () => {
-  const { Atom: EffectAtom } = effectReactivity;
+  const { Atom: EffectAtom } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const byEnvironment = new Map<string, Atom.Atom<unknown>>();
   return {
     environmentThreadShells: {

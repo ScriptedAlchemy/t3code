@@ -11,16 +11,14 @@ import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { makeThreadFixture } from "../../test-fixtures";
 import { ChatComposer, type ChatComposerHandle, type ChatComposerProps } from "./ChatComposer";
 import { useComposerSelection } from "./useComposerSelection";
-import * as actualStatePrimaryEnvironment from "../../state/primaryEnvironment" with {
-  rstest: "importActual",
-};
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
+
 import { pressKeys } from "../../../test/browserActions";
 
 rs.mock(import("../../state/primaryEnvironment"), () => {
-  const actual = actualStatePrimaryEnvironment;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../../state/primaryEnvironment")>(
+    "../../state/primaryEnvironment",
+  );
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     ...actual,
     primaryEnvironmentIdAtom: Atom.make(null),
@@ -31,8 +29,8 @@ rs.mock(import("../../state/primaryEnvironment"), () => {
 
 // Model chips resolve against the environment's server config.
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const noConfig = Atom.make(null);
   const testConfig = Atom.make({
     availableEditors: [],

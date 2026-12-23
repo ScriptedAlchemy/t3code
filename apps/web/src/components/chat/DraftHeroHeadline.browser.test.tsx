@@ -19,22 +19,20 @@ import {
   installFakeEnvironment,
 } from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
-import * as actualPackagesClientRuntimeSrcConnectionDriver from "../../../../../packages/client-runtime/src/connection/driver.ts" with {
-  rstest: "importActual",
-};
-import * as testFakeEnvironment from "../../../test/fakeEnvironment" with {
-  rstest: "importActual",
-};
-import * as effectLayer from "effect/Layer" with { rstest: "importActual" };
+
 import { accessibleName, pressKeys, requiredElement } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 // The socket is the only fake layer.
 rs.mock("../../../../../packages/client-runtime/src/connection/driver.ts", () => {
   const [actual, { fakeDriver }, Layer] = [
-    actualPackagesClientRuntimeSrcConnectionDriver,
-    testFakeEnvironment,
-    effectLayer,
+    rs.requireActual<
+      typeof import("../../../../../packages/client-runtime/src/connection/driver.ts")
+    >("../../../../../packages/client-runtime/src/connection/driver.ts"),
+    rs.requireActual<typeof import("../../../test/fakeEnvironment")>(
+      "../../../test/fakeEnvironment",
+    ),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
   ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });

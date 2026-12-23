@@ -190,7 +190,7 @@ it("shows current summaries with their sources, hides outdated text, and opts th
 
   await page.getByRole("button", { name: "Show sources" }).first().click();
   await expect.element(page.getByText("Please sign every release bundle.")).toBeVisible();
-  await expect.element(page.getByText("Source deleted.")).toBeVisible();
+  await expect.element(page.getByText("Source deleted.", { exact: true })).toBeVisible();
   await expect.element(page.getByText("#3 · Tool")).toBeVisible();
   await expect.element(page.getByText("Release signature verified.")).toBeVisible();
   await expect.element(page.getByText(/The user wants releases signed\./)).not.toBeAttached();

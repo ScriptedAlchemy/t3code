@@ -19,7 +19,7 @@ const known = rs.hoisted(
 );
 const state = rs.hoisted(() => ({ restoredPreview: null as unknown, activity: null as unknown }));
 rs.mock(import("~/state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("~/state/query")>("~/state/query"),
   // The host has not answered the preview read yet.
   useEnvironmentQuery: ((atom: unknown) => ({
     data:
@@ -37,7 +37,7 @@ rs.mock(import("~/state/query"), () => ({
   })) as never,
 }));
 rs.mock(import("~/state/pullRequests"), () => {
-  const actual = actualStatePullRequests;
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
   return {
     ...actual,
     useSharedPullRequestSummary: (() => known) as never,
@@ -50,8 +50,7 @@ rs.mock(import("~/state/pullRequests"), () => {
 
 import { render } from "../../../test/render";
 import { PullRequestLinkPreview } from "./PullRequestLinkPreview";
-import * as actualStateQuery from "~/state/query" with { rstest: "importActual" };
-import * as actualStatePullRequests from "~/state/pullRequests" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
 
 function setup(next: Partial<typeof state> = {}) {

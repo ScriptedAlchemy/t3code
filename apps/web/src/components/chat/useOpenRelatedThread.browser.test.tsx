@@ -8,9 +8,6 @@ import { makeThreadFixture } from "../../test-fixtures";
 import { childInputNowItem } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 import { useOpenRelatedThread } from "./useOpenRelatedThread";
-import * as t3toolsContractsSettings from "@t3tools/contracts/settings" with {
-  rstest: "importActual",
-};
 
 const state = rs.hoisted(() => ({
   shells: new Map<string, EnvironmentThreadShell>(),
@@ -21,7 +18,9 @@ const state = rs.hoisted(() => ({
 // The banner under test shows no background work, and the real details pull in theme state.
 rs.mock("./BackgroundWorkDetails", () => ({ BackgroundWorkDetails: () => null }));
 rs.mock("../../hooks/useSettings", () => {
-  const { DEFAULT_CLIENT_SETTINGS } = t3toolsContractsSettings;
+  const { DEFAULT_CLIENT_SETTINGS } = rs.requireActual<
+    typeof import("@t3tools/contracts/settings")
+  >("@t3tools/contracts/settings");
   return { getClientSettings: () => DEFAULT_CLIENT_SETTINGS };
 });
 rs.mock("../../rpc/atomRegistry", () => ({

@@ -8,7 +8,7 @@ const mocks = rs.hoisted(() => ({
 }));
 
 rs.mock(import("~/state/server"), () => {
-  const { Atom } = effectReactivity;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     primaryServerKeybindingsAtom: Atom.make([
       {
@@ -45,7 +45,7 @@ import "~/index.css";
 import { render } from "../../test/render";
 import type { EnvironmentOption } from "./BranchToolbar.logic";
 import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
 import { asLocator, pressKeys } from "../../test/browserActions";
 

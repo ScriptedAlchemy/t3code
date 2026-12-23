@@ -58,7 +58,7 @@ const STUB_BROWSER_DEFAULTS = {
 
 // The desktop bridge only exists inside Electron; the view reads it once at import.
 rs.mock(import("./previewBridge"), () => ({
-  ...actualPreviewBridge,
+  ...rs.requireActual<typeof import("./previewBridge")>("./previewBridge"),
   previewBridge: {
     navigate: mocks.navigate,
     pickElement: mocks.pickElement,
@@ -89,22 +89,22 @@ rs.mock(import("./previewBridge"), () => ({
   } as never,
 }));
 rs.mock(import("~/browserHistoryStore"), () => ({
-  ...actualBrowserHistoryStore,
+  ...rs.requireActual<typeof import("~/browserHistoryStore")>("~/browserHistoryStore"),
   recordVisitForThread: mocks.recordVisitForThread,
 }));
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readPreparedConnection: mocks.readPreparedConnection as never,
   readEnvironmentScope: mocks.readEnvironmentScope,
   useEnvironmentScope: mocks.readEnvironmentScope,
 }));
 rs.mock(import("~/browser/browserDefaults"), () => ({
-  ...actualBrowserBrowserDefaults,
+  ...rs.requireActual<typeof import("~/browser/browserDefaults")>("~/browser/browserDefaults"),
   useBrowserDefaults: () => STUB_BROWSER_DEFAULTS,
   getBrowserDefaults: () => STUB_BROWSER_DEFAULTS,
 }));
 rs.mock(import("~/previewStateStore"), () => ({
-  ...actualPreviewStateStore,
+  ...rs.requireActual<typeof import("~/previewStateStore")>("~/previewStateStore"),
   rememberPreviewUrl: mocks.rememberPreviewUrl,
   useThreadPreviewState: (() => ({
     activeTabId: "tab-1",
@@ -155,29 +155,31 @@ rs.mock(import("~/previewStateStore"), () => ({
   })) as never,
 }));
 rs.mock(import("~/state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useEnvironment: (() => ({ label: "WSL" })) as never,
   useEnvironmentHttpBaseUrl: () => "http://172.25.85.75:3773",
   usePrimaryEnvironmentId: () => null,
 }));
 rs.mock(import("~/browser/browserRecording"), () => ({
-  ...actualBrowserBrowserRecording,
+  ...rs.requireActual<typeof import("~/browser/browserRecording")>("~/browser/browserRecording"),
   findActiveBrowserRecordingRuntimeTabId: () => mocks.recordingRuntimeTabId,
   useActiveBrowserRecordingTabIds: () => mocks.recordingTabIds,
   stopBrowserRecording: mocks.stopBrowserRecording,
 }));
 rs.mock(import("./useDiscoveredLocalServers"), () => ({
-  ...actualUseDiscoveredLocalServers,
+  ...rs.requireActual<typeof import("./useDiscoveredLocalServers")>("./useDiscoveredLocalServers"),
   useDiscoveredLocalServers: () => mocks.servers,
 }));
 rs.mock(import("./usePreviewSession"), () => ({
-  ...actualUsePreviewSession,
+  ...rs.requireActual<typeof import("./usePreviewSession")>("./usePreviewSession"),
   usePreviewSession: () => {},
 }));
 
 // Capture toasts belong to the capture's thread and only render while it is open.
 rs.mock(import("~/hooks/useThreadRouteTarget"), () => ({
-  ...actualHooksUseThreadRouteTarget,
+  ...rs.requireActual<typeof import("~/hooks/useThreadRouteTarget")>(
+    "~/hooks/useThreadRouteTarget",
+  ),
   useThreadRouteTarget: () => ({
     kind: "server" as const,
     threadRef: { environmentId: "environment-1", threadId: "thread-1" } as never,
@@ -185,14 +187,16 @@ rs.mock(import("~/hooks/useThreadRouteTarget"), () => ({
 }));
 
 rs.mock(import("~/browser/previewRuntime"), () => ({
-  ...actualBrowserPreviewRuntime,
+  ...rs.requireActual<typeof import("~/browser/previewRuntime")>("~/browser/previewRuntime"),
   useRendersServerTabNatively: () => mocks.nativeServerTab,
 }));
 
 rs.mock(import("~/browser/browserViewportActions"), { spy: true });
 // The real surface opens a preview stream to the server; only its box matters here.
 rs.mock(import("~/browser/ServerBrowserSurface"), () => ({
-  ...actualBrowserServerBrowserSurface,
+  ...rs.requireActual<typeof import("~/browser/ServerBrowserSurface")>(
+    "~/browser/ServerBrowserSurface",
+  ),
   ServerBrowserSurface: ((props: { className?: string }) => (
     <div data-testid="server-browser-surface" className={props.className} />
   )) as never,
@@ -207,30 +211,7 @@ import { PreviewView } from "./PreviewView";
 import { ToastProvider } from "~/components/ui/toast";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
-import * as actualPreviewBridge from "./previewBridge" with { rstest: "importActual" };
-import * as actualBrowserHistoryStore from "~/browserHistoryStore" with { rstest: "importActual" };
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualBrowserBrowserDefaults from "~/browser/browserDefaults" with {
-  rstest: "importActual",
-};
-import * as actualPreviewStateStore from "~/previewStateStore" with { rstest: "importActual" };
-import * as actualStateEnvironments from "~/state/environments" with { rstest: "importActual" };
-import * as actualBrowserBrowserRecording from "~/browser/browserRecording" with {
-  rstest: "importActual",
-};
-import * as actualUseDiscoveredLocalServers from "./useDiscoveredLocalServers" with {
-  rstest: "importActual",
-};
-import * as actualUsePreviewSession from "./usePreviewSession" with { rstest: "importActual" };
-import * as actualHooksUseThreadRouteTarget from "~/hooks/useThreadRouteTarget" with {
-  rstest: "importActual",
-};
-import * as actualBrowserPreviewRuntime from "~/browser/previewRuntime" with {
-  rstest: "importActual",
-};
-import * as actualBrowserServerBrowserSurface from "~/browser/ServerBrowserSurface" with {
-  rstest: "importActual",
-};
+
 import { pressKeys } from "../../../test/browserActions";
 
 const TEST_THREAD_REF = {

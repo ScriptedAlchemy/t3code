@@ -20,7 +20,7 @@ import { createRuntimeRequestFocusPort } from "../plugins/workspaceFocusPort";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
 rs.mock(import("../ChatMarkdown"), () => ({
-  ...actualChatMarkdown,
+  ...rs.requireActual<typeof import("../ChatMarkdown")>("../ChatMarkdown"),
   default: (({ text }: { text: string }) => <p>{text}</p>) as never,
 }));
 
@@ -34,7 +34,7 @@ import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
-import * as actualChatMarkdown from "../ChatMarkdown" with { rstest: "importActual" };
+
 import { asLocator, pressKeys, accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 

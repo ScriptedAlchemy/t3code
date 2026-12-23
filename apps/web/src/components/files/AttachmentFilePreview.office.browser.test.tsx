@@ -8,7 +8,7 @@ const { refresh, assetUrlState } = rs.hoisted(() => ({
 }));
 
 rs.mock(import("~/assets/assetUrls"), () => ({
-  ...actualAssetsAssetUrls,
+  ...rs.requireActual<typeof import("~/assets/assetUrls")>("~/assets/assetUrls"),
   useAssetUrlRefresh: () => refresh,
   useAssetUrlState: assetUrlState,
 }));
@@ -24,8 +24,8 @@ rs.mock(import("./ReadOnlySourcePreview"), () => ({
 // 10-17 s per test on loaded CI runners. These tests cover fetching, preparation and remounts, so
 // the stand-in shows the prepared body's text instead of laying it out.
 rs.mock(import("./office/WordDocument"), () => {
-  const { use } = react2;
-  const { default: Zip } = jszip2;
+  const { use } = rs.requireActual<typeof import("react")>("react");
+  const Zip = rs.requireActual<typeof import("jszip")>("jszip");
   const texts = new WeakMap<ArrayBuffer, Promise<string>>();
   const read = (bytes: ArrayBuffer) =>
     Zip.loadAsync(bytes)
@@ -42,12 +42,8 @@ rs.mock(import("./office/WordDocument"), () => {
 
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { type OfficeWorkerResult } from "./officePreviewProtocol";
-import spreadsheetWorkerUrl from "./office/spreadsheet.worker.ts?worker&url";
 import { WORD_LIMITS } from "./officeArchive";
 import { previewFailureText } from "./previewFailureMessages";
-import * as actualAssetsAssetUrls from "~/assets/assetUrls" with { rstest: "importActual" };
-import * as react2 from "react" with { rstest: "importActual" };
-import * as jszip2 from "jszip" with { rstest: "importActual" };
 
 it.each([false])(
   "rejects excessive archive entries before JSZip (directories: %s)",
@@ -389,7 +385,7 @@ it("keeps spreadsheet dates on their calendar day west of UTC", async () => {
     '<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>46023</v></c></row></sheetData></worksheet>',
   );
   const bytes = await archive.generateAsync({ type: "arraybuffer" });
-  const workerModule = new URL(spreadsheetWorkerUrl, location.href).href;
+  const workerModule = new URL("/test/browser-workers/spreadsheet.js", location.href).href;
   // Give the worker a west-of-UTC default while preserving explicit format options.
   const bootstrap = URL.createObjectURL(
     new Blob(
@@ -397,7 +393,7 @@ it("keeps spreadsheet dates on their calendar day west of UTC", async () => {
         `
     const NativeURL = URL;
     globalThis.URL = class extends NativeURL {
-      constructor(input, base) { super(input, base?.startsWith("blob:") ? ${JSON.stringify(location.href)} : base); }
+      constructor(input, base) { super(input, String(base).startsWith("blob:") ? ${JSON.stringify(location.href)} : base); }
     };
     const format = Date.prototype.toLocaleDateString;
     Date.prototype.toLocaleDateString = function(locale, options) {

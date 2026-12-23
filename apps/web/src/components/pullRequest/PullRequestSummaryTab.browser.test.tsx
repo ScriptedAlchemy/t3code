@@ -16,24 +16,24 @@ const state = rs.hoisted(() => ({
 rs.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
 
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => state.update) as never,
 }));
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
 rs.mock(import("~/hooks/useSettings"), () => ({
-  ...actualHooksUseSettings,
+  ...rs.requireActual<typeof import("~/hooks/useSettings")>("~/hooks/useSettings"),
   useClientSettings: ((select?: (settings: ClientSettings) => unknown) => {
     const settings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: state.timestampFormat };
     return select ? select(settings) : settings;
   }) as never,
 }));
 rs.mock(import("~/state/pullRequests"), () => {
-  const actual = actualStatePullRequests;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const allowed = Atom.make(true);
   const denied = Atom.make(false);
   return {
@@ -59,13 +59,7 @@ function setup() {
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualHooksUseSettings from "~/hooks/useSettings" with { rstest: "importActual" };
-import * as actualStatePullRequests from "~/state/pullRequests" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+
 import { asLocator, typeKeys } from "../../../test/browserActions";
 
 const detail: PullRequestDetailView = {

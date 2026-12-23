@@ -1,3 +1,4 @@
+import { page } from "@rstest/browser";
 import { RegistryContext } from "@effect/atom-react";
 import {
   AuthStandardClientScopes,
@@ -12,13 +13,7 @@ import "~/index.css";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { render } from "../../../test/render";
 import { AuthorizedClientsHeaderAction, PairingClientsList } from "./AuthorizedClientsSettings";
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+
 import { pressKeys } from "../../../test/browserActions";
 
 const localId = EnvironmentId.make("local");
@@ -31,11 +26,14 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   usePrimaryEnvironmentId: (() => state.primaryEnvironmentId) as never,
 }));
 rs.mock(import("../../state/server"), () => {
-  const [actual, { Atom }] = [actualStateServer, effectReactivity];
+  const [actual, { Atom }] = [
+    rs.requireActual<typeof import("../../state/server")>("../../state/server"),
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity"),
+  ];
   const policiesAtom = Atom.make<ReadonlyMap<string, ManagedPolicySummary>>(new Map());
   state.policiesAtom = policiesAtom;
   return {
@@ -52,11 +50,13 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => state.createPairingCredential) as never,
 }));
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: (() => true) as never,
 }));
 
@@ -116,7 +116,7 @@ describe("AuthorizedClientsHeaderAction", () => {
       </RegistryContext.Provider>,
     );
     await screen.getByRole("button", { name: "Create link" }).click();
-    const label = screen.getByPlaceholder("e.g. Living room iPad");
+    const label = page.getByPlaceholder("e.g. Living room iPad");
     await expect.element(label).toBeFocused();
     await pressKeys("iPad{Enter}");
 

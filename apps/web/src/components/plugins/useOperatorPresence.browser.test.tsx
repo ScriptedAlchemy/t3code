@@ -10,7 +10,7 @@ import { COMPOSER_TYPING_IDLE_MS } from "../chat/composerTypingGuard";
 import { OPERATOR_ACTIVITY_IDLE_MS } from "./operatorActivity";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
 import { within } from "@testing-library/dom";
-import { pressKeys, accessibleName } from "../../../test/browserActions";
+import { pressKeys } from "../../../test/browserActions";
 
 const environment = EnvironmentId.make("presence-environment");
 const project = ProjectId.make("presence-project");
@@ -66,7 +66,7 @@ it("starts a fresh presence observation on a generation or thread change", async
     </>
   );
   await using screen = await render(ui(first, "original"));
-  await screen.getByRole("textbox", { name: "first" }).click();
+  await screen.getByRole("textbox", { name: "first", exact: true }).click();
   const indicator = screen.getByLabel("presence", { exact: true });
   await expect.element(indicator).toContainText("focused");
 
@@ -114,7 +114,7 @@ it("reports recent trusted input only to the visible owning column", async () =>
     </>
   );
   await using screen = await render(ui(false));
-  const editor = screen.getByRole("textbox", { name: "first" });
+  const editor = screen.getByRole("textbox", { name: "first", exact: true });
   const firstPresence = screen.getByLabel("first presence", { exact: true });
   await editor.click();
   await expect.element(firstPresence).toContainText("focused");
@@ -124,7 +124,7 @@ it("reports recent trusted input only to the visible owning column", async () =>
   await editor.click();
   await act(() =>
     within(screen.container)
-      .getByRole("textbox", { name: accessibleName("first", false) })
+      .getByRole("textbox", { name: "first" })
       .dispatchEvent(new InputEvent("input", { bubbles: true })),
   );
   expect(within(screen.container).getByLabelText("first presence").textContent).toBe("focused");
@@ -158,7 +158,7 @@ it("reports recent trusted input only to the visible owning column", async () =>
   await act(() =>
     (
       within(screen.container).getByRole("textbox", {
-        name: accessibleName("second", false),
+        name: "second",
       }) as HTMLElement
     ).focus(),
   );
@@ -181,12 +181,12 @@ it("expires completed actions and withdraws retained signals on project, environ
     </>
   );
   await using screen = await render(ui(first, project, "ready"));
-  const editor = screen.getByRole("textbox", { name: "first" });
+  const editor = screen.getByRole("textbox", { name: "first", exact: true });
   const presence = screen.getByLabel("presence", { exact: true });
   await editor.click();
   await expect.element(presence).toContainText("focused");
   const column = within(screen.container)
-    .getByRole("textbox", { name: accessibleName("first", false) })
+    .getByRole("textbox", { name: "first" })
     .closest("[data-chat-column]")!;
   const report = (kind: "sent" | "approved") =>
     act(() => column.dispatchEvent(new CustomEvent("t3:operator-action", { detail: { kind } })));
@@ -258,7 +258,7 @@ it("moves observation to the document that now owns the workspace", async () => 
     </>
   );
   await using screen = await render(ui(window));
-  await screen.getByRole("textbox", { name: "first" }).click();
+  await screen.getByRole("textbox", { name: "first", exact: true }).click();
   const indicator = screen.getByLabel("presence", { exact: true });
   await expect.element(indicator).toContainText("focused");
   const retained = paint.mock.lastCall![0];
@@ -270,6 +270,6 @@ it("moves observation to the document that now owns the workspace", async () => 
   );
   await expect.element(indicator).toContainText("focused");
   expect(retained.read()).toBeUndefined();
-  await screen.getByRole("textbox", { name: "first" }).click();
+  await screen.getByRole("textbox", { name: "first", exact: true }).click();
   await expect.element(indicator).toContainText("inactive");
 });

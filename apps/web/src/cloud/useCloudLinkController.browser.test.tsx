@@ -33,7 +33,7 @@ const testState = rs.hoisted(() => ({
 }));
 
 rs.mock(import("@effect/atom-react"), () => ({
-  ...actualEffectAtomReact,
+  ...rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react"),
   useAtomValue: (() => ({
     environments: new Map(
       testState.relayProviderKind === null
@@ -48,7 +48,7 @@ rs.mock(import("@effect/atom-react"), () => ({
   })) as never,
 }));
 rs.mock(import("@clerk/react"), () => ({
-  ...actualClerkReact,
+  ...rs.requireActual<typeof import("@clerk/react")>("@clerk/react"),
   useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
 }));
 rs.mock(import("../components/ui/toast"), () => {
@@ -62,7 +62,7 @@ rs.mock(import("../components/ui/toast"), () => {
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } as never };
 });
 rs.mock(import("../state/relay"), () => {
-  const actual = actualStateRelay;
+  const actual = rs.requireActual<typeof import("../state/relay")>("../state/relay");
   return {
     ...actual,
     relayEnvironmentDiscovery: {
@@ -72,22 +72,22 @@ rs.mock(import("../state/relay"), () => {
   };
 });
 rs.mock(import("../state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../state/session")>("../state/session"),
   readEnvironmentScope: (_environmentId, scope) => testState.scopes.has(scope),
   readEnvironmentCanConfigureRelay: () => testState.scopes.has(AuthRelayConfigureScope),
 }));
 rs.mock(import("../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../state/use-atom-command")>("../state/use-atom-command"),
   useAtomCommand: ((command: unknown) => command) as never,
 }));
 rs.mock(import("./linkEnvironmentAtoms"), () => ({
-  ...actualLinkEnvironmentAtoms,
+  ...rs.requireActual<typeof import("./linkEnvironmentAtoms")>("./linkEnvironmentAtoms"),
   linkEnvironment: testState.link as never,
   unlinkEnvironment: testState.unlink as never,
   updateEnvironmentPreferences: testState.preferences as never,
 }));
 rs.mock(import("./cloudLinkState"), () => ({
-  ...actualCloudLinkState,
+  ...rs.requireActual<typeof import("./cloudLinkState")>("./cloudLinkState"),
   readCachedCloudLinkState: () => testState.snapshot,
   useCloudLinkState: ((environmentId: EnvironmentId | null) => ({
     target: environmentId === null ? null : { environmentId },
@@ -98,14 +98,13 @@ rs.mock(import("./cloudLinkState"), () => ({
   })) as never,
 }));
 rs.mock(import("./publicConfig"), () => ({
-  ...actualPublicConfig,
+  ...rs.requireActual<typeof import("./publicConfig")>("./publicConfig"),
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
 import { CloudEnvironmentLinkError } from "./linkEnvironment";
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
-import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
-import * as actualClerkReact from "@clerk/react" with { rstest: "importActual" };
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,
@@ -113,16 +112,6 @@ import {
   anchoredToastManager as actualAnchoredToastManager,
   stackedThreadToast as actualStackedThreadToast,
 } from "../components/ui/toast" with { rstest: "importActual" };
-import * as actualStateRelay from "../state/relay" with { rstest: "importActual" };
-import * as actualStateSession from "../state/session" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualLinkEnvironmentAtoms from "./linkEnvironmentAtoms" with {
-  rstest: "importActual",
-};
-import * as actualCloudLinkState from "./cloudLinkState" with { rstest: "importActual" };
-import * as actualPublicConfig from "./publicConfig" with { rstest: "importActual" };
 
 const target = { environmentId: EnvironmentId.make("service") };
 const linkedState: EnvironmentCloudLinkStateResult = {

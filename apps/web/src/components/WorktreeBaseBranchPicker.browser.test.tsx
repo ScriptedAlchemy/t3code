@@ -12,7 +12,7 @@ const statusAtom = Atom.make<AsyncResult.AsyncResult<unknown, never>>(
 ).pipe(Atom.keepAlive);
 
 rs.mock("../state/vcs", () => {
-  const actual = actualStateVcs;
+  const actual = rs.requireActual<typeof import("../state/vcs")>("../state/vcs");
   return {
     ...actual,
     vcsEnvironment: { ...actual.vcsEnvironment, status: () => statusAtom },
@@ -29,7 +29,7 @@ const REFS: VcsRef[] = ["develop", "main", "origin/main", "origin/feature/main-n
 
 // Like the real hook, a pending query keeps showing the last answered query's refs.
 rs.mock(import("../state/queries"), () => ({
-  ...actualStateQueries,
+  ...rs.requireActual<typeof import("../state/queries")>("../state/queries"),
   usePaginatedBranches: (target) => {
     const query = target.query ?? "";
     const resolved = mocks.resolvedQueries.has(query);
@@ -62,8 +62,7 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { WorktreeBaseBranchPicker } from "./WorktreeBaseBranchPicker";
-import * as actualStateVcs from "../state/vcs" with { rstest: "importActual" };
-import * as actualStateQueries from "../state/queries" with { rstest: "importActual" };
+
 import { typeKeys, pressKeys } from "../../test/browserActions";
 
 function setup() {

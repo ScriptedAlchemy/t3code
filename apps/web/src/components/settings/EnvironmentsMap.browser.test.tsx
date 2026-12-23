@@ -14,12 +14,11 @@ import {
   fleetEnvironmentNodeId,
   fleetStacks,
 } from "./environmentsMap.logic";
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
 
 rs.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 // One linked machine on the map, so a search can reach a node that is not this browser.
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironments: () => ({
     isReady: true,
     networkStatus: "online" as const,

@@ -10,23 +10,22 @@ import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render } from "../../test/render";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
-import * as actualLocalApi from "../localApi" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateThreads from "../state/threads" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
-import { pressKeys, accessibleName, requiredElement } from "../../test/browserActions";
+import { pressKeys, requiredElement } from "../../test/browserActions";
 
 const navigateHistory = rs.hoisted(() => rs.fn());
 const showContextMenu = rs.hoisted(() => rs.fn());
 rs.mock("../navigationHistory", () => ({ canNavigateHistory: () => true, navigateHistory }));
 rs.mock(import("../localApi"), () => ({
-  ...actualLocalApi,
+  ...rs.requireActual<typeof import("../localApi")>("../localApi"),
   readLocalApi: () => ({ contextMenu: { show: showContextMenu } }) as never,
 }));
 
 const SIDE_CHAT_TITLE = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة (v2)";
 rs.mock(import("../state/threads"), () => {
-  const { Atom: EffectAtom } = effectReactivity;
+  const { Atom: EffectAtom } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const sideChatShellAtom = EffectAtom.make(() => ({
     title: SIDE_CHAT_TITLE,
     lineage: { sideChat: true },
@@ -34,7 +33,7 @@ rs.mock(import("../state/threads"), () => {
   }));
   const emptyShellAtom = EffectAtom.make(null);
   return {
-    ...actualStateThreads,
+    ...rs.requireActual<typeof import("../state/threads")>("../state/threads"),
     environmentThreadShells: {
       quietThreadShellAtom: (ref: { readonly threadId: string }) =>
         ref.threadId === "side-chat-1" ? sideChatShellAtom : emptyShellAtom,
@@ -233,7 +232,7 @@ describe("preview file tab context menu", () => {
     showContextMenu.mockResolvedValueOnce("keep-open");
     await act(async () => {
       within(screen.container)
-        .getByRole("button", { name: accessibleName("preview.ts", false) })
+        .getByRole("button", { name: "preview.ts" })
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
     await rs.waitFor(() => {
@@ -245,7 +244,7 @@ describe("preview file tab context menu", () => {
     showContextMenu.mockResolvedValueOnce(null);
     await act(async () => {
       within(screen.container)
-        .getByRole("button", { name: accessibleName("kept.ts", false) })
+        .getByRole("button", { name: "kept.ts" })
         .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     });
     await rs.waitFor(() => {
@@ -265,9 +264,7 @@ describe("side chat tab", () => {
     };
     await using screen = await render(panel(sideChat, [sideChat, DIFF_SURFACE]));
     await screen.getByText(SIDE_CHAT_TITLE, { exact: true }).hover();
-    await rs.waitFor(() => {
-      expect(page.getByText(SIDE_CHAT_TITLE, { exact: true }).all()).toHaveLength(2);
-    });
+    await expect.element(page.getByText(SIDE_CHAT_TITLE, { exact: true })).toHaveCount(2);
     const tooltipTitle = page.getByText(SIDE_CHAT_TITLE, { exact: true }).last();
     await expect.element(tooltipTitle).toBeVisible();
     expect(

@@ -15,12 +15,14 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("@t3tools/client-runtime/state/thread-workflows"), () => ({
-  ...actualT3toolsClientRuntimeStateThreadWorkflows,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/state/thread-workflows")>(
+    "@t3tools/client-runtime/state/thread-workflows",
+  ),
   deriveThreadQueueWorkflowState: (() => state.workflow) as never,
 }));
 
 rs.mock(import("../../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   // The linked environment is connected, but its thread is not in the loaded shell.
   useQuietThreadShell: ((target: { readonly environmentId: string } | null) =>
     target === null || target.environmentId === "environment:linked"
@@ -29,13 +31,13 @@ rs.mock(import("../../state/entities"), () => ({
 }));
 
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: ((environmentId: string | null) =>
     environmentId === "environment:linked" ? { environmentId } : null) as never,
 }));
 
 rs.mock(import("../../state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: (() => ({
     data: { tasks: [{ id: "task:webhook", title: "PR dispatcher" }] },
   })) as never,
@@ -43,11 +45,14 @@ rs.mock(import("../../state/query"), () => ({
 
 // The thread detail atoms are real, fed by one state atom the test writes.
 rs.mock(import("../../state/threads"), () => {
-  const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } =
-    t3toolsClientRuntimeStateThreads;
-  const { AsyncResult, Atom } = effectReactivity;
-  const Option = effectOption;
-  const { makeThreadProjectionFixture } = testFixtures;
+  const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } = rs.requireActual<
+    typeof import("@t3tools/client-runtime/state/threads")
+  >("@t3tools/client-runtime/state/threads");
+  const { AsyncResult, Atom } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const Option = rs.requireActual<typeof import("effect/Option")>("effect/Option");
+  const { makeThreadProjectionFixture } =
+    rs.requireActual<typeof import("../../test-fixtures")>("../../test-fixtures");
   state.threadState = Atom.make<AsyncResult.AsyncResult<EnvironmentThreadState>>(
     AsyncResult.success({
       ...EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -55,13 +60,15 @@ rs.mock(import("../../state/threads"), () => {
     }),
   ).pipe(Atom.keepAlive);
   return {
-    ...actualStateThreads,
+    ...rs.requireActual<typeof import("../../state/threads")>("../../state/threads"),
     environmentThreadDetails: createEnvironmentThreadDetailAtoms(() => state.threadState),
   };
 });
 
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => async () => {
     state.commandCalls += 1;
     return state.commandResult;
@@ -69,7 +76,7 @@ rs.mock(import("../../state/use-atom-command"), () => ({
 }));
 
 rs.mock(import("../../assets/assetUrls"), () => ({
-  ...actualAssetsAssetUrls,
+  ...rs.requireActual<typeof import("../../assets/assetUrls")>("../../assets/assetUrls"),
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
     resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
 }));
@@ -80,23 +87,7 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/th
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
-import * as actualT3toolsClientRuntimeStateThreadWorkflows from "@t3tools/client-runtime/state/thread-workflows" with {
-  rstest: "importActual",
-};
-import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
-import * as t3toolsClientRuntimeStateThreads from "@t3tools/client-runtime/state/threads" with {
-  rstest: "importActual",
-};
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as effectOption from "effect/Option" with { rstest: "importActual" };
-import * as testFixtures from "../../test-fixtures" with { rstest: "importActual" };
-import * as actualStateThreads from "../../state/threads" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualAssetsAssetUrls from "../../assets/assetUrls" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
 
 function setup() {

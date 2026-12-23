@@ -10,16 +10,7 @@ import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
-import * as actualStateServer from "../state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as t3toolsSharedKeybindings from "@t3tools/shared/keybindings" with {
-  rstest: "importActual",
-};
-import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
-import * as actualHooksUseHandleNewThread from "../hooks/useHandleNewThread" with {
-  rstest: "importActual",
-};
-import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
+
 import { pressKeys } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 
@@ -30,10 +21,13 @@ const entities = rs.hoisted(() => ({
   handleNewThread: rs.fn(async () => undefined),
 }));
 rs.mock("../state/server", () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
-  const { compileResolvedKeybindingsConfig } = t3toolsSharedKeybindings;
-  const { THREAD_JUMP_KEYBINDING_COMMANDS } = t3toolsContracts;
+  const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = rs.requireActual<
+    typeof import("@t3tools/shared/keybindings")
+  >("@t3tools/shared/keybindings");
+  const { THREAD_JUMP_KEYBINDING_COMMANDS } =
+    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
   // The default jump bindings are desktop-only; these hold in the browser too.
   const jumpBindings = compileResolvedKeybindingsConfig(
     THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
@@ -44,7 +38,9 @@ rs.mock("../state/server", () => {
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(jumpBindings) };
 });
 rs.mock("../hooks/useHandleNewThread", () => {
-  const actual = actualHooksUseHandleNewThread;
+  const actual = rs.requireActual<typeof import("../hooks/useHandleNewThread")>(
+    "../hooks/useHandleNewThread",
+  );
   return {
     ...actual,
     useHandleNewThread: () => ({
@@ -55,7 +51,7 @@ rs.mock("../hooks/useHandleNewThread", () => {
   };
 });
 rs.mock("../state/entities", () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   useProjects: () => entities.projects,
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,

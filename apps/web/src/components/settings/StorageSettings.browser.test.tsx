@@ -16,8 +16,8 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const report = Atom.make(() => ({ _tag: "Success", value: state.report, waiting: false }));
   const allowed = Atom.make(true);
   return {
@@ -33,11 +33,13 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => state.run) as never,
 }));
 rs.mock(import("./SettingsScopeContext"), () => ({
-  ...actualSettingsScopeContext,
+  ...rs.requireActual<typeof import("./SettingsScopeContext")>("./SettingsScopeContext"),
   useSettingsScope: (() => {
     const environments = state.targets.map(({ environmentId, settings }) => ({
       environmentId,
@@ -64,7 +66,7 @@ rs.mock(import("./SettingsScopeContext"), () => ({
   }) as never,
 }));
 rs.mock(import("./useScopedSettings"), () => ({
-  ...actualUseScopedSettings,
+  ...rs.requireActual<typeof import("./useScopedSettings")>("./useScopedSettings"),
   useScopedSettings: (() => state.settings) as never,
   useScopedSettingsMixed: () => false,
   useScopedSettingsWriteAllowed: () => true,
@@ -72,7 +74,7 @@ rs.mock(import("./useScopedSettings"), () => ({
   useClearScopedSettings: () => rs.fn(),
 }));
 rs.mock(import("./settingsLayout"), () => ({
-  ...actualSettingsLayout,
+  ...rs.requireActual<typeof import("./settingsLayout")>("./settingsLayout"),
   SettingsPageContainer: (({ children }: { children: ReactNode }) => children) as never,
   SettingsRow: ({ title, description, status, control, children }) => (
     <div>
@@ -106,16 +108,7 @@ rs.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator:
 
 import { AppRouteModal } from "../AppRouteModal";
 import { StorageCleanupSections } from "./StorageSettings";
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualSettingsScopeContext from "./SettingsScopeContext" with {
-  rstest: "importActual",
-};
-import * as actualUseScopedSettings from "./useScopedSettings" with { rstest: "importActual" };
-import * as actualSettingsLayout from "./settingsLayout" with { rstest: "importActual" };
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,

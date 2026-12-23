@@ -11,13 +11,12 @@ import { expect, it, rs } from "@rstest/core";
 import { stubGlobal } from "../../test/render";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as t3toolsClientRuntimeRpc from "@t3tools/client-runtime/rpc" with {
-  rstest: "importActual",
-};
 
 rs.mock("../connection/runtime", () => {
-  const [{ Atom }, { layerRemoteHttpClient }] = [effectReactivity, t3toolsClientRuntimeRpc];
+  const [{ Atom }, { layerRemoteHttpClient }] = [
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity"),
+    rs.requireActual<typeof import("@t3tools/client-runtime/rpc")>("@t3tools/client-runtime/rpc"),
+  ];
   return {
     connectionAtomRuntime: Atom.runtime(
       layerRemoteHttpClient((input, init) => globalThis.fetch(input, init)),

@@ -9,11 +9,11 @@ const permissions = rs.hoisted(() => ({
 }));
 
 rs.mock(import("~/state/session"), () => {
-  const { useSyncExternalStore } = react2;
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const canWrite = (environmentId: string | null, scope: string) =>
     scope === AuthSourceControlWriteScope && permissions.allowed.has(environmentId ?? "");
   return {
-    ...actualStateSession,
+    ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
     readEnvironmentScope: canWrite,
     useEnvironmentScope: (environmentId, scope) =>
       useSyncExternalStore(
@@ -27,7 +27,7 @@ rs.mock(import("~/state/session"), () => {
 });
 
 rs.mock(import("~/state/pullRequests"), () => ({
-  ...actualStatePullRequests,
+  ...rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests"),
   usePullRequestFilterOptions: (targets: ReadonlyArray<unknown>) => ({
     labels: [],
     authors:
@@ -49,9 +49,7 @@ rs.mock(import("~/state/pullRequests"), () => ({
   }),
 }));
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
-import * as react2 from "react" with { rstest: "importActual" };
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualStatePullRequests from "~/state/pullRequests" with { rstest: "importActual" };
+
 import { asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
 
 const secondary = EnvironmentId.make("secondary");

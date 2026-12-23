@@ -31,12 +31,6 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
-import * as actualStatePeerLinks from "../../state/peerLinks" with { rstest: "importActual" };
-import * as actualStateVcs from "../../state/vcs" with { rstest: "importActual" };
-import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
-import * as actualFilesProjectFilesQueryState from "../files/projectFilesQueryState" with {
-  rstest: "importActual",
-};
 
 const resources = rs.hoisted(() => ({
   projects: [] as EnvironmentProject[],
@@ -56,7 +50,7 @@ const resources = rs.hoisted(() => ({
 }));
 // The machines each environment links to, as the composer's send guard reads them.
 rs.mock(import("../../state/peerLinks"), () => ({
-  ...actualStatePeerLinks,
+  ...rs.requireActual<typeof import("../../state/peerLinks")>("../../state/peerLinks"),
   useLinkedEnvironments: (environmentId: EnvironmentId | null) =>
     (environmentId && resources.links.get(environmentId)) || new Map(),
 }));
@@ -101,8 +95,8 @@ rs.mock("../../state/entities", () => ({
 rs.mock("../../hooks/useScratchProject", () => ({ useScratchProject: () => ({}) }));
 
 rs.mock(import("../../state/vcs"), () => {
-  const { vcsEnvironment } = actualStateVcs;
-  const Effect = effectEffect;
+  const { vcsEnvironment } = rs.requireActual<typeof import("../../state/vcs")>("../../state/vcs");
+  const Effect = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
   return {
     vcsEnvironment: {
       ...vcsEnvironment,
@@ -147,7 +141,9 @@ rs.mock(import("../../state/vcs"), () => {
   };
 });
 rs.mock(import("../files/projectFilesQueryState"), () => ({
-  ...actualFilesProjectFilesQueryState,
+  ...rs.requireActual<typeof import("../files/projectFilesQueryState")>(
+    "../files/projectFilesQueryState",
+  ),
   getProjectFileQueryAtom: resources.getProjectFileQueryAtom,
 }));
 
@@ -382,9 +378,9 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   await using screen = await render(
     <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
   );
-  await expect.element(screen.getByText(a)).toBeAttached();
+  await expect.element(screen.getByText(a, { exact: true })).toBeAttached();
   await screen.getByRole("button", { name: "Send" }).click();
-  await expect.element(screen.getByText(b)).toBeAttached();
+  await expect.element(screen.getByText(b, { exact: true })).toBeAttached();
   expect(resources.refreshSelection).toHaveBeenCalledWith([a, b]);
   expect(store.getDraftSession(draftId)).toMatchObject({
     loadBalancedEnvironmentId: b,
@@ -521,14 +517,14 @@ it("keeps the selected models when the draft switches machine by hand", async ()
   );
   await expect.element(screen.getByText("gpt-6.1-sol, gpt-6.1-luna")).toBeAttached();
   await screen.getByRole("button", { name: `Switch to ${b}` }).click();
-  await expect.element(screen.getByText(b)).toBeAttached();
+  await expect.element(screen.getByText(b, { exact: true })).toBeAttached();
   await expect.element(screen.getByText("gpt-6.1-sol, gpt-6.1-luna")).toBeAttached();
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
 
   // Changes made on the new machine come back with the draft.
   await act(async () => appAtomRegistry.set(selectionsOn(b), models("gpt-6.1-sol")));
   await screen.getByRole("button", { name: `Switch to ${a}` }).click();
-  await expect.element(screen.getByText(a)).toBeAttached();
+  await expect.element(screen.getByText(a, { exact: true })).toBeAttached();
   await expect.element(screen.getByText("gpt-6.1-sol", { exact: true })).toBeAttached();
 });
 
@@ -551,7 +547,7 @@ it.each([
     />,
   );
   await screen.getByRole("button", { name: `Switch to ${b}` }).click();
-  await expect.element(screen.getByText(b)).toBeAttached();
+  await expect.element(screen.getByText(b, { exact: true })).toBeAttached();
   const draft = store.getComposerDraft(draftId);
   expect(draft?.activeProvider).toBe(codex);
   expect(draft?.modelSelectionByProvider[codex]?.model).toBe(model);
@@ -573,7 +569,7 @@ it("takes the destination's default workspace when the draft switches machine by
     />,
   );
   await screen.getByRole("button", { name: `Switch to ${b}` }).click();
-  await expect.element(screen.getByText(b)).toBeAttached();
+  await expect.element(screen.getByText(b, { exact: true })).toBeAttached();
   expect(store.getDraftSession(draftId)?.envMode).toBe("worktree");
 });
 
@@ -596,7 +592,7 @@ it("keeps a workspace the user picked when the draft switches machine by hand", 
     />,
   );
   await screen.getByRole("button", { name: `Switch to ${b}` }).click();
-  await expect.element(screen.getByText(b)).toBeAttached();
+  await expect.element(screen.getByText(b, { exact: true })).toBeAttached();
   expect(store.getDraftSession(draftId)?.envMode).toBe("local");
 });
 
@@ -624,7 +620,7 @@ it("keeps a remote base the user picked when the draft switches machine by hand"
     />,
   );
   await screen.getByRole("button", { name: `Switch to ${b}` }).click();
-  await expect.element(screen.getByText(b)).toBeAttached();
+  await expect.element(screen.getByText(b, { exact: true })).toBeAttached();
   expect(store.getDraftSession(draftId)?.branch).toBe("origin/release/next");
 });
 
@@ -642,7 +638,7 @@ it("takes the destination's default base when the picked one is missing there", 
     />,
   );
   await screen.getByRole("button", { name: `Switch to ${b}` }).click();
-  await expect.element(screen.getByText(b)).toBeAttached();
+  await expect.element(screen.getByText(b, { exact: true })).toBeAttached();
   expect(store.getDraftSession(draftId)?.branch).toBe("main");
 });
 
@@ -688,7 +684,7 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
       }}
     />,
   );
-  await expect.element(screen.getByText(b)).toBeAttached();
+  await expect.element(screen.getByText(b, { exact: true })).toBeAttached();
   await expect
     .poll(() => store.getDraftSession(draftId))
     .toMatchObject({ environmentId: b, envMode: "worktree", branch: "origin/release/next" });

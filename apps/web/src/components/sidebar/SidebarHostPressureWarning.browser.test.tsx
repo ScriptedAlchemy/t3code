@@ -6,7 +6,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
-import * as actualEffectAtomReact from "@effect/atom-react" with { rstest: "importActual" };
+
 import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
@@ -22,7 +22,7 @@ rs.mock("../../state/presentation", () => ({
   environmentHostPressureAtom: state.hostPressureAtom,
 }));
 rs.mock("@effect/atom-react", () => {
-  const actual = actualEffectAtomReact;
+  const actual = rs.requireActual<typeof import("@effect/atom-react")>("@effect/atom-react");
   return {
     ...actual,
     useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {

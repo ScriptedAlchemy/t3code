@@ -6,9 +6,10 @@ import { page } from "@rstest/browser";
 const state = rs.hoisted(() => ({ detail: "", sent: [] as unknown[] }));
 
 rs.mock(import("~/state/use-atom-command"), () => {
-  const { PullRequestOperationError } = t3toolsContracts;
-  const { Cause } = effect2;
-  const { AsyncResult } = effectReactivity;
+  const { PullRequestOperationError } =
+    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
+  const { Cause } = rs.requireActual<typeof import("effect")>("effect");
+  const { AsyncResult } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     useAtomCommand: (() => async (call: { readonly input: unknown }) => {
       state.sent.push(call.input);
@@ -23,9 +24,6 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { ToastProvider } from "../ui/toast";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
-import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
-import * as effect2 from "effect" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 function setup(detail: string) {
   state.detail = detail;

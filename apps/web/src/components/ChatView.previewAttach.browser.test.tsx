@@ -17,22 +17,6 @@ import {
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
-import * as actualPackagesClientRuntimeSrcConnectionDriver from "../../../../packages/client-runtime/src/connection/driver.ts" with {
-  rstest: "importActual",
-};
-import * as testFakeEnvironment from "../../test/fakeEnvironment" with { rstest: "importActual" };
-import * as effectLayer from "effect/Layer" with { rstest: "importActual" };
-import * as actualComponentsPreviewPreviewBridge from "~/components/preview/previewBridge" with {
-  rstest: "importActual",
-};
-import * as actualPreviewStateStore from "~/previewStateStore" with { rstest: "importActual" };
-import * as actualComponentsPreviewUsePreviewSession from "~/components/preview/usePreviewSession" with {
-  rstest: "importActual",
-};
-import * as actualLibImageCompression from "~/lib/imageCompression" with { rstest: "importActual" };
-import * as actualBrowserBrowserRecording from "~/browser/browserRecording" with {
-  rstest: "importActual",
-};
 
 // A 1x1 PNG: screenshots go through image intake, which decodes them.
 const PNG_BYTES = Uint8Array.from(
@@ -68,21 +52,25 @@ const desktop = rs.hoisted(() => {
 // The socket is the only fake layer of the app; the desktop preview host is stubbed above.
 rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
   const [actual, { fakeDriver }, Layer] = [
-    actualPackagesClientRuntimeSrcConnectionDriver,
-    testFakeEnvironment,
-    effectLayer,
+    rs.requireActual<typeof import("../../../../packages/client-runtime/src/connection/driver.ts")>(
+      "../../../../packages/client-runtime/src/connection/driver.ts",
+    ),
+    rs.requireActual<typeof import("../../test/fakeEnvironment")>("../../test/fakeEnvironment"),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
   ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
 // Only the Electron preview host is stubbed; the rest of the app runs as on the web.
 rs.mock(import("~/components/preview/previewBridge"), () => ({
-  ...actualComponentsPreviewPreviewBridge,
+  ...rs.requireActual<typeof import("~/components/preview/previewBridge")>(
+    "~/components/preview/previewBridge",
+  ),
   previewBridge: desktop.bridge as never,
 }));
 // The desktop host owns tab state; every thread here shows one loaded desktop tab.
 rs.mock(import("~/previewStateStore"), () => {
-  const actual = actualPreviewStateStore;
+  const actual = rs.requireActual<typeof import("~/previewStateStore")>("~/previewStateStore");
   return {
     ...actual,
     isPreviewSupportedInRuntime: () => true,
@@ -122,11 +110,14 @@ rs.mock(import("~/previewStateStore"), () => {
   };
 });
 rs.mock(import("~/components/preview/usePreviewSession"), () => ({
-  ...actualComponentsPreviewUsePreviewSession,
+  ...rs.requireActual<typeof import("~/components/preview/usePreviewSession")>(
+    "~/components/preview/usePreviewSession",
+  ),
   usePreviewSession: () => {},
 }));
 rs.mock(import("~/lib/imageCompression"), () => {
-  const actual = actualLibImageCompression;
+  const actual =
+    rs.requireActual<typeof import("~/lib/imageCompression")>("~/lib/imageCompression");
   return {
     ...actual,
     prepareImageForAttachment: async (
@@ -142,7 +133,7 @@ rs.mock(import("~/lib/imageCompression"), () => {
   };
 });
 rs.mock(import("~/browser/browserRecording"), () => ({
-  ...actualBrowserBrowserRecording,
+  ...rs.requireActual<typeof import("~/browser/browserRecording")>("~/browser/browserRecording"),
   findActiveBrowserRecordingRuntimeTabId: () => desktop.recordingRuntimeTabId,
   stopBrowserRecording: desktop.stopBrowserRecording,
 }));

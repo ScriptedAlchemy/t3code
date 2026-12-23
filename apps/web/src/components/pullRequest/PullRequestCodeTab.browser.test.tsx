@@ -127,11 +127,11 @@ function deliverViewedPaths(paths: ReadonlySet<string> | null) {
 }
 
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => rs.fn()) as never,
 }));
 rs.mock(import("./usePullRequestFilesViewed"), () => {
-  const { useSyncExternalStore } = react2;
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const subscribe = (listener: () => void) => {
     mocks.viewedListeners.add(listener);
     return () => mocks.viewedListeners.delete(listener);
@@ -158,7 +158,7 @@ rs.mock(import("./usePullRequestFilesViewed"), () => {
   };
 });
 rs.mock(import("~/state/pullRequests"), () => {
-  const actual = actualStatePullRequests;
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
   return {
     ...actual,
     pullRequestEnvironment: {
@@ -176,17 +176,8 @@ rs.mock(import("~/state/pullRequests"), () => {
 });
 import { render } from "../../../test/render";
 import PullRequestCodeTab from "./PullRequestCodeTab";
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as react2 from "react" with { rstest: "importActual" };
-import * as actualStatePullRequests from "~/state/pullRequests" with { rstest: "importActual" };
-import {
-  accessibleName,
-  pressKeys,
-  requiredElement,
-  asLocator,
-} from "../../../test/browserActions";
+
+import { accessibleName, pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
 const detail: PullRequestDetailView = {
@@ -366,6 +357,14 @@ function pagedContainer() {
   return container;
 }
 
+function diffHeader(container: HTMLElement, path: string): HTMLElement {
+  for (const host of container.querySelectorAll("diffs-container")) {
+    const title = host.shadowRoot?.querySelector<HTMLElement>("[data-title] bdi");
+    if (title?.textContent === path) return title;
+  }
+  return within(container).getByText(path);
+}
+
 async function expectFileHeaderShown(
   screen: Awaited<ReturnType<typeof render>>,
   container: HTMLElement,
@@ -375,9 +374,7 @@ async function expectFileHeaderShown(
   await expect.element(header).toBeAttached();
   await rs.waitFor(() => {
     const bounds = container.querySelector(".diff-render-surface")!.getBoundingClientRect();
-    const { top, bottom } = requiredElement(
-      within(screen.container).queryAllByText(path).at(0),
-    ).getBoundingClientRect();
+    const { top, bottom } = diffHeader(container, path).getBoundingClientRect();
     expect(top).toBeGreaterThanOrEqual(bounds.top);
     expect(bottom).toBeLessThanOrEqual(bounds.bottom);
   });
@@ -507,10 +504,12 @@ it("keeps an unfinished inline comment when a background refresh changes another
   await using screen = await render(reviewTab(0), { container });
   const header = screen.getByText("early-0.ts", { exact: true }).first();
   await expect.element(header).toBeVisible();
-  const root = requiredElement(
-    within(screen.container).queryAllByText("early-0.ts").at(0),
-  ).getRootNode() as ShadowRoot;
-  await asLocator(root.querySelector<HTMLElement>('[data-column-number="1"]')!).click();
+  await screen.locator
+    .locator("diffs-container")
+    .filter({ hasText: "early-0.ts" })
+    .locator('[data-column-number="1"]')
+    .first()
+    .click();
   const input = () => screen.getByRole("textbox", { name: "Comment on lines early-0.ts:1" });
   await input().fill("Unsent review note");
 

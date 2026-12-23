@@ -18,7 +18,7 @@ const testState = rs.hoisted(() => ({
 }));
 
 rs.mock(import("~/hooks/useCopyToClipboard"), () => ({
-  ...actualHooksUseCopyToClipboard,
+  ...rs.requireActual<typeof import("~/hooks/useCopyToClipboard")>("~/hooks/useCopyToClipboard"),
   useCopyToClipboard: ((options: { onCopy: (context: { command: string }) => void }) => ({
     copyToClipboard: (command: string, context: { command: string }) => {
       testState.clipboard(command);
@@ -28,7 +28,7 @@ rs.mock(import("~/hooks/useCopyToClipboard"), () => ({
   })) as never,
 }));
 rs.mock(import("~/state/session"), () => {
-  const actual = actualStateSession;
+  const actual = rs.requireActual<typeof import("~/state/session")>("~/state/session");
   return {
     ...actual,
     environmentSession: {
@@ -38,7 +38,7 @@ rs.mock(import("~/state/session"), () => {
   };
 });
 rs.mock(import("~/state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
   useServerConfigs: (() =>
     new Map(
       [...testState.serverVersions].map(([id, serverVersion]) => [
@@ -48,7 +48,7 @@ rs.mock(import("~/state/entities"), () => ({
     )) as never,
 }));
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => testState.updateServer) as never,
 }));
 rs.mock(import("./ui/toast"), () => {
@@ -69,14 +69,7 @@ import {
   ServerUpdatesAction,
   type ServerUpdateTarget,
 } from "./ServerUpdateAction";
-import * as actualHooksUseCopyToClipboard from "~/hooks/useCopyToClipboard" with {
-  rstest: "importActual",
-};
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualStateEntities from "~/state/entities" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,

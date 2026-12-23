@@ -37,7 +37,7 @@ const preparedConnection = rs.hoisted(() => ({
   label: "environment",
 }));
 rs.mock(import("../../state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   useEnvironmentScope: () => true,
   usePreparedConnection: ((environmentId: string | null) =>
     environmentId === preparedConnection.environmentId
@@ -45,7 +45,7 @@ rs.mock(import("../../state/session"), () => ({
       : Option.none()) as never,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: ((environmentId: string | null) =>
     environmentId === environment.environmentId ? environment : null) as never,
 }));
@@ -53,7 +53,9 @@ rs.mock(import("../../speech/runEnvironmentSpeech"), () => ({
   runEnvironmentSpeech: Effect.runPromise as never,
 }));
 rs.mock(import("@t3tools/client-runtime/voice-input"), () => ({
-  ...actualT3toolsClientRuntimeVoiceInput,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/voice-input")>(
+    "@t3tools/client-runtime/voice-input",
+  ),
   getEnvironmentSpeechStatus: (() =>
     Effect.succeed({
       supported: true,
@@ -92,25 +94,16 @@ rs.mock(import("../../speech/browserVoiceInput"), () => ({
   })) as never,
 }));
 rs.mock(import("./AssistantCitationSource"), () => ({
-  ...actualAssistantCitationSource,
+  ...rs.requireActual<typeof import("./AssistantCitationSource")>("./AssistantCitationSource"),
   observeAssistantCitationCommentSource: mocks.observeSource,
 }));
 rs.mock(import("@tanstack/react-router"), () => ({
-  ...actualTanstackReactRouter,
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
   useNavigate: () => rs.fn(),
   Link: (({ children }: { children: ReactNode }) => <a>{children}</a>) as never,
 }));
 
 import { AssistantCitationChip } from "./AssistantCitationChip";
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualT3toolsClientRuntimeVoiceInput from "@t3tools/client-runtime/voice-input" with {
-  rstest: "importActual",
-};
-import * as actualAssistantCitationSource from "./AssistantCitationSource" with {
-  rstest: "importActual",
-};
-import * as actualTanstackReactRouter from "@tanstack/react-router" with { rstest: "importActual" };
 
 const citation = {
   version: 1 as const,

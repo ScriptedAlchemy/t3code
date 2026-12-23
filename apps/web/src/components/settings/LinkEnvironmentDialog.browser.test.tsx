@@ -17,15 +17,15 @@ const mocks = rs.hoisted(() => ({
 }));
 
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: ((_command: unknown, options?: { readonly label?: string }) =>
     options?.label === "pair link through a linked environment"
       ? mocks.pairThrough
       : mocks.link) as never,
 }));
 rs.mock(import("~/state/peerLinks"), () => {
-  const actual = actualStatePeerLinks;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("~/state/peerLinks")>("~/state/peerLinks");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const denied = Atom.make(false);
   const allowed = Atom.make(true);
   return {
@@ -43,24 +43,17 @@ rs.mock(import("~/state/peerLinks"), () => {
   };
 });
 rs.mock(import("~/state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useEnvironment: ((environmentId: string | null) =>
     environmentId === "nucbox" ? { environmentId, label: "nucbox" } : null) as never,
 }));
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   usePreparedConnection: (() => Option.none()) as never,
   useEnvironmentScope: (() => false) as never,
 }));
 
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStatePeerLinks from "~/state/peerLinks" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateEnvironments from "~/state/environments" with { rstest: "importActual" };
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
 
 const sourceId = EnvironmentId.make("mac");
 const vmId = EnvironmentId.make("vm");

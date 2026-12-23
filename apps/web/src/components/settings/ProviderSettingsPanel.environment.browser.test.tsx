@@ -51,8 +51,8 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
   const config = Atom.make<unknown>(null).pipe(Atom.keepAlive);
@@ -84,7 +84,9 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((command: { label?: string }) =>
     ({
       refresh: state.refresh,
@@ -96,13 +98,13 @@ rs.mock(import("../../state/use-atom-command"), () => ({
 rs.mock(import("~/localApi"), () => {
   const api = { dialogs: { confirm: state.confirm } };
   return {
-    ...actualLocalApi,
+    ...rs.requireActual<typeof import("~/localApi")>("~/localApi"),
     readLocalApi: (() => api) as never,
     ensureLocalApi: (() => api) as never,
   };
 });
 rs.mock(import("../../state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: ((query: unknown) => ({
     data: query === state.providerAuthQuery ? state.providerAuth : null,
     error: null,
@@ -111,7 +113,7 @@ rs.mock(import("../../state/query"), () => ({
   })) as never,
 }));
 rs.mock(import("../../hooks/useSettings"), () => ({
-  ...actualHooksUseSettings,
+  ...rs.requireActual<typeof import("../../hooks/useSettings")>("../../hooks/useSettings"),
   useEnvironmentSettings: ((environmentId: string) => {
     state.readEnvironmentIds.push(environmentId);
     return state.settings;
@@ -136,17 +138,17 @@ rs.mock(import("../../state/session"), () => {
         ? state.canWriteSettings
         : requested === "orchestration:read");
   return {
-    ...actualStateSession,
+    ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
     useEnvironmentScope: scope as never,
     readEnvironmentScope: scope as never,
   };
 });
 rs.mock(import("../../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   useProjects: (() => []) as never,
 }));
 rs.mock(import("./settingsLayout"), () => ({
-  ...actualSettingsLayout,
+  ...rs.requireActual<typeof import("./settingsLayout")>("./settingsLayout"),
   useSettingsSearchTargetId: () => state.searchTargetId,
   SettingsRow: (({
     id,
@@ -173,34 +175,18 @@ rs.mock(import("./settingsLayout"), () => ({
   )) as never,
 }));
 rs.mock(import("./UsageProviderSettings"), () => ({
-  ...actualUsageProviderSettings,
+  ...rs.requireActual<typeof import("./UsageProviderSettings")>("./UsageProviderSettings"),
   UsageProviderSettings: (() => null) as never,
 }));
 rs.mock(import("../ProviderUpdatesAction"), () => ({
-  ...actualProviderUpdatesAction,
+  ...rs.requireActual<typeof import("../ProviderUpdatesAction")>("../ProviderUpdatesAction"),
   ProviderUpdatesAction: (() => null) as never,
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualLocalApi from "~/localApi" with { rstest: "importActual" };
-import * as actualStateQuery from "../../state/query" with { rstest: "importActual" };
-import * as actualHooksUseSettings from "../../hooks/useSettings" with { rstest: "importActual" };
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
-import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
-import * as actualSettingsLayout from "./settingsLayout" with { rstest: "importActual" };
-import * as actualUsageProviderSettings from "./UsageProviderSettings" with {
-  rstest: "importActual",
-};
-import * as actualProviderUpdatesAction from "../ProviderUpdatesAction" with {
-  rstest: "importActual",
-};
+
 import { accessibleName, asLocator } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 

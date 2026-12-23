@@ -1,3 +1,4 @@
+import { page } from "@rstest/browser";
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
@@ -26,16 +27,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { toastManager } from "../ui/toast";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
-import * as t3toolsClientRuntimeRelay from "@t3tools/client-runtime/relay" with {
-  rstest: "importActual",
-};
-import * as t3toolsClientRuntimeRpc from "@t3tools/client-runtime/rpc" with {
-  rstest: "importActual",
-};
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as effectContext from "effect/Context" with { rstest: "importActual" };
-import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
-import * as effectLayer from "effect/Layer" with { rstest: "importActual" };
+
 import { accessibleName, pressKeys, asLocator, typeKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 
@@ -45,12 +37,14 @@ rs.mock(import("../../state/session"), { spy: true });
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
 rs.mock("../../connection/runtime", () => {
   const [{ ManagedRelay }, rpc, { Atom }, Context, Effect, Layer] = [
-    t3toolsClientRuntimeRelay,
-    t3toolsClientRuntimeRpc,
-    effectReactivity,
-    effectContext,
-    effectEffect,
-    effectLayer,
+    rs.requireActual<typeof import("@t3tools/client-runtime/relay")>(
+      "@t3tools/client-runtime/relay",
+    ),
+    rs.requireActual<typeof import("@t3tools/client-runtime/rpc")>("@t3tools/client-runtime/rpc"),
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity"),
+    rs.requireActual<typeof import("effect/Context")>("effect/Context"),
+    rs.requireActual<typeof import("effect/Effect")>("effect/Effect"),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
   ];
   type AuthorizedHttp =
     import("@t3tools/client-runtime/authorization").AuthorizedRemoteHttpEnvironment;
@@ -394,21 +388,19 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("No models match.")).toBeVisible();
           await asLocator(search).clear();
           const languages = screen.getByRole("button", { name: /^Filter by language/ });
-          const languageSearch = screen.getByPlaceholder("Search languages");
+          const languageSearch = page.getByPlaceholder("Search languages");
           await asLocator(languages).click();
           await asLocator(languageSearch).fill("bokmal");
           await expect
-            .element(
-              screen.getByRole("menuitemcheckbox", { name: "Norwegian Bokmål", exact: true }),
-            )
+            .element(page.getByRole("menuitemcheckbox", { name: "Norwegian Bokmål", exact: true }))
             .toBeVisible();
           expect(
-            within(screen.container).queryByRole("menuitemcheckbox", {
+            within(document.body).queryByRole("menuitemcheckbox", {
               name: accessibleName("French", true),
             }),
           ).toBeNull();
           await asLocator(languageSearch).fill("fr");
-          const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
+          const french = page.getByRole("menuitemcheckbox", { name: "French", exact: true });
           await asLocator(french).click();
           await pressKeys("{Escape}");
           await expect.element(screen.getByText("Bilingual", { exact: true })).toBeVisible();
@@ -420,7 +412,7 @@ it("tests the selected model after download and preserves its transcript across 
           await pressKeys("{Enter}");
           await expect.element(languageSearch).toHaveValue("");
           await expect
-            .element(screen.getByRole("menuitemcheckbox", { name: "All languages", exact: true }))
+            .element(page.getByRole("menuitemcheckbox", { name: "All languages", exact: true }))
             .toBeVisible();
           await expect.element(languageSearch).toBeFocused();
           await pressKeys("fr");

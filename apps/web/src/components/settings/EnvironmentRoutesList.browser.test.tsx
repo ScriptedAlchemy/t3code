@@ -10,22 +10,19 @@ import * as Option from "effect/Option";
 import { expect, it, rs } from "@rstest/core";
 
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   usePreparedConnection: (() => Option.none()) as never,
 }));
 
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
 }));
 
 import { render } from "../../../test/render";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
+
 import { accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 

@@ -23,11 +23,7 @@ import { expect, it, rs } from "@rstest/core";
 
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
-import * as effectReactivityAtom from "effect/reactivity/Atom" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as t3toolsContractsSettings from "@t3tools/contracts/settings" with {
-  rstest: "importActual",
-};
+
 import { typeKeys } from "../../test/browserActions";
 
 const fixture = rs.hoisted(() => ({
@@ -128,7 +124,7 @@ rs.mock("~/terminal/ghostty/surface", () => ({
   },
 }));
 rs.mock("../state/terminalSessions", () => {
-  const Atom = effectReactivityAtom;
+  const Atom = rs.requireActual<typeof import("effect/reactivity/Atom")>("effect/reactivity/Atom");
   // A strong map, not Atom.family: a family holds weakly, so a GC could hand setSession a new atom.
   const summary = (threadId: ThreadId, pid: number) => ({
     threadId,
@@ -292,7 +288,7 @@ rs.mock("../state/use-atom-command", () => ({
 }));
 // The commands are replaced above; importing their runtime would connect a client.
 rs.mock("../state/server", () => {
-  const Atom = effectReactivityAtom;
+  const Atom = rs.requireActual<typeof import("effect/reactivity/Atom")>("effect/reactivity/Atom");
   const config = Atom.make(null);
   return { serverEnvironment: { configValueAtom: () => config } };
 });
@@ -306,7 +302,8 @@ rs.mock("../state/terminal", () => ({
 }));
 rs.mock("../state/preview", () => ({ previewEnvironment: { open: {} } }));
 rs.mock("../state/projects", () => {
-  const { Atom, AsyncResult } = effectReactivity;
+  const { Atom, AsyncResult } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     projectEnvironment: {
       fileMetadata: ({
@@ -333,7 +330,9 @@ rs.mock("../editorPreferences", () => ({ useOpenInPreferredEditor: () => () => {
 rs.mock("./preview/openTerminalLinkInPreview", () => ({ openTerminalLinkInPreview: () => {} }));
 rs.mock("~/localApi", () => ({ readLocalApi: () => null }));
 rs.mock("../hooks/useSettings", () => {
-  const { DEFAULT_CLIENT_SETTINGS } = t3toolsContractsSettings;
+  const { DEFAULT_CLIENT_SETTINGS } = rs.requireActual<
+    typeof import("@t3tools/contracts/settings")
+  >("@t3tools/contracts/settings");
   return {
     useClientSettings: <T,>(select: (settings: typeof DEFAULT_CLIENT_SETTINGS) => T) =>
       select(DEFAULT_CLIENT_SETTINGS),

@@ -39,7 +39,9 @@ const { command, executeQuery, newThread, permissions, prepareThread, reads, sho
 );
 
 rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
-  ...actualT3toolsClientRuntimeStateRuntime,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  ),
   executeAtomQuery: ((...args: unknown[]) => executeQuery(...args)) as never,
 }));
 
@@ -47,14 +49,16 @@ rs.mock(import("~/hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: (() => newThread) as never,
 }));
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
     scope === AuthOrchestrationOperateScope ? permissions.operate : permissions.checkout,
   readEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
     scope === AuthOrchestrationOperateScope ? permissions.operate : permissions.checkout,
 }));
 rs.mock(import("~/state/sourceControlActions"), () => ({
-  ...actualStateSourceControlActions,
+  ...rs.requireActual<typeof import("~/state/sourceControlActions")>(
+    "~/state/sourceControlActions",
+  ),
   usePreparePullRequestThreadAction: (() => ({
     isAllowed: permissions.checkout,
     run: prepareThread,
@@ -62,7 +66,7 @@ rs.mock(import("~/state/sourceControlActions"), () => ({
   })) as never,
 }));
 rs.mock(import("./usePullRequestDetail"), () => ({
-  ...actualUsePullRequestDetail,
+  ...rs.requireActual<typeof import("./usePullRequestDetail")>("./usePullRequestDetail"),
   usePullRequestDetail: (() => ({
     canWriteSourceControl: permissions.checkout,
     detailQuery: { isPending: false, refresh: rs.fn() },
@@ -74,7 +78,7 @@ rs.mock(import("./usePullRequestDetail"), () => ({
   })) as never,
 }));
 rs.mock(import("~/state/usePullRequestStack"), () => ({
-  ...actualStateUsePullRequestStack,
+  ...rs.requireActual<typeof import("~/state/usePullRequestStack")>("~/state/usePullRequestStack"),
   usePullRequestStack: (() => ({
     data: null,
     isFresh: true,
@@ -84,8 +88,9 @@ rs.mock(import("~/state/usePullRequestStack"), () => ({
   })) as never,
 }));
 rs.mock(import("~/state/pullRequests"), () => {
-  const actual = actualStatePullRequests;
-  const { AsyncResult, Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
+  const { AsyncResult, Atom } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const diff = Atom.family((value: PullRequestDiffResult) => Atom.make(AsyncResult.success(value)));
   const breakdown = Atom.family((value: PullRequestChangeBreakdown) =>
     Atom.make(AsyncResult.success(value)),
@@ -110,7 +115,7 @@ rs.mock(import("~/state/pullRequests"), () => {
   };
 });
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => command) as never,
 }));
 import { BackgroundThreadContext } from "../chat/backgroundThread";
@@ -118,24 +123,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
-import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
-  rstest: "importActual",
-};
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualStateSourceControlActions from "~/state/sourceControlActions" with {
-  rstest: "importActual",
-};
-import * as actualUsePullRequestDetail from "./usePullRequestDetail" with {
-  rstest: "importActual",
-};
-import * as actualStateUsePullRequestStack from "~/state/usePullRequestStack" with {
-  rstest: "importActual",
-};
-import * as actualStatePullRequests from "~/state/pullRequests" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
+
 import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const detail: PullRequestDetailView = {

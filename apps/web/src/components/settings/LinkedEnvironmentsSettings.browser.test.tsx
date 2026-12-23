@@ -9,10 +9,7 @@ import { page } from "@rstest/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
-import * as actualStatePeerLinks from "~/state/peerLinks" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,
@@ -44,9 +41,10 @@ function setup(options: { readonly canLink?: boolean } = {}) {
 }
 
 rs.mock(import("~/state/peerLinks"), () => {
-  const actual = actualStatePeerLinks;
-  const { Atom: AtomModule } = effectReactivity;
-  const EffectModule = effectEffect;
+  const actual = rs.requireActual<typeof import("~/state/peerLinks")>("~/state/peerLinks");
+  const { Atom: AtomModule } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const EffectModule = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
   // The real list query's options: stale-while-revalidate, revalidating only when it is built.
   const list = AtomModule.make(
     EffectModule.gen(function* () {
@@ -79,7 +77,7 @@ rs.mock(import("~/state/peerLinks"), () => {
   };
 });
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   usePreparedConnection: () => Option.none(),
   useEnvironmentScope: () => false,
 }));

@@ -32,26 +32,28 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
-  ...actualT3toolsClientRuntimeStateRuntime,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  ),
   runAtomCommand: ((_registry: unknown, _command: unknown, request: unknown) =>
     state.writeFile(request)) as never,
 }));
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
 rs.mock(import("~/state/filesystem"), () => ({
-  ...actualStateFilesystem,
+  ...rs.requireActual<typeof import("~/state/filesystem")>("~/state/filesystem"),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => state.writeFile) as never,
 }));
 rs.mock(import("~/state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("~/state/server")>("~/state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const noConfig = Atom.make(null);
   return {
     ...actual,
@@ -59,12 +61,12 @@ rs.mock(import("~/state/server"), () => {
   };
 });
 rs.mock(import("~/remoteOpen"), () => ({
-  ...actualRemoteOpen,
+  ...rs.requireActual<typeof import("~/remoteOpen")>("~/remoteOpen"),
   useRemoteOpenState: () => ({ mode: "local-exec" }) as never,
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
 rs.mock(import("~/hooks/useTheme"), () => ({
-  ...actualHooksUseTheme,
+  ...rs.requireActual<typeof import("~/hooks/useTheme")>("~/hooks/useTheme"),
   useTheme: () => ({ resolvedTheme: "dark" }) as never,
   useRenderedAppearance: () => "dark",
 }));
@@ -72,7 +74,7 @@ rs.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
   useWorkspaceMutationRefresh: rs.fn(),
 }));
 rs.mock(import("~/assets/assetUrls"), () => ({
-  ...actualAssetsAssetUrls,
+  ...rs.requireActual<typeof import("~/assets/assetUrls")>("~/assets/assetUrls"),
   useAssetUrlRefresh: () => state.mintUrl,
   useAssetUrlState: (
     _environmentId: unknown,
@@ -84,17 +86,17 @@ rs.mock(import("~/assets/assetUrls"), () => ({
   },
 }));
 rs.mock(import("~/browser/previewRuntime"), () => ({
-  ...actualBrowserPreviewRuntime,
+  ...rs.requireActual<typeof import("~/browser/previewRuntime")>("~/browser/previewRuntime"),
   usePreviewAvailable: () => true,
 }));
 rs.mock(import("~/state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useEnvironmentHttpBaseUrl: () => "http://environment.test",
 }));
 rs.mock(import("~/state/assets"), () => {
-  const actual = actualStateAssets;
-  const { Atom } = effectReactivity;
-  const Effect = effectEffect;
+  const actual = rs.requireActual<typeof import("~/state/assets")>("~/state/assets");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const Effect = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
   // Like the real query family, a minted URL stays cached until the atom is refreshed.
   const createUrl = Atom.family((_key: string) =>
     Atom.make(
@@ -114,7 +116,9 @@ rs.mock(import("~/state/assets"), () => {
   };
 });
 rs.mock(import("~/browser/openFileInPreview"), () => {
-  const actual = actualBrowserOpenFileInPreview;
+  const actual = rs.requireActual<typeof import("~/browser/openFileInPreview")>(
+    "~/browser/openFileInPreview",
+  );
   return {
     ...actual,
     openFileInPreview: (async (input: Parameters<typeof actual.openFileInPreview>[0]) => {
@@ -162,7 +166,7 @@ rs.mock(import("../DiffWorkerPoolProvider"), () => ({
   ),
 }));
 rs.mock(import("./projectFilesQueryState"), () => ({
-  ...actualProjectFilesQueryState,
+  ...rs.requireActual<typeof import("./projectFilesQueryState")>("./projectFilesQueryState"),
   useProjectFileQuery: () => ({
     data: state.file,
     savedData: state.file,
@@ -190,31 +194,7 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
-import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
-  rstest: "importActual",
-};
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualStateFilesystem from "~/state/filesystem" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualRemoteOpen from "~/remoteOpen" with { rstest: "importActual" };
-import * as actualHooksUseTheme from "~/hooks/useTheme" with { rstest: "importActual" };
-import * as actualAssetsAssetUrls from "~/assets/assetUrls" with { rstest: "importActual" };
-import * as actualBrowserPreviewRuntime from "~/browser/previewRuntime" with {
-  rstest: "importActual",
-};
-import * as actualStateEnvironments from "~/state/environments" with { rstest: "importActual" };
-import * as actualStateAssets from "~/state/assets" with { rstest: "importActual" };
-import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
-import * as actualBrowserOpenFileInPreview from "~/browser/openFileInPreview" with {
-  rstest: "importActual",
-};
-import * as actualProjectFilesQueryState from "./projectFilesQueryState" with {
-  rstest: "importActual",
-};
+
 import { pressKeys, asLocator } from "../../../test/browserActions";
 import { commands as commands2 } from "@rstest/browser";
 import { within } from "@testing-library/dom";
@@ -1079,8 +1059,11 @@ describe("rendered Markdown keyboard scrolling", () => {
     await pressKeys(" ");
     await settled;
     expect(typed).toEqual([]);
-    const paged = scroller().scrollTop;
-    expect(paged).toBeGreaterThan(0);
+    const paged = await rs.waitFor(() => {
+      const position = scroller().scrollTop;
+      expect(position).toBeGreaterThan(0);
+      return position;
+    });
     await pressKeys("{Shift>} {/Shift}");
     // The smooth scroll back can end a few pixels short of the top under load.
     await rs.waitFor(() => expect(scroller().scrollTop).toBeLessThan(paged));

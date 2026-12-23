@@ -818,10 +818,12 @@ it.each(["send", "validation refusal", "unload"] as const)(
         void audio.close();
       },
     };
-    using _microphone = rs.spyOn(navigator.mediaDevices, "getUserMedia").mockImplementation(() => {
-      void audio.resume();
-      return Promise.resolve(generated.stream);
-    });
+    using _microphone = rs
+      .spyOn(navigator.mediaDevices, "getUserMedia")
+      .mockImplementation(async () => {
+        await audio.resume();
+        return generated.stream;
+      });
     const editor = app.getByTestId("composer-editor");
     const start = app.getByRole("button", { name: "Start voice input", exact: true });
     await expect.element(app.getByTestId("retained-composer-layout")).toBeVisible();

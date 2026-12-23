@@ -6,7 +6,7 @@ import { page } from "@rstest/browser";
 import { isMacPlatform } from "~/lib/utils";
 
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: () => true,
   useEnvironmentScope: () => true,
 }));
@@ -16,7 +16,7 @@ import {
   ProjectScriptEditorDialog,
   type ProjectScriptEditorRequest,
 } from "./projectScriptEditor";
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+
 import { pressKeys, accessibleName } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 

@@ -38,7 +38,7 @@ rs.mock(import("./ui/toast"), () => {
   };
 });
 rs.mock(import("../state/shell"), () => {
-  const actual = actualStateShell;
+  const actual = rs.requireActual<typeof import("../state/shell")>("../state/shell");
   return {
     ...actual,
     environmentShell: {
@@ -48,7 +48,7 @@ rs.mock(import("../state/shell"), () => {
   };
 });
 rs.mock(import("../state/presentation"), () => {
-  const actual = actualStatePresentation;
+  const actual = rs.requireActual<typeof import("../state/presentation")>("../state/presentation");
   return {
     ...actual,
     environmentSummaries: {
@@ -61,7 +61,7 @@ rs.mock(import("../state/presentation"), () => {
   };
 });
 rs.mock(import("../state/threads"), () => {
-  const actual = actualStateThreads;
+  const actual = rs.requireActual<typeof import("../state/threads")>("../state/threads");
   return {
     ...actual,
     environmentThreadShells: {
@@ -74,7 +74,7 @@ rs.mock(import("../state/threads"), () => {
   };
 });
 rs.mock(import("../state/projects"), () => {
-  const actual = actualStateProjects;
+  const actual = rs.requireActual<typeof import("../state/projects")>("../state/projects");
   return {
     ...actual,
     environmentProjects: {
@@ -86,7 +86,7 @@ rs.mock(import("../state/projects"), () => {
   };
 });
 rs.mock(import("../hooks/useSettings"), () => ({
-  ...actualHooksUseSettings,
+  ...rs.requireActual<typeof import("../hooks/useSettings")>("../hooks/useSettings"),
   subscribeClientSettings: ((listener: () => void) => {
     state.settingsListeners.add(listener);
     return () => state.settingsListeners.delete(listener);
@@ -99,7 +99,7 @@ rs.mock(import("../hooks/useSettings"), () => ({
   })) as never,
 }));
 rs.mock(import("../threadNotifications"), () => ({
-  ...actualThreadNotifications,
+  ...rs.requireActual<typeof import("../threadNotifications")>("../threadNotifications"),
   playNotificationSound: state.sound,
   unlockNotificationAudio: state.unlock,
   setNotificationBadge: state.badge,
@@ -114,12 +114,6 @@ import {
   anchoredToastManager as actualAnchoredToastManager,
   stackedThreadToast as actualStackedThreadToast,
 } from "./ui/toast" with { rstest: "importActual" };
-import * as actualStateShell from "../state/shell" with { rstest: "importActual" };
-import * as actualStatePresentation from "../state/presentation" with { rstest: "importActual" };
-import * as actualStateThreads from "../state/threads" with { rstest: "importActual" };
-import * as actualStateProjects from "../state/projects" with { rstest: "importActual" };
-import * as actualHooksUseSettings from "../hooks/useSettings" with { rstest: "importActual" };
-import * as actualThreadNotifications from "../threadNotifications" with { rstest: "importActual" };
 
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));

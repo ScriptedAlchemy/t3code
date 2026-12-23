@@ -266,7 +266,7 @@ it("leaves Escape to an open find bar unless the terminal has focus outside it",
     ["Terminal", 1],
     ["Find in terminal", 1],
   ] as const) {
-    const control = within(screen.container).getByLabelText(name, { exact: false }) as HTMLElement;
+    const control = within(screen.container).getByLabelText(name) as HTMLElement;
     control.focus();
     control.dispatchEvent(escape());
     expect(speech.cancel).toHaveBeenCalledTimes(cancels);

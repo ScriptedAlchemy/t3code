@@ -26,6 +26,6 @@ export function pressKeys(keys: string): Promise<void> {
 }
 
 export async function typeKeys(target: Locator | Element, keys: string): Promise<void> {
-  await asLocator(target).click();
-  await pressKeys(keys);
+  await asLocator(target).focus();
+  await commands.pressKeys(keys, true);
 }

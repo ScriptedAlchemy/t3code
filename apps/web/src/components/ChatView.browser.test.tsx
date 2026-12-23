@@ -93,12 +93,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { closeDraftTabs, openDraftTab } from "../../test/draftTab";
 import { act, render, stubGlobal } from "../../test/render";
-import * as actualPackagesClientRuntimeSrcConnectionDriver from "../../../../packages/client-runtime/src/connection/driver.ts" with {
-  rstest: "importActual",
-};
-import * as testFakeEnvironment from "../../test/fakeEnvironment" with { rstest: "importActual" };
-import * as effectLayer from "effect/Layer" with { rstest: "importActual" };
-import * as actualLibImageCompression from "~/lib/imageCompression" with { rstest: "importActual" };
+
 import { commands as commands2 } from "@rstest/browser";
 import { asLocator, pressKeys, accessibleName } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
@@ -200,9 +195,11 @@ function holdRpc<Input>(method: string, end: Effect.Effect<never, Error>) {
 // The socket is the only fake layer.
 rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
   const [actual, { fakeDriver }, Layer] = [
-    actualPackagesClientRuntimeSrcConnectionDriver,
-    testFakeEnvironment,
-    effectLayer,
+    rs.requireActual<typeof import("../../../../packages/client-runtime/src/connection/driver.ts")>(
+      "../../../../packages/client-runtime/src/connection/driver.ts",
+    ),
+    rs.requireActual<typeof import("../../test/fakeEnvironment")>("../../test/fakeEnvironment"),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
   ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
@@ -210,7 +207,8 @@ rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
 // Null runs the real compression; a test sets it to hold an image in preparation.
 const compression = rs.hoisted(() => ({ gate: null as Promise<void> | null }));
 rs.mock(import("~/lib/imageCompression"), () => {
-  const actual = actualLibImageCompression;
+  const actual =
+    rs.requireActual<typeof import("~/lib/imageCompression")>("~/lib/imageCompression");
   return {
     ...actual,
     prepareImageForAttachment: async (...args) => {
@@ -724,7 +722,7 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   // The accepted interrupt's events never arrive, so the run stays active, as it does while
   // the provider is still stopping.
   await expect
-    .element(page.getByRole("button", { name: "Stopping" }))
+    .element(page.getByRole("button", { name: "Stopping", exact: true }))
     .toBeDisabled({ timeout: 2_000 });
 });
 
@@ -1723,7 +1721,7 @@ it("two /side messages of one thread and another tab's text are all in reach, on
   const tab = await openDraftTab(beside.threadRef);
   await tab.type("From another tab");
   await tab.save();
-  await expect.element(otherVersion.getByText("From another tab")).toBeVisible();
+  await expect.element(otherVersion.getByText("From another tab", { exact: true })).toBeVisible();
 
   const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
   const send = () => page.getByRole("button", { name: "Submit message", exact: true }).click();
@@ -1746,7 +1744,7 @@ it("two /side messages of one thread and another tab's text are all in reach, on
     { messageId: beside.otherDelivery!.messageId },
     { messageId: beside.delivery.messageId },
   ]);
-  await expect.element(otherVersion.getByText("From another tab")).toBeVisible();
+  await expect.element(otherVersion.getByText("From another tab", { exact: true })).toBeVisible();
 });
 
 it("typing does not ask the server again about a message that waits", async () => {
@@ -3025,9 +3023,13 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
   await asLocator(editor).click();
   await insertText("extract this OLD please");
-  await pressKeys(
-    "{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}",
-  );
+  const selectText = (start: number, end: number) => {
+    const textbox = within(document.body).getByRole("textbox", { name: `Message ${thread.title}` });
+    const text = textbox.querySelector("p")!.firstChild!;
+    document.getSelection()!.setBaseAndExtent(text, start, text, end);
+    document.dispatchEvent(new Event("selectionchange"));
+  };
+  selectText("extract this ".length, "extract this OLD".length);
 
   const archive = new File(["x"], "Fight Night Round 3 (USA).7z", {
     type: "application/x-7z-compressed",
@@ -3083,7 +3085,7 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   await asLocator(editor).click();
   await insertText("check this please");
-  await pressKeys("{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+  selectText("check this ".length, "check this ".length);
   const note = new File(["hello"], "note.txt", { type: "text/plain" });
   {
     using _bridge = stubGlobal("desktopBridge", {
@@ -3294,8 +3296,12 @@ it("reports what the user views to its own thread only", async () => {
     });
     await asLocator(element).click();
     await act(() => {});
-    expect(observers.getByLabel("viewed activity")).toHaveTextContent(JSON.stringify(activity));
-    expect(observers.getByLabel("elsewhere activity")).toHaveTextContent("null");
+    expect(within(observers.container).getByLabelText("viewed activity")).toHaveTextContent(
+      JSON.stringify(activity),
+    );
+    expect(within(observers.container).getByLabelText("elsewhere activity")).toHaveTextContent(
+      "null",
+    );
   }
 });
 

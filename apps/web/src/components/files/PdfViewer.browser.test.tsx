@@ -8,7 +8,7 @@ import "~/index.css";
 const findGate = rs.hoisted(() => ({ page: 0, open: () => {}, opened: Promise.resolve() }));
 const textReads = rs.hoisted(() => ({ count: 0 }));
 rs.mock(import("./pdfDocument"), () => {
-  const actual = actualPdfDocument;
+  const actual = rs.requireActual<typeof import("./pdfDocument")>("./pdfDocument");
   return {
     ...actual,
     openPdf: (bytes) => {
@@ -35,7 +35,7 @@ rs.mock(import("./pdfDocument"), () => {
 });
 
 import PdfViewer, { type PdfViewState } from "./PdfViewer";
-import * as actualPdfDocument from "./pdfDocument" with { rstest: "importActual" };
+
 import { pressKeys, accessibleName } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 

@@ -33,24 +33,21 @@ import { environmentThreadDetails } from "../../state/threads";
 import { toastManager } from "../ui/toast";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { useComposerContextImport } from "./useComposerContextImport";
-import * as actualStateUseAtomQueryRunner from "~/state/use-atom-query-runner" with {
-  rstest: "importActual",
-};
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
 
 rs.mock("~/state/use-atom-query-runner", () => ({
-  ...actualStateUseAtomQueryRunner,
+  ...rs.requireActual<typeof import("~/state/use-atom-query-runner")>(
+    "~/state/use-atom-query-runner",
+  ),
   useAtomQueryRunner: () => async () => ({ _tag: "Success", value: { relativeUrl: "/file" } }),
 }));
 rs.mock("../../state/use-atom-command", () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: () => () => {},
 }));
 rs.mock("~/state/session", () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readPreparedConnection: () => ({ httpBaseUrl: "http://localhost" }),
 }));
 

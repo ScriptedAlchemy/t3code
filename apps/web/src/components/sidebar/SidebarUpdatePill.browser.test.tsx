@@ -6,11 +6,7 @@ import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
-import * as actualStateDesktopUpdate from "../../state/desktopUpdate" with {
-  rstest: "importActual",
-};
-import * as react2 from "react" with { rstest: "importActual" };
-import * as actualEnv from "../../env" with { rstest: "importActual" };
+
 import { asLocator } from "../../../test/browserActions";
 
 const mocks = rs.hoisted(() => {
@@ -32,21 +28,19 @@ const mocks = rs.hoisted(() => {
   };
 });
 rs.mock("../../state/desktopUpdate", () => ({
-  ...actualStateDesktopUpdate,
-  useDesktopUpdateState: react2.useSyncExternalStore.bind(
-    null,
-    mocks.subscribe,
-    () => mocks.update,
-  ),
+  ...rs.requireActual<typeof import("../../state/desktopUpdate")>("../../state/desktopUpdate"),
+  useDesktopUpdateState: rs
+    .requireActual<typeof import("react")>("react")
+    .useSyncExternalStore.bind(null, mocks.subscribe, () => mocks.update),
 }));
 rs.mock("../../env", () => ({
-  ...actualEnv,
+  ...rs.requireActual<typeof import("../../env")>("../../env"),
   get isElectron() {
     return mocks.isElectron;
   },
 }));
 rs.mock("./useUpdateEverything", () => {
-  const { useSyncExternalStore } = react2;
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   return {
     useUpdateEverything: () => {
       useSyncExternalStore(mocks.subscribe, () => mocks.version);

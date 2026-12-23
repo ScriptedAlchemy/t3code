@@ -1,3 +1,4 @@
+import { page } from "@rstest/browser";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -9,8 +10,7 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
 import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
-import * as actualStatePullRequests from "~/state/pullRequests" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+
 import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const state = rs.hoisted(() => ({
@@ -19,8 +19,8 @@ const state = rs.hoisted(() => ({
   prepareThread: rs.fn(),
 }));
 rs.mock(import("~/state/pullRequests"), () => {
-  const actual = actualStatePullRequests;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const allowed = Atom.make(true);
   return {
     ...actual,
@@ -177,7 +177,7 @@ it.each([
 
     const fixButton = screen.getByRole("button", { name: "Fix" });
     await asLocator(fixButton).click();
-    const toast = screen.getByRole("dialog", { name: "Preparing the pull request checkout..." });
+    const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout..." });
     await expect.element(toast).toBeVisible();
     await rs.waitFor(() => {
       expect(state.prepareThread).toHaveBeenCalledTimes(1);
@@ -304,7 +304,7 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
     });
     await prepared.promise;
   });
-  await expect.element(screen.getByRole("dialog", { name: "Checked out" })).toBeVisible();
+  await expect.element(page.getByRole("dialog", { name: "Checked out" })).toBeVisible();
 
   expect(useComposerDraftStore.getState().getComposerDraft(opened)?.prompt).toBe(
     "Review this pull request",

@@ -17,11 +17,7 @@ import { render } from "../../../test/render";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
-import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as t3toolsSharedKeybindings from "@t3tools/shared/keybindings" with {
-  rstest: "importActual",
-};
+
 import { pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 import { commands } from "@rstest/browser";
@@ -37,9 +33,11 @@ rs.mock("~/lib/openPullRequestLink", () => ({
 }));
 rs.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueLink }));
 rs.mock(import("~/state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
-  const { compileResolvedKeybindingsConfig } = t3toolsSharedKeybindings;
+  const actual = rs.requireActual<typeof import("~/state/server")>("~/state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = rs.requireActual<
+    typeof import("@t3tools/shared/keybindings")
+  >("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next" },
     { key: "mod+f", command: "preview.find", when: "previewFocus" },

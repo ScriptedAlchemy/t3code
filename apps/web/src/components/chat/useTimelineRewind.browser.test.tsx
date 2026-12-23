@@ -7,14 +7,13 @@ import { expect, it, rs } from "@rstest/core";
 import { render } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { useTimelineRewind } from "./useTimelineRewind";
-import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
 
 const mocks = rs.hoisted(() => ({
   waitForThreadShell: rs.fn<(threadRef: ScopedThreadRef) => Promise<boolean>>(),
 }));
 
 rs.mock(import("../../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   waitForThreadShell: mocks.waitForThreadShell,
 }));
 

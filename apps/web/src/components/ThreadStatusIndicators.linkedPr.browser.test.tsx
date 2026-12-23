@@ -5,12 +5,11 @@ import { render } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { makeThreadFixture } from "../test-fixtures";
 import { ThreadRowLeadingStatus } from "./ThreadStatusIndicators";
-import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
 
 const environmentId = EnvironmentId.make("environment-test");
 
 rs.mock(import("../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   useProject: () => null,
   useServerConfigs: (() =>
     new Map([

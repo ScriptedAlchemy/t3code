@@ -62,15 +62,7 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import * as actualStateOrchestration from "~/state/orchestration" with { rstest: "importActual" };
-import * as actualStatePresentation from "~/state/presentation" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateQuery from "~/state/query" with { rstest: "importActual" };
-import * as actualAssetsAssetUrls from "~/assets/assetUrls" with { rstest: "importActual" };
-import * as actualBrowserPreviewRuntime from "~/browser/previewRuntime" with {
-  rstest: "importActual",
-};
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
+
 import { within } from "@testing-library/dom";
 import { pressKeys, accessibleName } from "../../../test/browserActions";
 import { commands as commands2 } from "@rstest/browser";
@@ -82,7 +74,7 @@ const environmentQuery = rs.hoisted(() => ({
   titleEnvironments: [] as EnvironmentId[],
 }));
 rs.mock(import("~/state/orchestration"), () => {
-  const actual = actualStateOrchestration;
+  const actual = rs.requireActual<typeof import("~/state/orchestration")>("~/state/orchestration");
   return {
     ...actual,
     orchestrationEnvironment: {
@@ -97,8 +89,8 @@ rs.mock(import("~/state/orchestration"), () => {
   };
 });
 rs.mock(import("~/state/presentation"), () => {
-  const actual = actualStatePresentation;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("~/state/presentation")>("~/state/presentation");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const paired = Atom.make({ connection: { phase: "connected" } });
   return {
     ...actual,
@@ -114,7 +106,7 @@ rs.mock(import("~/state/presentation"), () => {
   };
 });
 rs.mock(import("~/state/query"), () => ({
-  ...actualStateQuery,
+  ...rs.requireActual<typeof import("~/state/query")>("~/state/query"),
   useEnvironmentQuery: (() => ({
     data: environmentQuery.data,
     dataUpdatedAt: 0,
@@ -128,7 +120,7 @@ rs.mock(import("~/state/query"), () => ({
 
 const stubbedAsset = rs.hoisted(() => ({ url: "", failed: false }));
 rs.mock(import("~/assets/assetUrls"), () => {
-  const actual = actualAssetsAssetUrls;
+  const actual = rs.requireActual<typeof import("~/assets/assetUrls")>("~/assets/assetUrls");
   return {
     ...actual,
     useAssetUrlState: ((...args: Parameters<typeof actual.useAssetUrlState>) =>
@@ -148,7 +140,9 @@ rs.mock(import("~/assets/assetUrls"), () => {
 
 const previewAccess = rs.hoisted(() => ({ granted: false }));
 rs.mock(import("~/browser/previewRuntime"), () => {
-  const actual = actualBrowserPreviewRuntime;
+  const actual = rs.requireActual<typeof import("~/browser/previewRuntime")>(
+    "~/browser/previewRuntime",
+  );
   return {
     ...actual,
     isPreviewAvailableFor: ((...args) =>
@@ -157,7 +151,7 @@ rs.mock(import("~/browser/previewRuntime"), () => {
   };
 });
 rs.mock(import("~/state/session"), () => {
-  const actual = actualStateSession;
+  const actual = rs.requireActual<typeof import("~/state/session")>("~/state/session");
   return {
     ...actual,
     readEnvironmentScope: ((...args) =>

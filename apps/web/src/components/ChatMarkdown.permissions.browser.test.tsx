@@ -29,13 +29,16 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../state/use-atom-query-runner"), () => ({
-  ...actualStateUseAtomQueryRunner,
+  ...rs.requireActual<typeof import("../state/use-atom-query-runner")>(
+    "../state/use-atom-query-runner",
+  ),
   useAtomQueryRunner: (() => state.search) as never,
 }));
 rs.mock(import("../state/use-atom-command"), () => {
-  const { threadEnvironment } = stateThreads;
+  const { threadEnvironment } =
+    rs.requireActual<typeof import("../state/threads")>("../state/threads");
   return {
-    ...actualStateUseAtomCommand,
+    ...rs.requireActual<typeof import("../state/use-atom-command")>("../state/use-atom-command"),
     useAtomCommand: ((command: unknown) =>
       command === threadEnvironment.linkPullRequest
         ? state.link
@@ -45,12 +48,12 @@ rs.mock(import("../state/use-atom-command"), () => {
   };
 });
 rs.mock(import("../state/session"), () => {
-  const { useSyncExternalStore } = react2;
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const readEnvironmentScope = (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
     id !== null &&
     (scope !== AuthOrchestrationOperateScope || id !== threadRef.environmentId || state.allowed);
   return {
-    ...actualStateSession,
+    ...rs.requireActual<typeof import("../state/session")>("../state/session"),
     readEnvironmentScope,
     useEnvironmentScope: (id: EnvironmentId | null, scope: AuthEnvironmentScope) =>
       useSyncExternalStore(
@@ -63,8 +66,8 @@ rs.mock(import("../state/session"), () => {
   };
 });
 rs.mock(import("../state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const config = Atom.make(() => serverConfig);
   return {
     ...actual,
@@ -75,21 +78,21 @@ rs.mock(import("../state/server"), () => {
   };
 });
 rs.mock(import("../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../state/entities")>("../state/entities"),
   readThreadShell: (() => ({ pullRequests: state.pullRequests })) as never,
   useProjects: (() => [{ id: projectId, environmentId: threadRef.environmentId }]) as never,
 }));
 rs.mock(import("../remoteOpen"), () => ({
-  ...actualRemoteOpen,
+  ...rs.requireActual<typeof import("../remoteOpen")>("../remoteOpen"),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
 rs.mock(import("../hooks/useLocalStorage"), () => ({
-  ...actualHooksUseLocalStorage,
+  ...rs.requireActual<typeof import("../hooks/useLocalStorage")>("../hooks/useLocalStorage"),
   useLocalStorage: (() => ["vscode", rs.fn()]) as never,
   getLocalStorageItem: (() => "vscode") as never,
 }));
 rs.mock(import("../localApi"), () => ({
-  ...actualLocalApi,
+  ...rs.requireActual<typeof import("../localApi")>("../localApi"),
   readLocalApi: () =>
     ({
       contextMenu: { show: state.choose },
@@ -97,17 +100,20 @@ rs.mock(import("../localApi"), () => ({
     }) as never,
 }));
 rs.mock(import("../hooks/useFileMetadata"), () => ({
-  ...actualHooksUseFileMetadata,
+  ...rs.requireActual<typeof import("../hooks/useFileMetadata")>("../hooks/useFileMetadata"),
   useFileMetadata: ((_id: unknown, path: string) =>
     path.includes("user.ts")
       ? null
       : { kind: path.includes("src") ? "directory" : "file" }) as never,
 }));
 rs.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
-rs.mock(import("../env"), () => ({ ...actualEnv, isElectron: true }));
+rs.mock(import("../env"), () => ({
+  ...rs.requireActual<typeof import("../env")>("../env"),
+  isElectron: true,
+}));
 // Desktop can forward this environment's ports: it runs on another machine.
 rs.mock(import("../state/portForwards"), () => ({
-  ...actualStatePortForwards,
+  ...rs.requireActual<typeof import("../state/portForwards")>("../state/portForwards"),
   canForwardPorts: () => true,
   useForwardLocality: () => "remote" as const,
   usePortForwards: () => [],
@@ -118,7 +124,7 @@ rs.mock(import("../state/portForwards"), () => ({
   })) as never,
 }));
 rs.mock(import("../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../state/environments")>("../state/environments"),
   useEnvironment: (() => ({
     connection: { phase: "connected" },
     entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
@@ -126,38 +132,15 @@ rs.mock(import("../state/environments"), () => ({
   })) as never,
 }));
 rs.mock(import("@t3tools/client-runtime/change-request-links"), () => ({
-  ...actualT3toolsClientRuntimeChangeRequestLinks,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/change-request-links")>(
+    "@t3tools/client-runtime/change-request-links",
+  ),
   resolvePullRequestPreviewTarget: () => null,
   findProjectForChangeRequest: ((projects: readonly { id: ProjectId }[]) => projects[0]) as never,
 }));
 
 import ChatMarkdown from "./ChatMarkdown";
-import * as actualStateUseAtomQueryRunner from "../state/use-atom-query-runner" with {
-  rstest: "importActual",
-};
-import * as stateThreads from "../state/threads" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as react2 from "react" with { rstest: "importActual" };
-import * as actualStateSession from "../state/session" with { rstest: "importActual" };
-import * as actualStateServer from "../state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
-import * as actualRemoteOpen from "../remoteOpen" with { rstest: "importActual" };
-import * as actualHooksUseLocalStorage from "../hooks/useLocalStorage" with {
-  rstest: "importActual",
-};
-import * as actualLocalApi from "../localApi" with { rstest: "importActual" };
-import * as actualHooksUseFileMetadata from "../hooks/useFileMetadata" with {
-  rstest: "importActual",
-};
-import * as actualEnv from "../env" with { rstest: "importActual" };
-import * as actualStatePortForwards from "../state/portForwards" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../state/environments" with { rstest: "importActual" };
-import * as actualT3toolsClientRuntimeChangeRequestLinks from "@t3tools/client-runtime/change-request-links" with {
-  rstest: "importActual",
-};
+
 import { asLocator } from "../../test/browserActions";
 
 const threadRef = {

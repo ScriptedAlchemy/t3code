@@ -23,11 +23,11 @@ rs.mock(import("../../hooks/useActiveProjectTarget"), () => ({
   }),
 }));
 rs.mock(import("../../state/filesystem"), () => ({
-  ...actualStateFilesystem,
+  ...rs.requireActual<typeof import("../../state/filesystem")>("../../state/filesystem"),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
 rs.mock(import("../../state/projects"), () => {
-  const actual = actualStateProjects;
+  const actual = rs.requireActual<typeof import("../../state/projects")>("../../state/projects");
   return {
     ...actual,
     projectEnvironment: {
@@ -43,8 +43,7 @@ rs.mock(import("../../state/projects"), () => {
 import { render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { ProjectFilePicker } from "./ProjectFilePicker";
-import * as actualStateFilesystem from "../../state/filesystem" with { rstest: "importActual" };
-import * as actualStateProjects from "../../state/projects" with { rstest: "importActual" };
+
 import { typeKeys, pressKeys } from "../../../test/browserActions";
 
 function searchAtom(query: string) {

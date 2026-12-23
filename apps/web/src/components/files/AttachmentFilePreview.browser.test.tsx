@@ -15,7 +15,7 @@ const { refresh, assetUrlState, pdfOpens } = rs.hoisted(() => ({
 // Like the real hook, the callback is a new function whenever its resource object is.
 const refreshers = new WeakMap<object, () => Promise<string | null>>();
 rs.mock(import("~/assets/assetUrls"), () => ({
-  ...actualAssetsAssetUrls,
+  ...rs.requireActual<typeof import("~/assets/assetUrls")>("~/assets/assetUrls"),
   useAssetUrlRefresh: (_environmentId, resource) => {
     if (!resource) return refresh;
     let callback = refreshers.get(resource);
@@ -26,7 +26,7 @@ rs.mock(import("~/assets/assetUrls"), () => ({
 }));
 // Hands each document pdf.js opens to the PDF test, which awaits its load instead of a poll window.
 rs.mock(import("./pdfDocument"), () => {
-  const actual = actualPdfDocument;
+  const actual = rs.requireActual<typeof import("./pdfDocument")>("./pdfDocument");
   return {
     ...actual,
     openPdf: (bytes) => {
@@ -49,8 +49,8 @@ rs.mock(import("./ReadOnlySourcePreview"), () => ({
 // 10-17 s per test on loaded CI runners. These tests cover fetching, preparation and remounts, so
 // the stand-in shows the prepared body's text instead of laying it out.
 rs.mock(import("./office/WordDocument"), () => {
-  const { use } = react2;
-  const { default: Zip } = jszip2;
+  const { use } = rs.requireActual<typeof import("react")>("react");
+  const Zip = rs.requireActual<typeof import("jszip")>("jszip");
   const texts = new WeakMap<ArrayBuffer, Promise<string>>();
   const read = (bytes: ArrayBuffer) =>
     Zip.loadAsync(bytes)
@@ -79,10 +79,7 @@ import type { TextPreviewResult } from "./largeTextProtocol";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import { ToastProvider } from "~/components/ui/toast";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
-import * as actualAssetsAssetUrls from "~/assets/assetUrls" with { rstest: "importActual" };
-import * as actualPdfDocument from "./pdfDocument" with { rstest: "importActual" };
-import * as react2 from "react" with { rstest: "importActual" };
-import * as jszip2 from "jszip" with { rstest: "importActual" };
+
 import { accessibleName, pressKeys } from "../../../test/browserActions";
 import { within } from "@testing-library/dom";
 

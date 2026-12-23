@@ -14,14 +14,14 @@ import { useEnvironmentScope, usePreparedConnection } from "../../state/session"
 import { getClientSettings, updateClientSettings } from "../../hooks/useSettings";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
+
 import { pressKeys } from "../../../test/browserActions";
 
 rs.mock(import("../../state/session"), { spy: true });
 rs.mock("../../state/environments", () => {
   const presentationById = new Map();
   return {
-    ...actualStateEnvironments,
+    ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
     useEnvironments: () => ({
       presentationById,
       environments: [

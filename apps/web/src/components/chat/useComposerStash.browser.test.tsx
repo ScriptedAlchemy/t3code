@@ -17,12 +17,11 @@ import {
 } from "../../promptStashStore";
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
-import * as actualLibAttachmentUploadQueue from "../../lib/attachmentUploadQueue" with {
-  rstest: "importActual",
-};
 
 rs.mock(import("../../lib/attachmentUploadQueue"), () => ({
-  ...actualLibAttachmentUploadQueue,
+  ...rs.requireActual<typeof import("../../lib/attachmentUploadQueue")>(
+    "../../lib/attachmentUploadQueue",
+  ),
   verifyStashedAttachmentUpload: async ({ attachmentId }: { attachmentId: string }) =>
     attachmentId.startsWith("expired-")
       ? { status: "missing" as const }

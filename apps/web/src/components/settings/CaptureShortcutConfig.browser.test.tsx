@@ -15,7 +15,7 @@ const bridge = rs.hoisted(() => ({
 }));
 const toast = rs.hoisted(() => rs.fn());
 rs.mock(import("../../lib/desktopSnapShot"), () => ({
-  ...actualLibDesktopSnapShot,
+  ...rs.requireActual<typeof import("../../lib/desktopSnapShot")>("../../lib/desktopSnapShot"),
   getDesktopSnapShotBridge: () => bridge as never,
 }));
 rs.mock(import("../ui/toast"), () => {
@@ -30,9 +30,7 @@ rs.mock(import("../ui/toast"), () => {
 });
 
 import { CaptureShortcutConfig } from "./CaptureShortcutConfig";
-import * as actualLibDesktopSnapShot from "../../lib/desktopSnapShot" with {
-  rstest: "importActual",
-};
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,

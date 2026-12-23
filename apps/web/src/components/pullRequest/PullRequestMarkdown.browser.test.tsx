@@ -4,11 +4,10 @@ import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { PullRequestMarkdown, PullRequestMarkdownContext } from "./PullRequestMarkdown";
-import * as actualAssetsAssetUrls from "~/assets/assetUrls" with { rstest: "importActual" };
 
 const requested = rs.hoisted(() => [] as Array<AssetResource | null>);
 rs.mock(import("~/assets/assetUrls"), () => ({
-  ...actualAssetsAssetUrls,
+  ...rs.requireActual<typeof import("~/assets/assetUrls")>("~/assets/assetUrls"),
   useAssetUrlState: (_environmentId, resource) => {
     requested.push(resource);
     return { _tag: "Loading" };

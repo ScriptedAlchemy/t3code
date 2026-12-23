@@ -22,7 +22,7 @@ const { workspaceSearch, filesystemMetadata } = rs.hoisted(() => ({
 const parsedSources = rs.hoisted(() => [] as string[]);
 const nativeFileDrag = rs.hoisted(() => ({ enabled: false }));
 rs.mock(import("../useNativeFileDrag"), () => {
-  const actual = actualUseNativeFileDrag;
+  const actual = rs.requireActual<typeof import("../useNativeFileDrag")>("../useNativeFileDrag");
   return {
     useNativeFileDrag: (...args: Parameters<typeof actual.useNativeFileDrag>) => {
       const drag = actual.useNativeFileDrag(...args);
@@ -31,7 +31,7 @@ rs.mock(import("../useNativeFileDrag"), () => {
   };
 });
 rs.mock(import("../markdown/wordsHast"), () => {
-  const actual = actualMarkdownWordsHast;
+  const actual = rs.requireActual<typeof import("../markdown/wordsHast")>("../markdown/wordsHast");
   return {
     ...actual,
     wordsHast: (source, options) => {
@@ -42,15 +42,17 @@ rs.mock(import("../markdown/wordsHast"), () => {
 });
 
 rs.mock(import("../state/use-atom-query-runner"), () => ({
-  ...actualStateUseAtomQueryRunner,
+  ...rs.requireActual<typeof import("../state/use-atom-query-runner")>(
+    "../state/use-atom-query-runner",
+  ),
   useAtomQueryRunner: ((family: unknown) =>
     family === filesystemEnvironment.getMetadata ? filesystemMetadata : workspaceSearch) as never,
 }));
 
 // Atoms derived from the server config run in the real registry over a missing config.
 rs.mock(import("../state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const noConfig = Atom.make(null);
   const modelsConfig = Atom.make({
     environment: { platform: { os: "darwin" }, capabilities: {} },
@@ -88,12 +90,13 @@ rs.mock(import("../state/server"), () => {
   };
 });
 rs.mock(import("../state/session"), () => {
-  const { AuthStandardClientScopes } = t3toolsContracts;
+  const { AuthStandardClientScopes } =
+    rs.requireActual<typeof import("@t3tools/contracts")>("@t3tools/contracts");
   const granted = new Set<string>(AuthStandardClientScopes);
   const hasScope = (environmentId: unknown, scope: string) =>
     environmentId !== null && granted.has(scope);
   return {
-    ...actualStateSession,
+    ...rs.requireActual<typeof import("../state/session")>("../state/session"),
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
     readPreparedConnection: ((environmentId: unknown) =>
@@ -102,7 +105,7 @@ rs.mock(import("../state/session"), () => {
 });
 const deniedEnvironmentId = rs.hoisted(() => "denied-environment");
 rs.mock(import("../state/filesystem"), () => {
-  const actual = actualStateFilesystem;
+  const actual = rs.requireActual<typeof import("../state/filesystem")>("../state/filesystem");
   return {
     ...actual,
     useFilesystemReadAccess: ((environmentId: EnvironmentId | null) =>
@@ -113,7 +116,7 @@ rs.mock(import("../state/filesystem"), () => {
 });
 const contextMenuChoice = rs.hoisted(() => ({ value: null as string | null }));
 rs.mock(import("../localApi"), () => {
-  const actual = actualLocalApi;
+  const actual = rs.requireActual<typeof import("../localApi")>("../localApi");
   return {
     ...actual,
     readLocalApi: (() =>
@@ -124,7 +127,7 @@ rs.mock(import("../localApi"), () => {
 });
 const threadWorktrees = rs.hoisted(() => new Map<string, string>());
 rs.mock(import("../state/entities"), () => {
-  const actual = actualStateEntities;
+  const actual = rs.requireActual<typeof import("../state/entities")>("../state/entities");
   return {
     ...actual,
     readThreadShell: ((ref: { threadId: string }) => {
@@ -134,7 +137,7 @@ rs.mock(import("../state/entities"), () => {
   };
 });
 rs.mock(import("../remoteOpen"), () => ({
-  ...actualRemoteOpen,
+  ...rs.requireActual<typeof import("../remoteOpen")>("../remoteOpen"),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
 const { renderDiagram } = rs.hoisted(() => ({
@@ -142,9 +145,9 @@ const { renderDiagram } = rs.hoisted(() => ({
 }));
 // Control rendering latency without running Mermaid layout.
 rs.mock(import("./chat/MermaidDiagram"), () => {
-  const { use } = react2;
+  const { use } = rs.requireActual<typeof import("react")>("react");
   return {
-    ...actualChatMermaidDiagram,
+    ...rs.requireActual<typeof import("./chat/MermaidDiagram")>("./chat/MermaidDiagram"),
     MermaidDiagram: ({ source }: { source: string }) => {
       const pending = renderDiagram(source);
       return <svg role="img" aria-label={pending ? use(pending) : "Diagram"} />;
@@ -157,20 +160,20 @@ const appearance = rs.hoisted(() => ({
   listeners: new Set<() => void>(),
 }));
 rs.mock(import("../hooks/useTheme"), () => {
-  const { useSyncExternalStore } = react2;
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const subscribe = (listener: () => void) => {
     appearance.listeners.add(listener);
     return () => appearance.listeners.delete(listener);
   };
   return {
-    ...actualHooksUseTheme,
+    ...rs.requireActual<typeof import("../hooks/useTheme")>("../hooks/useTheme"),
     useRenderedAppearance: () => useSyncExternalStore(subscribe, () => appearance.value),
   };
 });
 
 const settingsOverrides = rs.hoisted(() => ({ mathRenderingEnabled: false }));
 rs.mock(import("../hooks/useSettings"), () => {
-  const actual = actualHooksUseSettings;
+  const actual = rs.requireActual<typeof import("../hooks/useSettings")>("../hooks/useSettings");
   type Settings = ReturnType<typeof actual.getClientSettings>;
   function useClientSettings<T = Settings>(select?: (settings: Settings) => T): T {
     const settings = { ...actual.getClientSettings(), ...settingsOverrides };
@@ -188,7 +191,9 @@ const readAloudMath = rs.hoisted(() => ({
   words: undefined as ((tex: string) => string | undefined) | undefined,
 }));
 rs.mock(import("../speech/readAloud"), () => {
-  const { createReadAloudController } = t3toolsClientRuntimeReadAloud;
+  const { createReadAloudController } = rs.requireActual<
+    typeof import("@t3tools/client-runtime/read-aloud")
+  >("@t3tools/client-runtime/read-aloud");
   return {
     warmReadAloud: () => {},
     readAloudController: createReadAloudController(
@@ -225,26 +230,7 @@ import {
   readAloudHighlightRoot,
   readAloudSourceAt,
 } from "../speech/readAloudHighlight";
-import * as actualUseNativeFileDrag from "../useNativeFileDrag" with { rstest: "importActual" };
-import * as actualMarkdownWordsHast from "../markdown/wordsHast" with { rstest: "importActual" };
-import * as actualStateUseAtomQueryRunner from "../state/use-atom-query-runner" with {
-  rstest: "importActual",
-};
-import * as actualStateServer from "../state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as t3toolsContracts from "@t3tools/contracts" with { rstest: "importActual" };
-import * as actualStateSession from "../state/session" with { rstest: "importActual" };
-import * as actualStateFilesystem from "../state/filesystem" with { rstest: "importActual" };
-import * as actualLocalApi from "../localApi" with { rstest: "importActual" };
-import * as actualStateEntities from "../state/entities" with { rstest: "importActual" };
-import * as actualRemoteOpen from "../remoteOpen" with { rstest: "importActual" };
-import * as react2 from "react" with { rstest: "importActual" };
-import * as actualChatMermaidDiagram from "./chat/MermaidDiagram" with { rstest: "importActual" };
-import * as actualHooksUseTheme from "../hooks/useTheme" with { rstest: "importActual" };
-import * as actualHooksUseSettings from "../hooks/useSettings" with { rstest: "importActual" };
-import * as t3toolsClientRuntimeReadAloud from "@t3tools/client-runtime/read-aloud" with {
-  rstest: "importActual",
-};
+
 import { within } from "@testing-library/dom";
 import { page as page2 } from "@rstest/browser";
 import { pressKeys, asLocator } from "../../test/browserActions";

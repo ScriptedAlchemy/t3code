@@ -66,14 +66,7 @@ import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
-import * as actualStateOlderSettledShelf from "../state/olderSettledShelf" with {
-  rstest: "importActual",
-};
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as t3toolsSharedKeybindings from "@t3tools/shared/keybindings" with {
-  rstest: "importActual",
-};
-import * as actualStateServer from "../state/server" with { rstest: "importActual" };
+
 import {
   pressKeys,
   typeKeys,
@@ -84,7 +77,9 @@ import {
 import { within } from "@testing-library/dom";
 
 rs.mock(import("../state/olderSettledShelf"), () => {
-  const actual = actualStateOlderSettledShelf;
+  const actual = rs.requireActual<typeof import("../state/olderSettledShelf")>(
+    "../state/olderSettledShelf",
+  );
   return { ...actual, useOlderSettledShelf: rs.fn(actual.useOlderSettledShelf) };
 });
 rs.mock("../state/assets", { spy: true });
@@ -99,15 +94,20 @@ rs.mock("../state/use-orchestration-command", { spy: true });
 rs.mock("../localApi", { spy: true });
 rs.mock("../state/terminalSessions", { spy: true });
 rs.mock(import("../state/server"), () => {
-  const { Atom } = effectReactivity;
-  const { compileResolvedKeybindingsConfig } = t3toolsSharedKeybindings;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = rs.requireActual<
+    typeof import("@t3tools/shared/keybindings")
+  >("@t3tools/shared/keybindings");
   // The desktop defaults: holding Mod alone already matches a thread jump.
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+1", command: "thread.jump.1" },
     { key: "mod+2", command: "thread.jump.2" },
     { key: "mod+shift+[", command: "thread.previous" },
   ]);
-  return { ...actualStateServer, primaryServerKeybindingsAtom: Atom.make(keybindings) };
+  return {
+    ...rs.requireActual<typeof import("../state/server")>("../state/server"),
+    primaryServerKeybindingsAtom: Atom.make(keybindings),
+  };
 });
 rs.mock("../commandPaletteBus", () => ({
   openCommandPalette: rs.fn(),
@@ -459,7 +459,7 @@ describe("sidebar render isolation", () => {
     // Search stays isolated from thread rows, commits via Enter, and deep reopen skips row 0..5.
     const beforeSearch = rowRenders();
     await typeKeys(searchInput, "project-095");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByText("project-095", { exact: true })).toBeVisible();
     expect(rowRenders() - beforeSearch, "searching projects re-rendered thread rows").toBe(0);
     await pressKeys("{Enter}");
     await expect.element(searchInput).not.toBeAttached();
@@ -470,14 +470,14 @@ describe("sidebar render isolation", () => {
     rs.mocked(projectFaviconUrlAtom).mockClear();
     await screen.getByRole("combobox", { name: "Projects: project-095" }).click();
     const reopenedSearch = page.getByPlaceholder("Search projects...");
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByText("project-095", { exact: true })).toBeVisible();
     await rs.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
 
     await typeKeys(reopenedSearch, "project-001");
     await expect.element(page.getByText("project-001")).toBeVisible();
     await asLocator(reopenedSearch).clear();
-    await expect.element(page.getByText("project-095")).toBeVisible();
+    await expect.element(page.getByText("project-095", { exact: true })).toBeVisible();
 
     await pressKeys("{ArrowDown}{Shift>}{Enter}{/Shift}");
     await rs.waitFor(() =>

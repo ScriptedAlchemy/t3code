@@ -20,7 +20,9 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
-  ...actualT3toolsClientRuntimeStateRuntime,
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  ),
   runAtomCommand: (async (_registry: unknown, command: string, value: { input: unknown }) => {
     if (command === "approve") state.approved.push(value.input);
     return { _tag: "Success", value: { commands: state.commands } };
@@ -53,9 +55,6 @@ rs.mock(
 import { act, render } from "../../test/render";
 import { ensureWorktreeLayoutApproved } from "../worktreeLayoutApproval";
 import { WorktreeLayoutApprovalDialogHost } from "./WorktreeLayoutApprovalDialogHost";
-import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
-  rstest: "importActual",
-};
 
 const ask = (command: string) => {
   state.commands = [{ kind: "create", command, approved: false }];

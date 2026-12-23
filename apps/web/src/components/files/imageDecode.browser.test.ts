@@ -1,7 +1,6 @@
 import { setLocale } from "gt-react";
 import { expect, it, rs } from "@rstest/core";
 import { decodeImagePreview } from "./decodeImagePreview";
-import workerUrl from "./imageDecode.worker.ts?worker&url";
 import photoUrl from "../../../test/fixtures/images/photo.heic?url";
 
 it("decodes HEIC under the desktop content security policy", async () => {
@@ -37,7 +36,7 @@ it("decodes HEIC under the desktop content security policy", async () => {
       );
     });
     frame.contentWindow!.postMessage(
-      { bytes, workerUrl: new URL(workerUrl, location.href).href },
+      { bytes, workerUrl: new URL("/test/browser-workers/image-decode.js", location.href).href },
       "*",
       [bytes],
     );

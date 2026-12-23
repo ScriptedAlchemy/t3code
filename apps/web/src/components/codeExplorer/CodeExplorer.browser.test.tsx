@@ -1,3 +1,4 @@
+import { page } from "@rstest/browser";
 import "../../index.css";
 import { RegistryContext } from "@effect/atom-react";
 import {
@@ -277,21 +278,19 @@ const renderHost = (registry: AtomRegistry.AtomRegistry) =>
     </RegistryContext.Provider>,
   );
 
-type Screen = Awaited<ReturnType<typeof renderHost>>;
-const graph = (screen: Screen, name: string) =>
-  screen.getByRole("group", { name: `Call graph around ${name}` });
+const graph = (name: string) => page.getByRole("group", { name: `Call graph around ${name}` });
 const left = (element: Element) => element.getBoundingClientRect().left;
 
 it("centers the symbol with callers left and callees right, and lists the same symbols", async () => {
   const registry = setup();
-  await using screen = await renderHost(registry);
-  const callGraph = graph(screen, "greet");
+  await using _screen = await renderHost(registry);
+  const callGraph = graph("greet");
   await expect.element(callGraph).toBeVisible();
 
   expect(
     left(
       within2(
-        within2(screen.container).getByRole("group", {
+        within2(document.body).getByRole("group", {
           name: accessibleName("Call graph around greet", false),
         }),
       ).getByRole("button", { name: /Re-center on caller, caller 1 hop/ }),
@@ -299,7 +298,7 @@ it("centers the symbol with callers left and callees right, and lists the same s
   ).toBeLessThan(
     left(
       within2(
-        within2(screen.container).getByRole("group", {
+        within2(document.body).getByRole("group", {
           name: accessibleName("Call graph around greet", false),
         }),
       ).getByRole("button", { name: /Open greet at src\/defs\.ts:4/ }),
@@ -308,7 +307,7 @@ it("centers the symbol with callers left and callees right, and lists the same s
   expect(
     left(
       within2(
-        within2(screen.container).getByRole("group", {
+        within2(document.body).getByRole("group", {
           name: accessibleName("Call graph around greet", false),
         }),
       ).getByRole("button", { name: /Open greet at src\/defs\.ts:4/ }),
@@ -316,7 +315,7 @@ it("centers the symbol with callers left and callees right, and lists the same s
   ).toBeLessThan(
     left(
       within2(
-        within2(screen.container).getByRole("group", {
+        within2(document.body).getByRole("group", {
           name: accessibleName("Call graph around greet", false),
         }),
       ).getByRole("button", { name: /Re-center on format, callee 1 hop/ }),
@@ -325,50 +324,46 @@ it("centers the symbol with callers left and callees right, and lists the same s
 
   // Each connector carries its evidence grade.
   const grades = [
-    ...within2(screen.container)
+    ...within2(document.body)
       .getByRole("group", { name: accessibleName("Call graph around greet", false) })
       .querySelectorAll("path[data-grade]"),
   ].map((path) => path.getAttribute("data-grade"));
   expect(grades.toSorted()).toEqual(["compiler-indexed", "static-candidate"]);
 
   // The text list is the same neighbourhood, with grades and call-site lines spelled out.
-  const callers = screen.getByRole("region", { name: "Callers" });
+  const callers = page.getByRole("region", { name: "Callers" });
   await expect
     .element(
       callers.getByRole("button", { name: /caller.*src\/use\.ts:12.*1 hop · static candidate/ }),
     )
     .toBeVisible();
-  const callees = screen.getByRole("region", { name: "Callees" });
+  const callees = page.getByRole("region", { name: "Callees" });
   await expect
     .element(callees.getByRole("button", { name: /format.*src\/fmt\.ts:2.*compiler indexed/ }))
     .toBeVisible();
-  await expect.element(screen.getByText("Ready")).toBeVisible();
+  await expect.element(page.getByText("Ready")).toBeVisible();
 });
 
 it("expands to two hops and stops drawing at the cap, saying what it left out", async () => {
   const registry = setup();
-  await using screen = await renderHost(registry);
-  await expect.element(graph(screen, "greet")).toBeVisible();
-  expect(
-    within2(screen.container).queryByText(/More were found than the explorer draws/),
-  ).toBeNull();
+  await using _screen = await renderHost(registry);
+  await expect.element(graph("greet")).toBeVisible();
+  expect(within2(document.body).queryByText(/More were found than the explorer draws/)).toBeNull();
 
-  await screen.getByRole("button", { name: "2 hops" }).click();
+  await page.getByRole("button", { name: "2 hops" }).click();
   await expect
-    .element(
-      graph(screen, "greet").getByRole("button", { name: /Re-center on main, caller 2 hops/ }),
-    )
+    .element(graph("greet").getByRole("button", { name: /Re-center on main, caller 2 hops/ }))
     .toBeVisible();
   await expect
     .element(
-      screen.getByText(
+      page.getByText(
         "Showing 32 symbols. More were found than the explorer draws (60 at most, 30 per side).",
       ),
     )
     .toBeVisible();
   expect(
     within2(
-      within2(screen.container).getByRole("region", { name: accessibleName("Callees", false) }),
+      within2(document.body).getByRole("region", { name: accessibleName("Callees", false) }),
     ).queryAllByRole("listitem"),
   ).toHaveLength(30);
   expect(state.queries).toContainEqual(
@@ -378,23 +373,21 @@ it("expands to two hops and stops drawing at the cap, saying what it left out", 
 
 it("re-centers on a clicked node, goes back, and opens a symbol at its line", async () => {
   const registry = setup();
-  await using screen = await renderHost(registry);
-  await graph(screen, "greet")
+  await using _screen = await renderHost(registry);
+  await graph("greet")
     .getByRole("button", { name: /Re-center on caller/ })
     .click();
-  await expect.element(graph(screen, "caller")).toBeVisible();
+  await expect.element(graph("caller")).toBeVisible();
   await expect
-    .element(
-      graph(screen, "caller").getByRole("button", { name: /Re-center on main, caller 1 hop/ }),
-    )
+    .element(graph("caller").getByRole("button", { name: /Re-center on main, caller 1 hop/ }))
     .toBeVisible();
 
-  await screen.getByRole("button", { name: "Back" }).click();
-  await expect.element(graph(screen, "greet")).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect.element(graph("greet")).toBeVisible();
 
   // A caller opens at its call site and the explorer gets out of the way.
-  await screen.getByRole("button", { name: "Open caller at src/use.ts:12" }).click();
-  await expect.element(graph(screen, "greet")).not.toBeAttached();
+  await page.getByRole("button", { name: "Open caller at src/use.ts:12" }).click();
+  await expect.element(graph("greet")).not.toBeAttached();
   expect(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
   ).toMatchObject({ relativePath: "src/use.ts", revealLine: 12 });
@@ -402,18 +395,18 @@ it("re-centers on a clicked node, goes back, and opens a symbol at its line", as
 
 it("answers a path query and states the bound of a miss", async () => {
   const registry = setup();
-  await using screen = await renderHost(registry);
-  await expect.element(graph(screen, "greet")).toBeVisible();
+  await using _screen = await renderHost(registry);
+  await expect.element(graph("greet")).toBeVisible();
 
-  await screen.getByRole("button", { name: "…reaches greet" }).click();
-  await screen.getByRole("searchbox", { name: "Path target symbol" }).fill("main");
-  await screen.getByRole("button", { name: "Find" }).click();
-  await screen.getByRole("list", { name: "Path target candidates" }).getByRole("button").click();
-  const route = screen.getByRole("list", { name: "Call path from main to greet" });
+  await page.getByRole("button", { name: "…reaches greet" }).click();
+  await page.getByRole("searchbox", { name: "Path target symbol" }).fill("main");
+  await page.getByRole("button", { name: "Find" }).click();
+  await page.getByRole("list", { name: "Path target candidates" }).getByRole("button").click();
+  const route = page.getByRole("list", { name: "Call path from main to greet" });
   await expect.element(route).toBeVisible();
   expect(
     within2(
-      within2(screen.container).getByRole("list", {
+      within2(document.body).getByRole("list", {
         name: accessibleName("Call path from main to greet", false),
       }),
     )
@@ -425,12 +418,12 @@ it("answers a path query and states the bound of a miss", async () => {
     "greetsrc/defs.ts:4hop 2 · calls · compiler indexed",
   ]);
 
-  await screen.getByRole("button", { name: "greet reaches…" }).click();
-  await screen.getByRole("button", { name: "Find" }).click();
-  await screen.getByRole("list", { name: "Path target candidates" }).getByRole("button").click();
+  await page.getByRole("button", { name: "greet reaches…" }).click();
+  await page.getByRole("button", { name: "Find" }).click();
+  await page.getByRole("list", { name: "Path target candidates" }).getByRole("button").click();
   await expect
     .element(
-      screen.getByText(
+      page.getByText(
         /No call path from greet to main within 6 hops \(42 symbols walked\)\. That does not prove there is none\./,
       ),
     )
@@ -439,41 +432,39 @@ it("answers a path query and states the bound of a miss", async () => {
 
 it("warns when the index is stale", async () => {
   const registry = setup({ coverage: "stale", index: "stale" });
-  await using screen = await renderHost(registry);
-  await expect.element(graph(screen, "greet")).toBeVisible();
-  await expect
-    .element(screen.getByText(/The index is stale for some of these files/))
-    .toBeVisible();
-  await expect.element(screen.getByText("Stale")).toBeVisible();
+  await using _screen = await renderHost(registry);
+  await expect.element(graph("greet")).toBeVisible();
+  await expect.element(page.getByText(/The index is stale for some of these files/)).toBeVisible();
+  await expect.element(page.getByText("Stale", { exact: true })).toBeVisible();
 });
 
 it("says the index is not ready instead of drawing an empty graph", async () => {
   const registry = setup({ empty: true, coverage: "unavailable", index: "unindexed" });
-  await using screen = await renderHost(registry);
+  await using _screen = await renderHost(registry);
   await expect
     .element(
-      screen.getByText(
+      page.getByText(
         "The code index is not ready for this checkout, so no calls can be shown yet.",
       ),
     )
     .toBeVisible();
-  await expect.element(screen.getByText(/No static callers or callees found/)).toBeVisible();
+  await expect.element(page.getByText(/No static callers or callees found/)).toBeVisible();
   expect(
-    within2(screen.container).queryByRole("group", {
+    within2(document.body).queryByRole("group", {
       name: accessibleName("Call graph around greet", false),
     }),
   ).toBeNull();
-  await expect.element(screen.getByText("Not indexed")).toBeVisible();
+  await expect.element(page.getByText("Not indexed")).toBeVisible();
 });
 
 it("keeps the legacy explorer usable without sending unsupported path or freshness queries", async () => {
   const registry = setup();
   state.capabilities = { projectCode: true };
-  await using screen = await renderHost(registry);
-  await expect.element(graph(screen, "greet")).toBeVisible();
-  await expect.element(screen.getByText("Update the server to use call paths.")).toBeVisible();
+  await using _screen = await renderHost(registry);
+  await expect.element(graph("greet")).toBeVisible();
+  await expect.element(page.getByText("Update the server to use call paths.")).toBeVisible();
   expect(
-    within2(screen.container).queryByRole("searchbox", {
+    within2(document.body).queryByRole("searchbox", {
       name: accessibleName("Path target symbol", false),
     }),
   ).toBeNull();

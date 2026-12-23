@@ -10,6 +10,13 @@ type Context = BrowserCommandContext<{ page: Page; context: BrowserContext }>;
 type CdpMethod = Parameters<CDPSession["send"]>[0];
 type CdpParams = Parameters<CDPSession["send"]>[1];
 
+const heldKeys = new WeakMap<Page, Set<string>>();
+
+async function releaseKeys(page: Page) {
+  for (const key of heldKeys.get(page) ?? []) await page.keyboard.up(key);
+  heldKeys.delete(page);
+}
+
 const sessions = new WeakMap<Page, Promise<CDPSession>>();
 const cdpSession = (page: Page) => {
   const existing = sessions.get(page);
@@ -35,7 +42,10 @@ interface ArchiveTrace {
 const archiveTraces = new WeakMap<Page, ArchiveTrace>();
 
 export const browserCommands = {
-  resetPointer: ({ provider }: Context) => provider.page.mouse.move(-1, -1),
+  async resetPointer({ provider }: Context) {
+    await releaseKeys(provider.page);
+    await provider.page.mouse.move(-1, -1);
+  },
   pointerDown: ({ provider }: Context) => provider.page.mouse.down(),
   pointerUp: ({ provider }: Context) => provider.page.mouse.up(),
   realTab: ({ provider }: Context, name: string, action: RealTabAction) =>
@@ -46,19 +56,28 @@ export const browserCommands = {
   async screenshot({ provider, testPath }: Context, { path }: { path: string }) {
     await provider.page.screenshot({ path: NodePath.resolve(NodePath.dirname(testPath), path) });
   },
-  async pressKeys({ provider }: Context, keys: string) {
-    const { keyboard } = provider.page;
+  async pressKeys({ provider }: Context, keys: string, release = false) {
+    const { page } = provider;
+    const { keyboard } = page;
+    const held = heldKeys.get(page) ?? new Set<string>();
+    heldKeys.set(page, held);
     for (const key of keys.match(/\{[^}]+\}|[^{}]+|[{}]/gu) ?? []) {
       if (!key.startsWith("{") || key.length === 1) {
         await keyboard.type(key);
       } else if (key.startsWith("{/")) {
-        await keyboard.up(key.slice(2, -1));
+        const released = key.slice(2, -1);
+        await keyboard.up(released);
+        held.delete(released);
       } else if (key.endsWith(">}")) {
-        await keyboard.down(key.slice(1, -2));
+        const pressed = key.slice(1, -2);
+        if (held.has(pressed)) await keyboard.up(pressed);
+        await keyboard.down(pressed);
+        held.add(pressed);
       } else {
         await keyboard.press(key.slice(1, -1));
       }
     }
+    if (release) await releaseKeys(page);
   },
   async traceRequests({ provider }: Context, urlPattern: string) {
     const session = await provider.context.newCDPSession(provider.page);

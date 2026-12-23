@@ -21,8 +21,10 @@ const { read, action, subscribe } = rs.hoisted(() => ({
 }));
 // Stubs only the transport; the device atoms' real scheduler and lanes decide ordering.
 rs.mock(import("@t3tools/client-runtime/state/runtime"), () => {
-  const runtime = actualT3toolsClientRuntimeStateRuntime;
-  const Effects = effectEffect;
+  const runtime = rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  );
+  const Effects = rs.requireActual<typeof import("effect/Effect")>("effect/Effect");
   const createEnvironmentRpcCommand = (
     _runtime: unknown,
     options: {
@@ -55,17 +57,12 @@ rs.mock(import("@t3tools/client-runtime/state/runtime"), () => {
   return { ...runtime, createEnvironmentRpcCommand: createEnvironmentRpcCommand as never };
 });
 rs.mock(import("./deviceHubApi"), () => ({
-  ...actualDeviceHubApi,
+  ...rs.requireActual<typeof import("./deviceHubApi")>("./deviceHubApi"),
   subscribeDeviceForeground: subscribe as never,
 }));
 
 import { deviceDetailReadAtom } from "~/state/device";
 import { useDeviceControls, type DeviceControls } from "./useDeviceControls";
-import * as actualT3toolsClientRuntimeStateRuntime from "@t3tools/client-runtime/state/runtime" with {
-  rstest: "importActual",
-};
-import * as effectEffect from "effect/Effect" with { rstest: "importActual" };
-import * as actualDeviceHubApi from "./deviceHubApi" with { rstest: "importActual" };
 
 const offline = Cause.fail(new Error("Device offline"));
 const device: DeviceSummary = {

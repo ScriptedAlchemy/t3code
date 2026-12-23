@@ -26,7 +26,9 @@ const commandOutput = (text: string) =>
   );
 let commandOutputAtom = commandOutput("");
 rs.mock(import("../../state/orchestration"), () => {
-  const actual = actualStateOrchestration;
+  const actual = rs.requireActual<typeof import("../../state/orchestration")>(
+    "../../state/orchestration",
+  );
   return {
     ...actual,
     orchestrationEnvironment: {
@@ -39,9 +41,6 @@ rs.mock(import("../../state/orchestration"), () => {
 import { render } from "../../../test/render";
 import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
-import * as actualStateOrchestration from "../../state/orchestration" with {
-  rstest: "importActual",
-};
 
 it("offers to open a subagent running in a linked environment", async () => {
   const remoteItemId = TurnItemId.make("subagent-item-1");

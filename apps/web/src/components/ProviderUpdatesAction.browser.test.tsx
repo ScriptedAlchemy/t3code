@@ -33,7 +33,9 @@ rs.mock(import("~/state/environments"), () => ({
   useEnvironmentProviders: () => state.providers,
 }));
 rs.mock(import("@t3tools/client-runtime/state/session"), () => {
-  const actual = actualT3toolsClientRuntimeStateSession;
+  const actual = rs.requireActual<typeof import("@t3tools/client-runtime/state/session")>(
+    "@t3tools/client-runtime/state/session",
+  );
   return {
     ...actual,
     createEnvironmentSessionAtoms: ((
@@ -63,9 +65,6 @@ rs.mock(import("~/state/use-atom-command"), () => ({
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { toastManager } from "./ui/toast";
 import { useCheckProviderUpdates, useProviderUpdates } from "./ProviderUpdatesAction";
-import * as actualT3toolsClientRuntimeStateSession from "@t3tools/client-runtime/state/session" with {
-  rstest: "importActual",
-};
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),

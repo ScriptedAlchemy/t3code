@@ -3,14 +3,13 @@ import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { ProposedPlanCard } from "./ProposedPlanCard";
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
 
 const writeFile = rs.hoisted(() =>
   rs.fn<(request: unknown) => Promise<{ _tag: "Success"; value: { relativePath: string } }>>(),
 );
 
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readEnvironmentScope: (() => true) as never,
   useEnvironmentScope: (() => true) as never,
 }));

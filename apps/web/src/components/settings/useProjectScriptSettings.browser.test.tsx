@@ -21,15 +21,15 @@ const commands = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
   readEnvironmentScope: () => true,
 }));
 rs.mock(import("../../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   useProjects: () => [],
 }));
 rs.mock(import("../../state/server"), () => {
-  const actual = actualStateServer;
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -41,17 +41,13 @@ rs.mock(import("../../state/server"), () => {
   };
 });
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((command: keyof typeof commands) => commands[command]) as never,
 }));
 
 import { useProjectScriptSettings } from "./useProjectScriptSettings";
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
-import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
 
 const environmentId = EnvironmentId.make("remote");
 const lint: ProjectScript = {

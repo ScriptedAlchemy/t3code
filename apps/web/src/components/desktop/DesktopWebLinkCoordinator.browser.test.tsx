@@ -21,7 +21,7 @@ const state = rs.hoisted(() => ({
 // One connected primary environment that can read pull requests. Its project list and
 // discovery flag start empty so a test can deliver links before they arrive.
 rs.mock(import("@tanstack/react-router"), () => ({
-  ...actualTanstackReactRouter,
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
   useNavigate: (() => state.navigate) as never,
   useRouter: (() => ({
     navigate: state.navigate,
@@ -30,7 +30,7 @@ rs.mock(import("@tanstack/react-router"), () => ({
   })) as never,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   usePrimaryEnvironmentId: () => "local" as EnvironmentId,
   usePrimaryEnvironment: (() =>
     state.localEnvironmentDisabled
@@ -45,31 +45,33 @@ rs.mock(import("../../localEnvironment"), () => ({
   isLocalEnvironmentDisabled: () => state.localEnvironmentDisabled,
 }));
 rs.mock(import("../../state/server"), () => {
-  const { Atom } = effectReactivity;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const capabilities = { pullRequests: true, threadPullRequests: true };
   return {
-    ...actualStateServer,
+    ...rs.requireActual<typeof import("../../state/server")>("../../state/server"),
     environmentServerConfigsAtom: Atom.make(
       new Map([["local", { environment: { capabilities } }]]),
     ) as never,
   };
 });
 rs.mock(import("../../state/shell"), () => {
-  const { Atom } = effectReactivity;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
-    ...actualStateShell,
+    ...rs.requireActual<typeof import("../../state/shell")>("../../state/shell"),
     allReachableShellsLiveAtom: Atom.make(false).pipe(Atom.keepAlive),
   };
 });
 rs.mock(import("../../state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   readProjects: () => state.projects,
   readThreadShell: (ref: { threadId: string }) =>
     ref.threadId === "thread" ? ({ projectId: "effect", worktreePath: null } as never) : null,
   readProject: () => state.projects[0] ?? null,
 }));
 rs.mock(import("../../hooks/useScratchProject"), () => ({
-  ...actualHooksUseScratchProject,
+  ...rs.requireActual<typeof import("../../hooks/useScratchProject")>(
+    "../../hooks/useScratchProject",
+  ),
   useScratchProject: (() => ({
     scratchEnvironmentId: () => "local",
     scratchWorkspaceRootFor: () => "/scratch",
@@ -82,15 +84,17 @@ rs.mock("../../state/use-atom-query-runner", () => ({
 }));
 rs.mock("../../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
 rs.mock(import("../../confirmDialog"), () => ({
-  ...actualConfirmDialog,
+  ...rs.requireActual<typeof import("../../confirmDialog")>("../../confirmDialog"),
   requestConfirmDialog: state.confirm,
 }));
 rs.mock(import("../../connection/onboarding"), () => ({
-  ...actualConnectionOnboarding,
+  ...rs.requireActual<typeof import("../../connection/onboarding")>("../../connection/onboarding"),
   connectPairing: "connectPairing" as never,
 }));
 rs.mock(import("../../state/use-atom-command"), () => {
-  const actual = actualStateUseAtomCommand;
+  const actual = rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  );
   return {
     ...actual,
     useAtomCommand: ((command: unknown, options: never) =>
@@ -105,22 +109,6 @@ import { allReachableShellsLiveAtom } from "../../state/shell";
 import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../../diffPanelStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import { DesktopWebLinkCoordinator } from "./DesktopWebLinkCoordinator";
-import * as actualTanstackReactRouter from "@tanstack/react-router" with { rstest: "importActual" };
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as actualStateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateShell from "../../state/shell" with { rstest: "importActual" };
-import * as actualStateEntities from "../../state/entities" with { rstest: "importActual" };
-import * as actualHooksUseScratchProject from "../../hooks/useScratchProject" with {
-  rstest: "importActual",
-};
-import * as actualConfirmDialog from "../../confirmDialog" with { rstest: "importActual" };
-import * as actualConnectionOnboarding from "../../connection/onboarding" with {
-  rstest: "importActual",
-};
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
 
 const discoverySettled = allReachableShellsLiveAtom as Atom.Writable<boolean>;
 const environmentId = EnvironmentId.make("local");

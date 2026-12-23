@@ -36,18 +36,16 @@ import {
   type ComposerPromptEditorHandle,
   type ComposerPromptEditorProps,
 } from "./ComposerPromptEditorTiptap";
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as t3toolsSharedKeybindings from "@t3tools/shared/keybindings" with {
-  rstest: "importActual",
-};
-import * as actualStateServer from "../state/server" with { rstest: "importActual" };
+
 import { pressKeys } from "../../test/browserActions";
 
 rs.mock(import("../state/server"), () => {
-  const { Atom } = effectReactivity;
-  const { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } = t3toolsSharedKeybindings;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } = rs.requireActual<
+    typeof import("@t3tools/shared/keybindings")
+  >("@t3tools/shared/keybindings");
   return {
-    ...actualStateServer,
+    ...rs.requireActual<typeof import("../state/server")>("../state/server"),
     primaryServerKeybindingsAtom: Atom.make(
       compileResolvedKeybindingsConfig([
         ...DEFAULT_KEYBINDINGS,

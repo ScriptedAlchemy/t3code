@@ -59,7 +59,9 @@ const state = rs.hoisted(() => ({
 
 // Session grants come from the server; each test drives them through these atoms.
 rs.mock(import("@t3tools/client-runtime/state/session"), () => {
-  const actual = actualT3toolsClientRuntimeStateSession;
+  const actual = rs.requireActual<typeof import("@t3tools/client-runtime/state/session")>(
+    "@t3tools/client-runtime/state/session",
+  );
   return {
     ...actual,
     createEnvironmentSessionAtoms: ((
@@ -71,14 +73,14 @@ rs.mock(import("@t3tools/client-runtime/state/session"), () => {
   };
 });
 rs.mock(import("~/state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useEnvironments: (() => ({ environments })) as never,
   readEnvironment: ((id: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === id) ?? null) as never,
   usePrimaryEnvironmentId: () => primaryId,
 }));
 rs.mock(import("~/state/entities"), () => ({
-  ...actualStateEntities,
+  ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
   useProjects: (() => state.projects) as never,
   readThreadShells: () => [],
   useServerConfigs: (() =>
@@ -88,7 +90,7 @@ rs.mock(import("~/state/entities"), () => ({
   waitForProjectRemoval: async () => true,
 }));
 rs.mock(import("~/state/filesystem"), () => {
-  const actual = actualStateFilesystem;
+  const actual = rs.requireActual<typeof import("~/state/filesystem")>("~/state/filesystem");
   return {
     ...actual,
     useFilesystemReadAccess: ((id: EnvironmentId) => ({
@@ -103,7 +105,7 @@ rs.mock(import("~/state/filesystem"), () => {
   };
 });
 rs.mock(import("~/state/projects"), () => {
-  const actual = actualStateProjects;
+  const actual = rs.requireActual<typeof import("~/state/projects")>("~/state/projects");
   return {
     ...actual,
     projectEnvironment: {
@@ -114,20 +116,20 @@ rs.mock(import("~/state/projects"), () => {
   };
 });
 rs.mock(import("~/state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: ((command: "update" | "delete") => state[command]) as never,
 }));
 rs.mock(import("~/hooks/useSettings"), () => ({
-  ...actualHooksUseSettings,
+  ...rs.requireActual<typeof import("~/hooks/useSettings")>("~/hooks/useSettings"),
   useClientSettings: ((selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown) =>
     selector ? selector(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS) as never,
 }));
 rs.mock(import("~/localApi"), () => ({
-  ...actualLocalApi,
+  ...rs.requireActual<typeof import("~/localApi")>("~/localApi"),
   readLocalApi: (() => ({ dialogs: { confirm: state.confirm } })) as never,
 }));
 rs.mock(import("~/lib/composerDraftUploads"), () => ({
-  ...actualLibComposerDraftUploads,
+  ...rs.requireActual<typeof import("~/lib/composerDraftUploads")>("~/lib/composerDraftUploads"),
   releaseProjectDraftUploads: state.releaseUploads,
 }));
 // No toaster is mounted in these tests; the guard's error toast is read at this seam.
@@ -143,16 +145,18 @@ rs.mock(import("../ui/toast"), () => {
 });
 // These sections have separate data sources and their own tests.
 rs.mock(import("./ProjectDefaultsSettings"), () => ({
-  ...actualProjectDefaultsSettings,
+  ...rs.requireActual<typeof import("./ProjectDefaultsSettings")>("./ProjectDefaultsSettings"),
   ProjectDefaultsSettings: (() => null) as never,
 }));
 rs.mock(import("./ProjectActionsSettings"), () => ({
-  ...actualProjectActionsSettings,
+  ...rs.requireActual<typeof import("./ProjectActionsSettings")>("./ProjectActionsSettings"),
   ProjectActionsSettings: (() => <div data-testid="project-actions" />) as never,
 }));
 
 rs.mock(import("../files/projectFilesQueryState"), () => ({
-  ...actualFilesProjectFilesQueryState,
+  ...rs.requireActual<typeof import("../files/projectFilesQueryState")>(
+    "../files/projectFilesQueryState",
+  ),
   getProjectFileQueryAtom: () => missingProjectFile,
 }));
 
@@ -165,21 +169,7 @@ import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
-import * as actualT3toolsClientRuntimeStateSession from "@t3tools/client-runtime/state/session" with {
-  rstest: "importActual",
-};
-import * as actualStateEnvironments from "~/state/environments" with { rstest: "importActual" };
-import * as actualStateEntities from "~/state/entities" with { rstest: "importActual" };
-import * as actualStateFilesystem from "~/state/filesystem" with { rstest: "importActual" };
-import * as actualStateProjects from "~/state/projects" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "~/state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualHooksUseSettings from "~/hooks/useSettings" with { rstest: "importActual" };
-import * as actualLocalApi from "~/localApi" with { rstest: "importActual" };
-import * as actualLibComposerDraftUploads from "~/lib/composerDraftUploads" with {
-  rstest: "importActual",
-};
+
 import {
   ToastProvider as actualToastProvider,
   toastManager as actualToastManager,
@@ -187,15 +177,7 @@ import {
   anchoredToastManager as actualAnchoredToastManager,
   stackedThreadToast as actualStackedThreadToast,
 } from "../ui/toast" with { rstest: "importActual" };
-import * as actualProjectDefaultsSettings from "./ProjectDefaultsSettings" with {
-  rstest: "importActual",
-};
-import * as actualProjectActionsSettings from "./ProjectActionsSettings" with {
-  rstest: "importActual",
-};
-import * as actualFilesProjectFilesQueryState from "../files/projectFilesQueryState" with {
-  rstest: "importActual",
-};
+
 import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const primaryId = EnvironmentId.make("primary");

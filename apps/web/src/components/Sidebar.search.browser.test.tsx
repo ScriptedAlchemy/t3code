@@ -16,11 +16,7 @@ import {
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
-import * as actualPackagesClientRuntimeSrcConnectionDriver from "../../../../packages/client-runtime/src/connection/driver.ts" with {
-  rstest: "importActual",
-};
-import * as testFakeEnvironment from "../../test/fakeEnvironment" with { rstest: "importActual" };
-import * as effectLayer from "effect/Layer" with { rstest: "importActual" };
+
 import { asLocator, pressKeys, accessibleName } from "../../test/browserActions";
 import { commands } from "@rstest/browser";
 import { within } from "@testing-library/dom";
@@ -30,9 +26,11 @@ rs.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }))
 
 rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
   const [actual, { fakeDriver }, Layer] = [
-    actualPackagesClientRuntimeSrcConnectionDriver,
-    testFakeEnvironment,
-    effectLayer,
+    rs.requireActual<typeof import("../../../../packages/client-runtime/src/connection/driver.ts")>(
+      "../../../../packages/client-runtime/src/connection/driver.ts",
+    ),
+    rs.requireActual<typeof import("../../test/fakeEnvironment")>("../../test/fakeEnvironment"),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
   ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });

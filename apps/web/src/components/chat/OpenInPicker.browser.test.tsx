@@ -18,11 +18,11 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../../state/session"), () => {
-  const { useSyncExternalStore } = react2;
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const readEnvironmentScope = (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId);
   return {
-    ...actualStateSession,
+    ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
     readEnvironmentScope: readEnvironmentScope as never,
     useEnvironmentScope: ((environmentId: string, scope: string) =>
       useSyncExternalStore(
@@ -35,15 +35,18 @@ rs.mock(import("../../state/session"), () => {
   };
 });
 rs.mock(import("../../state/use-atom-command"), () => ({
-  ...actualStateUseAtomCommand,
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: (() => state.run) as never,
 }));
 rs.mock(import("../../state/environments"), () => ({
-  ...actualStateEnvironments,
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironment: (() => ({ label: "Test host" })) as never,
 }));
 rs.mock(import("../../editorPreferences"), () => {
-  const actual = actualEditorPreferences;
+  const actual =
+    rs.requireActual<typeof import("../../editorPreferences")>("../../editorPreferences");
   return {
     ...actual,
     usePreferredEditor: (available: readonly EditorId[]) => {
@@ -57,7 +60,7 @@ rs.mock(import("../../editorPreferences"), () => {
   };
 });
 rs.mock(import("../../remoteOpen"), () => ({
-  ...actualRemoteOpen,
+  ...rs.requireActual<typeof import("../../remoteOpen")>("../../remoteOpen"),
   useRemoteOpenState: () => state.remote,
   useRemoteCapableEditors: () => state.clientEditors,
   useRemoteOpenHint: () => [false, state.markHintSeen] as const,
@@ -70,14 +73,6 @@ import {
   registerOpenFavoriteEditorCommand,
   useOpenFavoriteEditorShortcut,
 } from "./OpenInPickerShortcut";
-import * as react2 from "react" with { rstest: "importActual" };
-import * as actualStateSession from "../../state/session" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualStateEnvironments from "../../state/environments" with { rstest: "importActual" };
-import * as actualEditorPreferences from "../../editorPreferences" with { rstest: "importActual" };
-import * as actualRemoteOpen from "../../remoteOpen" with { rstest: "importActual" };
 
 const primary = EnvironmentId.make("primary");
 const selected = EnvironmentId.make("selected");

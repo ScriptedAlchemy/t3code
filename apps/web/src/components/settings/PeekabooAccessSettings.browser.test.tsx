@@ -195,5 +195,5 @@ it("guides the user to the missing component or privacy pane on the execution Ma
   );
   await expect.element(permissions.getByText(/Screen Recording/)).toBeVisible();
   await expect.element(permissions.getByText(/Accessibility/)).toBeVisible();
-  expect(permissions.getByRole("listitem").all()).toHaveLength(2);
+  await expect.element(permissions.getByRole("listitem")).toHaveCount(2);
 });

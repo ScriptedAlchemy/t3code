@@ -22,8 +22,8 @@ const state = rs.hoisted(() => ({
 }));
 
 rs.mock(import("../state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
+  const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return {
     ...actual,
     primaryServerKeybindingsAtom: Atom.make([]),
@@ -177,8 +177,7 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanel
 import { OpenProjectSearchPalette, type ProjectSearchTarget } from "./CommandPaletteProjectSearch";
 import { ThreadFindBar } from "./chat/ThreadFindBar";
 import { useThreadFind } from "./chat/useThreadFind";
-import * as actualStateServer from "../state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
+
 import { accessibleName } from "../../test/browserActions";
 import { within } from "@testing-library/dom";
 

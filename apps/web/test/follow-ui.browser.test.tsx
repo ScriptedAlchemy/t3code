@@ -763,14 +763,11 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
         .getByTestId("follow-resource")
         .querySelector<HTMLElement>(".file-preview-virtualizer")!;
       const viewport = scroller.getBoundingClientRect();
-      const line = "const line250 = 250;";
-      const row = within(scroller)
-        .getByText(
-          (_, node) =>
-            node?.textContent === line &&
-            !Array.from(node.children).some((child) => child.textContent === line),
-        )
-        .getBoundingClientRect();
+      const entry = Array.from(scroller.querySelectorAll("diffs-container"))
+        .flatMap((host) => Array.from(host.shadowRoot?.querySelectorAll("[data-line]") ?? []))
+        .find((line) => line.textContent?.trim() === "const line250 = 250;");
+      expect(entry).toBeDefined();
+      const row = entry!.getBoundingClientRect();
       expect(scroller.scrollTop).toBeGreaterThan(0);
       expect(row.top).toBeGreaterThanOrEqual(viewport.top);
       expect(row.bottom).toBeLessThanOrEqual(viewport.bottom);

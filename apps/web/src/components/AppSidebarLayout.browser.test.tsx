@@ -8,9 +8,11 @@ import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 
 rs.mock(import("../state/server"), () => {
-  const actual = actualStateServer;
-  const { Atom } = effectReactivity;
-  const { compileResolvedKeybindingsConfig } = t3toolsSharedKeybindings;
+  const actual = rs.requireActual<typeof import("../state/server")>("../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = rs.requireActual<
+    typeof import("@t3tools/shared/keybindings")
+  >("@t3tools/shared/keybindings");
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+b", command: "sidebar.toggle", when: "!terminalFocus" },
   ]);
@@ -20,11 +22,7 @@ rs.mock(import("../state/server"), () => {
 rs.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
-import * as actualStateServer from "../state/server" with { rstest: "importActual" };
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as t3toolsSharedKeybindings from "@t3tools/shared/keybindings" with {
-  rstest: "importActual",
-};
+
 import { pressKeys } from "../../test/browserActions";
 
 describe("sidebar toggle shortcut", () => {

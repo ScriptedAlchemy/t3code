@@ -40,8 +40,10 @@ const t3File = rs.hoisted(() => ({
 }));
 
 rs.mock(import("~/components/files/projectFilesQueryState"), () => {
-  const actual = actualComponentsFilesProjectFilesQueryState;
-  const { useSyncExternalStore } = react2;
+  const actual = rs.requireActual<typeof import("~/components/files/projectFilesQueryState")>(
+    "~/components/files/projectFilesQueryState",
+  );
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   return {
     ...actual,
     useProjectFileQuery: ((_environmentId: unknown, _cwd: string, relativePath: string | null) => {
@@ -88,7 +90,7 @@ rs.mock(import("~/state/entities"), () => {
           issues: state.issues,
         };
   return {
-    ...actualStateEntities,
+    ...rs.requireActual<typeof import("~/state/entities")>("~/state/entities"),
     useProject: ((ref: unknown) =>
       ref === null
         ? null
@@ -120,7 +122,7 @@ rs.mock(import("~/state/entities"), () => {
   };
 });
 rs.mock(import("~/state/server"), () => {
-  const actual = actualStateServer;
+  const actual = rs.requireActual<typeof import("~/state/server")>("~/state/server");
   return {
     ...actual,
     serverEnvironment: {
@@ -130,7 +132,7 @@ rs.mock(import("~/state/server"), () => {
   };
 });
 rs.mock(import("~/state/session"), () => {
-  const actual = actualStateSession;
+  const actual = rs.requireActual<typeof import("~/state/session")>("~/state/session");
   const session = Atom.make(
     AsyncResult.success({
       authenticated: true,
@@ -153,7 +155,7 @@ rs.mock(import("~/state/session"), () => {
 });
 // Neither folder is a repository by default, which is what the server reports for both.
 rs.mock(import("~/state/vcs"), () => {
-  const actual = actualStateVcs;
+  const actual = rs.requireActual<typeof import("~/state/vcs")>("~/state/vcs");
   const notARepo = Atom.make(
     AsyncResult.success({
       isRepo: false,
@@ -196,14 +198,6 @@ import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
-import * as actualComponentsFilesProjectFilesQueryState from "~/components/files/projectFilesQueryState" with {
-  rstest: "importActual",
-};
-import * as react2 from "react" with { rstest: "importActual" };
-import * as actualStateEntities from "~/state/entities" with { rstest: "importActual" };
-import * as actualStateServer from "~/state/server" with { rstest: "importActual" };
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as actualStateVcs from "~/state/vcs" with { rstest: "importActual" };
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),

@@ -42,7 +42,12 @@ import {
 } from "../../lib/snapShotAnimation";
 
 rs.mock(import("../../hooks/useSettings"), { spy: true });
-rs.mock(import("../../hooks/useHandleNewThread"), { spy: true });
+rs.mock(import("../../hooks/useHandleNewThread"), () => {
+  const actual = rs.requireActual<typeof import("../../hooks/useHandleNewThread")>(
+    "../../hooks/useHandleNewThread",
+  );
+  return { ...actual, useHandleNewThread: rs.fn(actual.useHandleNewThread) };
+});
 rs.mock(import("../../hooks/useThreadRouteTarget"), { spy: true });
 rs.mock(import("../../lib/snapShotSound"), { spy: true });
 rs.mock(import("../../lib/imageCompression"), { spy: true });
@@ -68,6 +73,7 @@ const environmentId = EnvironmentId.make("snap-shot-environment");
 // Tests stub globals and spy on module exports freely; disposing restores all of them.
 function setup(): Disposable {
   storage.clear();
+  rs.mocked(useHandleNewThread).mockClear();
   rs.stubGlobal("localStorage", storage);
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
@@ -346,8 +352,10 @@ describe("snapshot destination ownership", () => {
 
     await using _screen = await render(createElement(SnapShotCoordinator));
 
-    expect(JSON.parse(localStorage.getItem(LAST_USED_PROJECT_STORAGE_KEY) ?? "null")).toBe(
-      `${environmentId}:remembered-project`,
+    await rs.waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(LAST_USED_PROJECT_STORAGE_KEY) ?? "null")).toBe(
+        `${environmentId}:remembered-project`,
+      ),
     );
     expect(useHandleNewThread).not.toHaveBeenCalled();
   });

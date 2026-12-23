@@ -5,8 +5,6 @@ import { act, render } from "../../test/render";
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useRightPanelSurfaceClose } from "./useRightPanelSurfaceClose";
-import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
-import * as effectSchema from "effect/Schema" with { rstest: "importActual" };
 
 const fixture = rs.hoisted(() => ({
   confirm: (_labels: readonly string[]): Promise<boolean> => Promise.resolve(false),
@@ -31,7 +29,7 @@ rs.mock("../previewStateStore", () => ({
 }));
 rs.mock("../browser/previewRuntime", () => ({ rendersServerTabNatively: () => false }));
 rs.mock("../state/primaryEnvironment", () => {
-  const { Atom } = effectReactivity;
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   return { primaryEnvironmentIdAtom: Atom.make(null) };
 });
 rs.mock("../state/session", () => ({
@@ -46,7 +44,7 @@ rs.mock("../state/entities", () => ({
 }));
 rs.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
 rs.mock("../composerDraftStore", () => {
-  const Schema = effectSchema;
+  const Schema = rs.requireActual<typeof import("effect/Schema")>("effect/Schema");
   return {
     useComposerDraftStore: () => null,
     DraftId: Schema.String.pipe(Schema.brand("DraftId")),

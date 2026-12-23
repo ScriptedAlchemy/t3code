@@ -1,3 +1,4 @@
+import { page } from "@rstest/browser";
 import {
   AcpRegistryOperationError,
   EnvironmentId,
@@ -26,12 +27,13 @@ const grants = rs.hoisted(() => ({ scopes: new Set<string>() }));
 const dialogs = rs.hoisted(() => ({ confirm: rs.fn() }));
 
 rs.mock(import("~/state/session"), () => ({
-  ...actualStateSession,
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   useEnvironmentScope: ((_id: unknown, scope: string) => grants.scopes.has(scope)) as never,
   readEnvironmentScope: ((_id: unknown, scope: string) => grants.scopes.has(scope)) as never,
 }));
 rs.mock(import("../../state/use-atom-command"), () => {
-  const { serverEnvironment } = stateServer;
+  const { serverEnvironment } =
+    rs.requireActual<typeof import("../../state/server")>("../../state/server");
   const byAtom = new Map<unknown, unknown>([
     [serverEnvironment.listAcpRegistrySessions, commands.list],
     [serverEnvironment.importAcpRegistrySession, commands.import],
@@ -42,22 +44,19 @@ rs.mock(import("../../state/use-atom-command"), () => {
     [serverEnvironment.logoutAcpRegistry, commands.logout],
   ]);
   return {
-    ...actualStateUseAtomCommand,
+    ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+      "../../state/use-atom-command",
+    ),
     useAtomCommand: ((atom: unknown) => byAtom.get(atom)) as never,
   };
 });
 rs.mock(import("../../localApi"), () => ({
-  ...actualLocalApi,
+  ...rs.requireActual<typeof import("../../localApi")>("../../localApi"),
   ensureLocalApi: () => ({ dialogs }) as never,
 }));
 
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
-import * as actualStateSession from "~/state/session" with { rstest: "importActual" };
-import * as stateServer from "../../state/server" with { rstest: "importActual" };
-import * as actualStateUseAtomCommand from "../../state/use-atom-command" with {
-  rstest: "importActual",
-};
-import * as actualLocalApi from "../../localApi" with { rstest: "importActual" };
+
 import { pressKeys } from "../../../test/browserActions";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -234,7 +233,7 @@ it.each([true])(
     await screen.getByRole("combobox").click();
     if (canList) {
       // Keys sent before the popup takes focus only move focus onto the selected option.
-      await expect.element(screen.getByRole("option", { name: "Antigravity" })).toBeFocused();
+      await expect.element(page.getByRole("option", { name: "Antigravity" })).toBeFocused();
       await pressKeys("{ArrowDown}{Enter}");
     } else await screen.getByRole("option", { name: "Second", exact: true }).click();
     await expect
