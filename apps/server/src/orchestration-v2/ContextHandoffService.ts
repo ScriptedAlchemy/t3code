@@ -234,6 +234,27 @@ export const readInheritedHandoffItems = Effect.fn(
   return segments.flat();
 });
 
+/** The messages a thread's agent has as history, oldest first: inherited ones, then its own. */
+export const readThreadHistoryMessages = Effect.fn(
+  "orchestrationV2.contextHandoff.readThreadHistoryMessages",
+)(function* (
+  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords" | "getForkSourceRunIds">,
+  threadId: ThreadId,
+) {
+  const { thread, runs, attempts } = yield* projectionStore.getThreadRecords(threadId, [
+    "runs",
+    "attempts",
+  ]);
+  const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+    turnItemTypes: ["user_message", "assistant_message"],
+  });
+  const own = turnItemsSinceContextBoundary({ runs, turnItems });
+  return [
+    ...(own.boundary > 0 ? [] : yield* readInheritedHandoffItems(projectionStore, thread)),
+    ...visibleConversationItems({ runs, attempts }, own.turnItems),
+  ].filter((item) => item.type === "user_message" || item.type === "assistant_message");
+});
+
 /** What a portable fork from `throughRun` of `source` carries: inherited rows, then its own. */
 export const readForkHistoryItems = Effect.fn(
   "orchestrationV2.contextHandoff.readForkHistoryItems",
