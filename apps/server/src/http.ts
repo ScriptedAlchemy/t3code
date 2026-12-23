@@ -1049,18 +1049,22 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       }
     }
 
-    if (config.devUrl && isDevProxiedPath(pathname)) {
+    // `vp run dev` has no built client. scripts/t3-api/build.ts writes the plugin API here instead.
+    const devT3Api = config.devUrl !== undefined && pathname.startsWith("/federation/t3_api/");
+    if (config.devUrl && !devT3Api && isDevProxiedPath(pathname)) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
-    if (config.devUrl && isLoopbackHostname(url.value.hostname)) {
+    if (config.devUrl && !devT3Api && isLoopbackHostname(url.value.hostname)) {
       return HttpServerResponse.redirect(resolveDevRedirectUrl(config.devUrl, url.value), {
         status: 302,
       });
     }
 
-    const staticDir =
-      config.staticDir ?? (config.devUrl ? yield* ServerConfig.resolveStaticDir() : undefined);
+    const path = yield* Path.Path;
+    const staticDir = devT3Api
+      ? path.join(import.meta.dirname, "../dist/client")
+      : (config.staticDir ?? (config.devUrl ? yield* ServerConfig.resolveStaticDir() : undefined));
     if (!staticDir && federation) return HttpServerResponse.empty({ status: 404 });
     if (!staticDir && config.devUrl) {
       // `vp run dev --share --built` prints the pairing URL before its first
@@ -1076,7 +1080,6 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       });
     }
 
-    const path = yield* Path.Path;
     const staticRoot = path.resolve(staticDir);
     const staticRequestPath = url.value.pathname === "/" ? "/index.html" : url.value.pathname;
     const rawStaticRelativePath = staticRequestPath.replace(/^[/\\]+/, "");
