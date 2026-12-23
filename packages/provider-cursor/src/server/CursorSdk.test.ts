@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import type { CursorConfigureOptions } from "@cursor/sdk";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -8,14 +8,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as CursorSdk from "./CursorSdk.ts";
 
-const sdkDefaults = vi.hoisted(() => ({ useHttp1ForAgent: undefined as boolean | undefined }));
+const sdkDefaults = rs.hoisted(() => ({ useHttp1ForAgent: undefined as boolean | undefined }));
 
 // Holds the SDK's process-wide default the way it does: only keys present change, null clears.
-vi.mock("./sdk.ts", () => ({
+rs.mock("./sdk.ts", () => ({
   loadCursorSdk: () => ({
     Cursor: {
       configure: ({ local }: CursorConfigureOptions) => {
@@ -50,8 +50,8 @@ const rejectThroughGuard = (reason: unknown) =>
     yield* Layer.build(CursorSdk.layer);
     const guard = process.listeners("unhandledRejection").find((l) => !others.includes(l));
     assert.isDefined(guard);
-    using exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
-    using _log = vi.spyOn(console, "error").mockImplementation(() => {});
+    using exit = rs.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    using _log = rs.spyOn(console, "error").mockImplementation(() => {});
     for (const listener of others) process.off("unhandledRejection", listener);
     try {
       guard(reason, Promise.resolve());

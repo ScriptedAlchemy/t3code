@@ -4,7 +4,7 @@ import {
   makeSourceControlDefinitionRegistry,
   recognizeRemoteWith,
 } from "@t3tools/source-control-core/shared/definition";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { definition } from "./definition.ts";
 

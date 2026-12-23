@@ -1,5 +1,5 @@
 import { createInstance, registerGlobalPlugins } from "@module-federation/runtime";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { validateManifest } from "./artifactInstallation.ts";
 import * as Feature from "./feature.ts";
@@ -249,7 +249,7 @@ describe("nested remote registration", () => {
   it("refuses a withdrawn inventory even when the browser cached its manifest", async () => {
     const name = "withdrawn_parent";
     const entry = `https://example.test/federation/installed/${"c".repeat(64)}/web/mf-manifest.json`;
-    using _fetch = vi
+    using _fetch = rs
       .spyOn(globalThis, "fetch")
       .mockImplementation(async (_, options) =>
         options?.cache === "no-store"

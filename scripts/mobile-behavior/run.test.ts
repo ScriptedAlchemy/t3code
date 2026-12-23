@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { caseResult, type SampleRow } from "./grade.ts";
 
 it("fails a case when half or more of its graded samples fail", () => {

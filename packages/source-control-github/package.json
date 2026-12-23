@@ -17,7 +17,7 @@
     }
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "test": "rs test run -c ../../rstack.config.ts",
     "generate": "graphqlgen"
   },
   "dependencies": {
@@ -31,9 +31,10 @@
   },
   "devDependencies": {
     "@effect/graphql-generator": "catalog:",
-    "@effect/vitest": "catalog:",
+    "@rstest/core": "catalog:",
     "@t3tools/source-control-testing": "workspace:*",
     "@types/node": "catalog:",
+    "effect-rstest": "catalog:",
     "vite-plus": "catalog:"
   }
 }

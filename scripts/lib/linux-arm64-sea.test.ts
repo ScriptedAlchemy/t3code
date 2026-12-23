@@ -1,5 +1,5 @@
 // TEMPORARY one-time Node fix. Remove when fixed: https://github.com/nodejs/node/issues/67048
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import { assertLinuxArm64PageCompatibility } from "./linux-arm64-sea.ts";
 
 function elf(loads: Array<{ offset: bigint; address: bigint; size: bigint }>) {

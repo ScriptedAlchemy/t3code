@@ -57,7 +57,7 @@
     }
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "test": "rs test run -c rstack.config.ts",
     "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
     "stage:federation": "node scripts/stage-federation.ts",
     "serve:federation": "node scripts/serve-federation.ts"
@@ -74,11 +74,12 @@
     "yaml": "catalog:"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
     "@module-federation/rsbuild-plugin": "2.9.4",
     "@rslib/core": "1.1.0",
+    "@rstest/core": "catalog:",
     "@t3tools/provider-testing": "workspace:*",
     "@types/node": "catalog:",
+    "effect-rstest": "catalog:",
     "vite-plus": "catalog:"
   }
 }

@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "effect-rstest";
 import { ModelEvaluationVerdict, ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 

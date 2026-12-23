@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Schema from "effect/Schema";
 
 import * as GitCafePullRequestJson from "./gitCafePullRequestJson.ts";

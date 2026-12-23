@@ -1,5 +1,5 @@
 import { projectFeatureUiRelease } from "./featureReleaseUi.ts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { projectBrowserFeatures } from "./browserSelection.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";

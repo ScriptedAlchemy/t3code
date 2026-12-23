@@ -1,6 +1,5 @@
-import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -10,7 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import {
   openCodeForkContinuationSessionId,
@@ -26,11 +25,11 @@ import {
   readOpenCodeUsage,
 } from "./usage.ts";
 
-const readerWorkers = vi.hoisted(() => ({ started: 0, enabled: false }));
+const readerWorkers = rs.hoisted(() => ({ started: 0, enabled: false }));
 
 // Statement spies only see the main thread, so reader workers fail to start unless a test enables them.
-vi.mock("node:worker_threads", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeWorkerThreads>();
+rs.mock("node:worker_threads", () => {
+  const actual = actualNodeWorkerThreads;
   class ReaderWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
       super(
@@ -139,7 +138,7 @@ describe("readOpenCodeUsage", () => {
       const originalAll = NodeSqlite.StatementSync.prototype.all;
       yield* Effect.acquireRelease(
         Effect.sync(() =>
-          vi.spyOn(NodeSqlite.StatementSync.prototype, "all").mockImplementation(function (
+          rs.spyOn(NodeSqlite.StatementSync.prototype, "all").mockImplementation(function (
             this: NodeSqlite.StatementSync,
             ...params
           ) {
@@ -326,7 +325,7 @@ describe("readOpenCodeUsage", () => {
       const originalAll = NodeSqlite.StatementSync.prototype.all;
       yield* Effect.acquireRelease(
         Effect.sync(() =>
-          vi.spyOn(NodeSqlite.StatementSync.prototype, "all").mockImplementation(function (
+          rs.spyOn(NodeSqlite.StatementSync.prototype, "all").mockImplementation(function (
             this: NodeSqlite.StatementSync,
             ...params
           ) {
@@ -342,6 +341,7 @@ describe("readOpenCodeUsage", () => {
   );
 });
 import * as NodeSqlite from "node:sqlite";
+import * as actualNodeWorkerThreads from "node:worker_threads" with { rstest: "importActual" };
 
 describe("openCodeUsageReader", () => {
   it.effect("scans canonical instance roots once, including XDG and home defaults", () =>
@@ -461,7 +461,7 @@ describe("openCodeUsageReader", () => {
       const originalPrepare = NodeSqlite.DatabaseSync.prototype.prepare;
       yield* Effect.acquireRelease(
         Effect.sync(() =>
-          vi.spyOn(NodeSqlite.DatabaseSync.prototype, "prepare").mockImplementation(function (
+          rs.spyOn(NodeSqlite.DatabaseSync.prototype, "prepare").mockImplementation(function (
             this: NodeSqlite.DatabaseSync,
             sql: string,
           ) {
