@@ -524,7 +524,7 @@ function RowForm({
     if (entry.type === "secret") return !value && !hasSavedSecret(row?.values[entry.key]);
     return value === undefined || String(value).trim() === "";
   });
-  const submit = async () => {
+  const submit = async (form: HTMLFormElement) => {
     setSaving(true);
     setError(null);
     // An emptied secret field keeps what is saved. Only its Remove button sends a removal.
@@ -539,6 +539,16 @@ function RowForm({
         ? { action: "updateRow", list: field.key, rowId: row.rowId, values: updates }
         : { action: "addRow", list: field.key, values: updates },
     );
+    // A disconnect unmounts Settings before the save can report its failure.
+    if (!form.isConnected) {
+      if (!result.ok)
+        toastManager.add({
+          type: "error",
+          title: gt`Could not save this option`,
+          description: result.message,
+        });
+      return;
+    }
     setSaving(false);
     if (result.ok) onClose();
     else setError(result.message);
@@ -548,7 +558,7 @@ function RowForm({
       className="contents"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!saving && !missing && secretsReady) void submit();
+        if (!saving && !missing && secretsReady) void submit(event.currentTarget);
       }}
     >
       <DialogHeader>
