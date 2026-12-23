@@ -33,6 +33,7 @@ export function AddPluginSourceDialog({
 }) {
   const gt = useGT();
   const urlId = useId();
+  const errorId = useId();
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [step, setStep] = useState<Step>({ kind: "url" });
@@ -141,6 +142,8 @@ export function AddPluginSourceDialog({
                       placeholder="https://example.com/registry.json"
                       value={url}
                       readOnly={busy}
+                      aria-invalid={error !== null}
+                      aria-describedby={error ? errorId : undefined}
                       onChange={(event) => {
                         setError(null);
                         setUrl(event.target.value);
@@ -166,7 +169,7 @@ export function AddPluginSourceDialog({
                   )
                 ) : null}
                 {error ? (
-                  <p role="alert" className="text-destructive">
+                  <p id={errorId} role="alert" className="text-destructive">
                     {error}
                   </p>
                 ) : null}

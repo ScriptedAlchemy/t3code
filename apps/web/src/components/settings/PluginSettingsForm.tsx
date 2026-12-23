@@ -143,7 +143,11 @@ export function PluginSettingsForm({
               key={field.key}
               id={`plugin-option-${field.key}`}
               title={field.label}
-              description={field.description}
+              description={
+                field.description ? (
+                  <span id={`plugin-option-${field.key}-description`}>{field.description}</span>
+                ) : undefined
+              }
               control={
                 <ScalarControl
                   environmentId={environmentId}
@@ -190,6 +194,7 @@ function ScalarControl({
   readonly onSave: (value: PluginSettingsInputValue) => void;
 }) {
   const sources = useSecretSources(environmentId);
+  const descriptionId = field.description ? `plugin-option-${field.key}-description` : undefined;
   switch (field.type) {
     case "boolean":
       return (
@@ -197,6 +202,7 @@ function ScalarControl({
           checked={value === true}
           disabled={disabled}
           aria-label={field.label}
+          aria-describedby={descriptionId}
           onCheckedChange={onSave}
         />
       );
@@ -211,6 +217,7 @@ function ScalarControl({
             configured={isSavedSecret(value)}
             disabled={disabled}
             aria-label={field.label}
+            aria-describedby={descriptionId}
             onCommit={(next) => onSave(next === "" ? null : next)}
             onSecretChange={(secret) => onSave(secret ?? null)}
           />
@@ -231,6 +238,7 @@ function ScalarControl({
             placeholder={field.placeholder}
             disabled={disabled}
             label={field.label}
+            aria-describedby={descriptionId}
             onCommit={(next) => onSave(next.trim() === "" ? null : next)}
           />
         );
@@ -246,6 +254,7 @@ function ScalarControl({
           placeholder={field.type === "text" ? field.placeholder : undefined}
           disabled={disabled}
           aria-label={field.label}
+          aria-describedby={descriptionId}
           onCommit={(next) => {
             if (next.trim() === "") onSave(null);
             else if (field.type === "text") onSave(next);
@@ -266,6 +275,7 @@ function DraftTextarea({
   readonly label: string;
   readonly placeholder: string | undefined;
   readonly disabled: boolean;
+  readonly "aria-describedby": string | undefined;
   readonly onCommit: (value: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
@@ -422,6 +432,7 @@ function ListRow({
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
+  const name = rowName(field, row);
   // Another client can also change the row.
   const current = test?.row === row ? test : undefined;
   const summary = field.fields.find(
@@ -430,7 +441,7 @@ function ListRow({
   const detail = canEdit && summary ? row.values[summary.key] : undefined;
   return (
     <SettingsRow
-      title={rowName(field, row)}
+      title={name}
       description={
         typeof detail === "string" ? (
           <span className="break-all whitespace-pre-line">{detail}</span>
@@ -470,16 +481,27 @@ function ListRow({
                 size="xs"
                 variant="outline"
                 disabled={current?.result === null}
+                aria-label={gt`Test ${{ name }}`}
                 onClick={onTest}
               >
                 {current?.result === null ? <Spinner /> : null}
                 <T context="verb, checks a connection">Test</T>
               </Button>
             ) : null}
-            <Button size="xs" variant="ghost-muted" onClick={onEdit}>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-label={gt`Edit ${{ name }}`}
+              onClick={onEdit}
+            >
               <T>Edit</T>
             </Button>
-            <Button size="xs" variant="ghost-muted" onClick={onRemove}>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-label={gt`Remove ${{ name }}`}
+              onClick={onRemove}
+            >
               <T>Remove</T>
             </Button>
           </>
@@ -567,6 +589,7 @@ function RowForm({
         <div className="grid gap-4">
           {field.fields.map((entry, index) => {
             const id = `${formId}-${entry.key}`;
+            const descriptionId = entry.description ? `${id}-description` : undefined;
             const value = values[entry.key];
             return (
               <div key={entry.key} className="grid gap-1.5">
@@ -575,6 +598,7 @@ function RowForm({
                   <Switch
                     id={id}
                     checked={value === true}
+                    aria-describedby={descriptionId}
                     onCheckedChange={(next) => set(entry.key, next)}
                   />
                 ) : entry.type === "secret" ? (
@@ -586,6 +610,8 @@ function RowForm({
                       environmentId={environmentId}
                       sources={sources}
                       aria-label={entry.label}
+                      aria-required={entry.required}
+                      aria-describedby={descriptionId}
                       placeholder={entry.placeholder}
                       configured={value !== null && hasSavedSecret(row?.values[entry.key])}
                       value={
@@ -615,6 +641,8 @@ function RowForm({
                   <Textarea
                     id={id}
                     autoFocus={index === 0}
+                    aria-required={entry.required}
+                    aria-describedby={descriptionId}
                     spellCheck={false}
                     placeholder={entry.placeholder}
                     value={typeof value === "string" ? value : ""}
@@ -626,6 +654,8 @@ function RowForm({
                     type={entry.type === "number" ? "number" : "text"}
                     autoFocus={index === 0}
                     autoComplete="off"
+                    aria-required={entry.required}
+                    aria-describedby={descriptionId}
                     spellCheck={false}
                     placeholder={entry.type === "text" ? entry.placeholder : undefined}
                     min={entry.type === "number" ? entry.minimum : undefined}
@@ -643,7 +673,9 @@ function RowForm({
                   />
                 )}
                 {entry.description ? (
-                  <p className="text-xs text-muted-foreground">{entry.description}</p>
+                  <p id={descriptionId} className="text-xs text-muted-foreground">
+                    {entry.description}
+                  </p>
                 ) : null}
               </div>
             );

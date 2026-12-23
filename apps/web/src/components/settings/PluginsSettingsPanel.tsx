@@ -260,6 +260,11 @@ function PluginList({
                     size="xs"
                     variant="outline"
                     disabled={busy || catalog.overridden[plugin.kind]}
+                    aria-label={
+                      api.pending === installKey(plugin)
+                        ? gt`Updating ${{ plugin: plugin.title }}…`
+                        : gt`Update ${{ plugin: plugin.title }}`
+                    }
                     onClick={() => actions.update(plugin)}
                   >
                     {api.pending === installKey(plugin) ? gt`Updating…` : gt`Update`}
@@ -403,7 +408,11 @@ const AvailableRow = memo(function AvailableRow({
           size="xs"
           variant="outline"
           disabled={pending !== null || problem !== undefined || catalog.overridden[plugin.kind]}
-          aria-label={gt`Install ${{ plugin: plugin.title }}`}
+          aria-label={
+            pending === installKey(plugin)
+              ? gt`Installing ${{ plugin: plugin.title }}…`
+              : gt`Install ${{ plugin: plugin.title }}`
+          }
           onClick={() => actions.install(plugin)}
         >
           {pending === installKey(plugin)
@@ -473,7 +482,13 @@ function SourceRow({
       control={
         <>
           {registry.readOnly || registry.official ? null : (
-            <Button size="xs" variant="ghost-muted" disabled={disabled} onClick={remove}>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={disabled}
+              aria-label={gt`Remove ${{ name: source }}`}
+              onClick={remove}
+            >
               <T>Remove</T>
             </Button>
           )}
