@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
 import { readDesktopPrimaryBearerToken } from "./desktopAuth";
-import { resolvePrimaryEnvironmentHttpUrl } from "./target";
+import { atCurrentPrimaryAddress, resolvePrimaryEnvironmentHttpUrl } from "./target";
 
 function isSameOriginBrowserPrimary(): boolean {
   if (
@@ -22,16 +22,20 @@ function withPrimaryBearerToken(client: HttpClient.HttpClient): HttpClient.HttpC
   return client.pipe(
     HttpClient.mapRequestEffect((request) =>
       Effect.tryPromise({
-        try: readDesktopPrimaryBearerToken,
+        try: async () => {
+          const bearerToken = await readDesktopPrimaryBearerToken();
+          return bearerToken === null
+            ? request
+            : request.pipe(
+                HttpClientRequest.setUrl(atCurrentPrimaryAddress(request.url)),
+                HttpClientRequest.bearerToken(bearerToken),
+              );
+        },
         catch: (cause) =>
           new HttpClientError.HttpClientError({
             reason: new HttpClientError.TransportError({ request, cause }),
           }),
-      }).pipe(
-        Effect.map((bearerToken) =>
-          bearerToken ? HttpClientRequest.bearerToken(request, bearerToken) : request,
-        ),
-      ),
+      }),
     ),
   );
 }

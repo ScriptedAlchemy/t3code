@@ -527,9 +527,25 @@ const layerCapabilities = Layer.effectContext(
   }),
 );
 
+const primarySignature = (target: { readonly httpBaseUrl: string; readonly wsBaseUrl: string }) =>
+  `primary|${target.httpBaseUrl}|${target.wsBaseUrl}`;
+
 const loadPrimaryConnectionRegistration = Effect.fn(
   "web.connectionPlatform.loadPrimaryConnectionRegistration",
-)(function* (resolved: PrimaryEnvironmentTarget) {
+)(function* (known: PrimaryEnvironmentTarget) {
+  // Waits until the desktop app's own server is ready, which can be on another port by then.
+  yield* Effect.tryPromise({
+    try: readDesktopPrimaryBearerToken,
+    catch: (cause) =>
+      new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...translatableDetail(
+          msg`Could not load the desktop primary credential: ${{ cause: String(cause) }}`,
+        ),
+      }),
+  });
+  const read = readPrimaryEnvironmentTargetResult(readDesktopBootstrapsResult());
+  const resolved = (read._tag === "Success" ? read.target : null) ?? known;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: resolved.target.httpBaseUrl,
   }).pipe(
@@ -764,7 +780,7 @@ const layerPlatformConnectionSource = Layer.effect(
         });
       } else if (primaryTopologyRead.target !== null) {
         const primaryTarget = primaryTopologyRead.target;
-        const signature = `primary|${primaryTarget.target.httpBaseUrl}|${primaryTarget.target.wsBaseUrl}`;
+        const signature = primarySignature(primaryTarget.target);
         const cached = previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID);
         if (
           cached !== undefined &&
@@ -780,7 +796,10 @@ const layerPlatformConnectionSource = Layer.effect(
             Effect.option,
           );
           if (Option.isSome(built)) {
-            const cacheEntry = { signature, registration: built.value };
+            const cacheEntry = {
+              signature: primarySignature(built.value.target),
+              registration: built.value,
+            };
             next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
             registrations.push(built.value);
           }

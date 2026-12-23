@@ -76,39 +76,39 @@ export const make = Effect.gen(function* () {
   const getBearerToken = mutex
     .withPermits(1)(
       Effect.gen(function* () {
+        const instances = yield* pool.list;
+        const primary = instances.find((instance) => instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
+        // For a saved token too: while this app's server is down, another app's may answer its port.
+        if (primary === undefined || !(yield* primary.waitForReady(Duration.infinity))) {
+          return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
+        }
         const cached = yield* Ref.get(tokenRef);
         if (Option.isSome(cached)) {
           return cached.value;
         }
-
-        const instances = yield* pool.list;
-        const primary = instances.find((instance) => instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
-        if (primary === undefined || !(yield* primary.waitForReady(Duration.infinity))) {
-          return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
-        }
-        const configOption = yield* primary.currentConfig;
-        if (Option.isNone(configOption)) {
-          return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
-        }
-        const config = configOption.value;
-        // Secret-authenticated backends accept the current window token; the launch token may be stale.
-        const secret = config.bootstrap.desktopBootstrapSecret;
-        const credential =
-          secret === undefined
-            ? config.bootstrap.desktopBootstrapToken
-            : yield* currentDesktopBootstrapToken(secret, yield* Clock.currentTimeMillis).pipe(
-                Effect.provideService(Mac.Mac, mac),
-              );
-        if (!credential) {
-          return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
-        }
         const exchange = Effect.gen(function* () {
-          // Each attempt goes only to a backend that is currently ready.
+          // Each attempt goes only to a backend that is currently ready, at its current port.
           if (!(yield* primary.waitForReady(Duration.infinity))) {
             return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
           }
+          const config = yield* primary.currentConfig;
+          if (Option.isNone(config)) {
+            return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
+          }
+          const { bootstrap, httpBaseUrl } = config.value;
+          // Secret-authenticated backends accept the current window token; the launch token may be stale.
+          const secret = bootstrap.desktopBootstrapSecret;
+          const credential =
+            secret === undefined
+              ? bootstrap.desktopBootstrapToken
+              : yield* currentDesktopBootstrapToken(secret, yield* Clock.currentTimeMillis).pipe(
+                  Effect.provideService(Mac.Mac, mac),
+                );
+          if (!credential) {
+            return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
+          }
           return yield* bootstrapRemoteBearerSession({
-            httpBaseUrl: config.httpBaseUrl.href,
+            httpBaseUrl: httpBaseUrl.href,
             credential,
             clientMetadata: {
               label: "T3 Code Desktop",

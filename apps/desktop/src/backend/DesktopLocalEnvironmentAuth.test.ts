@@ -6,8 +6,11 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -270,6 +273,67 @@ describe("DesktopLocalEnvironmentAuth", () => {
       yield* Deferred.succeed(readyAgain, undefined);
       assert.strictEqual(yield* Fiber.join(fiber), "desktop-bearer-token");
       assert.strictEqual(yield* Ref.get(requestCount), 2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps a saved token back while its own server is down", () =>
+    Effect.gen(function* () {
+      const ready = yield* SubscriptionRef.make(true);
+      const port = yield* Ref.make(3773);
+      const exchangedWith: string[] = [];
+      const layerMovingPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
+        list: Effect.succeed([
+          {
+            id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+            label: Effect.succeed("Windows"),
+            currentConfig: Ref.get(port).pipe(
+              Effect.map((current) =>
+                Option.some({ ...config, httpBaseUrl: new URL(`http://127.0.0.1:${current}`) }),
+              ),
+            ),
+            waitForReady: () =>
+              SubscriptionRef.changes(ready).pipe(
+                Stream.filter((value) => value),
+                Stream.runHead,
+                Effect.as(true),
+              ),
+          },
+        ]),
+      } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
+      const layerHttpClient = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.gen(function* () {
+            exchangedWith.push(new URL(request.url).port);
+            if (exchangedWith.length > 1) return tokenResponse(request);
+            // The server dies during the exchange and comes back on another port.
+            yield* SubscriptionRef.set(ready, false);
+            yield* Ref.set(port, 3774);
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }));
+          }),
+        ),
+      );
+      const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
+        Effect.provide(
+          DesktopLocalEnvironmentAuth.layer.pipe(
+            Layer.provide(Layer.mergeAll(layerMovingPool, layerHttpClient, NodeCrypto.layerMac)),
+          ),
+        ),
+      );
+      const first = yield* Effect.forkChild(auth.getBearerToken);
+      yield* TestClock.adjust(Duration.seconds(2));
+      assert.deepStrictEqual(exchangedWith, ["3773"]);
+      yield* SubscriptionRef.set(ready, true);
+      assert.strictEqual(yield* Fiber.join(first), "desktop-bearer-token");
+      assert.deepStrictEqual(exchangedWith, ["3773", "3774"]);
+
+      yield* SubscriptionRef.set(ready, false);
+      const during = yield* Effect.forkChild(auth.getBearerToken);
+      yield* TestClock.adjust(Duration.minutes(1));
+      assert.isUndefined(during.pollUnsafe());
+      yield* SubscriptionRef.set(ready, true);
+      assert.strictEqual(yield* Fiber.join(during), "desktop-bearer-token");
+      assert.strictEqual(exchangedWith.length, 2);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
