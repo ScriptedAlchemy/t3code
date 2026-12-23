@@ -84,7 +84,10 @@ it("a project choosing built-in chat leaves the environment's default alone", as
   await userEvent.click(page.getByRole("option", { name: /^Built-in chat/ }));
   await vi.waitFor(() =>
     expect(settings.writes).toEqual([
-      { projectSettingsOverrides: { [PROJECT_ID]: { defaultThreadPolicySelection: null } } },
+      {
+        projectSettingsOverrides: { [PROJECT_ID]: { defaultThreadPolicySelection: null } },
+        projectSettingsOverrideKeys: { [PROJECT_ID]: ["defaultThreadPolicySelection"] },
+      },
     ]),
   );
 });

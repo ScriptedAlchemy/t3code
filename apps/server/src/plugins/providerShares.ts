@@ -13,6 +13,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ManagedProvider from "@t3tools/provider-core/server/managedProvider";
 import * as AgentScope from "@t3tools/shared/AgentScope";
+import * as CliArgs from "@t3tools/shared/cliArgs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Shell from "@t3tools/shared/shell";
 import * as EffectAcpClient from "effect-acp/client";
@@ -83,6 +84,7 @@ const providerNodeModules = {
   "@t3tools/provider-core/server/managedProvider": ManagedProvider,
   "@t3tools/shared/AgentScope": AgentScope,
   "@t3tools/shared/HostProcess": HostProcess,
+  "@t3tools/shared/cliArgs": CliArgs,
   "@t3tools/shared/shell": Shell,
   "effect-acp/client": EffectAcpClient,
   "effect-acp/protocol": EffectAcpProtocol,
