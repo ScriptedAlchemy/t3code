@@ -1,0 +1,1 @@
+"use strict";exports.ids=["hqz"],exports.modules={nJ(r,e,t){t.N(e);var o=t.r("aI"),s=t.r("hKJ"),a=t.r("QL");t.d(e,{DatagramSocket:()=>o,Socket:()=>s,SocketServer:()=>a})}};

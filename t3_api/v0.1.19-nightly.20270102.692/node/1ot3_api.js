@@ -1,0 +1,1 @@
+"use strict";exports.ids=["1o"],exports.modules={LBA(r,e,t){t.N(e);var i=t.r("Ld"),o=t.r("zV"),s=t.r("tOR");let a="~effect/Terminal",l="~effect/Terminal/QuitError";class f extends(s.Error("QuitError"))({_tag:s.tag("QuitError")}){[l]=l}let u=i.Service("effect/Terminal");t.d(e,{},{QuitError:f,Terminal:u,isQuitError:r=>o.hasProperty(r,l),make:r=>u.of({...r,[a]:a})})}};

@@ -1,0 +1,1 @@
+"use strict";exports.ids=["dn"],exports.modules={bu(e,s,t){t.d(s,{},{Y:(e,s)=>void 0===e?s:`${e}.${s}`,o:(e,s)=>({"rpc.system.name":"effect_rpc","rpc.method":e,...s})})}};

@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["2y"],{gN(i,t,c){c.N(t);var l=c.r("Iw");let o=l.a,s=l.W4,e=l.Et,n=l.fl,r=l.sX;c.d(t,{},{Clock:o,clockWith:s,currentTimeMillis:e,currentTimeNanos:n,monotonicTimeNanos:r})}}]);

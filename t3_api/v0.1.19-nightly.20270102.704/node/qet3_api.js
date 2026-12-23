@@ -1,0 +1,1 @@
+"use strict";exports.ids=["qe"],exports.modules={wD(e,r,s){s.N(r);var o=s.r("xRf");class t extends o.Service()("@t3tools/provider-core/server/ProviderHost"){}s.d(r,{},{ProviderHost:t})}};

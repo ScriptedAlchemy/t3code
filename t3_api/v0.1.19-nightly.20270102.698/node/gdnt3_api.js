@@ -1,0 +1,1 @@
+"use strict";exports.ids=["gdn"],exports.modules={S0B(e,r,t){t.N(r);var n=t.r("HY");function o(e){return Object.freeze(e)}t.d(r,{},{defineFeatureOperation:o,defineFeatureScreenOperation:function(e){return o({localId:e.localId,version:e.version,scope:e.scope,access:"read",input:n.b,output:n.D,error:n.L})}})}};

@@ -1,0 +1,1 @@
+"use strict";exports.ids=["f4"],exports.modules={ZdK(e,r,s){var a=s.r("Ld"),l=s.r("oF");class d extends(a.Service())("effect/workers/Transferable/Collector"){}s.d(r,{},{g:d,q:()=>{let e=[],r=r=>{e.push(...r)},s=()=>e,a=()=>{let r=e;return e=[],r};return d.of({addAllUnsafe:r,addAll:e=>l.sync(()=>r(e)),readUnsafe:s,read:l.sync(s),clearUnsafe:a,clear:l.sync(a)})}})}};

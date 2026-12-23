@@ -1,0 +1,1 @@
+"use strict";exports.ids=["js"],exports.modules={tG(s,t,e){e.N(t);var r=e.r("k2"),d={};for(let s in r)"default"!==s&&(d[s]=()=>r[s]);e.d(t,d)}};

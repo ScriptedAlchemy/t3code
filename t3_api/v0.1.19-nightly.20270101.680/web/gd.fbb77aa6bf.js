@@ -1,0 +1,1 @@
+"use strict";(globalThis.chunk_t3_api||=[]).push([["gd"],{S0(e,r,n){n.N(r);var t=n.r("HYZ");function o(e){return Object.freeze(e)}n.d(r,{},{defineFeatureOperation:o,defineFeatureScreenOperation:function(e){return o({localId:e.localId,version:e.version,scope:e.scope,access:"read",input:t.b,output:t.D,error:t.L})}})}}]);

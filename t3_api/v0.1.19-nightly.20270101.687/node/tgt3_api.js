@@ -1,0 +1,1 @@
+"use strict";exports.ids=["tg"],exports.modules={nM(t,e,r){r.N(e);var s=r.r("Ic"),d={};for(let t in s)"default"!==t&&(d[t]=()=>s[t]);r.d(e,d)}};

@@ -1,0 +1,2 @@
+/*! LICENSE: 5n.e08c3a594a.js.LICENSE.txt */
+"use strict";(globalThis.chunk_t3_api||=[]).push([["5n"],{cq(r,t){t.Fragment=Symbol.for("react.fragment"),t.jsxDEV=void 0},LF(r,t,s){r.exports=s.r("cq")}}]);
