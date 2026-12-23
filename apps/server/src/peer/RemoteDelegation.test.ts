@@ -1800,6 +1800,15 @@ it.effect("rejects reusing a recorded delegation key for another linked environm
       expect(changed.isError).toBe(true);
       expect(JSON.stringify(changed.content)).toContain("clientRequestId");
       expect(yield* Ref.get(secondThread.launchCount)).toBe(0);
+      const other = yield* a.call("delegate_task", {
+        task: "Run something else on the box.",
+        target: { environmentId: box.environmentId, providerInstanceId: instanceId },
+        mode: "async",
+        clientRequestId: "suite-on-box",
+      });
+      expect(other.isError).toBe(true);
+      expect(JSON.stringify(other.content)).toContain("already used for a different request");
+      expect(yield* Ref.get(firstThread.launchCount)).toBe(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -2738,6 +2747,13 @@ it.effect.each(["none", "preflight", "record"] as const)(
           expect(retried.isError, JSON.stringify(retried.content)).toBe(false);
           expect(retried.structuredContent).toMatchObject({ taskId: followUpId });
         }
+        const other = yield* a.call("t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: delegated.remoteChild.threadId,
+          message: "Something else.",
+          clientRequestId: "slow-suite-followup",
+        });
+        expect(JSON.stringify(other.content)).toContain("already used for a different request");
         expect(yield* Ref.get(thread.sent)).toEqual(["Now run the slow suite too."]);
         expect(yield* Ref.get(thread.interrupted)).toBe(0);
 

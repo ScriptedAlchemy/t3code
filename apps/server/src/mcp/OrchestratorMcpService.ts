@@ -136,7 +136,7 @@ import {
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
-import { retryOwner } from "./requestIdentity.ts";
+import { requestKeyReused, retryOwner } from "./requestIdentity.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -352,20 +352,6 @@ function agentStopReason(reason: string | undefined): string {
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
-/** Refuses a key whose first request is not known to have asked for this one. */
-const requestKeyReused = (
-  commandId = CommandId.make("request-key"),
-  firstRequest: ThreadManagementService.ThreadManagementRequestKeyReusedError["firstRequest"] = "different",
-) =>
-  Effect.fail(
-    threadManagementFailure(
-      new ThreadManagementService.ThreadManagementRequestKeyReusedError({
-        commandId,
-        firstRequest,
-      }),
-    ),
-  );
 
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
   return {
@@ -3087,29 +3073,33 @@ const make = Effect.gen(function* () {
 
       // An earlier call may have opened this key's card. Its answer is for what that card asked,
       // so another request must not wait on it, read it or close it.
-      const assertOwnCard = threadManagement
-        .getThreadRecords(threadId, ["turnItems"], {
-          turnItemTypes: ["secret_request"],
-          messageRoles: [],
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            failure(
-              "orchestration_error",
-              `Unable to read the secret request: ${errorMessage(error)}`,
-            ),
-          ),
-          Effect.flatMap(({ turnItems }) => {
-            const card = turnItems.find((candidate) => candidate.id === turnItemId);
-            return card?.type !== "secret_request" ||
-              (card.label === input.label &&
-                card.url === input.url &&
-                (card.delivery === "file") === (delivery === "file") &&
-                stableStringify(card.fields ?? null) === stableStringify(input.fields ?? null))
-              ? Effect.void
-              : requestKeyReused();
-          }),
-        );
+      const assertOwnCard =
+        input.clientRequestId === undefined
+          ? Effect.void
+          : threadManagement
+              .getThreadRecords(threadId, ["turnItems"], {
+                turnItemTypes: ["secret_request"],
+                messageRoles: [],
+              })
+              .pipe(
+                Effect.mapError((error) =>
+                  failure(
+                    "orchestration_error",
+                    `Unable to read the secret request: ${errorMessage(error)}`,
+                  ),
+                ),
+                Effect.flatMap(({ turnItems }) => {
+                  const card = turnItems.find((candidate) => candidate.id === turnItemId);
+                  return card?.type !== "secret_request" ||
+                    (card.label === input.label &&
+                      card.url === input.url &&
+                      (card.delivery === "file") === (delivery === "file") &&
+                      stableStringify(card.fields ?? null) ===
+                        stableStringify(input.fields ?? null))
+                    ? Effect.void
+                    : requestKeyReused();
+                }),
+              );
       const answered = yield* Effect.acquireUseRelease(
         record("pending").pipe(Effect.andThen(assertOwnCard)),
         () =>

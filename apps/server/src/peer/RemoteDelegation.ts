@@ -41,7 +41,7 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
-import { requestIdentity } from "../mcp/requestIdentity.ts";
+import { requestIdentity, requestKeyReused } from "../mcp/requestIdentity.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
@@ -339,6 +339,8 @@ const make = Effect.gen(function* () {
             "This clientRequestId already belongs to a task in another environment. Retry with the original arguments, or use a new clientRequestId for new work.",
         });
       }
+      // A peer from before it compared requests would replay the first launch for any task.
+      if (recordedTask.prompt !== taskPrompt(input)) return yield* requestKeyReused(commandId);
       // The accepted task owns its project and model even if catalogs/defaults changed or the peer is offline.
       yield* followOne(scope.thread.threadId, recordedTask.id).pipe(Effect.forkIn(followers));
       return { taskId: recordedTask.id };
@@ -1317,6 +1319,8 @@ const make = Effect.gen(function* () {
             message: "This clientRequestId already belongs to another delegated follow-up.",
           });
         }
+        if (recorded.task !== undefined && recorded.task.prompt !== input.message)
+          return yield* requestKeyReused(commandId);
         const send = forwarding.sendToThread(scope, input.environmentId, {
           ...input,
           clientRequestId: key,

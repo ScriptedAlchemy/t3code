@@ -1,8 +1,10 @@
+import { CommandId, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Hex from "effect/encoding/Hex";
 
+import { ThreadManagementRequestKeyReusedError } from "../orchestration-v2/ThreadManagementService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
 /**
@@ -14,6 +16,18 @@ export const retryOwner = <Scope extends McpInvocationScope>(scope: Scope): Scop
   scope.thread === undefined
     ? scope
     : { ...scope, requestNamespace: `thread:${scope.thread.threadId}` };
+
+/** Refuses a key whose first request is not known to have asked for this one. */
+export const requestKeyReused = (
+  commandId = CommandId.make("request-key"),
+  firstRequest: ThreadManagementRequestKeyReusedError["firstRequest"] = "different",
+) =>
+  Effect.fail(
+    new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: new ThreadManagementRequestKeyReusedError({ commandId, firstRequest }).message,
+    }),
+  );
 
 const encodeParts = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 

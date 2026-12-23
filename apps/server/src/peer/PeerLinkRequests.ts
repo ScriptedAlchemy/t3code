@@ -31,6 +31,7 @@ import * as Option from "effect/Option";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { requestKeyReused } from "../mcp/requestIdentity.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
@@ -248,14 +249,7 @@ const make = Effect.gen(function* () {
         const existing = yield* readCard(threadId, turnItemId).pipe(Effect.mapError(unreadable));
         if (existing !== undefined) {
           if (askedFor(existing) === askedFor(input)) return resultOf(existing);
-          const reused = new ThreadManagementService.ThreadManagementRequestKeyReusedError({
-            commandId: CommandId.make(turnItemId),
-            firstRequest: "different",
-          });
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: reused.message,
-          });
+          return yield* requestKeyReused(CommandId.make(turnItemId));
         }
       }
       const parent = yield* threadManagement
