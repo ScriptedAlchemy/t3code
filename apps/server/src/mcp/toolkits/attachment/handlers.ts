@@ -20,11 +20,11 @@ import {
   assertSendableThread,
   dispatchFailure,
   newCommandId,
+  readCaller,
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import { retryOwner } from "../../requestIdentity.ts";
+import * as AgentRequest from "../../../persistence/AgentRequest.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
 const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
@@ -36,11 +36,11 @@ const attachmentSendIds = Effect.fn("mcp.attachmentSendIds")(function* (
     const commandId = yield* newCommandId();
     return { commandId, messageId: MessageId.make(commandId) };
   }
-  const requestKey = input.clientRequestId;
-  const commandIdFor = (owner: McpInvocationContext.McpInvocationScope) =>
-    stableCommandId({ scope: owner, requestKey, operation: "thread-send-attachments" });
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const commandId = commandIdFor(yield* retryOwner(threads, scope, commandIdFor));
+  const commandId = stableCommandId({
+    scope,
+    requestKey: input.clientRequestId,
+    operation: "thread-send-attachments",
+  });
   // A key identifies one command. Hash the request into its message id before claims replace the upload ids.
   const crypto = yield* Digest.Digest;
   const bytes = new TextEncoder().encode(
@@ -133,6 +133,20 @@ export const layer = McpToolAccess.toLayer(
                 code: "invalid_request",
                 message: "Unarchive the target thread before sending attachments.",
               });
+            const earlier = yield* AgentRequest.previous;
+            if (earlier?.runId && earlier.messageId) {
+              const { threads } = yield* readCaller();
+              const { runs } = yield* threads
+                .getThreadRecords(projection.thread.id, ["runs"], { runIds: [earlier.runId] })
+                .pipe(Effect.mapError(unavailable));
+              if (!runs[0]) return yield* unavailable();
+              return {
+                threadId: projection.thread.id,
+                messageId: earlier.messageId,
+                runId: earlier.runId,
+                status: runs[0].status,
+              };
+            }
             const attachments = yield* resolveAttachmentReferences(
               input.attachments,
               projection.messages.flatMap((message) => message.attachments),

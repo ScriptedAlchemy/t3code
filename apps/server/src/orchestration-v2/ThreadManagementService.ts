@@ -54,7 +54,6 @@ import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -433,22 +432,6 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
   }
 }
 
-/** A retry key names one request. Replaying its receipt for another would report work never done. */
-export class ThreadManagementRequestKeyReusedError extends Schema.TaggedError<ThreadManagementRequestKeyReusedError>()(
-  "ThreadManagementRequestKeyReusedError",
-  {
-    commandId: CommandId,
-    /** "unknown": what is stored of the first request cannot show that it did what this one asks. */
-    firstRequest: Schema.Literals(["different", "unknown"]),
-  },
-) {
-  override get message(): string {
-    return this.firstRequest === "different"
-      ? "This clientRequestId was already used for a different request, so nothing was done for this one. Use a new key for a new request."
-      : "This clientRequestId was already used, and T3 cannot confirm that its first request did what this one asks. Nothing was done now. Read the thread, then use a new key if this still needs doing.";
-  }
-}
-
 export const ThreadManagementError = Schema.Union([
   ThreadManagementThreadNotFoundError,
   ThreadManagementRunNotFoundError,
@@ -461,7 +444,6 @@ export const ThreadManagementError = Schema.Union([
   ThreadManagementDurableRunProjectionError,
   ThreadManagementProviderInstanceDisabledError,
   ThreadManagementWorktreeRestoreError,
-  ThreadManagementRequestKeyReusedError,
 ]);
 export type ThreadManagementError = typeof ThreadManagementError.Type;
 
@@ -598,18 +580,6 @@ export interface ThreadManagementServiceShape {
   }) => Effect.Effect<boolean>;
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */
   readonly hasReceipt: (commandId: CommandId) => Effect.Effect<boolean>;
-  /** The kind of command a receipt was saved for, which a replay does not compare. */
-  readonly receiptCommandType: (commandId: CommandId) => Effect.Effect<string | undefined>;
-  /**
-   * Whether the caller's agent sent this command before its present session began, in a run that
-   * then completed. It had the answer, so the same key now is new work. A run that was cut off may
-   * have lost the answer, so the same key may be its retry.
-   */
-  readonly answeredInEarlierSession: (input: {
-    readonly commandId: CommandId;
-    readonly callerThreadId: ThreadId;
-    readonly sessionStartedAt: number;
-  }) => Effect.Effect<boolean>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -731,56 +701,6 @@ function latestSteerableRun(
     .toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
 
-type StoredEvents = Orchestrator.OrchestratorV2DispatchResult["storedEvents"];
-
-/** The user message a command first stored, before any later edit. */
-export const acceptedMessage = (storedEvents: StoredEvents) =>
-  storedEvents.flatMap(({ event }) =>
-    event.type === "message.updated" && event.payload.role === "user" ? [event.payload] : [],
-  )[0];
-
-/**
- * Whether a stored message is the one this send asked for. A send's files are copied under new IDs
- * on every attempt, so only their number can be compared.
- */
-export const sameSend = (
-  stored: Pick<OrchestrationV2ConversationMessage, "text" | "attachments" | "senderThreadId">,
-  requested: {
-    readonly text: string;
-    readonly attachments: ReadonlyArray<unknown>;
-    readonly senderThreadId?: ThreadId | undefined;
-  },
-) =>
-  stored.text === requested.text &&
-  stored.attachments.length === requested.attachments.length &&
-  stored.senderThreadId === requested.senderThreadId;
-
-/**
- * Whether a send asked for the settings its message got. Only the send that opened a run set them:
- * a message with settings of its own never joins another run.
- */
-export const sameRunRequest = (
-  run: Pick<OrchestrationV2Run, "userMessageId" | "freshContext" | "outputSchema">,
-  requested: Pick<ThreadManagementSendInput, "freshContext" | "outputSchema"> & {
-    readonly messageId: MessageId;
-  },
-) => {
-  const got: Partial<typeof run> = run.userMessageId === requested.messageId ? run : {};
-  return (
-    (got.freshContext === true) === (requested.freshContext === true) &&
-    stableStringify(got.outputSchema ?? null) === stableStringify(requested.outputSchema ?? null)
-  );
-};
-
-/** The run a stored interrupt, stop or queue removal reached. */
-const interruptedRunId = (storedEvents: StoredEvents) =>
-  storedEvents.find(
-    ({ event }) =>
-      (event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request") ||
-      (event.type === "run.updated" &&
-        (event.payload.status === "interrupted" || event.payload.status === "cancelled")),
-  )?.event.runId;
-
 const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
@@ -840,36 +760,6 @@ const make = Effect.gen(function* () {
     receipts.getByCommandId(commandId).pipe(
       Effect.orElseSucceed(() => Option.none()),
       Effect.map(Option.isSome),
-    );
-
-  const receiptCommandType: ThreadManagementServiceShape["receiptCommandType"] = (commandId) =>
-    receipts.getByCommandId(commandId).pipe(
-      Effect.orElseSucceed(() => Option.none()),
-      Effect.map((receipt) => Option.getOrUndefined(receipt)?.commandType),
-    );
-
-  const answeredInEarlierSession: ThreadManagementServiceShape["answeredInEarlierSession"] =
-    Effect.fn("ThreadManagementService.answeredInEarlierSession")(
-      function* (input) {
-        // A schedule run by hand is recorded under its project.
-        const receipt =
-          Option.getOrUndefined(yield* receipts.getByCommandId(input.commandId)) ??
-          Option.getOrUndefined(yield* receipts.getProjectByCommandId(input.commandId));
-        if (receipt === undefined) return false;
-        const acceptedAt = DateTime.toEpochMillis(receipt.acceptedAt);
-        if (acceptedAt >= input.sessionStartedAt) return false;
-        const { runs } = yield* orchestrator.getThreadRecords(input.callerThreadId, ["runs"], {
-          messageRoles: [],
-        });
-        const during = runs.filter(
-          (run) =>
-            run.startedAt !== null &&
-            DateTime.toEpochMillis(run.startedAt) <= acceptedAt &&
-            (run.completedAt === null || DateTime.toEpochMillis(run.completedAt) >= acceptedAt),
-        );
-        return during.length > 0 && during.every((run) => run.status === "completed");
-      },
-      Effect.orElseSucceed(() => false),
     );
 
   const ensureLegacyTranscript = Effect.fn(
@@ -1203,8 +1093,6 @@ const make = Effect.gen(function* () {
       runForMessageId: input.messageId,
       firstUserMessageItemForMessageId: input.messageId,
     });
-    const replayed = dispatched.replayed === true;
-    const accepted = replayed ? acceptedMessage(dispatched.storedEvents) : undefined;
     const message = projection.messages.find((candidate) => candidate.id === input.messageId);
     const run =
       message?.runId === null || message?.runId === undefined
@@ -1217,39 +1105,10 @@ const make = Effect.gen(function* () {
         ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
           candidate.type === "user_message" && candidate.messageId === input.messageId,
       ) ?? null;
-    // A steer that restarted its turn replaced the run's attempt. A queued message moved into
-    // another run since also made an attempt, for the run it left.
-    const restartedTurn = dispatched.storedEvents.some(
-      ({ event }) => event.type === "run-attempt.created" && event.payload.runId === run?.id,
-    );
-    // A schedule's IDs name one firing, whose prompt its user may edit before a recovery.
-    if (replayed && input.scheduledTaskId === undefined) {
-      const original = accepted ?? message;
-      if (
-        original === undefined ||
-        original.id !== input.messageId ||
-        !sameSend(original, input) ||
-        (run !== undefined && !sameRunRequest(run, input)) ||
-        (mode === "restart" && turnItem?.inputIntent === "steer" && !restartedTurn)
-      ) {
-        return yield* new ThreadManagementRequestKeyReusedError({
-          commandId: input.commandId,
-          // Without its first event, a message that differs may only have been edited since.
-          firstRequest:
-            accepted === undefined &&
-            (message !== undefined || dispatched.storedEvents.length === 0)
-              ? "unknown"
-              : "different",
-        });
-      }
-    }
     if (
       message === undefined ||
       run === undefined ||
-      (turnItem === null &&
-        run.status !== "queued" &&
-        // A send cancelled while it was queued never got a turn item.
-        !(replayed && run.status === "cancelled"))
+      (turnItem === null && run.status !== "queued")
     ) {
       return yield* new ThreadManagementDurableRunProjectionError({
         threadId: input.threadId,
@@ -1272,7 +1131,7 @@ const make = Effect.gen(function* () {
         ? "queued"
         : turnItem.inputIntent === "turn_start"
           ? "started"
-          : mode === "restart" || restartedTurn
+          : mode === "restart"
             ? "restarted"
             : "steered";
     // Dispatch writes a steer as completed at once; only a provider's later completion is a read.
@@ -1857,38 +1716,6 @@ const make = Effect.gen(function* () {
     return { sequence: result.sequence };
   });
 
-  /** The run an accepted interrupt reached. A replay answers for the run its first call reached. */
-  const interruptedRun = Effect.fnUntraced(function* (
-    input: ThreadManagementInterruptInput,
-    dispatched: Orchestrator.OrchestratorV2DispatchResult,
-    runs: ReadonlyArray<OrchestrationV2Run>,
-    requested: OrchestrationV2Run,
-  ) {
-    if (dispatched.replayed !== true) return requested;
-    const reachedId = interruptedRunId(dispatched.storedEvents);
-    const reached = runs.find((run) => run.id === reachedId);
-    if (
-      reached !== undefined &&
-      // Cancelling a queued run always names it, so without a run this asks for the active one.
-      (input.runId === undefined
-        ? (yield* receiptCommandType(input.commandId)) !== "queued-run.cancel"
-        : reached.id === input.runId)
-    )
-      return reached;
-    if (dispatched.storedEvents.length === 0) {
-      // Maintenance can drop the first call's events. The request it recorded stays on its run.
-      const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemRunIds: [requested.id],
-      });
-      if (turnItems.length > 0) return requested;
-    }
-    return yield* new ThreadManagementRequestKeyReusedError({
-      commandId: input.commandId,
-      firstRequest: dispatched.storedEvents.length === 0 ? "unknown" : "different",
-    });
-  });
-
   const interruptThread: ThreadManagementServiceShape["interruptThread"] = Effect.fn(
     "ThreadManagementService.interruptThread",
   )(function* (input) {
@@ -1940,8 +1767,7 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         runId: explicitRun.id,
       });
-      const run = yield* interruptedRun(input, dispatch, target.runs, explicitRun);
-      return { type: "interrupt_requested", run, dispatch } as const;
+      return { type: "interrupt_requested", run: explicitRun, dispatch } as const;
     }
     const interruptibleRun = latestActiveRun(target);
     if (interruptibleRun === undefined) {
@@ -1966,8 +1792,7 @@ const make = Effect.gen(function* () {
       runId: interruptibleRun.id,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
     });
-    const run = yield* interruptedRun(input, dispatch, target.runs, interruptibleRun);
-    return { type: "interrupt_requested", run, dispatch } as const;
+    return { type: "interrupt_requested", run: interruptibleRun, dispatch } as const;
   });
 
   const forceStopThread: ThreadManagementServiceShape["forceStopThread"] = Effect.fn(
@@ -2612,8 +2437,6 @@ const make = Effect.gen(function* () {
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,
-    receiptCommandType,
-    answeredInEarlierSession,
     waitForThread,
     settleAfterRun,
     settleThread,

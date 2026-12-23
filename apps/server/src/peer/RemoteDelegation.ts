@@ -341,7 +341,7 @@ const make = Effect.gen(function* () {
       }
       // A peer from before it compared requests would replay the first launch for any task.
       if (recordedTask.prompt !== taskPrompt(input) || recordedTask.title !== (input.title ?? null))
-        return yield* requestKeyReused(commandId);
+        return yield* requestKeyReused();
       // The accepted task owns its project and model even if catalogs/defaults changed or the peer is offline.
       yield* followOne(scope.thread.threadId, recordedTask.id).pipe(Effect.forkIn(followers));
       return { taskId: recordedTask.id };
@@ -1324,7 +1324,7 @@ const make = Effect.gen(function* () {
           });
         }
         if (recorded.task !== undefined && recorded.task.prompt !== input.message)
-          return yield* requestKeyReused(commandId);
+          return yield* requestKeyReused();
         const send = forwarding.sendToThread(scope, input.environmentId, {
           ...input,
           clientRequestId: key,

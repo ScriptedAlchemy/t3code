@@ -65,6 +65,7 @@ import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimi
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
@@ -2647,6 +2648,7 @@ const layerBase: Layer.Layer<
             error: null,
           };
           yield* commandReceipts.upsert(receipt);
+          yield* AgentRequest.recordCommand(receipt, storedEvents);
           if (
             resolution !== undefined &&
             resolvingApproval !== undefined &&

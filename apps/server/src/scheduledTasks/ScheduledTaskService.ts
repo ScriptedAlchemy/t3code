@@ -41,9 +41,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
@@ -60,6 +58,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -110,16 +109,11 @@ interface AcceptedTaskCommand {
 
 export const WEBHOOK_ROUTE_PREFIX = "/api/hooks";
 
-/**
- * The task a create carrying this key writes. A client's own save may write it again;
- * `createOnce` never does.
- */
+/** The task a create carrying this idempotency key writes, and rewrites when the key is replayed. */
 export const scheduledTaskIdForCommand = (commandId: CommandId) =>
   ScheduledTaskId.make(`scheduled-task:${commandId}`);
 const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime, trigger: string) =>
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
-/** Marks which task a run key was used for. The key's own receipt says when that run started. */
-const runKeyFor = (key: CommandId, taskId: ScheduledTaskId) => CommandId.make(`${key}:${taskId}`);
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
@@ -230,59 +224,6 @@ export type WebhookTriggerResult =
 const webhookFilters = (filters: ReadonlyArray<ScheduledTaskWebhookFilter> | undefined) =>
   filters?.length ? { filters } : {};
 
-/** A requested schedule as it is saved: normalized, and without a webhook's signing secret. */
-const storedSchedule = (
-  requested: ScheduledTaskUpsertInput["schedule"],
-  existingTask: ScheduledTask | null,
-): ScheduledTask["schedule"] =>
-  requested.type === "webhook"
-    ? {
-        type: "webhook",
-        signature:
-          requested.signature == null
-            ? null
-            : {
-                header: requested.signature.header.toLowerCase(),
-                encoding: requested.signature.encoding,
-                prefix: requested.signature.prefix,
-              },
-        maxDeliveryAgeMinutes: requested.maxDeliveryAgeMinutes ?? null,
-        ...(requested.dedupe === undefined
-          ? existingTask?.schedule.type === "webhook" && existingTask.schedule.dedupe !== undefined
-            ? { dedupe: existingTask.schedule.dedupe }
-            : {}
-          : { dedupe: requested.dedupe }),
-        ...webhookFilters(
-          // Omitted keeps the stored filters, so a client that predates
-          // them can re-save a task without clearing them.
-          requested.filters ??
-            (existingTask?.schedule.type === "webhook" ? existingTask.schedule.filters : undefined),
-        ),
-      }
-    : requested.type === "once"
-      ? { type: "once", runAt: iso(DateTime.makeUnsafe(requested.runAt)) }
-      : requested;
-
-/**
- * Whether a task still is what this request asked for. Model, modes and workspace follow the caller
- * and its project, which can change between tries, and a first run may bind a thread.
- */
-const stillAsAsked = (task: ScheduledTask, input: ScheduledTaskUpsertInput) => {
-  const schedule = storedSchedule(input.schedule, null);
-  return (
-    task.title === input.title &&
-    task.prompt === input.prompt &&
-    task.enabled === input.enabled &&
-    task.projectId === input.projectId &&
-    scheduledTaskThreadMode(task) === resolveThreadMode(input, null) &&
-    (input.threadId == null || task.threadId === input.threadId) &&
-    task.sendMode === (input.sendMode ?? "queue") &&
-    (schedule.type === "webhook"
-      ? stableStringify(task.schedule) === stableStringify(schedule)
-      : isSameSchedule(task.schedule, schedule))
-  );
-};
-
 const decodeTask = Schema.decodeUnknownEffect(ScheduledTask);
 const decodeTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
 const decodeScheduleJson = Schema.decodeUnknownEffect(
@@ -375,17 +316,6 @@ export class ScheduledTaskService extends Context.Service<
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
-    /**
-     * Creates a task for an agent's request key. The key outlives the task, so a retry returns the
-     * task unchanged, or says why it cannot, and never replaces it or brings a deleted one back.
-     */
-    readonly createOnce: (
-      input: ScheduledTaskUpsertInput & { readonly commandId: CommandId },
-    ) => Effect.Effect<
-      | { readonly outcome: "created"; readonly task: ScheduledTask }
-      | { readonly outcome: "different" | "unknown" },
-      ScheduledTaskError
-    >;
     readonly setEnabled: (
       input: ScheduledTaskSetEnabledInput,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
@@ -404,21 +334,6 @@ export class ScheduledTaskService extends Context.Service<
       input: ScheduledTaskRunNowInput,
     ) => Effect.Effect<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
-      ScheduledTaskError
-    >;
-    /**
-     * `runNow` for an agent's request key: a retry returns the first firing and starts nothing.
-     * `threadId` is null when that firing did not start.
-     */
-    readonly runNowOnce: (
-      input: ScheduledTaskRunNowInput & { readonly commandId: CommandId },
-    ) => Effect.Effect<
-      | {
-          readonly outcome: "ran";
-          readonly task: ScheduledTask;
-          readonly threadId: ThreadId | null;
-        }
-      | { readonly outcome: "different" | "unknown" },
       ScheduledTaskError
     >;
     readonly rotateWebhookToken: (
@@ -979,31 +894,6 @@ export const layer = Layer.effect(
         ),
       );
 
-    /** Orchestration keeps command receipts for good, so a key outlives the task it created. */
-    const recordKey = (
-      commandId: CommandId,
-      projectId: ProjectId,
-      taskId: ScheduledTaskId,
-      now: DateTime.DateTime,
-      commandType: "scheduled-task.create" | "scheduled-task.run" = "scheduled-task.create",
-    ) =>
-      sql`
-        INSERT INTO orchestration_command_receipts
-          (command_id, aggregate_kind, aggregate_id, command_type, accepted_at, result_sequence, status, error)
-        VALUES
-          (${commandId}, 'project', ${projectId}, ${commandType}, ${iso(now)}, 0, 'accepted', NULL)
-      `.pipe(
-        Effect.mapError((cause) => taskError("Could not save schedule task.", { taskId, cause })),
-      );
-    const keyUsedAt = (commandId: CommandId, taskId: ScheduledTaskId) =>
-      sql<{ readonly accepted_at: string }>`
-        SELECT accepted_at FROM orchestration_command_receipts WHERE command_id = ${commandId}
-      `.pipe(
-        NodeSqliteClient.readOnly,
-        Effect.map((rows) => rows[0]?.accepted_at),
-        Effect.mapError((cause) => taskError("Could not load schedule task.", { taskId, cause })),
-      );
-
     const deleteRow = (id: ScheduledTaskId) =>
       sql
         .withTransaction(
@@ -1515,8 +1405,6 @@ export const layer = Layer.effect(
         readonly accepted: AcceptedTaskCommand | undefined;
       },
       slot?: DateTime.DateTime,
-      /** Recorded with the start of a manual run, in one transaction, as used for it. */
-      onceKey?: CommandId,
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1669,26 +1557,17 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (onceKey !== undefined)
+        const request = yield* AgentRequest.Current;
+        if (request?.tool === "run_scheduled_task_now" && trigger === "manual")
           yield* sql
             .withTransaction(
-              Effect.gen(function* () {
-                yield* markRunning(active.id, startedAtIso);
-                for (const key of [onceKey, runKeyFor(onceKey, active.id)])
-                  yield* recordKey(
-                    key,
-                    active.projectId,
-                    active.id,
-                    startedAt,
-                    "scheduled-task.run",
-                  );
-              }),
+              markRunning(active.id, startedAtIso).pipe(
+                Effect.andThen(request.commit({ taskId: active.id, threadId: null })),
+              ),
             )
             .pipe(
               Effect.mapError((cause) =>
-                isScheduledTaskError(cause)
-                  ? cause
-                  : taskError("Could not start the run.", { taskId: task.id, cause }),
+                taskError("Could not start the run.", { taskId: active.id, cause }),
               ),
             );
         else if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
@@ -2254,11 +2133,9 @@ export const layer = Layer.effect(
       },
     );
 
-    const saveUpsertInput = Effect.fn("ScheduledTaskService.upsert")(function* (
-      input: ScheduledTaskUpsertInput,
-      /** Recorded with the task, in one transaction, as used for good. */
-      onceKey?: CommandId,
-    ) {
+    const upsert: ScheduledTaskService["Service"]["upsert"] = Effect.fn(
+      "ScheduledTaskService.upsert",
+    )(function* (input) {
       // A webhook task the policy blocks can still be edited while it is off.
       if (input.enabled && input.schedule.type === "webhook" && webhookPolicyBlock !== undefined) {
         return yield* taskError(
@@ -2311,7 +2188,37 @@ export const layer = Layer.effect(
       // Keep the existing next_run_at when the schedule itself is untouched:
       // editing a title or prompt must not postpone (or resurrect) a due
       // run — only schedule/enabled changes restart the clock.
-      const schedule = storedSchedule(input.schedule, existingTask);
+      const schedule: ScheduledTask["schedule"] =
+        input.schedule.type === "webhook"
+          ? {
+              type: "webhook",
+              signature:
+                input.schedule.signature == null
+                  ? null
+                  : {
+                      header: input.schedule.signature.header.toLowerCase(),
+                      encoding: input.schedule.signature.encoding,
+                      prefix: input.schedule.signature.prefix,
+                    },
+              maxDeliveryAgeMinutes: input.schedule.maxDeliveryAgeMinutes ?? null,
+              ...(input.schedule.dedupe === undefined
+                ? existingTask?.schedule.type === "webhook" &&
+                  existingTask.schedule.dedupe !== undefined
+                  ? { dedupe: existingTask.schedule.dedupe }
+                  : {}
+                : { dedupe: input.schedule.dedupe }),
+              ...webhookFilters(
+                // Omitted keeps the stored filters, so a client that predates
+                // them can re-save a task without clearing them.
+                input.schedule.filters ??
+                  (existingTask?.schedule.type === "webhook"
+                    ? existingTask.schedule.filters
+                    : undefined),
+              ),
+            }
+          : input.schedule.type === "once"
+            ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
+            : input.schedule;
       const signature = input.schedule.type === "webhook" ? input.schedule.signature : null;
       const secretRef = signature?.secretRef;
       const existingWebhook =
@@ -2385,7 +2292,7 @@ export const layer = Layer.effect(
         };
         const write = Effect.gen(function* () {
           yield* validate;
-          const saved = saveTask(
+          const save = saveTask(
             task,
             input.requireExisting === true,
             input.sendMode,
@@ -2395,19 +2302,18 @@ export const layer = Layer.effect(
               : null,
             webhook,
           );
-          yield* onceKey === undefined
-            ? saved
-            : sql
-                .withTransaction(
-                  saved.pipe(Effect.andThen(recordKey(onceKey, input.projectId, id, now))),
-                )
+          const request = yield* AgentRequest.Current;
+          yield* request?.tool === "schedule_task"
+            ? sql
+                .withTransaction(save.pipe(Effect.andThen(request.commit({ scheduledTaskId: id }))))
                 .pipe(
                   Effect.mapError((cause) =>
                     isScheduledTaskError(cause)
                       ? cause
                       : taskError("Could not save schedule task.", { taskId: id, cause }),
                   ),
-                );
+                )
+            : save;
         });
         // Stop owns this same lock. Vault reads and workspace lookups must finish before taking it.
         yield* secretRef !== undefined && caller !== undefined
@@ -2449,44 +2355,6 @@ export const layer = Layer.effect(
             SecretRequestError: (error) => taskError(error.message, { taskId: id }),
           }),
         );
-    });
-
-    const upsert: ScheduledTaskService["Service"]["upsert"] = (input) => saveUpsertInput(input);
-
-    const keyLocks = yield* KeyedLock.make<CommandId>();
-    const createOnce: ScheduledTaskService["Service"]["createOnce"] = Effect.fn(
-      "ScheduledTaskService.createOnce",
-    )(function* (input) {
-      const id = scheduledTaskIdForCommand(input.commandId);
-      return yield* keyLocks.withLock(
-        input.commandId,
-        Effect.gen(function* () {
-          const existing = yield* findTask(id);
-          if (existing === null) {
-            // The user deleted it, or it ran once and removed itself.
-            if ((yield* keyUsedAt(input.commandId, id)) !== undefined)
-              return { outcome: "unknown" as const };
-            const { task } = yield* saveUpsertInput(input, input.commandId);
-            return { outcome: "created" as const, task };
-          }
-          const secret =
-            input.schedule.type === "webhook" ? input.schedule.signature?.secret : undefined;
-          const stored = secret === undefined ? null : yield* findWebhookCredentials(id);
-          const same =
-            stillAsAsked(existing, input) && (secret === undefined || stored?.secret === secret);
-          // A one-use secret ref cannot be read again to compare what it held.
-          const comparable =
-            input.schedule.type !== "webhook" || input.schedule.signature?.secretRef === undefined;
-          if (same && comparable) return { outcome: "created" as const, task: existing };
-          // Runs and edits both move updatedAt, so only an untouched task still shows its request.
-          return {
-            outcome:
-              !same && existing.updatedAt === existing.createdAt
-                ? ("different" as const)
-                : ("unknown" as const),
-          };
-        }),
-      );
     });
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
@@ -2621,17 +2489,16 @@ export const layer = Layer.effect(
       if (moved.length > 0) yield* notifyChanged;
     });
 
-    const startNow = Effect.fn("ScheduledTaskService.runNow")(function* (
-      input: ScheduledTaskRunNowInput,
-      onceKey?: CommandId,
-    ) {
+    const runNow: ScheduledTaskService["Service"]["runNow"] = Effect.fn(
+      "ScheduledTaskService.runNow",
+    )(function* (input: ScheduledTaskRunNowInput) {
       const task = yield* loadTask(input.id);
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,
         });
       }
-      return yield* runTask(task, "manual", undefined, undefined, onceKey).pipe(
+      return yield* runTask(task, "manual").pipe(
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause
@@ -2639,42 +2506,6 @@ export const layer = Layer.effect(
         ),
       );
     });
-
-    const runNow: ScheduledTaskService["Service"]["runNow"] = (input) => startNow(input);
-
-    const runNowOnce: ScheduledTaskService["Service"]["runNowOnce"] = Effect.fn(
-      "ScheduledTaskService.runNowOnce",
-    )(
-      function* (input) {
-        const { id, commandId } = input;
-        const usedAt = yield* keyUsedAt(commandId, id);
-        if (usedAt === undefined) {
-          const { task, threadId } = yield* startNow({ id }, commandId);
-          return { outcome: "ran" as const, task, threadId };
-        }
-        if ((yield* keyUsedAt(runKeyFor(commandId, id), id)) === undefined)
-          return { outcome: "different" as const };
-        const task = yield* findTask(id);
-        // A one-time schedule is removed once it has run.
-        if (task === null) return { outcome: "unknown" as const };
-        const fired = yield* readAcceptedTaskCommand(
-          CommandId.make(
-            `scheduled-task:${directRunFireKey(id, DateTime.makeUnsafe(usedAt), "manual")}`,
-          ),
-        ).pipe(
-          Effect.mapError((cause) =>
-            taskError("Could not load the first run.", { taskId: id, cause }),
-          ),
-        );
-        if (fired !== undefined)
-          return { outcome: "ran" as const, task, threadId: fired.thread_id };
-        // Only the task's last run still shows how it ended.
-        return task.lastRunAt === usedAt
-          ? { outcome: "ran" as const, task, threadId: null }
-          : { outcome: "unknown" as const };
-      },
-      (effect, input) => keyLocks.withLock(input.commandId, effect),
-    );
 
     const rotateWebhookToken: ScheduledTaskService["Service"]["rotateWebhookToken"] = Effect.fn(
       "ScheduledTaskService.rotateWebhookToken",
@@ -3619,13 +3450,11 @@ export const layer = Layer.effect(
       findSettled,
       subscribeList,
       upsert,
-      createOnce,
       setEnabled,
       delete: deleteTask,
       deleteForThread,
       moveThreadTasks,
       runNow,
-      runNowOnce,
       rotateWebhookToken,
       listWebhookDeliveries,
       getWebhookDelivery,

@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  ChatAttachmentId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -38,7 +37,6 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import { requestIdentity } from "./requestIdentity.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
@@ -206,7 +204,7 @@ const setup = Effect.fn("setup")(function* () {
   const call = (
     tool: string,
     args: Record<string, unknown>,
-    scope: McpInvocationContext.McpInvocationScope = client,
+    scope: McpInvocationContext.McpInvocationScope = threadAgent("session-1"),
   ) =>
     server
       .callTool({
@@ -227,7 +225,11 @@ const setup = Effect.fn("setup")(function* () {
         Effect.map((result) => ({
           failed: result.isError === true,
           text: result.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
-          value: (result.structuredContent ?? {}) as Record<string, unknown>,
+          value: Object.fromEntries(
+            Object.entries((result.structuredContent ?? {}) as Record<string, unknown>).filter(
+              ([k]) => k !== "replay",
+            ),
+          ),
         })),
       );
   /** A UI session's own command, under the ID a client's tool will derive for `operation`. */
@@ -271,53 +273,49 @@ const refused = (result: Outcome, why: RegExp) => {
   assert.match(result.text, why);
 };
 const accepted = (result: Outcome) => assert.isFalse(result.failed, result.text);
+const replayed = (outcome: Outcome) => {
+  accepted(outcome);
+  assert.match(outcome.text, /Earlier result.*Nothing new.*new clientRequestId/);
+};
 const different = /invalid_request.*already used for a different request.*Use a new key/;
-const unknown = /invalid_request.*cannot confirm.*use a new key/;
-
 describe("an agent's request key", () => {
-  it.effect.each(["client", "thread"] as const)(
-    "a %s's second message under a used key is refused, and the first one replays",
-    (kind) =>
-      Effect.gen(function* () {
-        const { call, threadId, textsOf } = yield* setup();
-        const scope = kind === "client" ? client : threadAgent("session-1");
-        const first = yield* call("t3_thread_send", { message: "First" }, scope);
-        accepted(first);
-        refused(yield* call("t3_thread_send", { message: "Second" }, scope), different);
-        refused(
-          yield* call("t3_thread_send", { message: "First", freshContext: true }, scope),
-          different,
-        );
-        const retry = yield* call("t3_thread_send", { message: "First" }, scope);
-        assert.deepEqual(retry.value, first.value);
-        yield* call("t3_thread_interrupt", { clientRequestId: "end the run" }, scope);
-        const late = yield* call("t3_thread_send", { message: "First" }, scope);
-        assert.deepEqual(late.value, { ...first.value, status: "interrupted" });
-        assert.deepEqual(yield* textsOf(threadId), ["First"]);
-      }).pipe(Effect.provide(makeLayer())),
+  it.effect("a second message under a used key is refused and the first replays", () =>
+    Effect.gen(function* () {
+      const { call, threadId, textsOf } = yield* setup();
+      const scope = threadAgent("session-1");
+      const first = yield* call("t3_thread_send", { message: "First" }, scope);
+      accepted(first);
+      refused(yield* call("t3_thread_send", { message: "Second" }, scope), different);
+      refused(
+        yield* call("t3_thread_send", { message: "First", freshContext: true }, scope),
+        different,
+      );
+      const retry = yield* call("t3_thread_send", { message: "First" }, scope);
+      replayed(retry);
+      assert.deepEqual(retry.value, first.value);
+      yield* call("t3_thread_interrupt", { clientRequestId: "end the run" }, scope);
+      const late = yield* call("t3_thread_send", { message: "First" }, scope);
+      assert.deepEqual(late.value, { ...first.value, status: "interrupted" });
+      assert.deepEqual(yield* textsOf(threadId), ["First"]);
+    }).pipe(Effect.provide(makeLayer())),
   );
 
-  it.effect.each(["message", "same text", "rename"] as const)(
-    "a send never answers with another caller's %s under its IDs",
-    (taken) =>
-      Effect.gen(function* () {
-        const { call, threadId, userSend, uiRename, textsOf } = yield* setup();
-        const text = taken === "same text" ? "From the agent" : "From the UI";
-        yield* taken === "rename"
-          ? uiRename("thread-send")
-          : userSend(text, {
-              commandId: "command:mcp:client%3Alisted:thread-send:key",
-              messageId:
-                taken === "same text"
-                  ? "from-the-ui"
-                  : "message:mcp:client%3Alisted:thread-send:key",
-            });
-        refused(yield* call("t3_thread_send", { message: "From the agent" }), different);
-        assert.deepEqual(yield* textsOf(threadId), taken === "rename" ? [] : [text]);
-      }).pipe(Effect.provide(makeLayer())),
+  it.effect("a failed receipt write rolls back its message too", () =>
+    Effect.gen(function* () {
+      const { call, threadId, textsOf } = yield* setup();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TRIGGER refuse_key BEFORE INSERT ON mcp_agent_requests BEGIN SELECT RAISE(ABORT,'failed'); END`;
+      const send = call("t3_thread_send", { message: "Atomic" });
+      assert.isTrue((yield* send).failed);
+      assert.deepEqual(yield* textsOf(threadId), []);
+      yield* sql`DROP TRIGGER refuse_key`;
+      accepted(yield* send);
+      replayed(yield* send);
+      assert.deepEqual(yield* textsOf(threadId), ["Atomic"]);
+    }).pipe(Effect.provide(makeLayer())),
   );
 
-  it.effect("a queued send replays through an edit and a cancel, or says it cannot tell", () =>
+  it.effect("a queued send replays through an edit and a cancel, even after pruning", () =>
     Effect.gen(function* () {
       const { orchestrator, threadId, call, userSend, forget, state, textsOf } = yield* setup();
       yield* userSend("Working");
@@ -345,34 +343,19 @@ describe("an agent's request key", () => {
       accepted(cancelled);
       assert.deepEqual(cancelled.value, { ...known.value, status: "cancelled" });
 
+      const terminal = call("t3_thread_interrupt", { runId: known.value.runId });
+      assert.equal((yield* terminal).value.status, "cancelled");
+      const retried = yield* terminal;
+      replayed(retried);
+      assert.equal(retried.value.status, "cancelled");
       const forgotten = yield* queue("forgotten");
       yield* forget();
-      // Unchanged, the stored message alone proves the retry. Edited, nothing does.
       assert.deepInclude((yield* queue("forgotten")).value, { runId: forgotten.value.runId });
       yield* edit(forgotten.value.runId);
       yield* forget();
-      refused(yield* queue("forgotten"), unknown);
+      replayed(yield* queue("forgotten"));
       assert.lengthOf((yield* state).runs, 3);
       assert.deepEqual(yield* textsOf(threadId), ["Working", "Edited", "Edited"]);
-    }).pipe(Effect.provide(makeLayer())),
-  );
-
-  it.effect.each([
-    ["thread-interrupt", {}],
-    ["thread-stop", { stop: true }],
-  ] as const)("%s is refused when its ID was used for something else", ([operation, args]) =>
-    Effect.gen(function* () {
-      const { call, userSend, uiRename, state } = yield* setup();
-      yield* uiRename(operation);
-      // An idle thread has no run to interrupt, but a stop also holds its queue and delegated work.
-      const idle = yield* call("t3_thread_interrupt", args);
-      if (operation === "thread-stop") refused(idle, different);
-      else assert.equal(idle.value.status, "no_active_run", idle.text);
-      yield* userSend("Working");
-      refused(yield* call("t3_thread_interrupt", args), different);
-      assert.equal((yield* state).runs[0]!.status, "starting");
-      const fresh = yield* call("t3_thread_interrupt", { ...args, clientRequestId: "new" });
-      assert.equal(fresh.value.status, "interrupt_requested", fresh.text);
     }).pipe(Effect.provide(makeLayer())),
   );
 
@@ -394,7 +377,7 @@ describe("an agent's request key", () => {
         if (!("stop" in args))
           refused(yield* call("t3_thread_interrupt", { runId: later.id }), different);
         yield* forget();
-        refused(yield* call("t3_thread_interrupt", args), unknown);
+        replayed(yield* call("t3_thread_interrupt", args));
         assert.equal((yield* state).runs.find((run) => run.id === later.id)!.status, "starting");
       }).pipe(Effect.provide(makeLayer())),
   );
@@ -407,7 +390,7 @@ describe("an agent's request key", () => {
       assert.equal(idle.value.status, "no_active_run", idle.text);
       assert.deepEqual((yield* stop).value, idle.value);
       yield* userSend("Working");
-      refused(yield* stop, unknown);
+      replayed(yield* stop);
       assert.equal((yield* state).runs[0]!.status, "starting");
     }).pipe(Effect.provide(makeLayer())),
   );
@@ -419,50 +402,29 @@ describe("an agent's request key", () => {
       assert.equal((yield* rename("First")).value.title, "First");
       refused(yield* rename("Second"), different);
       yield* uiRename("unrelated");
-      assert.equal((yield* rename("First")).value.title, "First");
+      replayed(yield* rename("First"));
       assert.equal((yield* state).thread.title, "From the UI");
     }).pipe(Effect.provide(makeLayer())),
   );
 
-  it.effect.each(["client", "thread", "linked"] as const)(
-    "a %s's launch key starts one thread for one message, even once its events are gone",
-    (kind) =>
-      Effect.gen(function* () {
-        const { orchestrator, call, forget, textsOf } = yield* setup();
-        const scope =
-          kind === "client"
-            ? client
-            : kind === "thread"
-              ? threadAgent("session-1")
-              : { ...client, client: { ...client.client, linked: true } };
-        const launch = (args: Record<string, unknown>) => call("t3_thread_launch", args, scope);
-        const first = yield* launch({ message: "First" });
-        accepted(first);
-        const launched = ThreadId.make(first.value.threadId as string);
-        refused(yield* launch({ message: "Second" }), different);
-        refused(yield* launch({}), different);
-        assert.equal((yield* launch({ message: "First" })).value.runId, first.value.runId);
-        yield* forget(launched);
-        const late = yield* launch({ message: "First" });
-        accepted(late);
-        assert.equal(late.value.runId, first.value.runId);
-        refused(yield* launch({ message: "Second" }), unknown);
-        assert.deepEqual(yield* textsOf(launched), ["First"]);
-        assert.lengthOf((yield* orchestrator.getThreadProjection(launched)).runs, 1);
-      }).pipe(Effect.provide(makeLayer())),
-  );
-
-  it.effect("a launch never answers with a thread someone else created under its ID", () =>
+  it.effect("a launch key starts one thread even after events are gone", () =>
     Effect.gen(function* () {
-      const { call, createByUser, textsOf } = yield* setup();
+      const { orchestrator, call, forget, textsOf } = yield* setup();
       const scope = threadAgent("session-1");
-      const id = `mcp:launch:${yield* requestIdentity(scope, "launch", "key")}`;
-      yield* createByUser(id, id, {
-        messageId: MessageId.make("from-the-ui"),
-        text: "From the UI",
-      });
-      refused(yield* call("t3_thread_launch", { message: "From the agent" }, scope), different);
-      assert.deepEqual(yield* textsOf(ThreadId.make(id)), ["From the UI"]);
+      const launch = (args: Record<string, unknown>) => call("t3_thread_launch", args, scope);
+      const first = yield* launch({ message: "First" });
+      accepted(first);
+      const launched = ThreadId.make(first.value.threadId as string);
+      refused(yield* launch({ message: "Second" }), different);
+      refused(yield* launch({}), different);
+      assert.equal((yield* launch({ message: "First" })).value.runId, first.value.runId);
+      yield* forget(launched);
+      const late = yield* launch({ message: "First" });
+      accepted(late);
+      assert.equal(late.value.runId, first.value.runId);
+      refused(yield* launch({ message: "Second" }), different);
+      assert.deepEqual(yield* textsOf(launched), ["First"]);
+      assert.lengthOf((yield* orchestrator.getThreadProjection(launched)).runs, 1);
     }).pipe(Effect.provide(makeLayer())),
   );
 
@@ -545,6 +507,35 @@ describe("a request key for a message that joins another run", () => {
       }).pipe(Effect.scoped, Effect.provide(makeLayer(runningAdapter()))),
   );
 
+  it.live.each([{ outputSchema: resultSchema("ok") }, { freshContext: true }])(
+    "a restarted turn preserves the request of each message with %j",
+    (settings) =>
+      Effect.gen(function* () {
+        const { call, threadId, textsOf } = yield* setup();
+        const open = call(
+          "t3_thread_send",
+          { message: "Task", clientRequestId: "task", ...settings },
+          agent,
+        );
+        const started = yield* startTurn(open);
+        const join = { message: "Also this", mode: "restart" };
+        const first = yield* call("t3_thread_send", join, agent);
+        accepted(first);
+        const again = yield* call("t3_thread_send", join, agent);
+        replayed(again);
+        assert.equal(again.value.messageId, first.value.messageId);
+        const reopened = yield* open;
+        replayed(reopened);
+        assert.equal(reopened.value.messageId, started.value.messageId);
+        refused(yield* call("t3_thread_send", { ...join, ...settings }, agent), different);
+        refused(
+          yield* call("t3_thread_send", { message: "Task", clientRequestId: "task" }, agent),
+          different,
+        );
+        assert.deepEqual(yield* textsOf(threadId), ["Task", "Also this"]);
+      }).pipe(Effect.scoped, Effect.provide(makeLayer(runningAdapter()))),
+  );
+
   it.live("a queued message replays after it was moved into another send's run", () =>
     Effect.gen(function* () {
       const { orchestrator, call, threadId, textsOf } = yield* setup();
@@ -565,7 +556,7 @@ describe("a request key for a message that joins another run", () => {
       });
       const again = yield* queue();
       accepted(again);
-      assert.deepInclude(again.value, { delivery: "steered", runId: opened.value.runId });
+      assert.deepInclude(again.value, { delivery: "queued", runId: queued.value.runId });
       refused(yield* queue({ outputSchema }), different);
       assert.deepEqual(yield* textsOf(threadId), ["Task", "Later"]);
     }).pipe(Effect.scoped, Effect.provide(makeLayer(runningAdapter()))),
@@ -605,39 +596,6 @@ describe("a request key for a message that joins another run", () => {
         assert.equal((yield* launch(key, own)).value.runId, first.value.runId);
       }
     }).pipe(Effect.provide(makeLayer())),
-  );
-
-  it.effect.each(["a file", "no sender"] as const)(
-    "a send never answers for the same text with %s under its IDs",
-    (difference) =>
-      Effect.gen(function* () {
-        const { orchestrator, call, threadId } = yield* setup();
-        const id = "mcp:thread%3Athread%3Acaller:thread-send:key";
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`command:${id}`),
-          threadId,
-          messageId: MessageId.make(`message:${id}`),
-          text: "Same",
-          ...(difference === "a file" ? { senderThreadId: callerId } : {}),
-          attachments:
-            difference === "a file"
-              ? [
-                  {
-                    type: "image",
-                    id: ChatAttachmentId.make("shot"),
-                    name: "shot.png",
-                    mimeType: "image/png",
-                    sizeBytes: 1,
-                  },
-                ]
-              : [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-        refused(yield* call("t3_thread_send", { message: "Same" }, agent), different);
-      }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect("an interrupt whose events are gone answers from the request it left on its run", () =>
@@ -767,9 +725,10 @@ describe("a request key for a message that joins another run", () => {
         yield* userSend("Two");
         yield* TestClock.adjust("1 minute");
         const later = yield* interrupt;
+        replayed(later);
         const runs = (yield* state).runs;
-        assert.equal(runs[1]!.status, status === "completed" ? "interrupted" : "starting");
-        assert.equal(later.value.runId, runs[status === "completed" ? 1 : 0]!.id, later.text);
+        assert.equal(runs[1]!.status, "starting");
+        assert.equal(later.value.runId, runs[0]!.id, later.text);
       }).pipe(Effect.provide(makeLayer())),
   );
 });
@@ -821,15 +780,11 @@ describe("a request key for delegated work and links", () => {
       const task = yield* delegate({});
       accepted(task);
       refused(yield* delegate({ isolation: "worktree" }), different);
-      for (const other of others)
-        refused(
-          yield* delegate(other),
-          "title" in other || "target" in other ? different : unknown,
-        );
+      for (const other of others) refused(yield* delegate(other), different);
       // Leaving them out follows the caller, which can change between tries.
       const { title: _title, ...untitled } = asked;
       refused(yield* call("delegate_task", { task: "Test", ...untitled }, session1), different);
-      accepted(yield* call("delegate_task", { task: "Test", title: "Checks" }, session1));
+      refused(yield* call("delegate_task", { task: "Test", title: "Checks" }, session1), different);
       assert.equal((yield* delegate({ isolation: "shared" })).value.taskId, task.value.taskId);
 
       const create = (args: Record<string, unknown>) =>
@@ -842,73 +797,84 @@ describe("a request key for delegated work and links", () => {
     }).pipe(Effect.provide(makeLayer())),
   );
 
-  it.effect.each(["completed", "interrupted"] as const)(
-    "a key from a session whose run was %s is told apart from a retry",
-    (status) =>
+  it.effect.each(["rolled_back", "background"] as const)(
+    "a key used before rollback or by a background subagent explains its replay (%s)",
+    (kind) =>
       Effect.gen(function* () {
-        const { orchestrator, call, userSend, textsOf, threadId } = yield* setup();
+        const { orchestrator, call, threadId, textsOf, userSend } = yield* setup();
         const sink = yield* EventSink.EventSinkV2;
-        const session = (name: string) =>
-          Effect.map(DateTime.now, (now) => ({
-            ...threadAgent(name),
-            issuedAt: DateTime.toEpochMillis(now),
-          }));
-        const work = (scope: McpInvocationContext.McpInvocationScope) =>
-          Effect.gen(function* () {
-            const sent = yield* call("t3_thread_send", { message: "Continue" }, scope);
-            const task = yield* call("delegate_task", { task: "Run the tests" }, scope);
-            const created = yield* call("create_threads", { threads: [{ prompt: "Go" }] }, scope);
-            const ran = yield* call("run_scheduled_task_now", { taskId: scheduled }, scope);
-            for (const result of [sent, task, created, ran]) accepted(result);
-            return [
-              sent.value.messageId,
-              task.value.taskId,
-              created.value.threads,
-              ran.value.threadId,
-            ];
-          });
-        const { scheduledTaskId: scheduled } = (yield* call(
-          "schedule_task",
-          {
-            prompt: "Nightly",
-            schedule: { type: "interval", everyMs: 86_400_000 },
-            bindToCurrentThread: false,
-            clientRequestId: "nightly",
-          },
-          threadAgent("a"),
-        )).value;
-        const earlier = yield* session("a");
-        const first = yield* work(earlier);
-        yield* TestClock.adjust("1 minute");
+        const { runs, providerThreads } = yield* orchestrator.getThreadProjection(callerId);
+        const run = runs[0]!;
         const now = yield* DateTime.now;
-        const run = (yield* orchestrator.getThreadProjection(callerId)).runs[0]!;
-        yield* sink.write({
-          events: [
-            {
-              type: "run.updated",
-              id: EventId.make("caller-ended"),
-              threadId: callerId,
-              runId: run.id,
-              occurredAt: now,
-              payload: { ...run, status, startedAt: run.requestedAt, completedAt: now },
-            },
-          ],
-        });
+        const end = (status: "completed" | "rolled_back") =>
+          sink.write({
+            events: [
+              {
+                type: "run.updated",
+                id: EventId.make(status),
+                threadId: callerId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status, startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        const pending = (active: boolean) =>
+          sink.write({
+            events: [
+              {
+                type: "provider-thread.updated",
+                id: EventId.make("background-" + String(active)),
+                threadId: callerId,
+                driver: providerThreads[0]!.driver,
+                providerInstanceId: instanceId,
+                occurredAt: now,
+                payload: {
+                  ...providerThreads[0]!,
+                  pendingBackgroundTasks: active ? [{ taskId: "bg", kind: "subagent" }] : [],
+                },
+              },
+            ],
+          });
+        if (kind === "background") {
+          yield* end("completed");
+          yield* pending(true);
+        }
+        const first = yield* call("t3_thread_send", { message: "Continue" }, session1);
+        accepted(first);
+        if (kind === "background") yield* pending(false);
+        else {
+          yield* end("completed");
+          yield* end("rolled_back");
+        }
         yield* userSend("More work", { to: callerId });
-        // One session can span runs, and its keys stay its own.
-        assert.deepEqual(yield* work(earlier), first);
-        yield* TestClock.adjust("1 minute");
-        const later = yield* session("b");
-        const second = yield* work(later);
-        // A completed run had its answers, so this is new work. A cut-off run may be retrying.
-        for (const [index, id] of second.entries())
-          (status === "completed" ? assert.notDeepEqual : assert.deepEqual)(id, first[index]);
-        assert.lengthOf(yield* textsOf(threadId), status === "completed" ? 2 : 1);
-        // Within this session, and after it is cut off, the same key is a retry again.
-        assert.deepEqual(yield* work(later), second);
-        yield* TestClock.adjust("1 minute");
-        assert.deepEqual(yield* work(yield* session("c")), second);
+        const second = yield* call("t3_thread_send", { message: "Continue" }, session2);
+        replayed(second);
+        assert.equal(second.value.messageId, first.value.messageId);
+        assert.deepEqual(yield* textsOf(threadId), ["Continue"]);
       }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("delegation replays after the user changes the child's modes", () =>
+    Effect.gen(function* () {
+      const { call, orchestrator } = yield* setup();
+      const ask = call(
+        "delegate_task",
+        { task: "One", runtimeMode: "approval-required" },
+        session1,
+      );
+      const first = yield* ask;
+      accepted(first);
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("raise"),
+        threadId: ThreadId.make(first.value.childThreadId as string),
+        runtimeMode: "full-access",
+      });
+      const again = yield* ask;
+      replayed(again);
+      assert.equal(again.value.taskId, first.value.taskId);
+    }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect("create_threads starts one thread per key and position", () =>
@@ -998,7 +964,9 @@ describe("a request key for delegated work and links", () => {
         },
       );
       accepted(nested);
-      refused(yield* cancel(follow.value.taskId ?? one), unknown);
+      replayed(yield* cancel(one));
+      replayed(yield* call("task_cancel", { taskId: one }, session2));
+      refused(yield* cancel(follow.value.taskId ?? one), different);
       const nestedTask = (yield* orchestrator.getThreadProjection(childThreadId)).subagents.find(
         ({ id }) => id === nested.value.taskId,
       )!;
@@ -1037,7 +1005,7 @@ describe("a request key for delegated work and links", () => {
         .getThreadProjection(threadId)
         .pipe(Effect.map(({ runs }) => runs.find(({ id }) => id === queued.value.runId)!.status));
       assert.equal(yield* status, "queued");
-      refused(yield* cancel(queued.value.taskId), unknown);
+      refused(yield* cancel(queued.value.taskId), different);
       assert.equal(yield* status, "queued");
       accepted(yield* cancel(queued.value.taskId, "again"));
       assert.equal(yield* status, "cancelled");
@@ -1130,7 +1098,12 @@ describe("a request key for delegated work and links", () => {
           ],
         });
         assert.equal((yield* taskOf).completionDelivery?.state, "pending");
-        const outcome = yield* cancel(follow.value.taskId);
+        refused(yield* cancel(follow.value.taskId), different);
+        const outcome = yield* call(
+          "task_cancel",
+          { taskId: follow.value.taskId, clientRequestId: "follow-cancel" },
+          session1,
+        );
         accepted(outcome);
         assert.equal((yield* taskOf).completionDelivery?.state, "disposed", outcome.text);
       }).pipe(Effect.provide(makeLayer())),
@@ -1176,7 +1149,10 @@ describe("a request key for delegated work and links", () => {
         { bindToCurrentThread: false },
       ])
         refused(yield* schedule(other), different);
-      assert.deepEqual((yield* schedule({})).value, first.value);
+      const retry = yield* schedule({ enabled: true, freshSession: false, sendMode: "queue" });
+      replayed(retry);
+      assert.match(retry.text, /scheduledTaskId/);
+      assert.deepEqual(retry.value, first.value);
       assert.deepEqual((yield* schedule({}, session2)).value, first.value);
       assert.deepEqual(yield* stored, before);
 
@@ -1184,18 +1160,26 @@ describe("a request key for delegated work and links", () => {
       yield* TestClock.adjust("1 minute");
       const task = before[0]!;
       yield* service.upsert({ ...task, prompt: "Edited by the user" });
-      const cannotTell =
-        /invalid_request.*cannot confirm.*Nothing was changed.*list_scheduled_tasks/;
-      refused(yield* schedule({}), cannotTell);
-      refused(yield* schedule({ prompt: "Second" }), cannotTell);
+      replayed(yield* schedule({}));
+      refused(yield* schedule({ prompt: "Second" }), /Use a new key.*scheduledTaskId/);
       assert.deepEqual(
         (yield* stored).map(({ prompt }) => prompt),
         ["Edited by the user"],
       );
 
+      const edit = (prompt: string) =>
+        call(
+          "schedule_task",
+          { scheduledTaskId: task.id, prompt, clientRequestId: "edit" },
+          session1,
+        );
+      accepted(yield* edit("Edited"));
+      replayed(yield* edit("Edited"));
+      refused(yield* edit("Other"), /Use a new key.*scheduledTaskId/);
+      assert.equal((yield* stored)[0]!.prompt, "Edited");
       yield* service.delete({ id: task.id });
-      refused(yield* schedule({}), cannotTell);
-      refused(yield* schedule({}, session2), cannotTell);
+      replayed(yield* schedule({}));
+      replayed(yield* schedule({}, session2));
       assert.isEmpty(yield* stored);
       accepted(yield* schedule({ clientRequestId: "new" }));
       assert.lengthOf(yield* stored, 1);
@@ -1252,20 +1236,19 @@ describe("a request key for delegated work and links", () => {
         assert.equal((yield* run(one, "run")).value.threadId, first.value.threadId);
         assert.deepEqual(yield* counts, [3, 0]);
 
-        // A run that never started says so while it is the last one, and then cannot be told.
-        const cannotTell = /invalid_request.*cannot confirm.*Nothing was run now/;
         yield* TestClock.adjust("1 minute");
-        accepted(yield* run(two, "lost"));
+        const original = yield* run(two, "lost");
+        accepted(original);
         yield* sql`DELETE FROM orchestration_command_receipts
           WHERE command_id LIKE ${`scheduled-task:${two}:%:manual`}`;
         const lost = yield* run(two, "lost");
         accepted(lost);
-        assert.isNull(lost.value.threadId);
+        assert.equal(lost.value.threadId, original.value.threadId);
         yield* TestClock.adjust("1 minute");
         accepted(yield* run(two));
-        refused(yield* run(two, "lost"), cannotTell);
+        replayed(yield* run(two, "lost"));
         yield* service.delete({ id: one });
-        refused(yield* run(one, "run"), cannotTell);
+        replayed(yield* run(one, "run"));
         refused(yield* run(one, "unused"), /not found/);
         assert.deepEqual(yield* counts, [undefined, 2]);
       }).pipe(Effect.provide(makeLayer())),
@@ -1286,8 +1269,7 @@ describe("a request key for delegated work and links", () => {
         { taskId: made.value.scheduledTaskId, clientRequestId: "run" },
         session1,
       );
-      yield* sql`CREATE TRIGGER refuse_key BEFORE INSERT ON orchestration_command_receipts
-        WHEN NEW.command_type = 'scheduled-task.run' BEGIN SELECT RAISE(ABORT, 'refused'); END`;
+      yield* sql`CREATE TRIGGER refuse_key BEFORE INSERT ON mcp_agent_requests BEGIN SELECT RAISE(ABORT, 'refused'); END`;
       assert.isTrue((yield* run).failed);
       assert.lengthOf(
         yield* sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id LIKE 'scheduled-task:%:manual'`,
@@ -1310,8 +1292,7 @@ describe("a request key for delegated work and links", () => {
         { prompt: "First", schedule: { type: "interval", everyMs: 3_600_000 } },
         session1,
       );
-      yield* sql`CREATE TRIGGER refuse_key BEFORE INSERT ON orchestration_command_receipts
-        WHEN NEW.command_type = 'scheduled-task.create' BEGIN SELECT RAISE(ABORT, 'refused'); END`;
+      yield* sql`CREATE TRIGGER refuse_key BEFORE INSERT ON mcp_agent_requests BEGIN SELECT RAISE(ABORT, 'refused'); END`;
       assert.isTrue((yield* schedule).failed);
       assert.isEmpty((yield* service.list()).tasks);
       yield* sql`DROP TRIGGER refuse_key`;
@@ -1372,7 +1353,7 @@ describe("a request key for delegated work and links", () => {
           session1,
         );
       accepted(yield* byRef());
-      refused(yield* byRef(), /cannot confirm/);
+      replayed(yield* byRef());
     }).pipe(Effect.provide(makeLayer())),
   );
 });

@@ -70,7 +70,6 @@ import {
   type ProviderOptionSelection,
   ProviderRequestKind,
   type RuntimeMode,
-  type ScheduledTaskError,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
   scheduledTaskEffectiveSendMode,
@@ -86,7 +85,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
   type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
@@ -138,10 +137,10 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
-import { queuedMessageOwner } from "../orchestration-v2/queuedMessageAuthor.ts";
+
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
-import { requestKeyReused, retryOwner, threadOwner } from "./requestIdentity.ts";
+import { requestKeyReused } from "./requestIdentity.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -337,7 +336,6 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
         `${error.message} Send with mode: "auto" or "queue" to start a new turn there.`,
       );
     case "ThreadManagementRunOutputRejectedError":
-    case "ThreadManagementRequestKeyReusedError":
       return failure("invalid_request", error.message);
     case "ThreadManagementThreadNotInterruptibleError":
       return failure("thread_not_interruptible", error.message);
@@ -1543,27 +1541,6 @@ function timelineItemsWithinBudget(
     ? { items: items.toReversed(), start: inputs.length - items.length }
     : { items, start: 0 };
 }
-
-/** Whether a replayed request named the model its first one got. An omitted one follows the caller. */
-const sameTarget = (
-  asked: OrchestratorMcpTarget | undefined,
-  resolved: ModelSelection,
-  first: ModelSelection | undefined,
-) =>
-  first === undefined ||
-  (((asked?.providerInstanceId === undefined && asked?.driverKind === undefined) ||
-    resolved.instanceId === first.instanceId) &&
-    (asked?.model === undefined || resolved.model === first.model) &&
-    (asked?.options === undefined ||
-      stableStringify(resolved.options ?? []) === stableStringify(first.options ?? [])));
-
-/** Whether a replayed request named the modes its first one got. */
-const sameModes = (
-  asked: Pick<OrchestratorMcpDelegateTaskInput, "runtimeMode" | "interactionMode">,
-  first: Pick<OrchestrationV2ThreadShell, "runtimeMode" | "interactionMode">,
-) =>
-  [undefined, "inherit", first.runtimeMode].includes(asked.runtimeMode) &&
-  [undefined, "inherit", first.interactionMode].includes(asked.interactionMode);
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -2822,6 +2799,12 @@ const make = Effect.gen(function* () {
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
+      const previous = yield* AgentRequest.previous;
+      if (previous?.scheduledTaskId)
+        return scheduledTaskSummary(
+          yield* loadScheduledTask(previous.scheduledTaskId, limits),
+          false,
+        );
       const projectId = yield* resolveProjectTarget(parent, input.projectId);
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
@@ -2841,12 +2824,12 @@ const make = Effect.gen(function* () {
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
-      // Scoped to the caller, so two callers using the same key never share a task.
+      // The original command namespace keeps older, unbound schedules addressable.
       const commandId =
         input.clientRequestId === undefined
           ? undefined
           : stableCommandId({
-              scope: threadOwner(scope),
+              scope,
               requestKey: input.clientRequestId,
               operation: "schedule-task",
             });
@@ -2869,24 +2852,28 @@ const make = Effect.gen(function* () {
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
         createdBy: "agent",
         creationSource: "mcp",
+        ...(commandId === undefined ? {} : { commandId }),
       };
-      const couldNotSchedule = (error: ScheduledTaskError) =>
-        failure("orchestration_error", `Could not schedule task: ${error.message}`);
+      // A standalone or legacy write can still address an existing, possibly rebound task.
       if (commandId !== undefined) {
-        const created = yield* scheduledTasks
-          .createOnce({ ...upsertInput, commandId })
-          .pipe(Effect.mapError(couldNotSchedule));
-        if (created.outcome === "created")
-          return yield* summarizeScheduledTask(scope, { parent, limits }, created.task);
-        if (created.outcome === "different") return yield* requestKeyReused(commandId);
-        return yield* failure(
-          "invalid_request",
-          "This clientRequestId was already used, and T3 cannot confirm that it created this schedule as it is now. It may have been changed, run or deleted since. Nothing was changed. Check with list_scheduled_tasks, then use a new key if you still need this.",
-        );
+        const replayedId = ScheduledTaskService.scheduledTaskIdForCommand(commandId);
+        const { tasks } = yield* scheduledTasks
+          .list()
+          .pipe(
+            Effect.mapError((error) =>
+              failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
+            ),
+          );
+        const replayed = tasks.find((candidate) => candidate.id === replayedId);
+        if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
       }
       const { task } = yield* scheduledTasks
         .upsert(upsertInput)
-        .pipe(Effect.mapError(couldNotSchedule));
+        .pipe(
+          Effect.mapError((error) =>
+            failure("orchestration_error", `Could not schedule task: ${error.message}`),
+          ),
+        );
       return yield* summarizeScheduledTask(scope, { parent, limits }, task);
     }),
     listScheduledTasks: Effect.fn("OrchestratorMcpService.listScheduledTasks")(
@@ -2920,6 +2907,7 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        if (yield* AgentRequest.previous) return scheduledTaskSummary(existing, false);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -3529,6 +3517,15 @@ const make = Effect.gen(function* () {
           };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
+      const previous = yield* AgentRequest.previous;
+      if (previous?.taskId) {
+        const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        const task = yield* readTask(scope, NodeId.make(previous.taskId));
+        return {
+          ...task,
+          childRunId: previous.childRunId === undefined ? task.childRunId : previous.childRunId,
+        };
+      }
       const title = firstLineTitle(input.title);
       const environmentId =
         input.target === undefined
@@ -3572,9 +3569,7 @@ const make = Effect.gen(function* () {
       }
       const providers = yield* loadProviders;
       const key = yield* requestKey(input.clientRequestId);
-      const commandIdFor = (owner: McpInvocationScope) =>
-        stableCommandId({ scope: owner, requestKey: key, operation: "delegate-task" });
-      const commandId = commandIdFor(yield* retryOwner(threadManagement, scope, commandIdFor));
+      const commandId = stableCommandId({ scope, requestKey: key, operation: "delegate-task" });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
         parent,
@@ -3725,45 +3720,14 @@ const make = Effect.gen(function* () {
               stored.event.type === "subagent.updated" &&
               stored.event.payload.origin === "app_owned",
           );
-          const started =
-            taskEvent?.event.type === "subagent.updated" ? taskEvent.event.payload : undefined;
-          if (result.replayed === true) {
-            // Maintenance can drop the first call's events. The task itself keeps what it was asked.
-            const taskId = started?.id ?? IdAllocator.derive.delegatedTaskNode({ commandId });
-            const task =
-              started ??
-              (yield* loadTasks(scope.thread.threadId, [taskId])).find(({ id }) => id === taskId);
-            if (task === undefined || task.prompt !== taskPrompt(input))
-              return yield* requestKeyReused(commandId);
-            const child =
-              task.childThreadId === null
-                ? undefined
-                : yield* loadThreadRecords(task.childThreadId, ["runs"]);
-            const ownCheckout =
-              child?.runs.toSorted((left, right) => left.ordinal - right.ordinal)[0]
-                ?.workspacePreparation !== undefined;
-            if (
-              ownCheckout !== (input.isolation === "worktree") ||
-              task.title !== (title ?? null) ||
-              !sameTarget(input.target, target.modelSelection, task.modelSelection)
-            )
-              return yield* requestKeyReused(commandId);
-            // The user may have changed the child's modes since, so a mismatch proves nothing.
-            if (child !== undefined && !sameModes(input, child.thread))
-              return yield* requestKeyReused(commandId, "unknown");
-            if (started === undefined)
-              return yield* input.mode === "wait"
-                ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
-                : restore(readTask(scope, taskId, false, true));
-          }
-          if (started === undefined) {
+          if (taskEvent?.event.type !== "subagent.updated") {
             return yield* failure(
               "orchestration_error",
               "Delegated task command did not produce a task projection.",
             );
           }
-          const taskId = started.id;
-          const childThreadId = started.childThreadId;
+          const taskId = taskEvent.event.payload.id;
+          const childThreadId = taskEvent.event.payload.childThreadId;
           const childRunEvent = result.storedEvents.find(
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
@@ -3790,7 +3754,14 @@ const make = Effect.gen(function* () {
       return yield* readTask(scope, taskId, false, true);
     }),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
+      yield* requireCapability(callerScope);
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
+      const previous = yield* AgentRequest.previous;
+      if (previous)
+        return {
+          taskId: input.taskId,
+          status: previous.cancelStatus ?? ("cancel_requested" as const),
+        };
       const current = yield* readTask(scope, input.taskId);
       const childThreadId = current.childThreadId;
       if (childThreadId === null) {
@@ -3861,8 +3832,11 @@ const make = Effect.gen(function* () {
                 ),
               );
       const stopChild = Effect.gen(function* () {
-        const commandId = stableCommandId({ scope, requestKey: key, operation: "cancel-task" });
-        const repeated = yield* threadManagement.hasReceipt(commandId);
+        const commandId = stableCommandId({
+          scope,
+          requestKey: key,
+          operation: "cancel-task",
+        });
         const reason = agentStopReason(input.reason);
         const command = {
           type: "thread.stop" as const,
@@ -3871,35 +3845,6 @@ const make = Effect.gen(function* () {
           stopDelegatedTasks: false,
           reason,
         };
-        // A repeat stops nothing new in the child. A run started or queued since, such as a
-        // follow-up, was never reached, and neither it nor its own tasks may be touched for this key.
-        const reachedTask = Effect.gen(function* () {
-          const child = yield* threadManagement.getThreadRecords(
-            childThreadId,
-            ["runs", "messages"],
-            { messageRoles: ["user"] },
-          );
-          const waits = child.runs.some((run) => {
-            if (
-              run.status !== "queued" ||
-              (run.delegatedTaskId !== input.taskId && run.id !== current.childRunId)
-            )
-              return false;
-            // A cancel leaves a message that a person wrote or rewrote in the queue.
-            const message = child.messages.find(({ id }) => id === run.userMessageId);
-            return message === undefined || queuedMessageOwner(message) !== "user";
-          });
-          if (waits) return false;
-          const active = ThreadManagementService.latestActiveRun(child);
-          if (active === undefined) return true;
-          const { turnItems } = yield* threadManagement.getThreadRecords(
-            childThreadId,
-            ["turnItems"],
-            { turnItemTypes: ["run_interrupt_request"], turnItemRunIds: [active.id] },
-          );
-          return turnItems.length > 0;
-        }).pipe(Effect.mapError(threadManagementFailure));
-        if (repeated && !(yield* reachedTask)) return yield* requestKeyReused(commandId, "unknown");
         yield* threadManagement
           .cancelDelegatedTask({
             parentThreadId: scope.thread.threadId,
@@ -4028,21 +3973,45 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
-        const createId = (owner: McpInvocationScope, index: number) =>
-          stableCommandId({ scope: owner, requestKey: key, operation: "create-thread", index });
-        const owner = yield* retryOwner(threadManagement, scope, (owner) => createId(owner, 0));
+        const previous = yield* AgentRequest.previous;
+        if (previous?.threads) {
+          const threads = yield* Effect.forEach(previous.threads, (target) =>
+            Effect.gen(function* () {
+              const threadId = target.threadId!;
+              const { thread, runs } = yield* loadThreadRecords(threadId, ["runs"]);
+              const run = runs.find((r) => r.id === target.runId);
+              return {
+                threadId,
+                link: threadLinkFor(scope, threadId, thread.title),
+                runId: target.runId ?? null,
+                status: run?.status ?? "idle",
+                title: thread.title,
+                createdBy: thread.createdBy,
+                creationSource: thread.creationSource,
+                providerInstanceId: thread.modelSelection.instanceId,
+                model: thread.modelSelection.model,
+              } satisfies OrchestratorMcpCreatedThread;
+            }),
+          );
+          return { threads };
+        }
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
             Effect.gen(function* () {
-              const commandId = createId(owner, index);
+              const commandId = stableCommandId({
+                scope,
+                requestKey: key,
+                operation: "create-thread",
+                index,
+              });
               const threadId = stableThreadId({
-                scope: owner,
+                scope,
                 requestKey: key,
                 index,
               });
               const messageCommandId = stableCommandId({
-                scope: owner,
+                scope,
                 requestKey: key,
                 operation: "dispatch-thread",
                 index,
@@ -4093,7 +4062,7 @@ const make = Effect.gen(function* () {
                   : {
                       senderThreadId: scope.thread.threadId,
                       messageId: stableMessageId({
-                        scope: owner,
+                        scope,
                         requestKey: key,
                         index,
                       }),
@@ -4135,53 +4104,14 @@ const make = Effect.gen(function* () {
               const resolvedModelSelection = (yield* threadManagement
                 .getThreadRecords(threadId, [])
                 .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
-              const createdRun = created.storedEvents.some(
-                ({ event }) => event.type === "run.created",
-              );
-              const first = ThreadManagementService.acceptedMessage(created.storedEvents);
-              // Maintenance can drop the events of a thread whose prompt was sent long ago.
-              const sent =
-                created.replayed === true && !createdRun && initialMessage !== undefined
-                  ? (yield* threadManagement
-                      .getThreadRecords(threadId, ["messages"], {
-                        messageIds: [initialMessage.messageId],
-                      })
-                      .pipe(Effect.mapError(threadManagementFailure))).messages.find(
-                      ({ id }) => id === initialMessage.messageId,
-                    )
-                  : undefined;
-              const original = first ?? sent;
-              if (
-                created.replayed === true &&
-                original !== undefined &&
-                (initialMessage === undefined ||
-                  !ThreadManagementService.sameSend(original, initialMessage))
-              )
-                return yield* requestKeyReused(
-                  commandId,
-                  first === undefined ? "unknown" : "different",
-                );
-              if (created.replayed === true) {
-                const createdThread = created.storedEvents.find(
-                  ({ event }) => event.type === "thread.created",
-                )?.event;
-                if (
-                  createdThread?.type === "thread.created" &&
-                  ((request.title?.trim() && createdThread.payload.title !== title) ||
-                    !sameModes(request, createdThread.payload) ||
-                    !sameTarget(
-                      request.target,
-                      target.modelSelection,
-                      createdThread.payload.modelSelection,
-                    ))
-                )
-                  return yield* requestKeyReused(commandId);
-              }
               // A replayed creation that carried no prompt has no run yet.
-              if (initialMessage !== undefined && !createdRun && sent === undefined) {
+              if (
+                initialMessage !== undefined &&
+                !created.storedEvents.some(({ event }) => event.type === "run.created")
+              ) {
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-                const dispatched = yield* threadManagement
+                yield* threadManagement
                   .dispatch({
                     ...initialMessage,
                     type: "message.dispatch",
@@ -4221,13 +4151,6 @@ const make = Effect.gen(function* () {
                       ),
                     ),
                   );
-                const accepted = ThreadManagementService.acceptedMessage(dispatched.storedEvents);
-                if (
-                  dispatched.replayed === true &&
-                  (accepted === undefined ||
-                    !ThreadManagementService.sameSend(accepted, initialMessage))
-                )
-                  return yield* requestKeyReused(messageCommandId);
               }
               const projection = yield* loadThreadRecords(threadId, ["runs"]);
               const run = projection.runs.at(-1);
@@ -4235,7 +4158,7 @@ const make = Effect.gen(function* () {
                 .dispatch({
                   type: "thread.created.record",
                   commandId: stableCommandId({
-                    scope: owner,
+                    scope,
                     requestKey: key,
                     operation: "record-created-thread",
                     index,
@@ -4526,20 +4449,33 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
+      const previous = yield* AgentRequest.previous;
+      if (previous?.messageId && previous.runId && previous.delivery) {
+        const { runs } = yield* loadThreadRecords(input.threadId, ["runs"]);
+        const run = runs.find((run) => run.id === previous.runId);
+        if (!run)
+          return yield* failure("thread_not_found", "The earlier run is no longer available.");
+        return {
+          threadId: input.threadId,
+          link: threadLinkFor(scope, input.threadId, target.thread.title),
+          messageId: previous.messageId,
+          runId: previous.runId,
+          status: run.status,
+          delivery: previous.delivery,
+          ...(previous.taskId ? { taskId: NodeId.make(previous.taskId) } : {}),
+        };
+      }
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
-      const commandIdFor = (owner: McpInvocationScope) =>
-        stableCommandId({ scope: owner, requestKey: key, operation: "thread-send" });
-      const owner = yield* retryOwner(threadManagement, scope, commandIdFor);
       const messageId = stableOperationMessageId({
-        scope: owner,
+        scope,
         requestKey: key,
         operation: "thread-send",
       });
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: commandIdFor(owner),
+          commandId: stableCommandId({ scope, requestKey: key, operation: "thread-send" }),
           threadId: input.threadId,
           ...(parent === undefined
             ? linkedMessageSender(scope.client, target.thread.linkOrigin)
@@ -4653,28 +4589,26 @@ const make = Effect.gen(function* () {
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       const key = yield* requestKey(input.clientRequestId);
-      const owner = yield* retryOwner(threadManagement, scope, (owner) =>
-        stableCommandId({
-          scope: owner,
-          requestKey: key,
-          operation: input.stop === true ? "thread-stop" : "thread-interrupt",
-        }),
-      );
+      const previous = yield* AgentRequest.previous;
+      if (previous)
+        return {
+          threadId: input.threadId,
+          runId: previous.runId ?? null,
+          status:
+            previous.interruptStatus ??
+            (previous.runId ? ("interrupt_requested" as const) : ("no_active_run" as const)),
+        };
       // A peer from before `stop` drops it when decoding, so it interrupts
       // the run instead, as this call did then.
       if (input.stop === true) {
         const commandId = stableCommandId({
-          scope: owner,
+          scope,
           requestKey: key,
           operation: "thread-stop",
         });
         const reason = agentStopReason(input.reason);
         // The cause goes to the log; the caller learns only that the stop failed.
         const stopFailed = (error: unknown) => {
-          if (isThreadManagementError(error)) {
-            if (error._tag === "ThreadManagementRequestKeyReusedError")
-              return Effect.fail(threadManagementFailure(error));
-          }
           return Effect.logWarning("orchestrator-mcp.thread-stop-failed", {
             threadId: input.threadId,
             error,
@@ -4708,21 +4642,6 @@ const make = Effect.gen(function* () {
             threadId: input.threadId,
             reason,
           });
-          if (stopped.replayed === true) {
-            const sameKind =
-              (yield* threadManagement.receiptCommandType(commandId)) === "thread.stop";
-            // With no run to name, the first stop's answer would call a run started since inactive.
-            const startedSince =
-              stoppedRunId(stopped.storedEvents) === undefined &&
-              ThreadManagementService.latestActiveRun(
-                yield* threadManagement.getThreadRecords(input.threadId, ["runs"]),
-              ) !== undefined;
-            if (!sameKind || startedSince)
-              return yield* new ThreadManagementService.ThreadManagementRequestKeyReusedError({
-                commandId,
-                firstRequest: sameKind ? "unknown" : "different",
-              });
-          }
           yield* threadManagement.stopDelegatedTasks({
             threadId: input.threadId,
             commandId,
@@ -4758,7 +4677,7 @@ const make = Effect.gen(function* () {
         .interruptThread({
           projectId: target.thread.projectId,
           commandId: stableCommandId({
-            scope: owner,
+            scope,
             requestKey: key,
             operation: "thread-interrupt",
           }),

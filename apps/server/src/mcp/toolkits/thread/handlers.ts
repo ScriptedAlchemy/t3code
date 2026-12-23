@@ -18,6 +18,7 @@ import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as AgentRequest from "../../../persistence/AgentRequest.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   dispatchFailure,
@@ -28,10 +29,8 @@ import {
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
-import { stableCommandId } from "../../OrchestratorMcpService.ts";
-import { requestKeyReused, retryOwner } from "../../requestIdentity.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ToolSearch from "../../../orchestration-v2/ToolSearch.ts";
@@ -203,39 +202,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      const notFound = new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: "The scheduled task was not found.",
-      });
-      const found = tasks.some((task) => task.id === input.taskId);
-      const requestKey = input.clientRequestId;
-      if (!found && requestKey === undefined) return yield* notFound;
+      const stored = tasks.find((task) => task.id === input.taskId);
+      if (!stored)
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The scheduled task was not found.",
+        });
+      const original = yield* AgentRequest.previous;
+      const { task, threadId } = original
+        ? { task: stored, threadId: original.threadId ?? null }
+        : yield* scheduler.runNow({ id: input.taskId }).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  code: "orchestration_error",
+                  message: error.message,
+                }),
+            ),
+          );
       const scope = yield* McpInvocationContext.McpInvocationContext;
-      const start = Effect.gen(function* () {
-        if (requestKey === undefined)
-          return { outcome: "ran" as const, ...(yield* scheduler.runNow({ id: input.taskId })) };
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const commandIdFor = (owner: McpInvocationContext.McpInvocationScope) =>
-          stableCommandId({ scope: owner, requestKey, operation: "run-scheduled-task" });
-        const commandId = commandIdFor(yield* retryOwner(threads, scope, commandIdFor));
-        return yield* scheduler.runNowOnce({ id: input.taskId, commandId });
-      });
-      const ran = yield* start.pipe(
-        Effect.mapError((error) =>
-          found
-            ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message })
-            : notFound,
-        ),
-      );
-      if (ran.outcome !== "ran")
-        return yield* ran.outcome === "different"
-          ? requestKeyReused()
-          : new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message:
-                "This clientRequestId was already used to run this schedule, and T3 cannot confirm how that run went. The schedule may have run again or been removed since. Nothing was run now. Check with list_scheduled_tasks, then use a new key if you still need this.",
-            });
-      const { task, threadId } = ran;
       return {
         taskId: task.id,
         threadId,

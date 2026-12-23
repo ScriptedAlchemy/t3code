@@ -163,7 +163,7 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Create one top-level thread, binding workspace before its first turn. Task in message. Inherit project/model/modes if omitted (outside threads give projectId or scratch); modes cannot exceed yours. Retry lost/failed calls with same clientRequestId. Follow via t3_thread_read or t3_thread_wait; cite its link.",
+    "Create one top-level thread, binding workspace before its first turn. Task in message. Inherit project/model/modes if omitted (outside threads give projectId or scratch); modes cannot exceed yours. A clientRequestId names one request for good. Follow via t3_thread_read or t3_thread_wait; cite its link.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),

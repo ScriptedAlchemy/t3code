@@ -15,9 +15,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
-import { retryOwner } from "./requestIdentity.ts";
 import { threadNotFound } from "./threadAccess.ts";
 
 export class ThreadMetadataMcpService extends Context.Service<
@@ -151,14 +151,30 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
+    const previous = yield* AgentRequest.previous;
+    if (previous?.commandId && previous.sequence !== undefined)
+      return resultFromThread({
+        action: input.action,
+        commandId: previous.commandId,
+        sequence: previous.sequence,
+        thread: shell,
+      });
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
-    const commandIdFor = (owner: McpInvocationScope) =>
-      commandId({ scope: owner, threadId, action: input.action, requestKey });
-    const updateCommandId = commandIdFor(yield* retryOwner(threadManagement, scope, commandIdFor));
-    const command = metadataCommand({ commandId: updateCommandId, threadId, update: input });
+    const updateCommandId = commandId({
+      scope,
+      threadId,
+      action: input.action,
+      requestKey,
+    });
     const dispatched = yield* threadManagement
-      .dispatch(command)
+      .dispatch(
+        metadataCommand({
+          commandId: updateCommandId,
+          threadId,
+          update: input,
+        }),
+      )
       .pipe(
         Effect.mapError((error) =>
           failure(
@@ -171,13 +187,6 @@ const make = Effect.gen(function* () {
       (stored) => stored.event.type === "thread.metadata-updated",
     );
     // Retries may find stored events compacted away; answer from the projection.
-    const reused = (firstRequest: "different" | "unknown") => {
-      const error = new ThreadManagementService.ThreadManagementRequestKeyReusedError({
-        commandId: updateCommandId,
-        firstRequest,
-      });
-      return failure("invalid_request", error.message);
-    };
     const thread =
       metadataEvent?.event.type === "thread.metadata-updated"
         ? metadataEvent.event.payload
@@ -190,13 +199,6 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} metadata update completed without a resultant state.`,
       );
     }
-    if (
-      dispatched.replayed === true &&
-      (command.title === undefined
-        ? thread.titleRegeneration?.requestId !== updateCommandId
-        : thread.title !== command.title)
-    )
-      return yield* reused(metadataEvent === undefined ? "unknown" : "different");
     return resultFromThread({
       action: input.action,
       commandId: updateCommandId,

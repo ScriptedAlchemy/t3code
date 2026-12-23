@@ -25,6 +25,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as AgentRequests from "./AgentRequests.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import {
   assertFullAccessNamingLink,
@@ -521,6 +522,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   checked: Toolkit.HandlersFrom<Tools>,
 ) {
   // Optional so toolkits that never leave this environment build without it.
+  const requests = Option.getOrUndefined(yield* Effect.serviceOption(AgentRequests.AgentRequests));
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
@@ -556,6 +558,13 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
           );
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
+        const earlier = yield* AgentRequests.Replay;
+        if (earlier?.ids) {
+          // After checking access, return only the original IDs. A peer may not
+          // understand keys, and its earlier status is no longer authoritative.
+          earlier.onlyIds = true;
+          return yield* unavailable();
+        }
         const remoteHandle = remoteHandlerOf(declaration) as typeof here | undefined;
         if (remoteHandle !== undefined) {
           const result = yield* remoteHandle({ ...params, environmentId: target });
@@ -575,6 +584,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
         params,
       ).pipe(
+        (execute) => (requests ? requests.run(name, params, execute) : execute),
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;

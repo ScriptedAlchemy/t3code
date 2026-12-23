@@ -93,7 +93,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start a child agent with only task, no parent history. For separate checkout/PR use isolation=worktree. Keep taskId for task_status/task_cancel. Set target.environmentId for a linked machine; target.projectId chooses project, else match this repo. Retry with same clientRequestId and args. Completion wakes you. Use advertised options when requested or inherited; native tools may ignore them. No secrets in task.",
+    "Start a child with only task, no history. For a separate checkout/PR use isolation=worktree. Keep taskId for task_status/task_cancel. Set target.environmentId for a linked machine; target.projectId chooses project, else match this repo. A clientRequestId names one request for good. Completion wakes you. Use requested or inherited options. Native tools may ignore them. No secrets in task.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -290,7 +290,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Message a thread within your modes; for readOnly, message its parent. auto starts, steers or queues; queue: new turn; steer: mid-turn update; restart: interrupt and restart. Finished child: starts a task and returns taskId. Quote link verbatim; for remote threads pass environmentId and use the title. Retry with same clientRequestId.",
+    "Message a thread within your modes; for readOnly, message its parent. auto starts, steers or queues; queue: new turn; steer: mid-turn update; restart: interrupt and restart. Finished child: starts a task and returns taskId. Quote link verbatim; for remote threads pass environmentId and use the title. A clientRequestId names one request for good.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,
@@ -317,7 +317,7 @@ const ThreadWaitTool = Tool.make("t3_thread_wait", {
 
 const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
   description:
-    "Interrupt a top-level thread's running turn. No `runId`: newest running turn. No effect when idle. For a delegate, use `task_cancel`. Pass environmentId for a linked environment. stop:true also holds queued messages, ends PR watches, and stops delegates. Reuse clientRequestId on retries.",
+    "Interrupt a top-level thread's running turn. No `runId`: newest running turn. No effect when idle. For a delegate, use `task_cancel`. Pass environmentId for a linked environment. stop:true also holds queued messages, ends PR watches, and stops delegates. A clientRequestId names one request for good.",
   parameters: OrchestratorMcpThreadInterruptInput,
   success: OrchestratorMcpThreadInterruptResult,
   failure: OrchestratorMcpFailure,

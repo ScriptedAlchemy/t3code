@@ -1706,29 +1706,6 @@ const make = Effect.gen(function* () {
       if (committedThread?.projectId !== input.projectId) {
         return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
       }
-      // An agent chose this launch's key. Schedules and workflows derive theirs from the work itself.
-      const answersForCallerKey =
-        input.createdBy === "agent" && input.initialMessage?.scheduledTaskId === undefined;
-      const keyReused = (
-        firstRequest: ThreadManagement.ThreadManagementRequestKeyReusedError["firstRequest"],
-        launchedId: ThreadId,
-      ) =>
-        mapError(
-          input,
-          "dispatch-message",
-          launchedId,
-        )(
-          new ThreadManagement.ThreadManagementRequestKeyReusedError({
-            commandId: input.commandId,
-            firstRequest,
-          }),
-        );
-      if (
-        answersForCallerKey &&
-        initialMessage === undefined &&
-        ThreadManagement.acceptedMessage(claimed.storedEvents) !== undefined
-      )
-        return yield* keyReused("different", threadId);
       let runId: RunId | null = null;
       let messageSequence: number | undefined;
       let messageWasAlreadyAccepted = false;
@@ -1736,28 +1713,9 @@ const make = Effect.gen(function* () {
         // A new thread's claim carries its first message. A reused thread, or a replayed
         // claim that carried none, takes it in a command of its own.
         let accepted = claimed;
-        const claimCarriedRun = claimed.storedEvents.some(
-          (stored) => stored.event.type === "run.created",
-        );
-        // Maintenance can drop the events of a launch whose message was sent long ago.
-        const sent =
-          claimed.replayed === true && !claimCarriedRun
-            ? yield* threads
-                .getThreadRecords(threadId, ["runs", "messages"], {
-                  messageIds: [initialMessage.messageId],
-                  runForMessageId: initialMessage.messageId,
-                })
-                .pipe(Effect.mapError(mapError(input, "dispatch-message", threadId)))
-            : undefined;
-        const sentMessage = sent?.messages.find(({ id }) => id === initialMessage.messageId);
-        const sentRun = sent?.runs.find(({ id }) => id === sentMessage?.runId);
-        const messageCommandId = initialMessageCommandId(input.commandId);
-        const messageReceipt = claimCarriedRun
-          ? Option.none()
-          : yield* readReceipt(input, messageCommandId);
-        if (sentRun !== undefined && Option.isNone(messageReceipt)) {
-          messageWasAlreadyAccepted = true;
-        } else if (!claimCarriedRun) {
+        if (!claimed.storedEvents.some((stored) => stored.event.type === "run.created")) {
+          const messageCommandId = initialMessageCommandId(input.commandId);
+          const messageReceipt = yield* readReceipt(input, messageCommandId);
           messageWasAlreadyAccepted = Option.isSome(messageReceipt);
           if (
             input.delegatedFrom !== undefined &&
@@ -1793,29 +1751,11 @@ const make = Effect.gen(function* () {
         }
         // A concurrent retry can read no receipt and still replay the dispatch.
         messageWasAlreadyAccepted ||= accepted.replayed === true;
-        if (answersForCallerKey && (claimed.replayed === true || accepted.replayed === true)) {
-          const first = ThreadManagement.acceptedMessage(accepted.storedEvents);
-          const original = first ?? sentMessage;
-          if (original === undefined || !ThreadManagement.sameSend(original, initialMessage))
-            return yield* keyReused(
-              first === undefined && sentMessage !== undefined ? "unknown" : "different",
-              threadId,
-            );
-          const createdRun = accepted.storedEvents.find(
-            ({ event }) => event.type === "run.created",
-          )?.event;
-          const run = createdRun?.type === "run.created" ? createdRun.payload : sentRun;
-          if (run !== undefined && !ThreadManagement.sameRunRequest(run, initialMessage))
-            return yield* keyReused("different", threadId);
-        }
         messageSequence = accepted.sequence;
         const runCreated = accepted.storedEvents.find(
           (stored) => stored.event.type === "run.created",
         );
-        runId =
-          runCreated?.event.type === "run.created"
-            ? runCreated.event.payload.id
-            : (sentRun?.id ?? null);
+        runId = runCreated?.event.type === "run.created" ? runCreated.event.payload.id : null;
         if (runId === null) {
           return yield* mapError(
             input,

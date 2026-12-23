@@ -31,6 +31,7 @@ import * as Option from "effect/Option";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as AgentRequest from "../persistence/AgentRequest.ts";
 import { requestKeyReused } from "../mcp/requestIdentity.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -212,6 +213,17 @@ const make = Effect.gen(function* () {
             "Pass either environmentId or url, not both. Pass neither to let the user pick the machine.",
         });
       }
+      const earlier = yield* AgentRequest.previous;
+      if (earlier?.turnItemId) {
+        const card = yield* readCard(threadId, earlier.turnItemId).pipe(
+          Effect.mapError(unreadable),
+        );
+        if (card) return resultOf(card);
+        return yield* new OrchestratorMcpFailure({
+          code: "task_not_found",
+          message: "The earlier link card is no longer available.",
+        });
+      }
       // A machine already linked needs no card: the agent can use it now.
       if (input.environmentId !== undefined) {
         const linked = yield* usableLink(input.environmentId).pipe(
@@ -221,7 +233,7 @@ const make = Effect.gen(function* () {
           ),
         );
         if (Option.isSome(linked)) {
-          if (input.clientRequestId !== undefined) {
+          if (!earlier && input.clientRequestId !== undefined) {
             yield* closeAsLinked(
               threadId,
               cardId(threadId, scope.requestNamespace, input.clientRequestId),
@@ -244,6 +256,11 @@ const make = Effect.gen(function* () {
           } as const;
         }
       }
+      if (earlier)
+        return yield* new OrchestratorMcpFailure({
+          code: "task_not_found",
+          message: "The earlier link is no longer available.",
+        });
       const key = input.clientRequestId ?? (yield* random.uuidV4());
       // A retry with the same clientRequestId finds this card and records nothing.
       const turnItemId = cardId(threadId, scope.requestNamespace, key);
@@ -251,7 +268,7 @@ const make = Effect.gen(function* () {
         Effect.mapError(unreadable),
         Effect.filterOrElse(
           (card) => card === undefined || askedFor(card) === askedFor(input),
-          () => requestKeyReused(CommandId.make(turnItemId)),
+          () => requestKeyReused(),
         ),
       );
       if (input.clientRequestId !== undefined) {

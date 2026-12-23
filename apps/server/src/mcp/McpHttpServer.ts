@@ -72,6 +72,7 @@ import {
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as AgentRequests from "./AgentRequests.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1513,14 +1514,38 @@ const withClientInput = Effect.fn("McpHttpServer.withClientInput")(function* <A,
       return server.addTool({
         ...options,
         handle: Effect.fnUntraced(function* (payload) {
+          const replay: AgentRequests.ReplayInfo = {};
           const request = yield* Ref.make<McpSchema.InputRequired | undefined>(undefined);
           const exit = yield* options
             .handle(payload)
             .pipe(
+              Effect.provideService(AgentRequests.Replay, replay),
               Effect.provideService(McpClientInput.McpClientInput, { request, sessions }),
               Effect.exit,
             );
-          return (yield* Ref.get(request)) ?? (yield* exit);
+          const result = (yield* Ref.get(request)) ?? (yield* exit);
+          if (!replay.note || !isCallToolResult(result)) return result;
+          if (replay.onlyIds) {
+            const structuredContent = {
+              replay: replay.note + " Current details are unavailable.",
+              ...replay.ids,
+            };
+            return new McpSchema.CallToolResult({
+              isError: false,
+              structuredContent,
+              content: [{ type: "text", text: encodeJsonText(structuredContent) }],
+            });
+          }
+          if (result.isError) return result;
+          const structuredContent = {
+            replay: replay.note,
+            ...(Predicate.isObject(result.structuredContent) ? result.structuredContent : {}),
+          };
+          return new McpSchema.CallToolResult({
+            ...result,
+            structuredContent,
+            content: [{ type: "text", text: encodeJsonText(structuredContent) }],
+          });
         }),
       });
     }),
@@ -2167,5 +2192,5 @@ export const layer = layerMcpTransport(
     layerInstalledFeatures,
     layerToolSearch,
     layerMilestoneEvents,
-  ).pipe(Layer.provide(ToolFailures.layer)),
+  ).pipe(Layer.provide(ToolFailures.layer), Layer.provide(AgentRequests.layer)),
 );

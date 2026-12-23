@@ -38,6 +38,7 @@ import * as StubAdapter from "../../testkit/story/StubAdapter.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AgentRequests from "../mcp/AgentRequests.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -560,6 +561,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerNamedProjectsRoot),
     Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+    Layer.provide(AgentRequests.layer),
     Layer.provide(seedLaptopThreads),
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(Layer.succeedContext(linking)),
@@ -814,13 +816,14 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
           clientRequestId,
         });
       yield* send("thread:laptop-full", "same-key");
-      yield* send("thread:laptop-full", "same-key");
+      const retry = yield* send("thread:laptop-full", "same-key");
+      expect(retry.structuredContent).toMatchObject({
+        replay: expect.stringContaining("Nothing new"),
+      });
       yield* send("thread:laptop-other", "same-key");
-      const [first, retried, other] = (yield* Ref.get(seen)).sends.map((input) => input.commandId);
-      // The box sees every caller here as the one link, so the key is scoped
-      // to its caller before it leaves: a retry matches, another agent's same
-      // key does not.
-      expect(retried).toBe(first);
+      const [first, other] = (yield* Ref.get(seen)).sends.map((input) => input.commandId);
+      // The origin intercepts retries before contacting even an older peer.
+      expect((yield* Ref.get(seen)).sends).toHaveLength(2);
       expect(other).not.toBe(first);
       expect(first).not.toContain("same-key");
     }),
@@ -854,9 +857,12 @@ it.effect("keeps a forwarded launch's identity after the provider credential is 
         );
         expect(result.isError, JSON.stringify(result.content)).toBe(false);
       }
-      const [first, retry] = (yield* Ref.get(seen)).launches;
-      expect(retry?.commandId).toBe(first?.commandId);
-      expect(retry?.threadId).toBe(first?.threadId);
+      const different = yield* a.call("thread:laptop-full", "t3_thread_launch", {
+        ...args,
+        message: "Other",
+      });
+      expect(failureOf(different)).toMatchObject({ code: "invalid_request" });
+      expect((yield* Ref.get(seen)).launches).toHaveLength(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -915,11 +921,17 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // The thread there runs with the caller's own modes here, below the
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
-      expect(relaunched?.threadId).toBe(launched?.threadId);
-      expect(retried.structuredContent).toEqual(first.structuredContent);
+      expect(relaunched).toBeUndefined();
+      expect(retried.structuredContent).toMatchObject({
+        threadId: launched?.threadId,
+        replay: expect.stringContaining("Nothing new"),
+      });
 
       // An escalation past the caller's own modes is refused here.
-      const escalated = yield* launch("thread:laptop-plan", { interactionMode: "default" });
+      const escalated = yield* launch("thread:laptop-plan", {
+        interactionMode: "default",
+        clientRequestId: "escalate",
+      });
       expect(failureOf(escalated)).toMatchObject({ code: "interaction_mode_escalation_denied" });
       // A pending upload lives here, so it cannot go along.
       yield* Ref.set(b.bearers, []);
@@ -931,7 +943,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       });
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
-      expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+      expect((yield* Ref.get(seen)).launches).toHaveLength(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
