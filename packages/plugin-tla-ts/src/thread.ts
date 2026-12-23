@@ -2,7 +2,7 @@ import * as NodeWorkerThreads from "node:worker_threads";
 
 import { check, compile, parseConfig } from "tla";
 
-import { MAX_MODEL_BYTES, MAX_STEPS, type ModelResult, type Source } from "./model.ts";
+import { MAX_MODEL_BYTES, MAX_STEPS, STEP, type ModelResult, type Source } from "./model.ts";
 
 const LABEL = /^[A-Za-z_$][\w$.]{0,63}$/;
 const label = (value: string | undefined, fallback: string) =>
@@ -54,7 +54,12 @@ async function verify({ name, revision, bytes }: Source): Promise<ModelResult> {
     return stopped(states, depth);
   }
   // The first trace step is the initial state, which no action produced.
-  const steps = (violation?.trace ?? []).slice(1).map((step) => label(step.action, "step"));
+  const steps = (violation?.trace ?? []).slice(1).map((step) => {
+    const withArguments = step.label?.replace(/ line \d+, col \d+ .*$/s, "");
+    return withArguments !== undefined && STEP.test(withArguments)
+      ? withArguments
+      : label(step.action, "step");
+  });
   return {
     name,
     revision,
