@@ -970,6 +970,7 @@ const make = Effect.gen(function* () {
       { concurrency: 8 },
     );
     const sources = [...restricted, ...hidden.filter((item) => item !== undefined)];
+    const owners = yield* readOtherProjects(project, [], [...paths]);
     const used = yield* Effect.forEach(
       paths,
       Effect.fnUntraced(
@@ -981,7 +982,10 @@ const make = Effect.gen(function* () {
             return undefined;
           const root = yield* plainFolder.enclosingRepository((yield* directory(target)).path);
           if (!root || (yield* fs.lstat(path.join(root, ".git"))).type !== "File") return undefined;
+          if (yield* owners.contains(root)) return undefined;
+          const decided = yield* owners.identityOf(root);
           const checkout = yield* resolveOwnCheckout(root);
+          if (checkout.root.identity !== decided) return undefined;
           const match = sources.find(
             ({ source }) => source.common.identity === checkout.common.identity,
           );

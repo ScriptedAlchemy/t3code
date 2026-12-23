@@ -442,7 +442,12 @@ const make = Effect.gen(function* () {
                 source === undefined
                   ? Effect.void
                   : sourceUnchanged(source, policy.history, historyRevision).pipe(
-                      Effect.andThen(grant?.verify.pipe(Effect.mapError(stale)) ?? Effect.void),
+                      Effect.andThen(
+                        grant?.verify.pipe(
+                          Effect.mapError(stale),
+                          Effect.andThen(assertCurrent()),
+                        ) ?? Effect.void,
+                      ),
                     ),
               ).pipe(Effect.mapError(generationAdmissionError)),
             });
