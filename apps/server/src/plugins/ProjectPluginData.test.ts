@@ -855,3 +855,25 @@ it.effect("a plugin that keeps writing cannot bring a deleted project's data bac
     assert.lengthOf(yield* stored, 0);
   }).pipe(Effect.provide(layerFor())),
 );
+
+it.effect.each(["history", "deliveries", "history and deliveries"] as const)(
+  "a repair without the context %s still purges, and keeps sources it cannot place",
+  (tables) =>
+    Effect.gen(function* () {
+      const missing = tables.split(" and ").map((table) => `plugin_context_${table}`);
+      const sql = yield* SqlClient.SqlClient;
+      yield* installPlugins;
+      const gone = yield* createProject("partial", "/work/partial");
+      yield* writeRows(gone);
+      yield* markDeleted(gone);
+      yield* sql`PRAGMA foreign_keys = OFF`;
+      for (const table of missing) yield* sql`DROP TABLE ${sql(table)}`;
+      yield* purgeDeletedProjects(gone.projectId);
+      const sources = yield* sql`SELECT 1 FROM plugin_context_sources`;
+      assert.lengthOf(sources, missing.length === 2 ? plugins.length : 0);
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM plugin_project_records WHERE project_id = ${gone.projectId}`,
+        0,
+      );
+    }).pipe(Effect.provide(layerFor())),
+);
