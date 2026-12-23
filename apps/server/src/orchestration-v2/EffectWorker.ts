@@ -48,6 +48,7 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
+import { reportUnattendedPrompt } from "./UnattendedPromptReport.ts";
 import {
   DeliveryScrubRunner,
   deliveryScrubEffect,
@@ -122,7 +123,11 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
+    options?: {
+      readonly willRetry: boolean;
+      readonly launchSlot?: LaunchSlot;
+      readonly awaitSettled?: EffectOutbox.EffectOutboxV2["Service"]["awaitSettled"];
+    },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
@@ -741,6 +746,22 @@ export const layerExecutor: Layer.Layer<
               ),
             );
         }
+        case "unattended-prompt.report":
+          return reportUnattendedPrompt({
+            threadId: effect.request.threadId,
+            runId: effect.request.runId,
+            awaitSettled: options?.awaitSettled ?? (() => Effect.void),
+          }).pipe(
+            Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause,
+                }),
+            ),
+          );
         case "scheduled-tasks.cleanup":
           return resourceCleanup.cleanupScheduledTasks(effect.threadId).pipe(
             Effect.mapError(
@@ -1261,6 +1282,7 @@ const layerWorkerWithOptions = (
                   )
                 : executor.execute(effect, {
                     willRetry: effect.attemptCount < maxAttempts,
+                    awaitSettled: outbox.awaitSettled,
                     ...(slot && { launchSlot: slot }),
                   })
           ).pipe(boundExecution(effect), Effect.as("executed" as const));
