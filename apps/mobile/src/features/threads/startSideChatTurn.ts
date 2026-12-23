@@ -194,7 +194,11 @@ export async function startSavedSideChat<E>(input: {
 }
 
 type ReceiptProjection = {
-  readonly thread: { readonly id: ThreadId; readonly deletedAt?: unknown };
+  readonly thread: {
+    readonly id: ThreadId;
+    readonly deletedAt?: unknown;
+    readonly archivedAt?: unknown;
+  };
   readonly runs: ReadonlyArray<{
     readonly userMessageId: MessageId | null;
     readonly threadId?: ThreadId;
@@ -251,6 +255,7 @@ export async function readSideMessage(
   if (item !== null) return null;
   if (projection.thread.deletedAt != null) return "missing";
   if (
+    projection.thread.archivedAt != null ||
     projection.runs.some((run) => run.threadId === targetThreadId) ||
     projection.turnItems.some(
       (entry) => entry.threadId === targetThreadId && entry.type === "user_message",

@@ -193,6 +193,7 @@ import { heldMessageDraftContent } from "../lib/heldMessageDraft";
 import { appAtomRegistry } from "./atom-registry";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { startSavedSideChat } from "../features/threads/startSideChatTurn";
+import { watchSideMessage } from "./side-message-lookup";
 import { sideSendDraft, sendSideMessage, type SideMessageAttempt } from "./sent-side-messages";
 import { threadOutboxManager } from "./thread-outbox";
 import {
@@ -2409,6 +2410,74 @@ describe("a /side message while its side chat starts", () => {
     expect(draft().text).toContain("share");
   });
 
+  async function returnedQuestion() {
+    write();
+    const first = await send();
+    first.finish(false);
+    await first.done;
+    await flushComposerDrafts();
+    const discard = vi.fn();
+    const watch = (read: (controller: AbortController) => Promise<boolean | null>) =>
+      watchSideMessage(draftKey, first.attempt.ids.messageId, read, discard, settleSentSideMessage);
+    return { watch, discard };
+  }
+
+  it("bounds unanswered checks, releases each reply and cancels a waiting recheck", async () => {
+    const { watch, discard } = await returnedQuestion();
+    vi.useFakeTimers();
+    const read = vi.fn(async () => null);
+    const stop = watch(read);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).toHaveBeenCalledTimes(3);
+    stop();
+    const close = watch(read);
+    await vi.advanceTimersByTimeAsync(0);
+    close();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).toHaveBeenCalledTimes(4);
+    setComposerDraftText(draftKey, "edited");
+    expect(discard).not.toHaveBeenCalled();
+  });
+
+  it("shares a check until the last screen closes and ignores a late receipt", async () => {
+    const { watch } = await returnedQuestion();
+    const answer = Promise.withResolvers<boolean>();
+    const read = vi.fn((_controller: AbortController) => answer.promise);
+    const first = watch(read);
+    const second = watch(read);
+    expect(read).toHaveBeenCalledOnce();
+    const controller = read.mock.calls[0]![0];
+    first();
+    expect(controller.signal.aborted).toBe(false);
+    second();
+    expect(controller.signal.aborted).toBe(true);
+    answer.resolve(true);
+    await answer.promise;
+    expect(draft().text).toBe(text);
+    expect(messages()).toHaveLength(1);
+  });
+
+  it.each([false, true, null])(
+    "an edit during a shared check discards once only on explicit absence (%s)",
+    async (arrived) => {
+      const { watch, discard } = await returnedQuestion();
+      const answer = Promise.withResolvers<boolean | null>();
+      const read = vi.fn((_controller: AbortController) => answer.promise);
+      const first = watch(read);
+      const second = watch(read);
+      setComposerDraftText(draftKey, "edited");
+      first();
+      second();
+      expect(read.mock.calls[0]![0].signal.aborted).toBe(false);
+      expect(discard).not.toHaveBeenCalled();
+      answer.resolve(arrived);
+      await answer.promise;
+      expect(discard).toHaveBeenCalledTimes(arrived === false ? 1 : 0);
+      expect(draft().text).toBe("edited");
+      expect(messages()).toEqual([]);
+    },
+  );
+
   it("discards a verified empty side chat only when its question is edited", async () => {
     write();
     const first = await send();
@@ -2420,6 +2489,55 @@ describe("a /side message while its side chat starts", () => {
     expect(discard).not.toHaveBeenCalled();
     setComposerDraftText(draftKey, text + "!");
     expect(discard).toHaveBeenCalledOnce();
+  });
+
+  it("never treats a recovered outbox message as a picker change", async () => {
+    write();
+    const first = await send();
+    first.finish(false);
+    await first.done;
+    const other = {
+      modelSelection: { ...settings.modelSelection, model: "another" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    } as const;
+    updateComposerDraftSettings(draftKey, other, "recovery");
+    expect(sideSendDraft(draft(), "full-access")).toMatchObject(settings);
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
+    expect(draft()).toMatchObject(other);
+  });
+
+  it("keeps picks on the returned question through parent reconciliation and restart", async () => {
+    write();
+    const first = await send();
+    first.finish(false);
+    await first.done;
+    const modelSelection = {
+      ...settings.modelSelection,
+      model: "gpt-5.4",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    };
+    const h = modelReconciliationHarness(
+      EnvironmentId.make("environment-1"),
+      ThreadId.make("thread-1"),
+    );
+    updateComposerDraftSettings(draftKey, { modelSelection });
+    h.update({ modelSelection });
+    expect(draft().modelSelection).toBeUndefined();
+    expect(sideSendDraft(draft())).toMatchObject({ ...settings, modelSelection });
+    updateComposerDraftSettings(draftKey, { runtimeMode: "full-access" });
+    updateComposerDraftSettings(draftKey, { interactionMode: "default" });
+    const choices = { modelSelection, runtimeMode: "full-access", interactionMode: "default" };
+    await flushComposerDrafts();
+    await kill();
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, null);
+    expect(messages()).toMatchObject([{ ...first.attempt.ids, draft: choices }]);
+    expect(sideSendDraft(draft(), "full-access")).toMatchObject(choices);
+    updateComposerDraftSettings(draftKey, { runtimeMode: "approval-required" });
+    expect(messages()[0]?.draft.runtimeMode).toBe("approval-required");
+    settleSentSideMessage(draftKey, first.attempt.ids.messageId, true);
+    expect(draft().modelSelection).toBeUndefined();
+    expect(draft()).toMatchObject({ runtimeMode: "approval-required", interactionMode: "default" });
   });
 
   it("keeps pending choices on the parent through an edited retry", async () => {

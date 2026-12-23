@@ -22,6 +22,7 @@ import {
   ProviderInteractionMode as ProviderInteractionModeSchema,
   ProviderOptionSelection as ProviderOptionSelectionSchema,
   RuntimeMode as RuntimeModeSchema,
+  isRuntimeModeAbove,
   ThreadId as ThreadIdSchema,
   type EnvironmentId,
   type MessageId,
@@ -49,6 +50,7 @@ import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
+import { discardAfterSideMessageLookup } from "./side-message-lookup";
 import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
@@ -918,7 +920,10 @@ function forgetEditedSideMessages(drafts: Record<string, ComposerDraft>) {
           entry === shown ? { ...entry, before: updated, draft: { ...sent, attachments } } : entry,
         )
       : messages.filter((entry) => entry !== shown);
-    if (!unchanged) shown.onDiscard?.();
+    if (!unchanged) {
+      if (shown.onDiscard) shown.onDiscard();
+      else discardAfterSideMessageLookup(key, shown.messageId);
+    }
     next = withComposerDraft(next, key, {
       ...draft,
       sentSideMessages: kept.length ? kept : undefined,
@@ -1933,13 +1938,33 @@ export function setComposerDraftAttachmentUpload(
 export function updateComposerDraftSettings(
   draftKey: string,
   settings: Partial<ComposerDraftSettingsUpdate>,
+  source: "picker" | "recovery" = "picker",
 ): void {
   updateComposerDrafts((current) => {
-    const draft = {
-      ...normalizeDraft(current[draftKey]),
+    const draft = normalizeDraft(current[draftKey]);
+    const { modelSelection, interactionMode, runtimeMode } = settings;
+    // Parent picks can be released as soon as the thread acknowledges them.
+    const sentSideMessages =
+      source === "picker" && (modelSelection || interactionMode || runtimeMode)
+        ? draft.sentSideMessages?.map((entry) =>
+            entry.status === "shown"
+              ? {
+                  ...entry,
+                  draft: {
+                    ...entry.draft,
+                    ...(modelSelection && { modelSelection }),
+                    ...(interactionMode && { interactionMode }),
+                    ...(runtimeMode && { runtimeMode }),
+                  },
+                }
+              : entry,
+          )
+        : draft.sentSideMessages;
+    return withComposerDraft(current, draftKey, {
+      ...draft,
       ...settings,
-    };
-    return withComposerDraft(current, draftKey, draft);
+      ...(sentSideMessages && { sentSideMessages }),
+    });
   });
 }
 
@@ -2686,19 +2711,30 @@ type ComposerDraftSettings = Pick<
   ComposerDraft,
   "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext"
 >;
-const EMPTY_DRAFT_SETTINGS: ComposerDraftSettings = {};
+export function sideMessageRuntimeMode(
+  saved: RuntimeMode | undefined,
+  current: RuntimeMode | undefined,
+) {
+  return saved && isRuntimeModeAbove(saved, current) ? current : saved;
+}
+
+type DraftSettingsSnapshot = ComposerDraftSettings & { readonly sideRuntimeMode?: RuntimeMode };
+const EMPTY_DRAFT_SETTINGS: DraftSettingsSnapshot = {};
 const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
-  Atom.make((get): ComposerDraftSettings => {
+  Atom.make((get): DraftSettingsSnapshot => {
     const draft = get(composerDraftAtom(draftKey));
+    const shown = draft.sentSideMessages?.find((entry) => entry.status === "shown")?.draft;
     return {
-      modelSelection: draft.modelSelection,
+      modelSelection: shown?.modelSelection ?? draft.modelSelection,
       runtimeMode: draft.runtimeMode,
-      interactionMode: draft.interactionMode,
+      sideRuntimeMode: shown?.runtimeMode,
+      interactionMode: shown?.interactionMode ?? draft.interactionMode,
       freshContext: draft.freshContext,
     };
   }).pipe(
     Atom.withEquality(
-      (a: ComposerDraftSettings, b: ComposerDraftSettings) =>
+      (a: DraftSettingsSnapshot, b: DraftSettingsSnapshot) =>
+        a.sideRuntimeMode === b.sideRuntimeMode &&
         a.modelSelection === b.modelSelection &&
         a.runtimeMode === b.runtimeMode &&
         a.interactionMode === b.interactionMode &&
@@ -2708,7 +2744,10 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
 );
 const EMPTY_DRAFT_SETTINGS_ATOM = Atom.make(EMPTY_DRAFT_SETTINGS);
 
-export function useComposerDraftSettings(draftKey: string | null): ComposerDraftSettings {
+export function useComposerDraftSettings(
+  draftKey: string | null,
+  threadMode?: RuntimeMode,
+): ComposerDraftSettings {
   const settings = useAtomValue(
     draftKey ? composerDraftSettingsAtom(draftKey) : EMPTY_DRAFT_SETTINGS_ATOM,
   );
@@ -2716,7 +2755,15 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
   useEffect(() => {
     ensureComposerDraftsLoaded();
   }, []);
-  return settings;
+  return settings.sideRuntimeMode
+    ? {
+        ...settings,
+        runtimeMode: sideMessageRuntimeMode(
+          settings.sideRuntimeMode,
+          settings.runtimeMode ?? threadMode,
+        ),
+      }
+    : settings;
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {

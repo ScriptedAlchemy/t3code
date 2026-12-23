@@ -337,7 +337,10 @@ export function useThreadComposerState(input: {
         ? selectedThreadKey
         : queuedEditDraftKey(selectedThreadKey, queuedRunEdit.runId);
   const selectedDraft = useComposerDraftSettings(composerDraftKey);
-  const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
+  const threadDraftSettings = useComposerDraftSettings(
+    selectedThreadKey,
+    selectedThreadShell?.runtimeMode,
+  );
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
@@ -1103,7 +1106,8 @@ export function useThreadComposerState(input: {
       return;
     }
     const modelSelection =
-      getComposerDraftSnapshot(selectedThreadKey).modelSelection ?? selectedThread?.modelSelection;
+      sideSendDraft(getComposerDraftSnapshot(selectedThreadKey)).modelSelection ??
+      selectedThread?.modelSelection;
     const provider = selectedEnvironmentRuntime?.serverConfig?.providers.find(
       (candidate) => candidate.instanceId === modelSelection?.instanceId,
     );

@@ -16,6 +16,7 @@ import { useEffect } from "react";
 import * as Schema from "effect/Schema";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { watchSideMessage } from "../../state/side-message-lookup";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readSideMessage, type SideMessageReceipt } from "./startSideChatTurn";
 import {
@@ -96,17 +97,6 @@ export async function sideChatHasMessage(
   }
 }
 
-// A second screen shares in-flight reads, but can check again after an unanswered one.
-const RETRY_DELAYS_MS = [1_200, 4_000];
-const lookups = new Map<
-  string,
-  {
-    readers: number;
-    controller: AbortController;
-    result: Promise<SideMessageReceipt>;
-  }
->();
-
 /**
  * After a restart, brings back the thread's `/side` messages that their side chats do not have, and
  * drops those they do.
@@ -131,48 +121,12 @@ export function useSentSideMessages(
       );
       return () => clearTimeout(timer);
     }
-    const key = JSON.stringify([draftKey, message.messageId]);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let current = true;
-    let release: (() => void) | undefined;
-    const check = (index: number) => {
-      const controller = new AbortController();
-      const lookup = lookups.get(key) ?? {
-        readers: 0,
-        controller,
-        result: sideChatHasMessage({ environmentId, threadId }, message, controller),
-      };
-      lookups.set(key, lookup);
-      lookup.readers++;
-      release = () => {
-        if (--lookup.readers === 0) {
-          if (lookups.get(key) === lookup) lookups.delete(key);
-          lookup.controller.abort();
-        }
-      };
-      void lookup.result.then((arrived) => {
-        if (!current) return;
-        release?.();
-        release = undefined;
-        settleSentSideMessage(
-          draftKey,
-          message.messageId,
-          typeof arrived === "string" ? false : arrived,
-          undefined,
-          arrived === false
-            ? () => discard({ environmentId, threadId: message.targetThreadId })
-            : undefined,
-        );
-        const delay = RETRY_DELAYS_MS[index];
-        if (arrived === null && delay !== undefined)
-          timer = setTimeout(() => check(index + 1), delay);
-      });
-    };
-    check(0);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-      release?.();
-    };
+    return watchSideMessage(
+      draftKey,
+      message.messageId,
+      (controller) => sideChatHasMessage({ environmentId, threadId }, message, controller),
+      () => discard({ environmentId, threadId: message.targetThreadId }),
+      settleSentSideMessage,
+    );
   }, [draftKey, environmentId, threadId, connected, message, discard]);
 }

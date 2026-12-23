@@ -1,12 +1,6 @@
 import { type SettledAsyncResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { UnconfirmedSideChatFork } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import {
-  CommandId,
-  MessageId,
-  ThreadId,
-  isRuntimeModeAbove,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId, type RuntimeMode } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -15,6 +9,7 @@ import {
   type ComposerDraft,
   getComposerDraftSnapshot,
   saveSideMessage,
+  sideMessageRuntimeMode,
   settleSentSideMessage,
   type SentSideMessage,
   type SideMessageIds,
@@ -36,12 +31,7 @@ export function sideSendDraft(draft: ComposerDraft, threadMode?: RuntimeMode): C
   const current = draft.runtimeMode ?? threadMode;
   return {
     ...saved,
-    modelSelection: draft.modelSelection ?? saved.modelSelection,
-    interactionMode: draft.interactionMode ?? saved.interactionMode,
-    runtimeMode:
-      saved.runtimeMode && isRuntimeModeAbove(saved.runtimeMode, current)
-        ? current
-        : saved.runtimeMode,
+    runtimeMode: sideMessageRuntimeMode(saved.runtimeMode, current),
   };
 }
 

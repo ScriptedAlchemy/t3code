@@ -126,6 +126,31 @@ it("finds the original user item beyond the latest page and after deletion, reje
     ),
   ).toBe("used");
   const projection = { thread: { id: ids.targetThreadId }, runs: [], turnItems: [] };
+  const archived = { ...projection, thread: { ...projection.thread, archivedAt: "archived" } };
+  expect(
+    await readSideMessage(
+      ids,
+      async () => null,
+      async () => archived,
+    ),
+  ).toBe("used");
+  expect(
+    await readSideMessage(
+      ids,
+      async () => undefined,
+      async () => archived,
+    ),
+  ).toBeNull();
+  expect(
+    await readSideMessage(
+      ids,
+      async () => null,
+      async () => ({
+        ...archived,
+        runs: [{ userMessageId: ids.messageId }],
+      }),
+    ),
+  ).toBe(true);
   const other = ThreadId.make("other");
   expect(
     await readSideMessage(
