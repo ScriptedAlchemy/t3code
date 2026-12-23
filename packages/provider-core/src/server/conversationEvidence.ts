@@ -4,6 +4,11 @@ import { omitConversationPayloads } from "./conversationPayload.ts";
 
 export { conversationEvidenceText } from "./conversationPayload.ts";
 
+// The recovery error may be on another page or already delivered. Only the prompt itself
+// can decide whether its body and attachments may be supplied to a later agent.
+export const canReplayPrompt = (item: { readonly restartCut?: true | undefined }) =>
+  !item.restartCut;
+
 export const finalizedToolStatuses = ["completed", "failed", "cancelled", "interrupted"] as const;
 export const summaryToolTypes = [
   "command_execution",
@@ -52,7 +57,7 @@ function toolEvidence(item: OrchestrationV2TurnItem) {
         return item.streaming ? null : { markdown: item.markdown };
       case "subagent":
         if (item.promptOmitted || item.resultOmitted) return null;
-        return { prompt: item.prompt, result: item.result };
+        return { prompt: canReplayPrompt(item) ? item.prompt : undefined, result: item.result };
       case "error":
         return { failure: item.failure };
       default:

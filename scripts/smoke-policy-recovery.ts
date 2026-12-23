@@ -2,7 +2,7 @@
 // Launches a packaged desktop app three times over one T3 home: with a thread's routing plugin
 // available, with its code missing, and with it restored. Work and approvals the first launch
 // leaves unfinished must survive exactly, and Stop and Decline must work without the plugin.
-// A fourth launch selects three other plugins and runs one conversation that uses them all.
+// A fourth launch installs five other plugins and runs one conversation that uses them all.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -21,8 +21,7 @@ import {
   WS_METHODS,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { notes, policy } from "@t3tools/plugin-thread-context/context-sources";
-import { conversationRelease } from "@t3tools/plugin-thread-context/conversation-metadata";
+import { draftButton } from "@t3tools/plugin-thread-context/draft-metadata";
 import {
   policyRecoveryFollowUp,
   policyRecoveryPrompts,
@@ -35,6 +34,10 @@ import { chromium, type Browser, type Page } from "playwright-core";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { serveThreadContextArtifacts } from "../examples/plugin-thread-context/scripts/artifacts.ts";
 import { serveFixtureArtifacts } from "../examples/provider-fixture/scripts/artifacts.ts";
+import {
+  conversationServerPlugins,
+  installConversationPlugins,
+} from "./lib/conversationPlugins.ts";
 import {
   checkPolicyRecovery,
   completionNotices,
@@ -207,7 +210,8 @@ const isRunning = (pid: number) => {
 
 const launch = async (
   phase: string,
-  releases: ReadonlyArray<FeaturePluginRelease>,
+  /** Omitted to use the installed plugins, which this selection would hide. */
+  releases?: ReadonlyArray<FeaturePluginRelease>,
 ): Promise<Launch> => {
   const previous = launches.at(-1);
   if (previous) {
@@ -224,10 +228,12 @@ const launch = async (
       env: {
         ...isolatedEnv,
         ELECTRON_RUN_AS_NODE: undefined,
-        T3CODE_FEATURE_PLUGINS: JSON.stringify({
-          format: 1,
-          plugins: releases.map((release) => ({ enabled: true, release })),
-        }),
+        T3CODE_FEATURE_PLUGINS:
+          releases &&
+          JSON.stringify({
+            format: 1,
+            plugins: releases.map((release) => ({ enabled: true, release })),
+          }),
       },
     },
   );
@@ -340,7 +346,11 @@ const ui = ({ page, client }: Launch) => {
     button,
     open: async (threadId: ThreadId) => {
       await page.goto(`t3code://app/#/${client.environmentId}/${threadId}`);
-      await editor.waitFor({ state: "visible" });
+      // The composer stays mounted between threads, so wait for this thread's own.
+      await page
+        .locator(`[data-chat-thread-key="${client.environmentId}:${threadId}"]`)
+        .getByTestId("composer-editor")
+        .waitFor();
     },
     send: async (text: string, action: "Submit message" | "Steer message") => {
       await editor.fill(text);
@@ -543,8 +553,29 @@ const approveRestored = async (app: Launch) => {
   await view.captureSettled("Approved", "approved");
 };
 
-const converse = async (app: Launch) => {
+const converse = async (app: Launch, indexHelper: string) => {
   const view = ui(app);
+  const { page, client } = app;
+  const index = page.getByTestId("federated-index");
+  const insertDraft = view.button(draftButton);
+  enter("loading the installed plugins");
+  await waitFor(async () => {
+    const { featurePlugins } = await Effect.runPromise(client.rpc[WS_METHODS.serverGetConfig]({}));
+    return conversationServerPlugins.every((id) =>
+      featurePlugins?.some((plugin) => plugin.pluginId === id && plugin.available),
+    )
+      ? true
+      : undefined;
+  });
+  // The page reads its plugins once, and may have done so before the server had them.
+  await view.open(threads.decline);
+  await waitFor(async () => {
+    await page.reload();
+    return Promise.all([index, insertDraft].map((item) => item.waitFor({ timeout: 10_000 }))).then(
+      () => true,
+      () => undefined,
+    );
+  });
   return runPluginConversation({
     client: app.client,
     projectId,
@@ -552,12 +583,22 @@ const converse = async (app: Launch) => {
     enter,
     waitForThread: (threadId, select) => waitForThread(app.client, threadId, select),
     settle: () => NodeTimersPromises.setTimeout(3_000),
+    breakIndex: () => NodeFS.promises.rm(indexHelper),
     view: {
       open: view.open,
       send: view.send,
       draft: async (text) => {
         if (text !== undefined) await view.editor.fill(text);
         return view.editor.textContent();
+      },
+      showsDraft: async (expected) => {
+        await waitFor(async () =>
+          (await view.editor.textContent()) === expected ? true : undefined,
+        );
+      },
+      index: async (expected) => {
+        await index.click();
+        await page.getByTestId("federated-index-status").filter({ hasText: expected }).waitFor();
       },
       press: (name) => view.button(name).click(),
       answer: (summary, decision) =>
@@ -569,20 +610,9 @@ const converse = async (app: Launch) => {
 
 let provider: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 let routing: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
-const conversation: Array<Awaited<ReturnType<typeof serveThreadContextArtifacts>>> = [];
 try {
   provider = await serveFixtureArtifacts();
   routing = await serveThreadContextArtifacts(0, "policy-recovery-node");
-  const conversationReleases: FeaturePluginRelease[] = [];
-  for (const [target, release] of [
-    ["context-notes-node", notes.release],
-    ["context-policy-node", policy.release],
-    ["conversation-node", conversationRelease],
-  ] as const) {
-    const artifacts = await serveThreadContextArtifacts(0, target);
-    conversation.push(artifacts);
-    conversationReleases.push(release(artifacts.entry));
-  }
   enter("registering the provider fixture with the packaged CLI");
   await runPackagedCli("plugins", "add", provider.providerUrl);
 
@@ -606,7 +636,9 @@ try {
   await closeApp();
   console.log("Policy recovery check passed across three packaged launches.");
 
-  const inputs = await converse(await launch("conversation", conversationReleases));
+  enter("installing the conversation's plugins");
+  const indexHelper = await installConversationPlugins(NodePath.join(t3Home, "userdata"));
+  const inputs = await converse(await launch("conversation"), indexHelper);
   await closeApp();
   enter("comparing accepted context with the provider's inputs");
   const accepted = readContextDeliveries(NodePath.join(t3Home, "userdata/statev2.sqlite"), inputs);
@@ -635,5 +667,4 @@ try {
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await provider?.close();
   await routing?.close();
-  for (const artifacts of conversation) await artifacts.close();
 }

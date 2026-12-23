@@ -458,6 +458,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
+  // A notice says what to do at its end, so it never hides that behind a click.
+  const wrapsNotice = item?.type === "system_notice" && item.mcpSignIn === undefined;
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the label fits on one line
@@ -469,7 +471,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     measure();
     return observeResize(label, measure);
   }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
-  const wrapLabel = expanded && (labelOnly || (opensFileName && labelCutOff));
+  const wrapLabel = wrapsNotice || (expanded && (labelOnly || (opensFileName && labelCutOff)));
   const selectableLabel = wrapLabel || opensFileName;
   const commandNotice =
     !wrapLabel && item?.type === "notification" && item.summary === previewText
@@ -681,7 +683,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     (turnItemNeedsDetailFetch(item) ||
       (fileRead && item.type === "dynamic_tool" && item.output != null));
   const canExpandProjectedItem = labelOnly
-    ? expanded || labelCutOff
+    ? !wrapsNotice && (expanded || labelCutOff)
     : plainOutput !== undefined
       ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
       : item === undefined

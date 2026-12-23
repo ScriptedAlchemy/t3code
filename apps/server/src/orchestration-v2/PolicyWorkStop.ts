@@ -35,6 +35,8 @@ export const DelegatedStopScope = Schema.Struct({
       settled: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  /** Ordinary delegations below a policy run also need per-run cleanup. */
+  policyDescendantTaskIds: Schema.optionalKey(Schema.Array(NodeId)),
   pendingChildSources: Schema.optionalKey(Schema.Array(RunId)),
   policyWork: Schema.Array(PolicyWorkStopTarget),
 });
