@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { readRemotePluginFile } from "./remoteFeatureCompanion.ts";
+import { pluginWriteError } from "./pluginArtifactStore.ts";
 
 /** What a registry said it offers, so an artifact cannot install another plugin in its place. */
 export interface ExpectedRelease {
@@ -60,7 +61,7 @@ export const localDistribution = Effect.fn("PluginDistribution.local")(
   },
   Effect.mapError((cause) =>
     cause._tag === "PlatformError"
-      ? new ProviderInstallationError({ problem: "Cannot save the downloaded plugin.", cause })
+      ? pluginWriteError("Cannot save the downloaded plugin.", cause)
       : cause,
   ),
 );
