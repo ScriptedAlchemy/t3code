@@ -25,6 +25,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { eraseThreadRewindCopies } from "../../rewindCopies";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
@@ -242,7 +243,8 @@ export default function SideThreadPane(props: {
     setDeleting(false);
     if (result._tag === "Success") {
       releaseComposerDraftUploads(threadRef);
-      useComposerDraftStore.getState().clearDraftThread(threadRef);
+      useComposerDraftStore.getState().clearDraftThread(threadRef, { erase: true });
+      void eraseThreadRewindCopies(threadRef).catch(() => undefined);
       useRightPanelStore.getState().closeSurface(parentRef, surface.id);
       useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: parentRef, surface });
     } else if (!isAtomCommandInterrupted(result)) {

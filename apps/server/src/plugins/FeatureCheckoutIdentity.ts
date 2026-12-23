@@ -1,4 +1,3 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,7 +6,7 @@ import * as Schema from "effect/Schema";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Checkout identity needs bigint device and inode numbers.
 import * as NodeFSP from "node:fs/promises";
 
-import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as CheckoutOwnership from "./checkoutOwnership.ts";
 
 export interface CheckoutIdentity {
   readonly path: string;
@@ -17,7 +16,7 @@ export interface CheckoutIdentity {
 
 export class FeatureCheckoutIdentityError extends Schema.TaggedError<FeatureCheckoutIdentityError>()(
   "FeatureCheckoutIdentityError",
-  { reason: Schema.Literals(["unavailable", "changed"]) },
+  { reason: Schema.Literals(["unavailable", "unproven-checkout", "changed"]) },
 ) {}
 
 export class FeatureCheckoutIdentity extends Context.Service<
@@ -49,60 +48,18 @@ const directory = Effect.fn("FeatureCheckoutIdentity.directory")(function* (path
 });
 
 const make = Effect.gen(function* () {
-  const git = yield* VcsProcess.VcsProcess;
   const paths = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const spawnCwd = yield* HostProcess.WorkingDirectory;
+  const ownership = yield* CheckoutOwnership.CheckoutOwnership;
 
   const capture = Effect.fn("FeatureCheckoutIdentity.capture")(function* (path: string) {
     if (!paths.isAbsolute(path)) return yield* unavailable();
-    const root = yield* directory(path);
     // Workers require a Git checkout, so a non-Git workspace is unavailable.
-    const result = yield* git
-      .run({
-        operation: "FeatureCheckoutIdentity.capture",
-        command: "git",
-        cwd: root.path,
-        spawnCwd,
-        args: [
-          "--no-optional-locks",
-          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-          "-C",
-          root.path,
-          "rev-parse",
-          "--path-format=absolute",
-          "--show-toplevel",
-          "--git-common-dir",
-          "--absolute-git-dir",
-        ],
-        env: {
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
-          GIT_NO_LAZY_FETCH: "1",
-        },
-        timeoutMs: 5_000,
-        maxOutputBytes: 16_384,
-        outputMode: "error",
-      })
-      .pipe(Effect.mapError(unavailable));
-
-    const [top, common, gitDirectory, ...extra] = result.stdout.replace(/\n$/u, "").split("\n");
-    if (
-      !top ||
-      !common ||
-      !gitDirectory ||
-      extra.length !== 0 ||
-      result.stdoutInvalidUtf8 ||
-      !paths.isAbsolute(top) ||
-      !paths.isAbsolute(common) ||
-      !paths.isAbsolute(gitDirectory) ||
-      (yield* realPath(top)) !== root.path
-    ) {
-      return yield* unavailable();
-    }
-
-    const gitDir = yield* directory(gitDirectory);
-    const commonDir = yield* directory(common);
+    const checkout = yield* ownership
+      .resolveOwnCheckout(paths.resolve(path), "identity")
+      .pipe(Effect.mapError(({ reason }) => new FeatureCheckoutIdentityError({ reason })));
+    const root = yield* directory(checkout.root.path);
+    const gitDir = yield* directory(checkout.gitDirectory.path);
+    const commonDir = yield* directory(checkout.common.path);
     const key = [root, gitDir, commonDir]
       .flatMap(({ path, device, inode }) => [path, device, inode])
       .join("\0");
@@ -119,4 +76,6 @@ const make = Effect.gen(function* () {
   return FeatureCheckoutIdentity.of({ capture, verify });
 });
 
-export const layer = Layer.effect(FeatureCheckoutIdentity, make);
+export const layer = Layer.effect(FeatureCheckoutIdentity, make).pipe(
+  Layer.provide(CheckoutOwnership.layer),
+);

@@ -150,6 +150,7 @@ import {
 } from "./deferredCommandMessage.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { indexToolItem, toolSearchIndexExists } from "./toolSearchIndex.ts";
+import { promptWasNeverSent } from "./ProviderStartEvidence.ts";
 import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
 import {
   isFoldableTurnItemCandidate,
@@ -260,7 +261,8 @@ export type ProjectionRecoveryKind =
   | "restart-continuations"
   | "subagent-results"
   | "delegated-completions"
-  | "unread-steers";
+  | "unread-steers"
+  | "open-steers";
 
 export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
@@ -527,7 +529,7 @@ export type ProjectionRuntimeRecoveryState = Pick<
   | "runtimeRequests"
   | "messages"
   | "turnItems"
->;
+> & { readonly possiblySentRunIds?: ReadonlySet<RunId> };
 
 export type ProjectionPendingNativeRequests = Pick<
   OrchestrationV2ThreadProjection,
@@ -1025,9 +1027,14 @@ export interface ProjectionStoreV2Shape {
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
   readonly getThreadWorktreePaths: (options?: {
+    readonly projectId?: ProjectId;
     readonly includeArchived?: boolean;
   }) => Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly projectId: ProjectId;
+      readonly worktreePath: string;
+    }>,
     ProjectionStoreV2Error
   >;
   /**
@@ -7376,7 +7383,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // SQLite needs the full predicate of the partial index even for a single status.
     const recoveryRuns = sql`
-      SELECT thread_id, status, payload_json FROM orchestration_v2_projection_runs
+      SELECT thread_id, run_id, status, payload_json FROM orchestration_v2_projection_runs
         INDEXED BY orchestration_v2_projection_runs_recovery_idx
       WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
     `;
@@ -7419,6 +7426,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
               `;
             case "unread-steers":
+            case "open-steers":
               return sql`
                 SELECT item.thread_id
                 FROM orchestration_v2_projection_turn_items AS item
@@ -7431,7 +7439,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE status IN ('pending', 'running', 'waiting')
                 )
                   AND item.type = 'user_message' AND item.status = 'pending'
-                  AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+                  AND run.status ${kind === "open-steers" ? sql`NOT` : sql``} IN ('completed', 'interrupted', 'failed', 'cancelled')
                   AND CASE WHEN json_valid(item.payload_json)
                     THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
                     ELSE 0 END
@@ -7531,10 +7539,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       THEN json_array_length(payload_json, '$.extensionStatuses') > 0
                       ELSE 0 END)
                 )
-                SELECT thread_id FROM (${recoveryRuns})
-                -- A held queue already went through recovery.
+                SELECT thread_id FROM (${recoveryRuns}) AS run
                 WHERE status <> 'queued' OR CASE WHEN json_valid(payload_json)
-                  THEN json_extract(payload_json, '$.queueHeld') IS NOT 1
+                  THEN json_extract(payload_json, '$.queueHeld') IS NOT 1 OR NOT ${promptWasNeverSent(sql)}
                   ELSE 1 END
                 UNION ALL
                 SELECT thread_id FROM orchestration_v2_projection_runtime_requests
@@ -8164,6 +8171,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const thread = yield* decodeThreadPayload(threadRows[0].payload_json);
           // One worker round trip and one SQLite snapshot; decisions still read after the prior commit.
           const queries = {
+            possiblySent: sql<PayloadRow>`
+              SELECT run_id AS payload_json FROM (${recoveryRuns}) AS run
+              WHERE thread_id = ${threadId}
+                AND (status = 'starting' OR (status = 'queued' AND json_extract(payload_json, '$.queueHeld') IS 1))
+                AND NOT ${promptWasNeverSent(sql)}
+            `,
             runs: sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_runs AS run
               WHERE run.rowid IN (
@@ -8500,6 +8513,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             runtimeRequests,
             messages,
             turnItems,
+            possiblySentRunIds: new Set(
+              readRows("possiblySent").map((row) => RunId.make(row.payload_json)),
+            ),
           } satisfies ProjectionRuntimeRecoveryState;
         },
         (effect, threadId) =>
@@ -13429,17 +13445,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
 
     const getThreadWorktreePaths: ProjectionStoreV2Shape["getThreadWorktreePaths"] = (options) =>
-      sql<{ readonly thread_id: string; readonly worktree_path: string }>`
-        SELECT thread_id,
+      sql<{
+        readonly thread_id: string;
+        readonly project_id: string;
+        readonly worktree_path: string;
+      }>`
+        SELECT thread_id, project_id,
           CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS worktree_path
         FROM orchestration_v2_projection_threads
         WHERE deleted_at IS NULL
           ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
+          ${options?.projectId === undefined ? sql`` : sql`AND project_id = ${options.projectId}`}
           AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END IS NOT NULL
       `.pipe(
         Effect.map((rows) =>
           rows.map((row) => ({
             threadId: ThreadId.make(row.thread_id),
+            projectId: ProjectId.make(row.project_id),
             worktreePath: row.worktree_path,
           })),
         ),

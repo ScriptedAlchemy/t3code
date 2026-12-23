@@ -1,4 +1,5 @@
 import {
+  type SourceControlFailureReason,
   type ThreadIssueKey,
   type PluginOperationJson,
   PluginOperationDeclaration,
@@ -66,6 +67,80 @@ export type FeatureServiceScope =
     }
   | ({ readonly type: "thread" } & PluginOperationScope);
 
+/** One linked worktree. Its id is opaque, and is refused once that checkout is removed, replaced
+ * or moved. */
+export interface FeatureProjectWorktree {
+  readonly id: string;
+  /** The matching `readProjectRepositories` id. */
+  readonly repositoryId: string;
+  /** The checkout's folder name, for display. */
+  readonly name: string;
+  /** Null when HEAD is detached, or branchUnknown is set. */
+  readonly branch: string | null;
+  /** Git could not determine the branch. The worktree list is partial. */
+  readonly branchUnknown?: true;
+  /** Null before the first commit. */
+  readonly head: string | null;
+}
+
+export interface FeatureProjectWorktrees {
+  readonly worktrees: ReadonlyArray<FeatureProjectWorktree>;
+  /** More worktrees exist than the host lists. */
+  readonly truncated: boolean;
+  /** A repository or worktree could not be read, so absence proves nothing. */
+  readonly partial: boolean;
+  readonly observedAt: string;
+}
+
+/** Names and sizes only. Hidden names, `node_modules`, links and names that look like credentials
+ * are left out without notice, and so is every folder T3 records as another project's. */
+export interface FeatureProjectFolder {
+  /** Paths are relative to the project folder and use `/`. Files nearest the top come first. */
+  readonly files: ReadonlyArray<{ readonly path: string; readonly size: number }>;
+  /** Where the project's repositories sit in the folder. Their files are not listed here. */
+  readonly repositories: ReadonlyArray<{
+    readonly path: string;
+    /** The matching `readProjectRepositories` id. */
+    readonly repositoryId: string;
+  }>;
+  /** The host stopped at its limit of files, entries, depth or time. */
+  readonly truncated: boolean;
+  /** A folder or file this read covers could not be read, so absence proves nothing. */
+  readonly partial: boolean;
+  readonly observedAt: string;
+}
+
+export interface FeatureOpenPullRequest {
+  readonly provider: string;
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly title: string;
+  readonly state: "open";
+  readonly isDraft: boolean;
+  readonly author: string | null;
+  readonly headBranch: string;
+  readonly baseBranch: string;
+  /** The full head commit, or null when the host's list does not report one. */
+  readonly headSha: string | null;
+  readonly url: string;
+  readonly updatedAt: string;
+}
+
+/** Repositories in the project folder that T3 records as another project's are left out without
+ * notice. One stays when someone added it here, or another folder of the project is a clone of it. */
+export interface FeatureOpenPullRequests {
+  /** Most recently updated first. No link to a thread, branch or worktree is implied. */
+  readonly pullRequests: ReadonlyArray<FeatureOpenPullRequest>;
+  /** More open pull requests exist than are listed. */
+  readonly truncated: boolean;
+  /** Missing repositories or rows. `failed` includes unreadable or unproven checkouts. */
+  readonly failures: ReadonlyArray<SourceControlFailureReason | "unsupported" | "failed">;
+  /** When the code host was read for the oldest row, which may come from the host's cache.
+   * Null when nothing is listed. */
+  readonly observedAt: string | null;
+}
+
 export class FeatureServiceInvocation extends Context.Service<
   FeatureServiceInvocation,
   {
@@ -76,10 +151,17 @@ export class FeatureServiceInvocation extends Context.Service<
       resourceId: string,
       input: typeof PluginOperationJson.Type,
     ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
-    /** The project's registered Git repositories as checked out now. An id selects one checkout
-     * for `queryProjectRepository` and is refused once that checkout is replaced. */
+    /** An id selects one checkout until replacement. The array carries `incomplete` when a
+     * folder is missing or unproven. A scoped main folder with a failed proof keeps its name
+     * and carries `checkoutUnavailable`. Its id cannot be queried, even after a repair. */
     readonly readProjectRepositories?: Effect.Effect<
-      ReadonlyArray<{ readonly id: string; readonly name: string }>,
+      ReadonlyArray<{
+        readonly id: string;
+        readonly name: string;
+        readonly checkoutUnavailable?: true;
+      }> & {
+        readonly incomplete?: boolean;
+      },
       FeatureServiceError
     >;
     /** Read from this activation's worker in a listed repository. A host without this member
@@ -90,6 +172,24 @@ export class FeatureServiceInvocation extends Context.Service<
       input: typeof PluginOperationJson.Type,
       repositoryId: string,
     ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
+    /** Git worktrees linked to the project's registered repositories, checked from both sides. Only
+     * for project operations that declare `projectWorktrees`. Main checkouts and worktrees already
+     * registered as repositories are left to `readProjectRepositories`. */
+    readonly readProjectWorktrees?: Effect.Effect<FeatureProjectWorktrees, FeatureServiceError>;
+    /** `queryProjectRepository` for a listed worktree. */
+    readonly queryProjectWorktree?: (
+      workerId: string,
+      resourceId: string,
+      input: typeof PluginOperationJson.Type,
+      worktreeId: string,
+    ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureServiceError>;
+    /** The project's own folder when no Git repository contains it. Only for project operations that
+     * declare `projectFolder`. Unavailable for a checkout, which `queryProjectRoot` reads, and for
+     * the user's home folder, the folders around it and application data. */
+    readonly readProjectFolder?: Effect.Effect<FeatureProjectFolder, FeatureServiceError>;
+    /** Only for project operations that declare `openPullRequests`. Uses the host's credentials,
+     * cache and rate limits. */
+    readonly readOpenPullRequests?: Effect.Effect<FeatureOpenPullRequests, FeatureServiceError>;
     /** Available only during admitted project operations that declare open issue evidence. */
     readonly readOpenIssues?: Effect.Effect<
       {
@@ -119,9 +219,12 @@ export class FeatureServiceError extends Schema.TaggedError<
   FeatureServiceError,
   { readonly brand: unique symbol }
 >()("FeatureServiceError", {
+  /** `unproven-checkout`: this project's folder has a `.git` that points at a repository which does
+   * not name the folder back. It lasts until someone repairs the folder, then a retry works. */
   reason: Schema.Literals([
     "undeclared",
     "unavailable",
+    "unproven-checkout",
     "incompatible",
     "invalid-input",
     "invalid-output",

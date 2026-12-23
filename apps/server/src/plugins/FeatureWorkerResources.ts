@@ -45,6 +45,7 @@ export interface PreparedWorkerResources {
     worker: FeatureProjectWorker["Service"],
     isCurrent: () => boolean,
     owner: Scope.Scope,
+    verify?: Effect.Effect<void, FeatureResourceError>,
   ) => BoundWorkerResources;
 }
 
@@ -248,7 +249,7 @@ const make = Effect.gen(function* () {
         Effect.onError((cause) => Scope.close(stageScope, Exit.failCause(cause))),
       );
       return {
-        bind: (worker, isCurrent, owner) => {
+        bind: (worker, isCurrent, owner, verify = Effect.void) => {
           const current = () =>
             owner.state._tag !== "Closed" && stageScope.state._tag !== "Closed" && isCurrent();
           let active = 0;
@@ -269,6 +270,8 @@ const make = Effect.gen(function* () {
                 const value = yield* decodeInput(input).pipe(Effect.mapError(invalidInput));
                 const encoded = yield* encodeInput(value).pipe(Effect.mapError(invalidInput));
                 if (encoder.encode(encoded).length > maxInputBytes) return yield* invalidInput();
+                yield* verify;
+                if (!current()) return yield* new FeatureResourceError({ code: "stale" });
                 const { environmentId, projectId, title, workspaceRoot, archived } = worker.project;
                 const envelope = yield* encodeEnvelope({
                   format: 1,

@@ -553,6 +553,8 @@ export type DesktopTelemetryCancelDesktopUpdate = typeof DesktopTelemetryCancelD
 export const DesktopTelemetryServerReady = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("serverReady"),
+  /** Provider plugins this server started without, until the user allows them. */
+  heldProviderPlugins: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type DesktopTelemetryServerReady = typeof DesktopTelemetryServerReady.Type;
 

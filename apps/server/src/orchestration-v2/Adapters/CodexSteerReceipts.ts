@@ -8,9 +8,9 @@ export type CodexSteerUpdate = Extract<
 
 export interface CodexSteerState {
   // Stop can drop a steer after acknowledgement. Only its recorded user message proves delivery.
-  pendingSteers?: Map<string, CodexSteerUpdate>;
+  pendingSteers?: Map<string, { readonly event: CodexSteerUpdate; accepted: boolean }>;
   carriedSteersRecorded?: true;
-  /** The turn ended. Codex records a steer before that, so one still pending was not read. */
+  /** Never start a new offer once the turn ended. */
   steersClosed?: true;
 }
 
@@ -24,7 +24,7 @@ export function recordCodexSteers(
   const steer = context.pendingSteers?.get(clientId);
   if (steer !== undefined) {
     context.pendingSteers?.delete(clientId);
-    return [{ ...steer, status: "completed", atPromptStart: true }];
+    return [{ ...steer.event, status: "completed", atPromptStart: true }];
   }
   // Both item/started and item/completed can report this prompt. A subagent shares its parent's input.
   const { message, threadId, runId } = context.input;

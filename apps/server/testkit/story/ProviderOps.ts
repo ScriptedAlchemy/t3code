@@ -203,6 +203,7 @@ export const steerError =
       driver: call.driver,
       providerThreadId: call.providerThreadId,
       providerTurnId: call.providerTurnId,
+      deliveryUnknown: false,
       cause,
     });
 

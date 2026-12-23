@@ -240,7 +240,7 @@ const setup = Effect.fn("FeatureProjectWorkersLifecycleTest.setup")(function* (
     }: Partial<
       Pick<
         ProjectWorkers.ProjectWorkersRegistration,
-        "resourceRoot" | "projectStorage" | "services"
+        "projectFolder" | "resourceRoot" | "projectStorage" | "services"
       >
     > & {
       readonly loggers?: ReadonlySet<Logger.Logger<unknown, unknown>>;
@@ -815,71 +815,84 @@ it.live("a failing worker retries, then stays failed after its restart attempts"
   }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
-it.live("an attempt that failed for good can no longer write or read its project", () =>
-  Effect.gen(function* () {
-    const { service, register } = yield* setup();
-    const sql = yield* SqlClient.SqlClient;
-    const storage = yield* Storage.FeatureProjectStorageStore;
-    const projectStorage = storage.bind({
-      pluginId: identity.pluginId,
-      environmentId,
-      isCurrent: () => true,
-      collections: [
-        {
-          declaration: {
-            localId: "sync",
-            schemaVersion: 1,
-            minimumReaderVersion: 1,
+it.live.each([
+  ["whole project", false],
+  ["project folder only", true],
+] as const)(
+  "an attempt that failed for good can no longer write or read its project (%s)",
+  ([, projectFolder]) =>
+    Effect.gen(function* () {
+      const { service, register } = yield* setup();
+      const sql = yield* SqlClient.SqlClient;
+      const storage = yield* Storage.FeatureProjectStorageStore;
+      const projectStorage = storage.bind({
+        pluginId: identity.pluginId,
+        environmentId,
+        isCurrent: () => true,
+        collections: [
+          {
+            declaration: {
+              localId: "sync",
+              schemaVersion: 1,
+              minimumReaderVersion: 1,
+              migrations: [],
+            },
+            schema: Checkpoint,
             migrations: [],
           },
-          schema: Checkpoint,
-          migrations: [],
-        },
-      ],
-    });
-    const observe = Effect.gen(function* () {
-      const writer = yield* FeatureProjectStorageWriter;
-      const { worktrees } = yield* FeatureProjectWorker;
-      const context = yield* Effect.context<FeatureServiceInvocation>();
-      const save = (key: string, expectedRevision: number) =>
-        writer
-          .commit("sync", {
-            mutationId: key,
-            expectedRevision,
-            changes: [{ type: "put", key, value: { cursor: key } }],
-          })
-          .pipe(Effect.provide(context));
-      return { worktrees, save };
-    });
-    let ports: Effect.Success<typeof observe> | undefined;
-    const worker: FeatureProjectWorkerImplementation = {
-      declaration: { localId: "index", version: 1, restart: { attempts: 0, delayMs: 100 } },
-      run: Effect.gen(function* () {
-        ports = yield* observe;
-        yield* ports.save("live", 0);
-        return yield* new RunFailed({ run: 1 });
-      }),
-    };
-    const failed = yield* Deferred.make<void>();
-    const logger = Logger.make(({ message }) => {
-      const [text] = Array.isArray(message) ? message : [message];
-      if (text === "Feature project worker stopped") Deferred.doneUnsafe(failed, Exit.void);
-    });
-    const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
-    yield* register([worker], registration, { projectStorage, loggers: new Set([logger]) });
-    yield* Deferred.await(failed);
+        ],
+      });
+      const observe = Effect.gen(function* () {
+        const writer = yield* FeatureProjectStorageWriter;
+        const { worktrees } = yield* FeatureProjectWorker;
+        const context = yield* Effect.context<FeatureServiceInvocation>();
+        const save = (key: string, expectedRevision: number) =>
+          writer
+            .commit("sync", {
+              mutationId: key,
+              expectedRevision,
+              changes: [{ type: "put", key, value: { cursor: key } }],
+            })
+            .pipe(Effect.provide(context));
+        return { worktrees, save };
+      });
+      let ports: Effect.Success<typeof observe> | undefined;
+      let readLive = false;
+      const worker: FeatureProjectWorkerImplementation = {
+        declaration: { localId: "index", version: 1, restart: { attempts: 0, delayMs: 100 } },
+        run: Effect.gen(function* () {
+          ports = yield* observe;
+          yield* ports.save("live", 0);
+          yield* ports.worktrees({});
+          readLive = true;
+          return yield* new RunFailed({ run: 1 });
+        }),
+      };
+      const failed = yield* Deferred.make<void>();
+      const logger = Logger.make(({ message }) => {
+        const [text] = Array.isArray(message) ? message : [message];
+        if (text === "Feature project worker stopped") Deferred.doneUnsafe(failed, Exit.void);
+      });
+      const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+      yield* register([worker], registration, {
+        projectFolder,
+        projectStorage,
+        loggers: new Set([logger]),
+      });
+      yield* Deferred.await(failed);
 
-    // The project and plugin are still live, so only the attempt itself can be refused.
-    assert.strictEqual(statusesFor(service)[0]?.status, "failed");
-    if (ports === undefined) return yield* Effect.die("The worker never ran");
-    const write = yield* ports.save("late", 1).pipe(Effect.flip);
-    assert.strictEqual(write.reason, "unavailable");
-    const read = yield* ports.worktrees({}).pipe(Effect.flip);
-    assert.strictEqual(read.reason, "unavailable");
-    assert.deepEqual(yield* sql`SELECT record_key AS "key" FROM plugin_project_records`, [
-      { key: "live" },
-    ]);
-  }).pipe(Effect.scoped, Effect.provide(services)),
+      // The project and plugin are still live, so only the attempt itself can be refused.
+      assert.strictEqual(statusesFor(service)[0]?.status, "failed");
+      if (ports === undefined) return yield* Effect.die("The worker never ran");
+      assert.isTrue(readLive, "the live attempt could read");
+      const write = yield* ports.save("late", 1).pipe(Effect.flip);
+      assert.strictEqual(write.reason, "unavailable");
+      const read = yield* ports.worktrees({}).pipe(Effect.flip);
+      assert.strictEqual(read.reason, "unavailable");
+      assert.deepEqual(yield* sql`SELECT record_key AS "key" FROM plugin_project_records`, [
+        { key: "live" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(services)),
 );
 
 it.live("a failed attempt's service call ends before its replacement starts", () =>
@@ -1202,6 +1215,104 @@ const heldInventory = Effect.fn("FeatureProjectWorkersLifecycleTest.heldInventor
   return { reached, release, wrapRepositories, hold: (id: ProjectId) => void (held = id) };
 });
 
+it.live.each(["failed", "retry", "recheck", "missing"] as const)(
+  "settles scoped worker startup after a %s inventory",
+  (mode) =>
+    Effect.gen(function* () {
+      let affected: ProjectId | undefined;
+      let calls = 0;
+      const unavailable = Effect.fail(
+        new ProjectRepositories.FeatureProjectRepositoryError({ reason: "unavailable" }),
+      );
+      const { tmp, register } = yield* setup(undefined, (real) => ({
+        ...real,
+        projectInventory: (row, scoped) =>
+          Effect.suspend(() => {
+            if (row.projectId !== affected) return real.projectInventory(row, scoped);
+            calls++;
+            if (mode === "failed" || (mode === "retry" && calls === 1)) return unavailable;
+            return real
+              .projectInventory(row, scoped)
+              .pipe(
+                Effect.map((value) =>
+                  mode === "recheck" && calls === 1 ? { ...value, verify: unavailable } : value,
+                ),
+              );
+          }),
+      }));
+      [affected] = yield* startupProjects(tmp, "affected");
+      if (mode === "missing") {
+        const path = yield* Path.Path;
+        yield* (yield* FileSystem.FileSystem).remove(path.join(tmp, "affected"), {
+          recursive: true,
+        });
+      }
+      const { worker, told } = yield* waitingWorker({ restart: { attempts: 1, delayMs: 100 } });
+      const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+      yield* register([worker], registration, { projectFolder: true });
+      const result = yield* Queue.take(told).pipe(Effect.timeout("3 seconds"));
+      assert.deepEqual(
+        result,
+        mode === "failed"
+          ? { outcome: "unavailable", begun: 1 }
+          : { outcome: "everyone", begun: 2 },
+      );
+      assert.strictEqual(calls, mode === "missing" ? 1 : 2);
+      yield* Scope.close(registration, Exit.void);
+    }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
+it.live(
+  "keeps scoped worker metadata live and redacts unavailable checkouts without losing history",
+  () =>
+    Effect.gen(function* () {
+      const { tmp, register } = yield* setup();
+      const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
+      const worker = {
+        declaration: { localId: "project", version: 1, includeArchived: true },
+        run: Effect.gen(function* () {
+          yield* Queue.offer(started, yield* FeatureProjectWorker);
+          return yield* Effect.never;
+        }),
+      };
+      const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
+      yield* register([worker], registration, { projectFolder: true });
+      const first = yield* Queue.take(started);
+      yield* publish({
+        ...eventBase(projectId, "renamed", later),
+        type: "project.meta-updated",
+        payload: { projectId, title: "Renamed", archivedAt: later, updatedAt: later },
+      });
+      yield* startupProjects(tmp, "barrier");
+      yield* Queue.take(started);
+      assert.strictEqual(first.project.title, "Renamed");
+      assert.strictEqual(first.project.archived, true);
+      const threadId = ThreadId.make("thread:missing");
+      const thread = makeThread(threadId, DateTime.makeUnsafe(at), {
+        projectId,
+        worktreePath: (yield* Path.Path).join(tmp, "gone"),
+        branch: "topic",
+      });
+      yield* (yield* ProjectionStore.ProjectionStoreV2).apply(
+        threadCreatedEvent("missing", thread),
+      );
+      assert.deepEqual(yield* first.worktrees({}), {
+        items: [
+          {
+            threadId,
+            archived: false,
+            worktreePath: null,
+            branch: null,
+            checkoutUnavailable: true,
+            repositories: [],
+          },
+        ],
+        complete: true,
+      });
+      yield* Scope.close(registration, Exit.void);
+    }).pipe(Effect.scoped, Effect.provide(services)),
+);
+
 it.live("tells waiting workers when every existing project's worker has begun", () =>
   Effect.gen(function* () {
     const held = yield* heldInventory();
@@ -1403,17 +1514,25 @@ it.live.each(["start-up fails", "the plugin is taken back"] as const)(
         const wrapped = held.wrapRepositories(real);
         return {
           ...wrapped,
-          projectRepositories: (project, ...rest) =>
-            how === "start-up fails" && project.projectId.includes("slow")
-              ? Effect.die("The inventory broke.")
-              : wrapped.projectRepositories(project, ...rest),
+          projectInventory: (project, ...rest) =>
+            wrapped
+              .projectInventory(project, ...rest)
+              .pipe(
+                Effect.tap(() =>
+                  how === "start-up fails" && project.projectId.includes("slow")
+                    ? Effect.die("The inventory broke.")
+                    : Effect.void,
+                ),
+              ),
         };
       };
       yield* Effect.gen(function* () {
         const { tmp, service, register } = yield* setup(undefined, broken);
         const [slow] = yield* startupProjects(tmp, "slow");
         held.hold(slow!);
-        const { worker, told, waiting } = yield* waitingWorker();
+        const { worker, told, waiting } = yield* waitingWorker({
+          restart: { attempts: 0, delayMs: 100 },
+        });
         const registration = yield* Scope.fork(yield* Effect.scope, "sequential");
         yield* register([worker], registration);
         yield* Deferred.await(held.reached);

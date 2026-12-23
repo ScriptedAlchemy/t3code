@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-latest
+          - runner: ${{ github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'macbook-pro' || 'macos-latest' }}
             platform: mac
             arch: arm64
             rust: aarch64-apple-darwin
@@ -73,7 +73,7 @@ jobs:
       - name: Check the macOS SDK for Apple Speech
         if: runner.os == 'macOS'
         run: |
-          xcodebuild -version
+          xcrun --sdk macosx swiftc --version
           sdk=$(xcrun --sdk macosx --show-sdk-version)
           [[ ${sdk%%.*} -ge 26 ]]
 

@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  type MessageId,
   ThreadPolicyRefusal,
   ThreadPolicyOperationError,
   EventId,
@@ -65,14 +66,17 @@ import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimi
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 
+import { isActiveRun } from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { personalRunIds, policyChildRuns } from "./PolicyChildRuns.ts";
 import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { decideSteer, isPendingSteer, steerUpdates, type SteerSignal } from "./unconfirmedSteer.ts";
 import type * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
@@ -180,7 +184,27 @@ export type EffectCancellation = Omit<
   "threadId"
 >;
 
+export type SteerTransition =
+  | { readonly signal: "offer"; readonly attemptId: RunAttemptId | null }
+  | { readonly signal: Exclude<SteerSignal, "offer"> };
+
 export interface EventSinkV2Shape {
+  /** Only a committed offer permits the adapter call. */
+  readonly updateSteer: (
+    input: {
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+      readonly providerTurnId: OrchestrationV2TurnItem["providerTurnId"];
+    } & SteerTransition,
+  ) => Effect.Effect<boolean, EventSinkV2Error>;
+  /**
+   * Cancels a thread's unsettled steers after their server process ended. One that was never
+   * attempted runs next; one that may have arrived is reported instead.
+   */
+  readonly settleSteersAfterProcessLoss: (input: {
+    readonly threadId: ThreadId;
+    readonly reason: string;
+  }) => Effect.Effect<number, EventSinkV2Error>;
   readonly commitFeatureCommand: (
     input: DomainPlanner.CompiledDomainPlan,
   ) => Effect.Effect<
@@ -255,6 +279,8 @@ export interface EventSinkV2Shape {
       readonly isCurrent: Effect.Effect<boolean>;
       readonly isGenerationCurrent: () => boolean;
     };
+    /** A dropped replacement prompt proves these carried inputs were never read. */
+    readonly droppedSteerMessageIds?: ReadonlyArray<MessageId>;
     /** Cancel only this run's start after proving that its attempt never reached provider I/O. */
     readonly cancelUnstartedRun?: true;
     /** Also refuse while this run interrupt request is stored without its result. */
@@ -798,7 +824,8 @@ const layerBase: Layer.Layer<
           if (
             ["preparing", "starting", "running"].includes(run.status) &&
             (run.policyWork !== undefined || ownedRuns.has(run.id)) &&
-            (previous.get(run.id)?.status ?? "queued") === "queued"
+            // A late promotion may arrive after Stop has already cancelled a queued run.
+            ["queued", "cancelled"].includes(previous.get(run.id)?.status ?? "queued")
           )
             startingPolicyRuns.set(run.id, run);
         }
@@ -1195,6 +1222,149 @@ const layerBase: Layer.Layer<
         ? Effect.succeed([])
         : effectOutbox.cancelUnsettled({ threadId, ...cancellation });
 
+    const steerEvents = Effect.fnUntraced(function* (
+      item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+      transition: SteerTransition,
+    ) {
+      if (item.runId === null) return [];
+      const { signal } = transition;
+      const { runId, threadId } = item;
+      const now = yield* DateTime.now;
+      const updates = steerUpdates(item, signal, now);
+      if (updates.length === 0) return [];
+      const run = yield* projectionStore.getRun(threadId, runId);
+      // Preparation can outlive the turn. Once its end can queue a waiting message,
+      // an old worker must no longer be able to claim that same message.
+      if (
+        transition.signal === "offer" &&
+        (!run || !isActiveRun(run) || run.activeAttemptId !== transition.attemptId)
+      )
+        return [];
+      return yield* Effect.forEach(updates, (payload) =>
+        Effect.gen(function* () {
+          return {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            ...(run === undefined ? {} : { providerInstanceId: run.providerInstanceId }),
+            occurredAt: now,
+            payload,
+          } satisfies OrchestrationV2DomainEvent;
+        }),
+      );
+    });
+
+    // Read the live item on the writer. An older offer, receipt or failure cannot settle a
+    // message that Stop already reported or a different turn now owns.
+    const updateSteer = Effect.fn("orchestrationV2.EventSink.updateSteer")(function* (
+      input: Parameters<EventSinkV2Shape["updateSteer"]>[0],
+    ) {
+      const { threadId, messageId, signal } = input;
+      const result = yield* commitThenPublish(
+        [threadId],
+        Effect.gen(function* () {
+          const item = yield* projectionStore.getTurnItem({
+            threadId,
+            itemId: idAllocator.derive.userTurnItem({ messageId }),
+          });
+          if (
+            item?.type !== "user_message" ||
+            item.providerTurnId !== input.providerTurnId ||
+            !isPendingSteer(item)
+          )
+            return;
+          const decision = decideSteer(item, signal);
+          const events = yield* normalizeEvents(yield* steerEvents(item, input));
+          const storedEvents = events.length === 0 ? [] : yield* eventStore.append({ events });
+          const outcomes = yield* applyStoredEvents(storedEvents);
+          return { decision, storedEvents, outcomes };
+        }),
+        (result) =>
+          result === undefined
+            ? Effect.void
+            : publishStoredEvents(result.storedEvents, result.outcomes),
+        "background",
+      );
+      return result?.decision === "offer" && result.storedEvents.length > 0;
+    });
+
+    const closeSteers = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      signal: "end" | "stop" | "archive" | undefined,
+      runId?: RunId,
+      dropped?: ReadonlyArray<MessageId>,
+    ) {
+      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message"],
+        turnItemStatuses: ["pending"],
+        ...(runId === undefined ? {} : { turnItemRunIds: [runId] }),
+      });
+      const events: Array<OrchestrationV2DomainEvent> = [];
+      for (const item of turnItems) {
+        if (item.type !== "user_message") continue;
+        const ending = dropped?.includes(item.messageId) ? "refused" : signal;
+        if (ending !== undefined) events.push(...(yield* steerEvents(item, { signal: ending })));
+      }
+      return events;
+    });
+
+    const settleSteersAfterProcessLoss = Effect.fn(
+      "orchestrationV2.EventSink.settleSteersAfterProcessLoss",
+    )(function* (input: Parameters<EventSinkV2Shape["settleSteersAfterProcessLoss"]>[0]) {
+      const { cancelledEffectIds } = yield* commitThenPublish(
+        [input.threadId],
+        Effect.gen(function* () {
+          const { threadId } = input;
+          const updates = yield* closeSteers(threadId, "end");
+          // Older servers optimistically completed a steer when they enqueued it.
+          // Only an unclaimed outbox row proves that such a steer was never sent.
+          for (const { request, attemptCount } of yield* effectOutbox.listUnsettledSteers(
+            threadId,
+          )) {
+            if (request.type !== "provider-turn.steer") continue;
+            const item = yield* projectionStore.getTurnItem({
+              threadId,
+              itemId: idAllocator.derive.userTurnItem({ messageId: request.messageId }),
+            });
+            if (
+              item?.type !== "user_message" ||
+              item.status !== "completed" ||
+              item.steerUnsent !== undefined ||
+              item.providerTurnId !== request.providerTurnId ||
+              (item.completedAt !== null &&
+                item.startedAt !== null &&
+                DateTime.isGreaterThan(item.completedAt, item.startedAt))
+            )
+              continue;
+            updates.push(
+              ...(yield* steerEvents(
+                { ...item, status: "pending", completedAt: null },
+                { signal: attemptCount === 0 ? "refused" : "unknown" },
+              )),
+            );
+          }
+          const events = yield* normalizeEvents(updates);
+          const storedEvents = events.length === 0 ? [] : yield* eventStore.append({ events });
+          const outcomes = yield* applyStoredEvents(storedEvents);
+          const cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
+            threadId: input.threadId,
+            effectTypes: ["provider-turn.steer"],
+            reason: input.reason,
+            preservePolicyAdmission: true,
+          });
+          return { storedEvents, outcomes, cancelledEffectIds };
+        }),
+        ({ storedEvents, outcomes, cancelledEffectIds }) =>
+          effectOutbox
+            .signalCancellations(cancelledEffectIds)
+            .pipe(Effect.andThen(publishStoredEvents(storedEvents, outcomes))),
+        "background",
+      );
+      return cancelledEffectIds.length;
+    });
+
     const writeIfRunCurrentEffect = Effect.fn("orchestrationV2.EventSink.writeIfRunCurrent")(
       function* (input: Parameters<EventSinkV2Shape["writeIfRunCurrent"]>[0]) {
         yield* Effect.annotateCurrentSpan({
@@ -1276,10 +1446,24 @@ const layerBase: Layer.Layer<
               });
             }
 
+            const failed =
+              input.cancelUnsettledEffects?.effectTypes.includes("provider-turn.steer");
+            const lostSteers =
+              failed || input.droppedSteerMessageIds?.length
+                ? yield* closeSteers(
+                    input.threadId,
+                    failed ? "end" : undefined,
+                    input.runId,
+                    input.droppedSteerMessageIds,
+                  )
+                : [];
             const normalized = yield* normalizeEvents(
-              input.guardPendingRequestCancellations === true
-                ? yield* guardRequestCancellations(input.events)
-                : input.events,
+              [
+                ...(input.guardPendingRequestCancellations === true
+                  ? yield* guardRequestCancellations(input.events)
+                  : input.events),
+                ...lostSteers,
+              ],
               undefined,
               input.keepStoredContextUsage,
             );
@@ -1513,6 +1697,8 @@ const layerBase: Layer.Layer<
       const threads: Array<DelegatedStopScope["threads"][number]> = [];
       const policyWork: Array<PolicyWorkStopTarget> = [];
       const stopSources = new Map<RunId, OrchestrationV2Run>();
+      const policySources = new Set<RunId>();
+      const policyDescendantTaskIds = new Set<NodeId>();
       const pendingChildSources = new Set<RunId>();
       const visited = new Map<ThreadId, Set<RunId> | null>();
       const capturedRuns = new Set<RunId>();
@@ -1628,25 +1814,27 @@ const layerBase: Layer.Layer<
           if (task.origin !== "app_owned") continue;
           if (task.policyOwnership === undefined) {
             if (task.childThreadId !== null && policyChildren.has(task.childThreadId)) continue;
-            taskIds.add(task.id);
-            if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
-            continue;
+            if (runIds === undefined || task.childThreadId === null) {
+              taskIds.add(task.id);
+              if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
+              continue;
+            }
+            policyDescendantTaskIds.add(task.id);
           }
-          // Legacy initial runs carry no immutable execution ownership. They never
-          // acquire broad control authority through a Stop replay.
           if (task.childThreadId === null || task.runId === null) continue;
           const child = yield* projectionStore.findThread(task.childThreadId);
           if (child === null || child.deletedAt !== null) continue;
-          const owned = yield* projectionStore.getThreadRecords(task.childThreadId, ["runs"], {
-            runPolicyWork: {
-              parentThreadId: next.threadId,
-              parentRunId: task.runId,
-              taskId: task.id,
-              owner: task.policyOwnership,
-              includeInitial: true,
-            },
-          });
-          for (const run of owned.runs) {
+          const records = yield* projectionStore.getThreadRecords(
+            task.childThreadId,
+            ["runs", "messages"],
+            { messageRoles: ["user"] },
+          );
+          const taskRuns = policyChildRuns(records, task);
+          const personal = personalRunIds(records);
+          // A turn a person wrote in keeps running, with everything it started.
+          const owned = taskRuns.filter((run) => !personal.has(run.id));
+          for (const run of owned) policySources.add(run.id);
+          for (const run of owned) {
             if (
               run.policyWork === undefined ||
               capturedRuns.has(run.id) ||
@@ -1674,8 +1862,15 @@ const layerBase: Layer.Layer<
           }
           // Descendants belong to the captured executions, not to later user runs
           // that happen to reuse this same child thread.
-          if (owned.runs.length > 0) {
-            pending.push({ threadId: task.childThreadId, runIds: owned.runs.map((run) => run.id) });
+          if (owned.length > 0) {
+            pending.push({ threadId: task.childThreadId, runIds: owned.map((run) => run.id) });
+          } else if (taskRuns.length > 0 && !visited.has(task.childThreadId)) {
+            // Cleanup still tells the parent why this child keeps running.
+            threads.push({
+              threadId: task.childThreadId,
+              lastRunOrdinal: Math.max(0, ...records.runs.map((run) => run.ordinal)),
+              runs: records.runs.map((run) => ({ runId: run.id, attemptId: run.activeAttemptId })),
+            });
           }
         }
       }
@@ -1684,18 +1879,24 @@ const layerBase: Layer.Layer<
           taskIds: [...taskIds],
           threads,
           policyWork,
+          ...(policyDescendantTaskIds.size === 0
+            ? {}
+            : { policyDescendantTaskIds: [...policyDescendantTaskIds] }),
           ...(pendingChildSources.size === 0
             ? {}
             : { pendingChildSources: [...pendingChildSources] }),
         } satisfies DelegatedStopScope,
-        stopSources: Array.from(stopSources.values()),
+        stopSources: Array.from(stopSources.values(), (run) => ({
+          run,
+          policy: policySources.has(run.id),
+        })),
         modeLimit,
       };
     });
 
     const delegatedStopMarkers = Effect.fn("EventSink.delegatedStopMarkers")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
-      sources: ReadonlyArray<OrchestrationV2Run>,
+      sources: ReadonlyArray<{ readonly run: OrchestrationV2Run; readonly policy: boolean }>,
     ) {
       const stop = input.effects.find((effect) => effect.request.type === "delegated-tasks.stop");
       const reason =
@@ -1709,7 +1910,7 @@ const layerBase: Layer.Layer<
         ),
       );
       const ordinals = new Map<ThreadId, number>();
-      for (const run of sources) {
+      for (const { run, policy } of sources) {
         if (
           planned.has(run.id) ||
           (yield* projectionStore.hasRunInterruptRequest(run.threadId, run.id))
@@ -1731,7 +1932,7 @@ const layerBase: Layer.Layer<
           runId: run.id,
           ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
           providerInstanceId: run.providerInstanceId,
-          ...(run.policyWork === undefined ? { cleanup: true as const } : {}),
+          ...(policy ? {} : { cleanup: true as const }),
           occurredAt: input.acceptedAt,
           payload: {
             id: idAllocator.derive.runSignalTurnItem({
@@ -1753,6 +1954,8 @@ const layerBase: Layer.Layer<
             updatedAt: input.acceptedAt,
             type: "run_interrupt_request",
             message: reason ?? "Stopped with its parent.",
+            // A wake that arrives before the child's interrupt lands must not start it again.
+            ...(policy ? { stopsThread: true as const } : {}),
           },
         });
       }
@@ -2562,6 +2765,28 @@ const layerBase: Layer.Layer<
                   events.push(PolicyApproval.notice(cancelled, input.commandId, commitNow));
               }
           }
+          // Settle with the command, including side chats and children, even if the provider
+          // never acknowledges its interrupt. A later Retry can clear the Stop marker.
+          const archived = new Set(
+            events.flatMap((event) =>
+              event.type === "thread.archived" || event.type === "thread.deleted"
+                ? [event.threadId]
+                : [],
+            ),
+          );
+          for (const threadId of archived)
+            events.push(...(yield* closeSteers(threadId, "archive")));
+          for (const event of events) {
+            if (
+              event.type !== "turn-item.updated" ||
+              event.payload.type !== "run_interrupt_request" ||
+              event.payload.status !== "completed" ||
+              event.payload.runId === null ||
+              archived.has(event.threadId)
+            )
+              continue;
+            events.push(...(yield* closeSteers(event.threadId, "stop", event.payload.runId)));
+          }
           const completionOnlyRunIds = new Set(
             [
               input.updateDelegatedCompletionOnlyRunId,
@@ -2573,10 +2798,9 @@ const layerBase: Layer.Layer<
               ? events
               : yield* updateDelegatedCompletionOnly(events, (id) => completionOnlyRunIds.has(id)),
           );
-          const storedEvents = yield* eventStore.append({
-            commandId: input.commandId,
-            events: normalized,
-          });
+          const storedEvents = [
+            ...(yield* eventStore.append({ commandId: input.commandId, events: normalized })),
+          ];
           const featureCancelled =
             featureDomains !== undefined &&
             (input.commandType === "thread.stop" ||
@@ -2631,6 +2855,13 @@ const layerBase: Layer.Layer<
           if (domainPlan !== undefined && featureDomains !== undefined)
             yield* featureDomains.persist(domainPlan.write, sequence);
           const coreCancelled = [
+            ...(yield* Effect.forEach(archived, (threadId) =>
+              effectOutbox.cancelUnsettled({
+                threadId,
+                effectTypes: ["provider-turn.steer"],
+                reason: "Thread closed.",
+              }),
+            )).flat(),
             ...(yield* cancelUnsettledEffects(input.threadId, input.cancelUnsettledEffects)),
             ...(yield* Effect.forEach(settledChildren, (child) =>
               cancelUnsettledEffects(child.threadId, child.cancelUnsettledEffects),
@@ -3413,6 +3644,14 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
+      updateSteer: (input) =>
+        updateSteer(input).pipe(
+          Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 1, cause })),
+        ),
+      settleSteersAfterProcessLoss: (input) =>
+        settleSteersAfterProcessLoss(input).pipe(
+          Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
+        ),
       commitFeatureCommand,
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,

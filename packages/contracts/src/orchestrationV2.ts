@@ -1739,6 +1739,7 @@ export const OrchestrationV2MessageMediaSizes = Schema.Record(Schema.String, Ass
 export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMediaSizes.Type;
 
 export const OrchestrationV2ConversationMessage = Schema.Struct({
+  restartCut: Schema.optional(Schema.Literal(true)),
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
   scheduledTaskId: Schema.optional(ScheduledTaskId),
@@ -2250,6 +2251,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       ...OrchestrationV2CreationFields,
       type: Schema.Literal("user_message"),
+      /** Keep the prompt in the transcript but never replay it as history after recovery. */
+      restartCut: Schema.optional(Schema.Literal(true)),
       messageId: MessageId,
       scheduledTaskId: Schema.optional(ScheduledTaskId),
       senderThreadId: Schema.optional(ThreadId),
@@ -2258,6 +2261,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
       freshContext: OrchestrationV2Run.fields.freshContext,
       inputIntent: OrchestrationV2UserMessageInputIntent,
+      /** Only true permits sending. False on a receipt distinguishes it from legacy optimistic completion. */
+      steerUnsent: Schema.optional(Schema.Boolean),
       text: Schema.String,
       /** Same as the text of message `messageId`. */
       textOmitted: DedupedBodyMarker,
@@ -2469,6 +2474,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("subagent"),
+      /** Keep the prompt in the transcript but never replay it as history after recovery. */
+      restartCut: Schema.optional(Schema.Literal(true)),
       subagentId: NodeId,
       origin: Schema.Literals(["provider_native", "app_owned"]),
       driver: ProviderDriverKind,

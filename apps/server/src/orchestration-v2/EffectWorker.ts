@@ -48,6 +48,7 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
+import { reportUnattendedPrompt } from "./UnattendedPromptReport.ts";
 import {
   DeliveryScrubRunner,
   deliveryScrubEffect,
@@ -122,11 +123,17 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: { readonly willRetry: boolean; readonly launchSlot?: LaunchSlot },
+    options?: {
+      readonly willRetry: boolean;
+      readonly launchSlot?: LaunchSlot;
+      readonly awaitSettled?: EffectOutbox.EffectOutboxV2["Service"]["awaitSettled"];
+    },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
 const POLICY_WAIT_MS = 30_000;
+/** A Stop waits only for a child's start or lock, so it looks again soon. */
+const DELEGATED_STOP_RETRY_MS = 1_000;
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
   OrchestrationEffectExecutorV2,
@@ -213,6 +220,27 @@ export const layerExecutor: Layer.Layer<
                   }),
                 ),
               ),
+          ),
+        );
+    /** Offers Force stop for a turn whose Stop failed; it does nothing without a user's Stop. */
+    const reportUnansweredStop = (
+      effect: EffectOutbox.OrchestrationEffectV2,
+      turn: Pick<EffectOutbox.PolicyOwnedInterruptTarget, "providerThreadId" | "providerTurnId">,
+    ) =>
+      threads
+        .dispatch({
+          type: "thread.interrupt.unresponsive",
+          commandId: CommandId.make(`${effect.id}:unresponsive`),
+          threadId: effect.threadId,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.providerTurnId,
+        })
+        .pipe(
+          Effect.catchCause((reportCause) =>
+            Effect.logWarning("Failed to report an unanswered Stop", {
+              effectId: effect.id,
+              cause: reportCause,
+            }),
           ),
         );
     const executeRequest: OrchestrationEffectExecutorV2Shape["execute"] = (effect, options) => {
@@ -414,6 +442,11 @@ export const layerExecutor: Layer.Layer<
                         providerTurnId: request.providerTurnId,
                       }),
               ),
+              Effect.tapError(() =>
+                willRetry || request.subagent !== undefined
+                  ? Effect.void
+                  : reportUnansweredStop(effect, request),
+              ),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -460,17 +493,25 @@ export const layerExecutor: Layer.Layer<
                 Effect.gen(function* () {
                   if (
                     !isProviderTurnControlError(error) ||
-                    (!error.turnCompleted && !error.steerDeclined) ||
                     effect.request.type !== "provider-turn.steer"
                   ) {
                     return yield* error;
                   }
+                  // The command rechecks the durable item. Only a proven unsent steer runs next.
+                  // A steer held back by its thread's policy keeps waiting whatever its attempt count.
+                  if (
+                    !error.turnCompleted &&
+                    !error.steerDeclined &&
+                    (options?.willRetry !== false || hasThreadPolicyFailure(Cause.fail(error)))
+                  ) {
+                    return yield* error;
+                  }
+                  const messageId = effect.request.messageId;
                   const projection = yield* threads.getThreadRecords(
                     effect.threadId,
                     ["messages", "runs"],
-                    { messageIds: [effect.request.messageId] },
+                    { messageIds: [messageId] },
                   );
-                  const messageId = effect.request.messageId;
                   const message = projection.messages.find((item) => item.id === messageId);
                   const run = projection.runs.find((item) => item.id === message?.runId);
                   if (message === undefined || run === undefined) return yield* error;
@@ -542,20 +583,25 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
-        case "provider-turn.interrupt-exact":
-          return providerTurnControl
-            .interruptExact({ threadId: effect.threadId, target: effect.request.target })
-            .pipe(
-              Effect.asVoid,
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-            );
+        case "provider-turn.interrupt-exact": {
+          const { target } = effect.request;
+          return providerTurnControl.interruptExact({ threadId: effect.threadId, target }).pipe(
+            Effect.asVoid,
+            Effect.tapError((cause) =>
+              willRetry && cause.unresponsive !== true
+                ? Effect.void
+                : reportUnansweredStop(effect, target),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause,
+                }),
+            ),
+          );
+        }
         case "provider-turn.restart":
           return providerTurnControl
             .interruptAndAwaitTerminal({
@@ -733,6 +779,22 @@ export const layerExecutor: Layer.Layer<
               ),
             );
         }
+        case "unattended-prompt.report":
+          return reportUnattendedPrompt({
+            threadId: effect.request.threadId,
+            runId: effect.request.runId,
+            awaitSettled: options?.awaitSettled ?? (() => Effect.void),
+          }).pipe(
+            Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationEffectExecutionError({
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  cause,
+                }),
+            ),
+          );
         case "scheduled-tasks.cleanup":
           return resourceCleanup.cleanupScheduledTasks(effect.threadId).pipe(
             Effect.mapError(
@@ -1253,6 +1315,7 @@ const layerWorkerWithOptions = (
                   )
                 : executor.execute(effect, {
                     willRetry: effect.attemptCount < maxAttempts,
+                    awaitSettled: outbox.awaitSettled,
                     ...(slot && { launchSlot: slot }),
                   })
           ).pipe(boundExecution(effect), Effect.as("executed" as const));
@@ -1289,7 +1352,10 @@ const layerWorkerWithOptions = (
             const deferred = yield* outbox
               .deferFenced({
                 ...fence,
-                delayMs: POLICY_WAIT_MS,
+                delayMs:
+                  effect.request.type === "delegated-tasks.stop"
+                    ? DELEGATED_STOP_RETRY_MS
+                    : POLICY_WAIT_MS,
                 ...(effect.request.type === "provider-turn.start" ? { policyAdmission: true } : {}),
               })
               .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));

@@ -88,6 +88,7 @@ function layerDesktopWindow(
   input: {
     readonly activate?: Effect.Effect<void>;
     readonly flushMainWindowBounds?: Effect.Effect<void>;
+    readonly saveForRelaunch?: Effect.Effect<void>;
   } = {},
 ) {
   return Layer.succeed(DesktopWindow.DesktopWindow, {
@@ -104,6 +105,7 @@ function layerDesktopWindow(
     dispatchMenuAction: () => Effect.void,
     dispatchSnapShotEvent: () => Effect.void,
     zoomMain: () => Effect.void,
+    saveForRelaunch: input.saveForRelaunch ?? Effect.void,
     allowThreadPopout: () => Effect.void,
     revealThreadPopout: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
@@ -237,6 +239,7 @@ describe("DesktopLifecycle", () => {
 
   it.effect("relaunches without the app link that launched it", () =>
     Effect.gen(function* () {
+      const steps: string[] = [];
       const relaunched = yield* Deferred.make<Electron.RelaunchOptions>();
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform: "linux",
@@ -248,12 +251,22 @@ describe("DesktopLifecycle", () => {
             new Map(),
             Effect.void,
             () => Effect.void,
-            (options) => Deferred.succeed(relaunched, options).pipe(Effect.asVoid),
+            (options) =>
+              Effect.sync(() => steps.push("relaunch")).pipe(
+                Effect.andThen(Deferred.succeed(relaunched, options)),
+                Effect.asVoid,
+              ),
           ),
         ),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(layerElectronWindow()),
-        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          layerDesktopWindow({
+            saveForRelaunch: Effect.sync(() => {
+              steps.push("save");
+            }),
+          }),
+        ),
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(DesktopShutdown.layer),
         Layer.provideMerge(DesktopState.layer),
@@ -261,8 +274,11 @@ describe("DesktopLifecycle", () => {
 
       const options = yield* Effect.gen(function* () {
         const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-        yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
+        const shutdown = yield* DesktopShutdown.DesktopShutdown;
         yield* lifecycle.relaunch("network access changed");
+        yield* shutdown.awaitRequest;
+        steps.push("stopped");
+        yield* shutdown.markComplete;
         return yield* Deferred.await(relaunched);
       }).pipe(
         Effect.provide(layer),
@@ -276,6 +292,7 @@ describe("DesktopLifecycle", () => {
       );
 
       assert.deepEqual(options, { execPath: "/opt/T3 Code/t3code", args: ["--no-sandbox"] });
+      assert.deepEqual(steps, ["stopped", "save", "relaunch"]);
     }),
   );
 

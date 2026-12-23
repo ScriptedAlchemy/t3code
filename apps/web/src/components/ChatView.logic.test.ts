@@ -4,6 +4,7 @@ import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-check
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
+import * as rewindCopies from "../rewindCopies";
 import {
   environmentContextRecord,
   environmentContextReference,
@@ -492,8 +493,10 @@ describe("waitForRevertedMessage", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("restores the rewound message's mentions, terminal excerpts and review comments beside the existing draft", async () => {
+  it("restores the rewound message's mentions, terminal excerpts and review comments as a draft of their own", async () => {
     const { state, projection } = projectionAtom();
+    // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
+    vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
     vi.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
     } as never);
@@ -503,7 +506,6 @@ describe("waitForRevertedMessage", () => {
         { environmentId: threadRef.environmentId, threadId: ThreadId.make(id) },
         title,
       );
-    const drafted = thread("drafted-thread", "Drafted thread");
     const mentioned = thread("referenced-thread", "Other thread");
     const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
     const excerpt = terminalContextRecord({
@@ -527,8 +529,6 @@ describe("waitForRevertedMessage", () => {
       text: "Verify the release date.",
       diff: "+New release note",
     });
-    useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
-    const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
     const sentPrompt = ensureInlineContextReferences("Review", [
       threadContextReference(mentioned),
       environmentContextReference(machine),
@@ -575,11 +575,10 @@ describe("waitForRevertedMessage", () => {
       },
     });
 
-    const prompt = `${draftPrompt}\n\n${sentPrompt}`;
-    expect(result).toEqual({ error: null, prompt });
+    expect(result).toEqual({ error: null, prompt: sentPrompt });
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)).toMatchObject({
-      prompt,
-      threadContexts: [drafted, mentioned],
+      prompt: sentPrompt,
+      threadContexts: [mentioned],
       environmentContexts: [machine],
       terminalContexts: [{ id: "excerpt", terminalId: "default", text: excerpt.text }],
       reviewComments: [{ id: "review", filePath: "notes.txt", text: review.text }],
@@ -642,6 +641,8 @@ describe("waitForRevertedMessage", () => {
 
     function setup() {
       const { state, projection } = projectionAtom();
+      // Node has no browser storage. rewindCopies.browser.test.tsx covers what is saved.
+      vi.spyOn(rewindCopies, "saveRewindCopy").mockResolvedValue();
       vi.spyOn(session, "readPreparedConnection").mockReturnValue({
         httpBaseUrl: "http://localhost",
       } as never);
@@ -753,21 +754,31 @@ describe("waitForRevertedMessage", () => {
       expect(toast).not.toHaveBeenCalled();
     });
 
-    it("the reply and project knowledge, after what was typed since", async () => {
+    it("the reply and project knowledge", async () => {
       const { rewind, toast } = setup();
-      useComposerDraftStore.getState().setPrompt(threadRef, "Typed since");
       const { prompt } = await rewind(`${chip(reply("sent"))} Use ${chip(knowledge)} here`, [
         reply("sent"),
         knowledge,
       ]);
-      expect(prompt).toBe(`Typed since\n\nUse ${chip(knowledge)} here`);
+      expect(prompt).toBe(`Use ${chip(knowledge)} here`);
       expect(draft()).toMatchObject({ replyTo: reply("sent"), knowledgeContexts: [knowledge] });
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["text", () => useComposerDraftStore.getState().setPrompt(threadRef, "Typed since")],
+      ["a reply", () => useComposerDraftStore.getState().setReplyTo(threadRef, reply("mine"))],
+    ])("nothing in a composer that has %s, which stays as it is", async (_name, write) => {
+      const { rewind, toast } = setup();
+      write();
+      const before = draft();
+      expect(await rewind("Check the build", [reply("sent")])).toEqual({ error: null });
+      expect(draft()).toEqual(before);
       expect(toast).not.toHaveBeenCalled();
     });
 
     it("the rest of a message, naming the parts the composer cannot hold", async () => {
       const { rewind, toast } = setup();
-      useComposerDraftStore.getState().setReplyTo(threadRef, reply("mine"));
       const plugin = {
         version: 1 as const,
         kind: "example-ticket" as const,
@@ -780,12 +791,12 @@ describe("waitForRevertedMessage", () => {
         error: null,
         prompt: "Look at today",
       });
-      expect(draft()?.replyTo).toEqual(reply("mine"));
+      expect(draft()?.replyTo).toEqual(reply("sent"));
       expect(toast.mock.calls).toEqual([
         [
           {
             type: "warning",
-            title: "The composer could not take back: Reply sent, Ticket 7",
+            title: "The composer could not take back: Ticket 7",
           },
         ],
       ]);
@@ -867,7 +878,8 @@ describe("waitForRevertedMessage", () => {
 
         useComposerDraftStore.getState().setPrompt(threadRef, "Check the build twice");
         await timedOut();
-        expect(draft()?.prompt).toBe("Check the build twice\n\nCheck the build");
+        // The words are the user's own now, so the message waits on its card.
+        expect(draft()?.prompt).toBe("Check the build twice");
         expect(draft()?.files).toHaveLength(1);
       } finally {
         vi.useRealTimers();
@@ -883,9 +895,6 @@ describe("waitForRevertedMessage", () => {
         .getState()
         .addFiles(threadRef, otherFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS));
       const before = draft();
-      expect(await rewind("Check the build", [], { withFile: true })).toEqual({
-        error: "Make room for this message's attachments in the composer before rewinding.",
-      });
       expect(revert).not.toHaveBeenCalled();
 
       revert.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Refused"))) as never);

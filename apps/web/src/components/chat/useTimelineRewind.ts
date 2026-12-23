@@ -35,7 +35,9 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { restoreHeldMessage, rewindToMessage } from "./chatViewSend";
+import type { RewindCopy } from "../../rewindCopies";
+import { toastManager } from "../ui/toast";
+import { putBackRewindCopy, restoreHeldMessage, rewindToMessage } from "./chatViewSend";
 import { makeThreadErrorSetter } from "../ChatView.logic";
 interface TimelineRewindInput {
   readonly environmentId: EnvironmentId;
@@ -196,6 +198,20 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     return restored.notice;
   };
   const onRestoreHeldMessageStable = useStableCallback(onRestoreHeldMessage);
+  const onPutBackRewindCopyStable = useStableCallback(async (copy: RewindCopy) => {
+    if (typeof composerDraftTarget === "string")
+      return m(msg("Finish editing the queued message, then try again."));
+    const restored = await putBackRewindCopy({
+      copy,
+      draftTarget: routeThreadRef,
+      composerHasPendingAttachments: composerRef.current?.hasPendingAttachments() === true,
+    });
+    if (restored.error !== null) return restored.error;
+    if (restored.prompt !== null && typeof readDraftTarget() !== "string")
+      showRestoredPrompt(restored.prompt);
+    if (restored.notice !== null) toastManager.add({ type: "warning", title: restored.notice });
+    return null;
+  });
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
   const onConfirmRevert = (turnCount: number, messageId: MessageId, restoreFiles: boolean) => {
     void onRevertToTurnCount(turnCount, messageId, restoreFiles);
@@ -256,7 +272,9 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   return {
     onConfirmRevertStable,
     onForkFromRunStable,
+    onPutBackRewindCopyStable,
     onRestoreHeldMessageStable,
     onRevertTimelineTurnStable,
+    showRestoredPrompt,
   };
 }
