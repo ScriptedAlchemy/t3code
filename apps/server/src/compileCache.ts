@@ -4,11 +4,12 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { compileCacheNeedsWarmUp } from "./cliCompileCache.ts";
+import { compileCacheMarker, WARM_UP_GAVE_UP } from "./cliCompileCache.ts";
 
 /** Caches this build's compiled modules for the next start, from a process that serves nobody. */
 export const warmCompileCache = Effect.gen(function* () {
-  if (!compileCacheNeedsWarmUp()) return;
+  const marker = compileCacheMarker();
+  if (marker === undefined) return;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // In a bundle import.meta.url is beside bin.mjs; development uses this source module.
@@ -33,5 +34,10 @@ export const warmCompileCache = Effect.gen(function* () {
       },
     ),
   );
-  yield* child.exitCode;
+  if ((yield* child.exitCode) === WARM_UP_GAVE_UP) {
+    yield* Effect.logWarning(
+      "Node's compile cache does not hold the expected files. This build will start without it.",
+      { marker },
+    );
+  }
 }).pipe(Effect.scoped, Effect.ignoreCause);

@@ -50,13 +50,24 @@ it("knows every place an event can name a stored file", () => {
   assert.isArray(types);
   const shapes = new Set((types as ReadonlyArray<unknown>).map(memberShape));
   assert.isFalse(shapes.has(undefined));
+  const places = new Set<string>();
+  for (const event of OrchestrationV2DomainEvent.members) {
+    const { type } = event.fields;
+    const names = "literals" in type ? type.literals : [type.literal];
+    for (const path of pathsTo(event.ast, (node) => shapes.has(memberShape(node))))
+      for (const name of names) places.add(`${name}:${path}`);
+  }
+  // Each of these is read by `filesUsedBy`. Add a new one there and to `claimGroup` first. Thread
+  // events all carry the whole thread, but only a guest share event changes its waiting messages.
   assert.deepEqual(
-    pathsTo(OrchestrationV2DomainEvent.ast, (node) => shapes.has(memberShape(node))),
-    // Each of these is read by `filesUsedBy`. Add a new one there and to `claimGroup` first.
+    [...places]
+      .filter((place) => !place.endsWith(":payload.guestShare.messages.attachments"))
+      .sort(),
     [
-      "payload.attachments",
-      "payload.guestShare.messages.attachments",
-      "payload.questionAnswer.attachmentsByQuestionId.*",
+      "message.updated:payload.attachments",
+      "turn-item.updated:payload.attachments",
+      "turn-item.updated:payload.questionAnswer.attachmentsByQuestionId.*",
     ],
   );
+  assert.include([...places], "thread.guest-share-updated:payload.guestShare.messages.attachments");
 });

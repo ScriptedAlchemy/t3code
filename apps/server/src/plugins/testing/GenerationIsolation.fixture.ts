@@ -174,14 +174,15 @@ export const layer = ({
     Effect.gen(function* () {
       const generatorRuns = yield* Ref.make<ReadonlyArray<GeneratorRequest>>([]);
       const providerRuns = yield* Ref.make<ReadonlyArray<ProviderDispatch>>([]);
-      const run =
-        (admit: Effect.Effect<void, TextGenerationError> = Effect.void) =>
-        <S extends Schema.Top>(request: TextGenerationOperations.Request<S, "generateFeature">) =>
-          admit.pipe(
-            Effect.andThen(Ref.update(generatorRuns, (runs) => [...runs, request])),
-            Effect.andThen(onGenerator),
-            Effect.as(reply(request) as S["Type"]),
-          );
+      const run = <S extends Schema.Top>({
+        beforeDispatch = Effect.void,
+        ...request
+      }: TextGenerationOperations.Request<S, "generateFeature">) =>
+        beforeDispatch.pipe(
+          Effect.andThen(Ref.update(generatorRuns, (runs) => [...runs, request])),
+          Effect.andThen(onGenerator),
+          Effect.as(reply(request) as S["Type"]),
+        );
       const harness = Layer.effect(
         GenerationIsolationHarness,
         Effect.gen(function* () {
@@ -206,10 +207,10 @@ export const layer = ({
             layerSource(source),
             Layer.mock(EffectOutbox.EffectOutboxV2)({ isClaimCurrent: () => Effect.succeed(true) }),
             Layer.mock(TextGenerators.TextGenerators)({
-              featureRunner: (id, { admit, beforeSend }) =>
+              featureRunner: (id) =>
                 Effect.succeed(
                   id === GENERATOR_ID
-                    ? run(admit.pipe(Effect.andThen(beforeSend ?? Effect.void)))
+                    ? Object.assign(run, { checkConfig: Effect.void })
                     : undefined,
                 ),
             }),

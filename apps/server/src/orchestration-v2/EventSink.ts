@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   ThreadPolicyRefusal,
   ThreadPolicyOperationError,
+  EventId,
   type ThreadPolicyApproval,
   type ThreadPolicyApprovalRespondRequest,
   type ThreadPolicyScope,
@@ -11,6 +12,7 @@ import {
   CommandId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -735,9 +737,17 @@ const layerBase: Layer.Layer<
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (
         storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
-        importedHistory = false,
+        {
+          importedHistory = false,
+          read,
+        }: {
+          readonly importedHistory?: boolean | undefined;
+          /** Threads this transaction has read and not changed since. */
+          readonly read?: ReadonlyArray<OrchestrationV2AppThread> | undefined;
+        } = {},
       ) {
-        if (!importedHistory) yield* withSql(RemovalGuards.refuseRemovedTargets(storedEvents));
+        if (!importedHistory)
+          yield* withSql(RemovalGuards.refuseRemovedTargets(storedEvents, read));
         const enqueueFinalization =
           featureHooks?.prepareFinalization === undefined
             ? undefined
@@ -989,6 +999,7 @@ const layerBase: Layer.Layer<
       input: PinnedThreadPolicies & { readonly events: ReadonlyArray<OrchestrationV2DomainEvent> },
       applied = false,
     ) {
+      const read: Array<OrchestrationV2AppThread> = [];
       for (const { threadId, pin } of input.threadPolicyPins ?? []) {
         if (!pin.isCurrent())
           return yield* new ThreadPolicyRefusal({ threadId, reason: "unavailable" });
@@ -1005,6 +1016,7 @@ const layerBase: Layer.Layer<
         );
         if (applied && rebind === undefined) continue;
         const thread = yield* projectionStore.findThread(threadId);
+        if (thread !== null) read.push(thread);
         const current = thread === null ? undefined : threadPolicyOf(thread);
         const expectedRevision =
           !applied && rebind?.type === "thread.policy-summary-bound"
@@ -1028,6 +1040,7 @@ const layerBase: Layer.Layer<
       // Reads can yield while another activation closes. Recheck every generation
       // after the last read, without another asynchronous boundary in this fence.
       yield* checkThreadPolicyGenerations(input);
+      return read;
     });
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
@@ -1142,7 +1155,7 @@ const layerBase: Layer.Layer<
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
           });
-          const outcomes = yield* applyStoredEvents(committed, input.importedHistory);
+          const outcomes = yield* applyStoredEvents(committed, input);
           yield* effectOutbox.enqueue(input.effects);
           yield* checkThreadPolicyPins(input, true);
           return { committed, outcomes };
@@ -1889,7 +1902,7 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
-          yield* checkThreadPolicyPins(input);
+          const read = yield* checkThreadPolicyPins(input);
           const domainPlan = input.domainPlan;
           const commitNow = yield* DateTime.now;
           const resolvedAt = DateTime.formatIso(commitNow);
@@ -2449,7 +2462,7 @@ const layerBase: Layer.Layer<
             stopCapture === undefined
               ? [...input.events]
               : [...input.events, ...(yield* delegatedStopMarkers(input, stopCapture.stopSources))];
-          if (proposal !== undefined)
+          if (proposal !== undefined) {
             events.push(
               PolicyApproval.notice(
                 ThreadPolicyApprovalStore.toPublicApproval(proposal.record),
@@ -2457,6 +2470,25 @@ const layerBase: Layer.Layer<
                 commitNow,
               ),
             );
+            // Starting a run unsettles its thread, but a proposal starts none. Left settled, the
+            // thread would wait for its answer in the collapsed part of the list.
+            const thread = yield* projectionStore.getThread(input.threadId);
+            if (thread.settledOverride === "settled")
+              events.push({
+                type: "thread.unsettled",
+                id: EventId.make(`${input.commandId}:unsettle`),
+                threadId: thread.id,
+                providerInstanceId: thread.providerInstanceId,
+                occurredAt: commitNow,
+                payload: {
+                  ...thread,
+                  settledOverride: null,
+                  settledAt: null,
+                  unsettledAt: commitNow,
+                  updatedAt: commitNow,
+                },
+              });
+          }
           if (resolvingApproval !== undefined && resolution !== undefined)
             events.push(
               PolicyApproval.notice(
@@ -2480,7 +2512,8 @@ const layerBase: Layer.Layer<
               input.effects.length > 0
             )
               return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
-            yield* commandReceipts.assertPolicyScope(input.approvalExpiryScope);
+            // The thread may have become a project since it asked; its approval still runs out.
+            yield* commandReceipts.assertPolicyThread(input.approvalExpiryScope.threadId);
             for (const expired of yield* approvals.expire(input.approvalExpiryScope, resolvedAt))
               events.push(PolicyApproval.notice(expired, input.commandId, commitNow));
           }
@@ -2533,7 +2566,7 @@ const layerBase: Layer.Layer<
               new Error(`Command ${input.commandId} produced no orchestration events.`),
             );
           }
-          const outcomes = yield* applyStoredEvents(storedEvents);
+          const outcomes = yield* applyStoredEvents(storedEvents, { read });
           // Cancellation follows capture so Stop's own terminal updates cannot schedule a wake.
           if (
             continuations !== undefined &&

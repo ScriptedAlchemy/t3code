@@ -57,45 +57,48 @@ export const persistChatAttachments = Effect.fn("PersistChatAttachments.persistA
           });
         }
         const key = chatAttachmentStableKey(input.messageId, index, bytes);
-        // An image taken out of a queued message and added back must not reuse the leaving file's id.
-        const rawId = yield* firstUsableFileId((attempt) =>
-          createDeterministicAttachmentId(
-            input.threadId,
-            attempt === 0 ? key : `${key}:${attempt}`,
-          ),
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new PersistChatAttachmentsError({
-                message: `Could not store attachment ${attachment.name}.`,
-                cause,
-              }),
-          ),
-        );
-        if (rawId === null) {
-          return yield* new PersistChatAttachmentsError({
-            message: "Could not allocate an attachment identifier.",
+        const failed = (cause: unknown) =>
+          new PersistChatAttachmentsError({
+            message: `Could not persist attachment ${attachment.name}.`,
+            cause,
           });
-        }
-        const persisted = {
-          type: "image" as const,
-          id: ChatAttachmentId.make(rawId),
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          sizeBytes: attachment.sizeBytes,
+        const storedAs = (id: string) => {
+          const persisted = {
+            type: "image" as const,
+            id: ChatAttachmentId.make(id),
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+          };
+          return {
+            persisted,
+            file: path.join(config.attachmentsDir, attachmentRelativePath(persisted)!),
+          };
         };
-        yield* fileSystem
-          .writeFile(path.join(config.attachmentsDir, attachmentRelativePath(persisted)!), bytes)
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new PersistChatAttachmentsError({
-                  message: `Could not persist attachment ${attachment.name}.`,
-                  cause,
-                }),
+        // An image taken out of a queued message and added back must not reuse the leaving file's
+        // id. A cleanup can claim an id while its file is written, so look again after each write.
+        for (let written: string | null = null; ;) {
+          const { id, claimed } = yield* firstUsableFileId((attempt) =>
+            createDeterministicAttachmentId(
+              input.threadId,
+              attempt === 0 ? key : `${key}:${attempt}`,
             ),
-          );
-        return persisted;
+          ).pipe(Effect.mapError(failed));
+          if (id === null) {
+            return yield* new PersistChatAttachmentsError({
+              message: "Could not allocate an attachment identifier.",
+            });
+          }
+          // Nothing live can use a claimed file, so what a write put back there goes again.
+          for (const gone of claimed)
+            yield* fileSystem
+              .remove(storedAs(gone).file, { force: true })
+              .pipe(Effect.mapError(failed));
+          const { persisted, file } = storedAs(id);
+          if (id === written) return persisted;
+          yield* fileSystem.writeFile(file, bytes).pipe(Effect.mapError(failed));
+          written = id;
+        }
       }),
       { concurrency: 2 },
     );

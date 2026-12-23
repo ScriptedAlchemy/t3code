@@ -7,7 +7,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 
 import type { PendingOrchestrationEffectV2 } from "../orchestration-v2/EffectOutbox.ts";
-import { startOfToday } from "../textGeneration/startOfToday.ts";
+import { mayHaveBeenSent, startOfToday } from "../textGeneration/dailyCallCount.ts";
 
 /** Commit this with `project.deleted`, so a crash cannot separate the deletion from its cleanup. */
 export function purgePluginDataEffect(projectId: ProjectId): PendingOrchestrationEffectV2 {
@@ -34,6 +34,12 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
 ) {
   const sql = yield* SqlClient.SqlClient;
   const today = yield* startOfToday;
+  // Offline repair can open a database before the federation migrations run, or with some tables missing.
+  const present = new Set(
+    (yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'`).map(
+      ({ name }) => name,
+    ),
+  );
   const projects = sql`SELECT project_id FROM projection_projects WHERE deleted_at IS NOT NULL
     AND ${projectId === undefined ? sql`1 = 1` : sql`project_id = ${projectId}`}`;
   // A thread can move, and its rows keep the project they were written under. The project it is in
@@ -50,10 +56,17 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
   const ofScope = (table: string) =>
     owned(sql`${sql(`${table}.thread_id`)}`, sql`${sql(`${table}.project_id`)}`);
   // Matched by delivery, so each delete looks up its own rows instead of reading every delivery.
-  const delivered = (table: string) =>
-    sql`EXISTS (SELECT 1 FROM ${sql(table)}
-      WHERE ${sql(`${table}.delivery_id`)} = plugin_context_sources.delivery_id
-        AND ${ofScope(table)})`;
+  // A source that neither table can place stays.
+  const delivered = () => {
+    const places = ["plugin_context_history", "plugin_context_deliveries"]
+      .filter((table) => present.has(table))
+      .map(
+        (table) => sql`EXISTS (SELECT 1 FROM ${sql(table)}
+          WHERE ${sql(`${table}.delivery_id`)} = plugin_context_sources.delivery_id
+            AND ${ofScope(table)})`,
+      );
+    return places.length === 0 ? sql`0` : sql.or(places);
+  };
   const receipt = sql`CASE WHEN json_valid(receipt_json) THEN receipt_json END`;
   const tables: ReadonlyArray<{
     readonly name: string;
@@ -70,8 +83,7 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
     {
       // Only the history still names the thread once its deliveries are purged.
       name: "plugin_context_sources",
-      owner: () => sql`(${delivered("plugin_context_history")}
-        OR ${delivered("plugin_context_deliveries")})`,
+      owner: delivered,
     },
     { name: "plugin_context_history", owner: ofScope },
     { name: "plugin_context_deliveries", owner: ofScope },
@@ -115,12 +127,6 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
         AND ${ofThread(table)}`,
     },
   ];
-  // Offline repair can open a database before the federation migrations run.
-  const present = new Set(
-    (yield* sql<{ name: string }>`SELECT name FROM sqlite_schema WHERE type = 'table'`).map(
-      ({ name }) => name,
-    ),
-  );
   let purged = 0;
   for (const { name, owner, unreadable = sql`0`, beforeDelete } of tables) {
     if (!present.has(name)) continue;
@@ -164,15 +170,20 @@ export const purgeDeletedProjects = Effect.fn("ProjectPluginData.purgeDeletedPro
   return purged + cleared.length;
 });
 
-/** Deleting a project must not reset a plugin's daily limit, so each call leaves a blank row. */
+/**
+ * Deleting a project must not reset a plugin's daily limit, so each call that may have been sent
+ * leaves a row with only what the limit reads. Its times stay exact: rounding could move it to
+ * another day when the clock or time zone changes.
+ */
 const keepCallCount = (sql: SqlClient.SqlClient, calls: Statement.Fragment, today: string) =>
   sql`
     INSERT INTO t3_feature_provider_dispatches (dispatch_id, task_id, command_id, attempt_count,
       plugin_id, domain_id, environment_id, project_id, thread_id, instance_id, model,
-      route_revision, started_at, outcome)
+      route_revision, started_at, finished_at, outcome)
     SELECT 'deleted-project:' || lower(hex(randomblob(16))), '', '', 0,
-      plugin_id, '', '', '', '', '', '', '', ${today}, 'returned'
-    FROM t3_feature_provider_dispatches WHERE ${calls} AND started_at >= ${today}
+      plugin_id, '', '', '', '', '', '', '', started_at, finished_at, outcome
+    FROM t3_feature_provider_dispatches
+    WHERE ${calls} AND started_at >= ${today} AND ${mayHaveBeenSent(sql)}
   `;
 
 /** An approval can hold the only link to its uploads, so their removal is queued before it goes. */

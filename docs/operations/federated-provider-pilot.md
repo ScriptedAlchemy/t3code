@@ -62,6 +62,54 @@ For your own build, publish one [`ProviderPluginRelease`](../../packages/plugin-
 3. Enable CORS for the browser manifest and scripts. The [fixture server](../../examples/provider-fixture/scripts/artifacts.ts) sends `Access-Control-Allow-Origin: *` for its public files. Serve JSON as `application/json` and JavaScript as `text/javascript`.
 4. Serve `provider.json` directly, without a redirect. Use public HTTPS URLs for the descriptor and artifacts. HTTP works on loopback for development. Omit credentials, secrets, fragments, and wildcard hosts. Give operators the URL of `provider.json` for `t3 plugins add`.
 
+## Publish a registry
+
+A registry is one JSON file that lists plugins. T3 Code reads it when someone opens the plugin list and installs a verified copy, so you cannot change code that people already installed. Serve the registry and its files over HTTPS without redirects. Plain HTTP works only on loopback.
+
+These commands publish the [fixture](../../examples/provider-fixture) from the repository root and serve it on this machine.
+
+```sh
+vp run --filter @t3tools/provider-fixture build:federation
+mkdir -p /tmp/registry/fixture
+t3 plugins pack examples/provider-fixture/dist/federation /tmp/registry/fixture/v1 | sed -n 's/^SHA-256 //p' > /tmp/registry/sha256
+cat > /tmp/registry/registry.json <<JSON
+{
+  "format": 1,
+  "name": "My plugins",
+  "plugins": [
+    {
+      "pluginId": "t3/reference-provider",
+      "kind": "provider",
+      "title": "Reference Provider",
+      "description": "Example provider.",
+      "publisher": "Me",
+      "releaseId": "fixture-v1",
+      "hostApiVersion": "1",
+      "effectVersion": "4.2.0",
+      "platforms": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"],
+      "url": "fixture/v1/lock.json",
+      "sha256": "$(cat /tmp/registry/sha256)"
+    }
+  ]
+}
+JSON
+python3 -m http.server 3103 --bind 127.0.0.1 --directory /tmp/registry
+```
+
+In another terminal, add the registry and install the plugin. Restart T3 Code to load it.
+
+```sh
+t3 plugins registry add http://127.0.0.1:3103/registry.json
+t3 plugins get t3/reference-provider
+```
+
+- `url` names the release's lock, relative to the registry. `sha256` is the SHA-256 of that file. The lock pins every other file, which must stay beside it.
+- To add a feature, set `kind` to `feature`. If its package has a `federation-artifacts.json`, use that file as the `url`.
+- Give each release a new `releaseId` and a new directory. If the digest of a published `releaseId` changes, T3 Code warns people who installed it instead of offering an update.
+- `hostApiVersion` and `effectVersion` must match the host. T3 Code lists a plugin it cannot run, with the reason.
+
+A fork sets its own official registry with `T3CODE_PLUGIN_REGISTRY_URL` at build time.
+
 ## Update, disable, or roll back
 
 T3 saves the resolved descriptor at registration. At startup, the server and browser use that saved descriptor to fetch the remote manifests, entries, and chunks. T3 does not copy those files into the local store. Remote URLs have no distribution lock, so the CLI rejects `--lock-sha256` for them.
@@ -157,7 +205,7 @@ import { defineFeatureOperation } from "t3_api/feature";
 import { read } from "tools/read";
 ```
 
-T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL.
+T3 supplies `t3_api` in memory on Node and in the browser. Import `t3_api/<name>` for any name that [`appModules`](../../packages/plugin-api/src/federation.ts) marks `host` for the target. Names marked `published` exist only for builds, tests and types, so an installed plugin can't load them. A provider can import `t3_api/provider-host`. A feature can import `t3_api/feature-server` on Node and `t3_api/feature-client` in the browser. Keep Effect and React in `shared`. TypeScript still needs declarations at build time. The in-memory entry has no type download URL, but a running T3 Code [serves the types](./feature-types.md).
 
 Build `example_tools` with an expose named `./read`. Put its manifest, entry and chunks in `tools/` beside the importing manifest and include them in the same target's inventory. Each `./` path resolves from the manifest that declares it. Give every container a unique name. Local installs reject cycles, external child URLs, missing exports and files outside the verified tree.
 
@@ -467,7 +515,7 @@ Open a saved thread and choose **Insert thread context**. The project and thread
 
 To verify a native companion locally, run `t3 plugins feature stage <directory> --manifest-sha256 <digest>`. Supply a trusted digest of `federation-artifacts.json`. T3 selects the execution host’s platform, architecture, libc and Node-API version and verifies the selected inventory and its files. Staging leaves the current feature selection and rollback history unchanged. To add or update the verified companion, run `t3 plugins feature enable <directory> --manifest-sha256 <digest>` with the same digest. Other installed features stay selected. The host refuses unsupported capabilities before loading any code from the release.
 
-To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host, and disable or uninstall the ones it has installed.
+To offer approved companions in **Settings → Tools → Feature companions**, set `T3CODE_FEATURE_COMPANION_CATALOG` in the execution host's launch environment to a JSON array. Supply an HTTPS artifact directory or manifest URL and its trusted manifest digest for each release. Connected clients can enable the releases listed by their selected host, and disable or uninstall the ones it has installed. The plugin list shows them as a read-only registry.
 
 ```json
 [
@@ -485,7 +533,7 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 - `t3 plugins feature install <directory> --lock-sha256 <digest>` replaces the entire feature selection.
 - `t3 plugins feature status` shows the saved selection and whether a previous one exists.
 - `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
-- `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Removing the last feature also clears the rollback selection.
+- `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Whenever a plugin leaves the selection, T3 first removes what the user allowed it: model use and Codex tools allowed for a project. A reinstall starts without them. Updating from the same registry and publisher, or disabling, keeps them. Files from another source count as a new plugin. Removing the last feature also clears the rollback selection.
 - `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
@@ -568,6 +616,19 @@ node apps/server/scripts/check-policy-composition.ts
 It covers approvals, a missing plugin and its return, in both plugin orders. It also kills four hosts with `SIGKILL` and reopens their database. Three kills follow a SQLite commit and come before the worker or caller gets a result. The fourth lands while a worker holds leases on decisions it has not committed. The next host must wait for those leases to expire, reclaim each once and refuse the dead worker's claims.
 
 A killed process is not a power loss. Provider workers stay off and the check ends runs itself, so it proves nothing about live delivery. The check sets the host clock to reach a lease's expiry, so it does not measure real waiting.
+
+### Wait for every project's worker
+
+A worker sees only its own project. When one has to hear from the others first, for example before it takes something they share, wait for `projectsStarted` in its `run`:
+
+```ts
+const { projectsStarted } = yield * FeatureProjectWorker;
+if (projectsStarted) yield * projectsStarted;
+```
+
+It succeeds once this plugin's workers have begun for every project T3 had at start-up. Archived projects count for a worker that declares `includeArchived`. Projects T3 will not start are not waited for, and projects added later do not reopen the wait. "Begun" means the worker's `run` is under way, not that it has finished reading its data. A worker that began and then failed counts as begun. Let each worker report its own readiness after that.
+
+It fails with `unavailable` when a worker could not begin after all its attempts, or when start-up failed or ended. Then not everyone is there, and T3 does not say who is missing. An older host has no such member, so keep a fallback.
 
 ### Project worker evidence
 

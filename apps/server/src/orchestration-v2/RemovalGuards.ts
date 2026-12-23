@@ -1,4 +1,5 @@
 import {
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   ProjectId,
@@ -136,9 +137,13 @@ export const refuseRemovedFiles = Effect.fn("RemovalGuards.refuseRemovedFiles")(
 /**
  * Every stored thread event passes here, in its own transaction and before it is projected.
  * Commands check earlier too, but a deletion can commit between that check and this write.
+ *
+ * `read` holds threads this transaction has already read. An event that leaves one of them live in
+ * its project enters nothing and brings nothing back, so it needs no lookup.
  */
 export const refuseRemovedTargets = Effect.fnUntraced(function* (
   storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+  read: ReadonlyArray<Pick<OrchestrationV2AppThread, "id" | "projectId" | "deletedAt">> = [],
 ) {
   const sql = yield* SqlClient.SqlClient;
   for (const { event } of storedEvents) {
@@ -146,28 +151,36 @@ export const refuseRemovedTargets = Effect.fnUntraced(function* (
     if (!("projectId" in event.payload) || !("deletedAt" in event.payload)) continue;
     const thread = event.payload;
     if (thread.deletedAt !== null) continue;
+    const created = event.type === "thread.created";
+    const stays = read.some(
+      ({ id, projectId, deletedAt }) =>
+        id === thread.id && projectId === thread.projectId && deletedAt === null,
+    );
+    if (stays && !created) continue;
+    const forkedFrom = created && thread.forkedFrom?.type === "run" ? thread.forkedFrom : null;
+    const [state] = yield* sql<{
+      project: number;
+      stays: number | null;
+      thread: number | null;
+      source: number | null;
+    }>`
+      SELECT
+        EXISTS (SELECT 1 FROM projection_projects
+          WHERE project_id = ${thread.projectId} AND deleted_at IS NOT NULL) AS project,
+        (SELECT deleted_at IS NULL AND project_id = ${thread.projectId}
+          FROM orchestration_v2_projection_threads WHERE thread_id = ${thread.id}) AS stays,
+        (SELECT deleted_at IS NOT NULL
+          FROM orchestration_v2_projection_threads WHERE thread_id = ${thread.id}) AS thread,
+        (SELECT deleted_at IS NOT NULL
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${forkedFrom?.threadId ?? null}) AS source`;
     // A thread that is already live in a deleted project can still be changed.
-    const entersDeleted = yield* sql`
-      SELECT 1 FROM projection_projects
-      WHERE project_id = ${thread.projectId} AND deleted_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads AS current
-          WHERE current.thread_id = ${thread.id} AND current.deleted_at IS NULL
-            AND current.project_id = ${thread.projectId})`;
-    if (entersDeleted.length > 0)
+    if (state!.project === 1 && state!.stays !== 1)
       return yield* new RemovedTargetError({ threadId: thread.id, target: "project" });
-    if (event.type !== "thread.created") {
-      // Built from a read before the deletion, it would bring the thread back without its content.
-      const deleted = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${thread.id} AND deleted_at IS NOT NULL`;
-      if (deleted.length > 0)
-        return yield* new RemovedTargetError({ threadId: thread.id, target: "thread" });
-      continue;
-    }
-    if (thread.forkedFrom?.type !== "run") continue;
-    const source = yield* sql`
-      SELECT 1 FROM orchestration_v2_projection_threads
-      WHERE thread_id = ${thread.forkedFrom.threadId} AND deleted_at IS NOT NULL`;
-    if (source.length > 0)
+    // Built from a read before the deletion, it would bring the thread back without its content.
+    if (state!.thread === 1 && !created)
+      return yield* new RemovedTargetError({ threadId: thread.id, target: "thread" });
+    if (state!.source === 1)
       return yield* new RemovedTargetError({ threadId: thread.id, target: "fork-source" });
   }
 });
@@ -286,23 +299,25 @@ export const claimUnusedFiles = Effect.fn("RemovalGuards.claimUnusedFiles")(func
 });
 
 /**
- * The first id in `candidates` that is not claimed or queued for removal. An upload repeated while
- * nothing else changed gets the same id, and one that was removed since gets a new one.
+ * The first candidate id that is not claimed or queued for removal, and the claimed ones before it.
+ * An upload repeated while nothing else changed gets the same id, and one that was removed since
+ * gets a new one.
  */
 export const firstUsableFileId = Effect.fn("RemovalGuards.firstUsableFileId")(function* (
   candidate: (attempt: number) => string | null,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const claimed: Array<string> = [];
   for (let attempt = 0; ; attempt += 1) {
     const id = candidate(attempt);
-    if (id === null) return null;
-    const leaving = yield* sql`
-      SELECT 1 FROM orchestration_v2_attachment_removals WHERE attachment_id = ${id}
-      UNION ALL
-      SELECT 1 FROM orchestration_v2_effect_outbox
-      WHERE effect_type = 'attachment.cleanup' AND status IN ('pending', 'running')
-        AND instr(payload_json, ${id}) > 0
-      LIMIT 1`;
-    if (leaving.length === 0) return id;
+    if (id === null) return { id, claimed };
+    const [state] = yield* sql<{ claimed: number; queued: number }>`SELECT
+      EXISTS (SELECT 1 FROM orchestration_v2_attachment_removals
+        WHERE attachment_id = ${id}) AS claimed,
+      EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox
+        WHERE effect_type = 'attachment.cleanup' AND status IN ('pending', 'running')
+          AND instr(payload_json, ${id}) > 0) AS queued`;
+    if (state!.claimed === 1) claimed.push(id);
+    else if (state!.queued === 0) return { id, claimed };
   }
 });

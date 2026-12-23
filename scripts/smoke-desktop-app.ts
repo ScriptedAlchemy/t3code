@@ -53,12 +53,15 @@ const THREAD_MESSAGE = "The release opens and shows this thread.";
 const STEP_TIMEOUT_MS = 60_000;
 
 const { values } = NodeUtil.parseArgs({
+  allowNegative: true,
   options: {
     executable: { type: "string" },
     // An unpackaged app directory for a plain Electron executable, as PR CI runs it.
     app: { type: "string" },
     "server-entry": { type: "string" },
     "artifacts-dir": { type: "string" },
+    // CI runners are disposable, so they test the real keychain.
+    isolated: { type: "boolean", default: !process.env.CI },
     "federated-grok": { type: "boolean", default: false },
     "grok-server-unavailable": { type: "boolean", default: false },
     "index-companion-sha256": { type: "string" },
@@ -77,7 +80,8 @@ const { values } = NodeUtil.parseArgs({
 const executable = values.executable;
 if (!executable)
   throw new Error(
-    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]",
+    "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--server-entry <packaged bin.mjs>] [--artifacts-dir <dir>] [--isolated | --no-isolated] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch] | --installed-provider-fixture | --remote-provider-fixture] [--index-companion-sha256 <pin>] [--composer-plugins] [--feature-plugins [--feature-transaction-smoke | --feature-scoring-smoke | --feature-server-unavailable | --feature-release-mismatch]]\n\n" +
+      "--isolated gives the app a mock keychain and a temporary home. It is the default unless CI is set, because a launch on your own Mac otherwise uses your keychain: macOS can ask for access, and the app stays blank until you answer. --no-isolated tests the real keychain. The installed and remote provider fixtures are always isolated.",
   );
 const installedFixture = values["installed-provider-fixture"];
 const indexPin = values["index-companion-sha256"];
@@ -175,29 +179,33 @@ const seededAccounts = {
 const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
   new Promise<string>((resolve, reject) => {
     let output = "";
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.stderr?.off("data", onData);
+      child.off("exit", onExit);
+      child.off("error", onError);
+    };
     const onData = (chunk: Buffer) => {
-      process.stderr.write(chunk);
       output += chunk.toString();
       const match = /DevTools listening on (ws:\/\/\S+)/.exec(output);
       if (match?.[1]) {
-        clearTimeout(timer);
-        child.off("exit", onExit);
+        cleanup();
         resolve(match[1]);
       }
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      clearTimeout(timer);
+      cleanup();
       reject(new Error(`The app exited (code ${code}, signal ${signal}) before DevTools opened.`));
     };
-    const onError = (error: Error) => {
-      clearTimeout(timer);
-      child.off("exit", onExit);
-      reject(error);
+    const onError = (cause: Error) => {
+      cleanup();
+      reject(cause);
     };
     const timer = setTimeout(() => {
-      child.off("exit", onExit);
+      cleanup();
       reject(new Error(`DevTools did not open within ${STEP_TIMEOUT_MS}ms.`));
     }, STEP_TIMEOUT_MS);
+    child.stderr?.pipe(process.stderr, { end: false });
     child.stderr?.on("data", onData);
     child.once("exit", onExit);
     child.once("error", onError);
@@ -210,9 +218,10 @@ let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefi
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
 const rendererErrors: string[] = [];
 const scoringScope = checksScoring ? await Effect.runPromise(Scope.make()) : undefined;
-const isolatedHome = stockFixture
-  ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
-  : { args: [], env: {} };
+const isolatedHome =
+  values.isolated || stockFixture
+    ? { args: ["--use-mock-keychain"], env: { HOME: home, CFFIXED_USER_HOME: home } }
+    : { args: [], env: {} };
 try {
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
   const scoringModel = scoringScope
@@ -290,13 +299,12 @@ try {
     }
     step = "registering the fixture with the packaged CLI";
     const executableDir = NodePath.dirname(NodePath.resolve(executable));
+    const resourcesDir = NodePath.join(
+      executableDir,
+      NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
+    );
     const serverEntry =
-      values["server-entry"] ??
-      NodePath.join(
-        executableDir,
-        NodePath.basename(executableDir) === "MacOS" ? "../Resources" : "resources",
-        "app.asar/apps/server/dist/bin.mjs",
-      );
+      values["server-entry"] ?? NodePath.join(resourcesDir, "app.asar/apps/server/dist/bin.mjs");
     const install = (command: string[]) =>
       NodeUtil.promisify(NodeChildProcess.execFile)(
         NodePath.resolve(executable),
@@ -318,7 +326,7 @@ try {
     await install(args);
     if (indexPin) {
       step = "installing the packaged index companion";
-      const source = NodePath.join(executableDir, "resources", "feature-companion");
+      const source = NodePath.join(resourcesDir, "feature-companion");
       const enable = (pin: string) =>
         install(["feature", "enable", source, "--manifest-sha256", pin]);
       await NodeAssert.rejects(

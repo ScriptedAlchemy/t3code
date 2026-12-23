@@ -1,6 +1,7 @@
 import * as WorktreeBranches from "./WorktreeBranches.ts";
 import { persistChatAttachments } from "../assets/PersistChatAttachments.ts";
 import {
+  makeDynamicToolItem,
   makeMessage,
   makeThread,
   messageUpdatedEvent,
@@ -39,6 +40,7 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
+  BUILTIN_CHAT_POLICY_BINDING,
   ChatAttachmentId,
   CheckpointId,
   CheckpointRef,
@@ -1013,16 +1015,103 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
-  it.effect("a file whose removal has begun cannot be used again", () =>
-    Effect.gen(function* () {
-      const gone = yield* seedThread("claimed-gone");
-      const live = yield* seedThread("claimed-live");
-      const file = yield* storeFile(gone.threadId);
-      yield* sendFile(gone.threadId, file.attachment);
-      yield* deleteThread(gone.threadId);
-      assert.isFalse(yield* file.exists);
-      assert.equal((yield* Effect.exit(sendFile(live.threadId, file.attachment)))._tag, "Failure");
-    }),
+  it.effect.each(["message", "message in the timeline"] as const)(
+    "a file whose removal has begun cannot be used again by a %s",
+    (use) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const name = `claimed-${use.replaceAll(" ", "-")}`;
+        const gone = yield* seedThread(`${name}-gone`);
+        const live = yield* seedThread(`${name}-live`);
+        const file = yield* storeFile(gone.threadId);
+        yield* sendFile(gone.threadId, file.attachment);
+        yield* deleteThread(gone.threadId);
+        assert.isFalse(yield* file.exists);
+        const now = yield* DateTime.now;
+        const {
+          toolName: _tool,
+          input: _input,
+          ...item
+        } = makeDynamicToolItem(live.threadId, TurnItemId.make(`item:${name}`), now);
+        const used = yield* Effect.exit(
+          use === "message"
+            ? sendFile(live.threadId, file.attachment)
+            : sink.write({
+                events: [
+                  {
+                    id: EventId.make(`event:${name}`),
+                    type: "turn-item.updated",
+                    threadId: live.threadId,
+                    occurredAt: now,
+                    payload: {
+                      ...item,
+                      type: "user_message",
+                      createdBy: "user",
+                      creationSource: "web",
+                      inputIntent: "turn_start",
+                      messageId: MessageId.make(`message:${name}`),
+                      text: "Look at this again",
+                      attachments: [file.attachment],
+                    },
+                  },
+                ],
+              }),
+        );
+        assert.equal(used._tag, "Failure");
+      }),
+  );
+
+  it.effect.each(["while the image is written", "before a crash was cleaned up"] as const)(
+    "an upload leaves no file behind when its id is claimed %s",
+    (moment) =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const name = `stray-${moment.split(" ")[0]}`;
+        const { threadId } = yield* seedThread(name);
+        const upload = persistChatAttachments({
+          threadId,
+          messageId: MessageId.make(`message:${name}`),
+          attachments: [
+            {
+              type: "image",
+              name: "map.png",
+              mimeType: "image/png",
+              sizeBytes: 3,
+              dataUrl: "data:image/png;base64,AQID",
+            },
+          ],
+        });
+        const claim = (file: string) => projections.claimUnusedFiles([path.parse(file).name]);
+        let claimed: string | undefined;
+        if (moment === "before a crash was cleaned up") {
+          // The claim was stored and the file written back, and then T3 stopped.
+          const [first] = yield* upload;
+          claimed = `${first!.id}.png`;
+          yield* claim(claimed);
+        }
+        const stored = yield* upload.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            writeFile: (file, bytes, options) =>
+              Effect.gen(function* () {
+                if (claimed === undefined) {
+                  claimed = path.basename(file);
+                  yield* claim(claimed).pipe(Effect.orDie);
+                }
+                yield* fileSystem.writeFile(file, bytes, options);
+              }),
+          }),
+        );
+        assert.notEqual(`${stored[0]!.id}.png`, claimed);
+        const files = yield* fileSystem.readDirectory(attachmentsDir);
+        assert.deepEqual(
+          files.filter((file) => file.includes(name)),
+          [`${stored[0]!.id}.png`],
+        );
+      }),
   );
 
   it.effect.each(["create", "move", "fork of a deleted thread"] as const)(
@@ -1072,6 +1161,55 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         );
         assert.equal(entered._tag, "Failure");
       }),
+  );
+
+  it.effect("a command that already read its thread cannot move it into a deleted project", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projects = yield* ProjectService.ProjectService;
+      const gone = yield* seedThread("pinned-gone");
+      const live = yield* seedThread("pinned-live");
+      yield* projects.delete({
+        commandId: CommandId.make("delete:pinned"),
+        projectId: gone.projectId,
+        force: true,
+      });
+      const now = yield* DateTime.now;
+      const write = (name: string, projectId: ProjectId) =>
+        sink.commitCommand({
+          commandId: CommandId.make(`pinned:${name}`),
+          threadId: live.threadId,
+          commandType: "thread.metadata.update",
+          acceptedAt: now,
+          // The pin check reads the thread inside the commit.
+          threadPolicyPins: [
+            {
+              threadId: live.threadId,
+              pin: {
+                binding: BUILTIN_CHAT_POLICY_BINDING,
+                releaseId: "host",
+                generation: "host",
+                supportsRelatedWork: false,
+                supportsRelatedWorkInterrupts: false,
+                supportsInitialRelatedWork: false,
+                isCurrent: () => true,
+              },
+            },
+          ],
+          events: [
+            {
+              id: EventId.make(`pinned:${name}`),
+              type: "thread.metadata-updated",
+              threadId: live.threadId,
+              occurredAt: now,
+              payload: { ...live.thread, projectId, title: name },
+            },
+          ],
+          effects: [],
+        });
+      yield* write("stays", live.projectId);
+      assert.equal((yield* Effect.exit(write("moves", gone.projectId)))._tag, "Failure");
+    }),
   );
 
   it.effect("a project cannot be deleted under a live thread that arrived after the listing", () =>

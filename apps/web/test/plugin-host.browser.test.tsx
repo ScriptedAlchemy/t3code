@@ -30,6 +30,8 @@ import { use } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+// The app ships Inter for platforms without a system UI font; without it Linux measures DejaVu Sans.
+import "@fontsource-variable/inter";
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
@@ -637,11 +639,20 @@ it.for(["typing", "unfocusable"] as const)(
   },
 );
 
-it("opens another project's file and request from a panel", async () => {
+it("opens its own and another project's file, and another's request, from a panel", async () => {
   const host = await openHost("thread");
   await using _app = host.app;
   await host.visits.click();
   const { actions } = host.reading("alpha:child");
+  // The conversation shows its own files itself. Another project's open over the panel.
+  await expect(
+    actions!.openSource!({ ...host.source(PROJECT_ID), line: 1, sha256: "b".repeat(64) }),
+  ).resolves.toEqual({ status: "completed" });
+  const ownFile = page.getByRole("dialog", { name: "Read-only · src/main.ts:1", exact: true });
+  await expect.element(ownFile).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(ownFile).not.toBeInTheDocument();
+  await expect.element(host.visits).toHaveFocus();
   await expect(actions!.openSource!(host.source("unlisted"))).resolves.toEqual(
     refused("scope-mismatch"),
   );
@@ -666,6 +677,7 @@ it("opens another project's file and request from a panel", async () => {
   const tab = host.screen.getByRole("button", { name: title, exact: true });
   await expect.element(tab).toBeVisible();
   // Neither name is cut off while the tab has room to grow.
+  await document.fonts.ready;
   for (const name of tab.element().querySelectorAll("bdi"))
     expect(name.scrollWidth).toBe(name.clientWidth);
   expect(host.router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${host.own.id}`);

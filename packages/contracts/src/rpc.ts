@@ -1,4 +1,16 @@
 import {
+  PluginCatalog,
+  PluginCatalogError,
+  PluginChangeInput,
+  PluginChangeResult,
+  PluginListInput,
+  PluginSettings,
+  PluginSettingsChangeInput,
+  PluginSettingsChangeResult,
+  PluginSettingsError,
+  PluginSettingsReadInput,
+} from "./pluginCatalog.ts";
+import {
   ConversationSummaryDescribeInput,
   ConversationSummaryError,
   ConversationSummaryExpandInput,
@@ -783,6 +795,10 @@ export const WS_METHODS = {
   serverUpdateSettings: "server.updateSettings",
   serverManageProviderPlugins: "server.manageProviderPlugins",
   serverManageFeatureCompanions: "server.manageFeatureCompanions",
+  serverListPlugins: "server.listPlugins",
+  serverChangePlugins: "server.changePlugins",
+  serverReadPluginSettings: "server.readPluginSettings",
+  serverChangePluginSettings: "server.changePluginSettings",
   serverManagePeekabooAccess: "server.managePeekabooAccess",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
@@ -1324,6 +1340,30 @@ const WsServerManageProviderPluginsRpc = Rpc.make(WS_METHODS.serverManageProvide
   payload: ProviderPluginManagementInput,
   success: ProviderPluginManagementResult,
   error: Schema.Union([ProviderPluginManagementError, EnvironmentAuthorizationError]),
+});
+
+const WsServerListPluginsRpc = Rpc.make(WS_METHODS.serverListPlugins, {
+  payload: PluginListInput,
+  success: PluginCatalog,
+  error: Schema.Union([PluginCatalogError, EnvironmentAuthorizationError]),
+});
+
+const WsServerChangePluginsRpc = Rpc.make(WS_METHODS.serverChangePlugins, {
+  payload: PluginChangeInput,
+  success: PluginChangeResult,
+  error: Schema.Union([PluginCatalogError, EnvironmentAuthorizationError]),
+});
+
+const WsServerReadPluginSettingsRpc = Rpc.make(WS_METHODS.serverReadPluginSettings, {
+  payload: PluginSettingsReadInput,
+  success: PluginSettings,
+  error: Schema.Union([PluginSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerChangePluginSettingsRpc = Rpc.make(WS_METHODS.serverChangePluginSettings, {
+  payload: PluginSettingsChangeInput,
+  success: PluginSettingsChangeResult,
+  error: Schema.Union([PluginSettingsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
@@ -3184,6 +3224,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateSettingsRpc,
   WsServerManageProviderPluginsRpc,
   WsServerManageFeatureCompanionsRpc,
+  WsServerListPluginsRpc,
+  WsServerChangePluginsRpc,
+  WsServerReadPluginSettingsRpc,
+  WsServerChangePluginSettingsRpc,
   WsServerManagePeekabooAccessRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
