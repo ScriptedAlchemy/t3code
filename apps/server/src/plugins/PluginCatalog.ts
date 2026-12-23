@@ -1,0 +1,582 @@
+import {
+  canonicalizeJson,
+  type FeatureInstallPointer,
+  type PluginCatalog as PluginCatalogResult,
+  type PluginCatalogEntry,
+  type PluginChangeInput,
+  type PluginChangeResult,
+  type PluginInstallSource,
+  type PluginKind,
+  type ProviderInstallPointer,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import {
+  ProviderInstallationError,
+  WEB_INSTALLED_PREFIX,
+  readFeaturePin,
+  readProviderPin,
+} from "@t3tools/plugin-api/installation";
+import { isCompanionRelease } from "@t3tools/plugin-api/registry";
+import {
+  contributedDriverKinds,
+  validateProviderReleaseCompatibility,
+  type ProviderPluginRelease,
+} from "@t3tools/plugin-api/release";
+import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
+import { uiContributionId } from "@t3tools/plugin-api/feature-release";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
+
+import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
+import * as PluginRegistries from "./PluginRegistries.ts";
+import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
+import { preparationMarker } from "./providerPreparationSelection.ts";
+
+type PluginChange = Exclude<
+  PluginChangeInput,
+  {
+    readonly action: "previewRegistry" | "addRegistry" | "removeRegistry" | "setRegistryEnabled";
+  }
+>;
+/** Stops what a running plugin still does before its selection changes. */
+export type BeforeChange = (
+  change: PluginChange,
+  apply: (
+    revoke?: Effect.Effect<void, ProviderInstallationError>,
+  ) => Effect.Effect<unknown, ProviderInstallationError>,
+) => Effect.Effect<unknown, ProviderInstallationError>;
+
+interface Installed {
+  readonly kind: PluginKind;
+  readonly pluginId: string;
+  readonly releaseId: string;
+  readonly title: string | undefined;
+  readonly description: string | undefined;
+  readonly enabled: boolean;
+  readonly unavailable: string | undefined;
+  /** Identifies the files on disk. A provider added by URL has none. */
+  readonly artifact: string | undefined;
+  readonly url: string | undefined;
+  readonly provider: ProviderPluginRelease | undefined;
+  /** The plugin API and Effect versions the release was built for. */
+  readonly builtFor: string;
+  readonly editors: ReadonlyArray<string>;
+}
+
+const fail = (problem: string) => new ProviderInstallationError({ problem });
+const unknownSelection = "unreadable" as const;
+
+const builtFor = (release: {
+  readonly hostApiVersion: string;
+  readonly effectVersion?: string | undefined;
+}) => `${release.hostApiVersion} ${release.effectVersion}`;
+
+const incompatible = (release: ProviderPluginRelease) => {
+  try {
+    validateProviderReleaseCompatibility(release, providerHostCompatibility);
+    return undefined;
+  } catch {
+    return "This plugin was built for a different version of T3 Code.";
+  }
+};
+
+export class PluginCatalog extends Context.Service<
+  PluginCatalog,
+  {
+    readonly list: (options?: {
+      readonly refresh?: boolean | undefined;
+      readonly settings?: Pick<ServerSettings, "providerInstances">;
+    }) => Effect.Effect<PluginCatalogResult, ProviderInstallationError>;
+    readonly change: (
+      input: PluginChangeInput,
+      options?: {
+        readonly settings?: Pick<ServerSettings, "providerInstances">;
+        readonly beforeChange?: BeforeChange;
+      },
+    ) => Effect.Effect<PluginChangeResult, ProviderInstallationError>;
+  }
+>()("t3/plugins/PluginCatalog") {}
+
+const make = Effect.fn("PluginCatalog.make")(function* (
+  stateDir: string,
+  /** The selections this process loaded, when something else read them first. */
+  running: {
+    readonly provider?: ProviderInstallPointer | "none" | "unreadable" | undefined;
+    readonly feature?: FeatureInstallPointer | "none" | "unreadable" | undefined;
+  },
+) {
+  const providers = yield* ProviderPluginInstaller.ProviderPluginInstaller;
+  const features = yield* FeaturePluginInstaller.FeaturePluginInstaller;
+  const registries = yield* PluginRegistries.PluginRegistries;
+  const environment = yield* HostProcess.Environment;
+  const lockFile = (yield* Path.Path).join(stateDir, "plugin-changes");
+  const changes = yield* Semaphore.make(1);
+  const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const overridden = {
+    provider: environment.T3CODE_PROVIDER_PLUGINS !== undefined,
+    feature: environment.T3CODE_FEATURE_PLUGINS !== undefined,
+  };
+
+  const savedSelections = Effect.all({
+    provider: readProviderPin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
+    feature: readFeaturePin(stateDir).pipe(Effect.orElseSucceed(() => unknownSelection)),
+  }).pipe(Effect.provide(files));
+  const saved = yield* savedSelections;
+  const loaded = {
+    provider: canonicalizeJson(running.provider ?? saved.provider),
+    feature: canonicalizeJson(running.feature ?? saved.feature),
+  };
+  let restartRequired = false;
+  const checkRestart = Effect.gen(function* () {
+    const now = yield* savedSelections;
+    // Sticky, because undoing a change does not undo what it stopped in the running server.
+    restartRequired ||=
+      (!overridden.provider && canonicalizeJson(now.provider) !== loaded.provider) ||
+      (!overridden.feature && canonicalizeJson(now.feature) !== loaded.feature);
+    return restartRequired;
+  });
+
+  const readInstalled = Effect.fn("PluginCatalog.readInstalled")(function* () {
+    const [provider, feature] = yield* Effect.all([providers.status(), features.status()]);
+    const reason = (
+      status: { readonly unavailable: ReadonlyArray<{ pluginId: string; reason: string }> },
+      id: string,
+    ) => status.unavailable.find(({ pluginId }) => pluginId === id)?.reason;
+    const plugins: ReadonlyArray<Installed> = [
+      ...(provider?.plugins ?? []).map(({ enabled, release }): Installed => {
+        const { entry } = release.artifacts.web;
+        const unavailable = reason(provider!, release.pluginId);
+        return {
+          kind: "provider",
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          title: release.title,
+          description: release.description,
+          // A damaged plugin is off for now but still selected.
+          enabled: enabled || unavailable !== undefined,
+          unavailable: unavailable ?? (enabled ? incompatible(release) : undefined),
+          artifact: entry.startsWith(WEB_INSTALLED_PREFIX)
+            ? entry.slice(WEB_INSTALLED_PREFIX.length).split("/", 1)[0]
+            : undefined,
+          url: provider!.remotes.find(({ pluginId }) => pluginId === release.pluginId)?.source,
+          provider: release,
+          builtFor: builtFor(release),
+          editors: [],
+        };
+      }),
+      ...(feature?.plugins ?? []).map(({ enabled, release, lockSha256 }): Installed => {
+        const unavailable = reason(feature!, release.pluginId);
+        return {
+          kind: "feature",
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          title: undefined,
+          description: undefined,
+          enabled: enabled || unavailable !== undefined,
+          unavailable,
+          artifact: lockSha256,
+          url: undefined,
+          provider: undefined,
+          builtFor: builtFor(release),
+          editors:
+            enabled && unavailable === undefined
+              ? (release.contributions ?? [])
+                  .filter(({ kind }) => kind === "composer.editor")
+                  .map(({ localId }) => uiContributionId(release.pluginId, localId))
+              : [],
+        };
+      }),
+    ];
+    return {
+      plugins,
+      selectedEditor: feature?.selectedEditor,
+      canRollback: {
+        provider: provider?.canRollback ?? false,
+        feature: feature?.canRollback ?? false,
+      },
+    };
+  });
+
+  const recordOf = (records: ReadonlyArray<PluginRegistries.InstallRecord>, plugin: Installed) => {
+    // A provider added by URL has no artifact, and nothing here installed it.
+    if (plugin.artifact === undefined) return undefined;
+    const own = records.filter(
+      (record) => record.kind === plugin.kind && record.pluginId === plugin.pluginId,
+    );
+    return (
+      own.find((record) => record.artifact === plugin.artifact) ??
+      own.find((record) => record.artifact === undefined && record.releaseId === plugin.releaseId)
+    );
+  };
+
+  /** The registry an installed release came from. The host's catalog predates install records. */
+  const originOf = (
+    plugin: Installed,
+    record: PluginRegistries.InstallRecord | undefined,
+    sources: ReadonlyArray<PluginRegistries.ReadRegistry>,
+  ) =>
+    record
+      ? sources.find(({ status }) => status.url === record.registryUrl)
+      : sources.find(
+          ({ status, plugins }) =>
+            status.readOnly && plugins.some(({ sha256 }) => sha256 === plugin.artifact),
+        );
+
+  const usedBy = (
+    plugin: Installed,
+    settings: Pick<ServerSettings, "providerInstances"> | undefined,
+  ): PluginCatalogEntry["usedBy"] => {
+    const { provider } = plugin;
+    if (!provider || !settings) return [];
+    const kinds = contributedDriverKinds({
+      format: 1,
+      plugins: [{ enabled: true, release: provider }],
+    });
+    return Object.entries(settings.providerInstances).flatMap(([id, instance]) => {
+      const marker = preparationMarker(instance.environment);
+      return kinds.includes(instance.driver) ||
+        (marker.kind === "selected" && marker.pluginId === plugin.pluginId)
+        ? [
+            {
+              instanceId: id as PluginCatalogEntry["usedBy"][number]["instanceId"],
+              name: instance.displayName ?? id,
+            },
+          ]
+        : [];
+    });
+  };
+
+  const list: PluginCatalog["Service"]["list"] = Effect.fn("PluginCatalog.list")(function* (
+    options = {},
+  ) {
+    const { refresh, settings } = options;
+    const [sources, records, installed] = yield* Effect.all([
+      registries.read({ refresh }),
+      registries.installs,
+      readInstalled(),
+    ]);
+    const joined = installed.plugins.map((plugin) => {
+      const record = recordOf(records, plugin);
+      const origin = originOf(plugin, record, sources);
+      const receives = origin?.status.enabled === true;
+      const listing = receives
+        ? origin.plugins.find(
+            ({ pluginId, kind }) => pluginId === plugin.pluginId && kind === plugin.kind,
+          )
+        : undefined;
+      const source: PluginInstallSource = record
+        ? {
+            type: "registry",
+            name: origin?.status.name ?? record.registryName,
+            url: record.registryUrl,
+            ...(receives ? {} : { detached: true as const }),
+          }
+        : origin
+          ? { type: "registry", name: origin.status.name, url: origin.status.url }
+          : plugin.url === undefined
+            ? { type: "local" }
+            : { type: "url", url: plugin.url };
+      // Features are pinned by the listed digest itself. A provider's shared lock is not, so its record has it.
+      const digest = record?.sha256 ?? plugin.artifact;
+      const update =
+        !listing || listing.sha256 === digest
+          ? ("none" as const)
+          : // The same release rebuilt for another T3 Code version is an update, not tampering.
+            listing.releaseId === plugin.releaseId && builtFor(listing) === plugin.builtFor
+            ? ("digest-changed" as const)
+            : listing.problem === undefined
+              ? ("available" as const)
+              : ("none" as const);
+      return {
+        plugin,
+        record,
+        origin: receives ? origin : undefined,
+        listing,
+        source,
+        digest,
+        update,
+      };
+    });
+    const installedRows = joined.map(
+      ({ plugin, record, origin, listing, source, digest, update }): PluginCatalogEntry => ({
+        pluginId: plugin.pluginId,
+        kind: plugin.kind,
+        ...PluginRegistries.presentation(
+          listing ??
+            record ?? {
+              title: plugin.title ?? plugin.pluginId,
+              description: plugin.description ?? "",
+            },
+        ),
+        ...(origin ? { registryId: origin.status.id } : {}),
+        installed: {
+          releaseId: plugin.releaseId,
+          ...(digest === undefined ? {} : { digest }),
+          enabled: plugin.enabled,
+          ...(plugin.unavailable === undefined ? {} : { unavailable: plugin.unavailable }),
+          source,
+        },
+        ...(listing ? { available: PluginRegistries.availableRelease(listing) } : {}),
+        update,
+        usedBy: usedBy(plugin, settings),
+        hasSettings: (plugin.provider?.preparations ?? []).some(
+          (preparation) => "settings" in preparation && preparation.settings !== undefined,
+        ),
+        ...(plugin.editors.length > 0
+          ? {
+              composerEditors: plugin.editors.map((id) => ({
+                id,
+                selected: id === installed.selectedEditor,
+              })),
+            }
+          : {}),
+      }),
+    );
+    const shown = new Set(joined.flatMap(({ listing }) => (listing ? [listing] : [])));
+    return {
+      registries: sources.map(({ status }) => status),
+      plugins: [
+        ...installedRows,
+        ...sources.flatMap(({ status, plugins }) =>
+          plugins
+            .filter((entry) => !shown.has(entry))
+            .map((entry): PluginCatalogEntry => ({
+              pluginId: entry.pluginId,
+              kind: entry.kind,
+              ...PluginRegistries.presentation(entry),
+              registryId: status.id,
+              available: PluginRegistries.availableRelease(entry),
+              update: "none",
+              usedBy: [],
+              hasSettings: false,
+            })),
+        ),
+      ],
+      restartRequired: yield* checkRestart,
+      canRollback: installed.canRollback,
+      overridden,
+    };
+  });
+
+  const requireEditable = (kind: PluginKind) =>
+    overridden[kind]
+      ? Effect.fail(
+          fail(
+            `The ${kind === "provider" ? "T3CODE_PROVIDER_PLUGINS" : "T3CODE_FEATURE_PLUGINS"} variable chooses these plugins on this server, so they cannot be changed here.`,
+          ),
+        )
+      : Effect.void;
+
+  const requireInstalled = Effect.fn("PluginCatalog.requireInstalled")(function* (
+    pluginId: string,
+  ) {
+    const matches = (yield* readInstalled()).plugins.filter((item) => item.pluginId === pluginId);
+    const [plugin] = matches;
+    if (!plugin) return yield* fail(`Plugin '${pluginId}' is not installed.`);
+    if (matches.length > 1) {
+      return yield* fail(
+        `'${pluginId}' is installed as a provider and as a feature. Use t3 plugins to change one.`,
+      );
+    }
+    yield* requireEditable(plugin.kind);
+    return plugin;
+  });
+
+  const install = Effect.fn("PluginCatalog.install")(function* (
+    registryId: string,
+    pluginId: string,
+  ) {
+    const [registry] = yield* registries.read({ id: registryId });
+    if (!registry) return yield* fail("This registry is not in the list.");
+    const { status, plugins } = registry;
+    if (!status.enabled) return yield* fail(`Turn on ${status.name} to install from it.`);
+    const entry = plugins.find((item) => item.pluginId === pluginId);
+    if (!entry) {
+      return yield* fail(
+        status.problem === undefined
+          ? `${status.name} does not list '${pluginId}'.`
+          : `Cannot read ${status.name}. ${status.problem}`,
+      );
+    }
+    if (entry.problem !== undefined) return yield* fail(entry.problem);
+    yield* requireEditable(entry.kind);
+    const [records, installed, sources] = yield* Effect.all([
+      registries.installs,
+      readInstalled(),
+      registries.read(),
+    ]);
+    const current = installed.plugins.find((item) => item.pluginId === pluginId);
+    if (current && current.kind !== entry.kind) {
+      return yield* fail(
+        `Another kind of plugin named '${pluginId}' is installed. Remove it first.`,
+      );
+    }
+    const record = current && recordOf(records, current);
+    const origin = current && originOf(current, record, sources);
+    // The record also covers a registry that was removed since.
+    if (record ? record.registryUrl !== status.url : origin && origin.status.id !== registryId) {
+      return yield* fail(
+        `${entry.title} was installed from ${origin?.status.name ?? record?.registryName}. Remove it before you install it from ${status.name}.`,
+      );
+    }
+    const { url, sha256 } = entry;
+    const installer: Effect.Effect<unknown, ProviderInstallationError> =
+      entry.kind === "provider"
+        ? providers.addPinned(url, sha256, entry)
+        : isCompanionRelease(entry)
+          ? features.enable(url, sha256, entry)
+          : features.add(url, sha256, entry);
+    const source = {
+      kind: entry.kind,
+      pluginId,
+      releaseId: entry.releaseId,
+      sha256,
+      registryUrl: status.url,
+      registryName: status.name,
+      ...PluginRegistries.presentation(entry),
+    };
+    const isPending = (item: PluginRegistries.InstallRecord) =>
+      item.kind === entry.kind && item.pluginId === pluginId && item.artifact === undefined;
+    yield* registries.saveInstalls((saved) => [
+      ...saved.filter((item) => !isPending(item)),
+      source,
+    ]);
+    yield* installer.pipe(
+      Effect.tapError(() =>
+        registries
+          .saveInstalls((saved) => saved.filter((item) => !isPending(item)))
+          .pipe(Effect.ignore),
+      ),
+      Effect.mapError(
+        ({ problem, cause }) =>
+          new ProviderInstallationError({
+            problem: `${entry.title} was not installed. ${problem}`,
+            cause,
+          }),
+      ),
+    );
+    const artifact = (yield* readInstalled()).plugins.find(
+      (item) => item.pluginId === pluginId && item.kind === entry.kind,
+    )?.artifact;
+    if (artifact === undefined) return;
+    // The plugin is installed by now, and the pending record already names its source.
+    yield* registries
+      .saveInstalls((saved) => [
+        ...saved.filter(
+          (item) =>
+            !isPending(item) &&
+            (item.kind !== entry.kind || item.pluginId !== pluginId || item.artifact !== artifact),
+        ),
+        { ...source, artifact },
+      ])
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not save where a plugin was installed from.", { cause }),
+        ),
+      );
+  });
+
+  // An install decides from what is installed, so nothing may change that until it finishes. The
+  // file lock covers the CLI, which changes the same selection from another process.
+  const exclusive = <A, E, R>(change: Effect.Effect<A, E, R>) =>
+    Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () => acquireServiceSelectionLock(lockFile),
+        catch: () => fail("Another plugin change is still running. Try again when it is done."),
+      }),
+      (release) =>
+        Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
+    ).pipe(Effect.andThen(change), Effect.scoped, changes.withPermits(1));
+
+  const applyPlugin = Effect.fn("PluginCatalog.applyPlugin")(function* (
+    input: PluginChange,
+    revoke?: Effect.Effect<void, ProviderInstallationError>,
+  ) {
+    switch (input.action) {
+      case "install":
+        return yield* install(input.registryId, input.pluginId);
+      case "addUrl":
+        yield* requireEditable("provider");
+        yield* providers.add(input.url);
+        return;
+      case "enable": {
+        const { kind, pluginId } = yield* requireInstalled(input.pluginId);
+        yield* kind === "provider"
+          ? providers.enable(pluginId)
+          : features.enableInstalled(pluginId);
+        return;
+      }
+      case "disable": {
+        const { kind, pluginId } = yield* requireInstalled(input.pluginId);
+        if (revoke) yield* revoke;
+        yield* kind === "provider" ? providers.disable(pluginId) : features.disable(pluginId);
+        return;
+      }
+      case "uninstall": {
+        const { kind, pluginId } = yield* requireInstalled(input.pluginId);
+        if (revoke) yield* revoke;
+        yield* kind === "provider" ? providers.uninstall(pluginId) : features.uninstall(pluginId);
+        yield* registries
+          .saveInstalls((saved) =>
+            saved.filter((item) => item.kind !== kind || item.pluginId !== pluginId),
+          )
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not forget where a plugin was installed from.", { cause }),
+            ),
+          );
+        return;
+      }
+      case "rollback":
+        yield* requireEditable(input.kind);
+        yield* input.kind === "provider"
+          ? providers.rollback()
+          : features.manageCompanions({ action: "rollback" }, revoke);
+        return;
+      case "setComposerEditor":
+        yield* requireEditable("feature");
+        yield* features.selectEditor(input.id ?? undefined);
+        return;
+    }
+  });
+
+  const change: PluginCatalog["Service"]["change"] = Effect.fn("PluginCatalog.change")(function* (
+    input,
+    options = {},
+  ) {
+    yield* Effect.annotateCurrentSpan({ "plugins.action": input.action });
+    const { settings, beforeChange = (_, apply) => apply() } = options;
+    const listed = list(settings ? { settings } : {});
+    switch (input.action) {
+      case "previewRegistry": {
+        const preview = yield* registries.preview(input.url);
+        return { ...(yield* listed), preview };
+      }
+      case "addRegistry":
+        yield* registries.add(input.url);
+        break;
+      case "removeRegistry":
+        yield* registries.remove(input.id);
+        break;
+      case "setRegistryEnabled":
+        yield* registries.setEnabled(input.id, input.enabled);
+        break;
+      default:
+        yield* exclusive(beforeChange(input, (revoke) => applyPlugin(input, revoke)));
+    }
+    return yield* listed;
+  });
+
+  return PluginCatalog.of({ list, change });
+});
+
+export const layer = (stateDir: string, running: Parameters<typeof make>[1] = {}) =>
+  Layer.effect(PluginCatalog, make(stateDir, running)).pipe(
+    Layer.provide(PluginRegistries.layer(stateDir)),
+  );

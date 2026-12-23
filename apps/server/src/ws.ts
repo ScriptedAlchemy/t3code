@@ -16,6 +16,8 @@ import {
   type ProjectFileHistoryError,
   ProjectId as ProjectIdSchema,
   FeatureCompanionManagementError,
+  PluginCatalogError,
+  PluginSettingsError,
   ProviderPluginManagementError,
   ThreadId as ThreadIdSchema,
   ThreadPolicyOperationError,
@@ -265,6 +267,8 @@ import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ProviderPluginInstaller from "./plugins/ProviderPluginInstaller.ts";
 import * as FeaturePluginInstaller from "./plugins/FeaturePluginInstaller.ts";
+import * as PluginCatalog from "./plugins/PluginCatalog.ts";
+import { PluginSettingsLock } from "./plugins/pluginPermissions.ts";
 import * as PeekabooAccess from "./plugins/PeekabooAccess.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -3820,6 +3824,9 @@ const layerWsRpc = (
         const secretCheck = yield* SecretCheck.SecretCheck;
         const providerPlugins = yield* ProviderPluginInstaller.ProviderPluginInstaller;
         const featureInstaller = yield* FeaturePluginInstaller.FeaturePluginInstaller;
+        const pluginCatalog = yield* PluginCatalog.PluginCatalog;
+        const settingsLock: typeof PluginSettingsLock.Service = (edit) =>
+          serverSettings.withSettingsSnapshot(() => edit);
         const peekabooAccess = yield* PeekabooAccess.PeekabooAccess;
         const installedFeatures = yield* FeatureRuntime.InstalledFeatures;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -4822,16 +4829,11 @@ const layerWsRpc = (
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
           [WS_METHODS.serverManageFeatureCompanions]: (input) =>
             PeekabooAccess.manageCompanions(input, {
-              installer: {
-                manageCompanions: (companions, revocation) =>
-                  featureInstaller.manageCompanions(companions, {
-                    ...revocation,
-                    withSettingsLock: (edit) => serverSettings.withSettingsSnapshot(() => edit),
-                  }),
-              },
+              installer: featureInstaller,
               access: peekabooAccess,
               previews: featurePreviews,
             }).pipe(
+              Effect.provideService(PluginSettingsLock, settingsLock),
               Effect.mapError(
                 (error) =>
                   new FeatureCompanionManagementError({
@@ -4853,6 +4855,33 @@ const layerWsRpc = (
                   ({ problem }) => new ProviderPluginManagementError({ message: problem }),
                 ),
               ),
+          [WS_METHODS.serverListPlugins]: ({ refresh }) =>
+            serverSettings.getSettings.pipe(
+              Effect.flatMap((settings) => pluginCatalog.list({ refresh, settings })),
+              Effect.mapError(({ message }) => new PluginCatalogError({ message })),
+            ),
+          [WS_METHODS.serverChangePlugins]: (input) =>
+            serverSettings.getSettings.pipe(
+              Effect.flatMap((settings) =>
+                pluginCatalog.change(input, {
+                  settings,
+                  beforeChange: PeekabooAccess.beforePluginChange({
+                    access: peekabooAccess,
+                    previews: featurePreviews,
+                  }),
+                }),
+              ),
+              Effect.provideService(PluginSettingsLock, settingsLock),
+              Effect.mapError(({ message }) => new PluginCatalogError({ message })),
+            ),
+          [WS_METHODS.serverReadPluginSettings]: (_input) =>
+            Effect.fail(
+              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+            ),
+          [WS_METHODS.serverChangePluginSettings]: (_input) =>
+            Effect.fail(
+              new PluginSettingsError({ message: "Plugin settings are not supported yet." }),
+            ),
           [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
             TraceDiagnostics.readTraceDiagnostics({
               traceFilePath: config.serverTracePath,

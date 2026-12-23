@@ -30,6 +30,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import type * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import type * as FeaturePreviews from "./FeaturePreviews.ts";
+import type { BeforeChange } from "./PluginCatalog.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID, peekabooSelection } from "./Peekaboo.ts";
 
 /** One user's consent on one execution Mac. Every change issues a new id. */
@@ -418,13 +419,30 @@ export const manage = Effect.fn("PeekabooAccess.manage")(function* (
   } satisfies PeekabooAccessStatus;
 });
 
+/** The same rule as `manageCompanions`, for changes that come through the plugin catalog. */
+export const beforePluginChange =
+  (services: {
+    readonly access: PeekabooAccess["Service"];
+    readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endPlugin">;
+  }): BeforeChange =>
+  (change, apply) => {
+    const revoke = services.access
+      .disableCompanion(services.previews.endPlugin(PEEKABOO_PLUGIN_ID))
+      .pipe(Effect.mapError(({ message }) => new ProviderInstallationError({ problem: message })));
+    return change.action === "rollback" ||
+      ((change.action === "disable" || change.action === "uninstall") &&
+        change.pluginId === PEEKABOO_PLUGIN_ID)
+      ? apply(revoke).pipe(Effect.uninterruptible)
+      : apply();
+  };
+
 /** Selection changes take effect on restart, but the old native runtime must stop now. */
 export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(function* (
   input: FeatureCompanionManagementInput,
   services: {
     readonly installer: Pick<
       FeaturePluginInstaller.FeaturePluginInstaller["Service"],
-      "manageCompanions"
+      "manageCompanions" | "overridden"
     >;
     readonly access: PeekabooAccess["Service"];
     readonly previews: Pick<FeaturePreviews.FeaturePreviews["Service"], "endPlugin">;
@@ -435,14 +453,16 @@ export const manageCompanions = Effect.fn("PeekabooAccess.manageCompanions")(fun
     (input.action === "disable" || input.action === "uninstall") &&
     input.pluginId === PEEKABOO_PLUGIN_ID
   ) {
+    // The installer refuses this change, so the saved access must stay too.
+    if (installer.overridden) return yield* installer.manageCompanions(input);
     return yield* access.disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID)).pipe(
       Effect.andThen(() => installer.manageCompanions(input)),
       Effect.uninterruptible,
     );
   }
   if (input.action !== "rollback") return yield* installer.manageCompanions(input);
-  const peekaboo = access
+  const revoke = access
     .disableCompanion(previews.endPlugin(PEEKABOO_PLUGIN_ID))
     .pipe(Effect.mapError(({ message }) => new ProviderInstallationError({ problem: message })));
-  return yield* installer.manageCompanions(input, { peekaboo }).pipe(Effect.uninterruptible);
+  return yield* installer.manageCompanions(input, revoke).pipe(Effect.uninterruptible);
 });

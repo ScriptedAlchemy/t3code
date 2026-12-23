@@ -1,3 +1,5 @@
+import type { ServerSettingsError } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 
@@ -5,6 +7,11 @@ import { readSettingsObject, updateSettingsFile } from "../cli/theme.ts";
 import { featureToolName } from "./canonicalIdentity.ts";
 
 type SettingsFile = Readonly<Record<string, unknown>>;
+
+/** A running server keeps its own settings writes out while the file is edited. */
+export const PluginSettingsLock = Context.Reference<
+  <E, R>(edit: Effect.Effect<void, E, R>) => Effect.Effect<void, E | ServerSettingsError, R>
+>("t3/plugins/PluginSettingsLock", { defaultValue: () => (edit) => edit });
 
 const PLUGIN_TOOL = /^t3_plugin_[0-9a-f]{16}_(.+)$/s;
 
