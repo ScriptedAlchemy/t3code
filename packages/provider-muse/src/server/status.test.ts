@@ -1,10 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { MuseSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import type { MuseSdkHost } from "./sdk.ts";
@@ -16,8 +16,8 @@ const makeHost = (catalog: Record<string, unknown>) => {
   const host: MuseSdkHost = {
     initializeResult: { grantedCapabilities: [] },
     connection: {
-      request: vi.fn(async () => catalog),
-      command: vi.fn(async () => ({})),
+      request: rs.fn(async () => catalog),
+      command: rs.fn(async () => ({})),
       mintCommandId: () => "test-command",
       onNotification: () => {},
       onServerRequest: () => {},
@@ -25,7 +25,7 @@ const makeHost = (catalog: Record<string, unknown>) => {
       closed: new Promise(() => {}),
     },
     exited: new Promise(() => {}),
-    close: vi.fn(async () => {}),
+    close: rs.fn(async () => {}),
   };
   return host;
 };
@@ -60,7 +60,7 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       const binaryPath = yield* fakeCli(
         'process.stderr.write("secret-test-value");process.exit(2);',
       );
-      const createHost = vi.fn(async () => makeHost(metaCatalog));
+      const createHost = rs.fn(async () => makeHost(metaCatalog));
       const snapshot = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath }),
         undefined,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import type { MuseSubscriptionUsage } from "./protocol.ts";
 import { isMuseUsageLimitFailure, museUsageLimitResetAt } from "./usageLimits.ts";
