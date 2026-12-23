@@ -158,6 +158,21 @@ export function AddPluginSourceDialog({
                     {error}
                   </p>
                 ) : null}
+                {error && step.kind === "url" ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="w-fit"
+                    disabled={busy}
+                    onClick={() => {
+                      setError(null);
+                      setStep({ kind: "plugin", url: url.trim() });
+                    }}
+                  >
+                    <T>Install it as one plugin instead</T>
+                  </Button>
+                ) : null}
               </div>
             </DialogPanel>
             <DialogFooter variant="bare">

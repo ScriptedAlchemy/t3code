@@ -30,7 +30,8 @@ their options too.
   if you reinstall it.
 - **Needs attention** lists app plugins that did not start, or that started after this page loaded.
   **Try again** starts one without restarting T3 Code.
-- **Update** appears when a newer version is available. Updates never install by themselves.
+- **Update** appears when a newer version is available. Updates never install by themselves, and
+  a disabled plugin stays disabled.
 - **Files changed** means the source replaced the files of the version you installed. Your copy is
   not affected. Find out why before you accept the new files.
 - **Roll back**, in the menu beside **Check for updates**, undoes the last change, such as
@@ -48,8 +49,9 @@ T3 Code comes with an official source. To add another, select **Add source** and
 its registry. You see what it lists before you confirm, and adding it doesn't install anything. T3
 Code does not review plugins from other sources.
 
-To install one plugin without a registry, paste its `provider.json` address instead. Its publisher
-can change that code at any time.
+To install one plugin without a registry, paste its `provider.json` address instead. If the address
+has another name, select **Install it as one plugin instead** when T3 Code says it is not a registry.
+The publisher can change that code at any time.
 
 After you remove or turn off a source, the plugins you installed from it keep working but stop
 getting updates.

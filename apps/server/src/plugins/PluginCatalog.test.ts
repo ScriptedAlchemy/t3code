@@ -118,6 +118,20 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
         installed: { digest: first.pin },
       });
       expect(row(installed, communityId)).toMatchObject({ update: "none" });
+
+      // Someone turned it off on purpose, so new files must not start running with the update.
+      yield* change({ action: "disable", pluginId });
+      publish(official, [listing(second, "v2")]);
+      yield* list(true);
+      const updated = yield* change({ action: "install", registryId: "official", pluginId });
+      expect(row(updated, "official")?.installed).toMatchObject({
+        digest: second.pin,
+        enabled: false,
+      });
+      yield* change({ action: "enable", pluginId });
+      publish(official, [listing(first, "v1")]);
+      yield* list(true);
+      yield* change({ action: "install", registryId: "official", pluginId });
       const before = yield* activation;
       const refuse = Effect.fnUntraced(function* (registryId: string, problem: string) {
         const error = yield* change({ action: "install", registryId, pluginId }).pipe(Effect.flip);

@@ -307,7 +307,13 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
           yield* requireComplete(distribution, pluginId);
           const activation = yield* readProviderActivation(root);
           const current = activation && (yield* inspect(activation.active));
-          const local = yield* composeLocal(current?.local, pluginId, distribution);
+          const local = yield* composeLocal(current?.local, pluginId, {
+            ...distribution,
+            requestedSelection: {
+              ...distribution.requestedSelection,
+              plugins: [{ ...added, enabled: expected?.keepDisabled !== true }],
+            },
+          });
           const remotes = (current?.remotes ?? []).filter(
             ({ release }) => release.pluginId !== pluginId,
           );

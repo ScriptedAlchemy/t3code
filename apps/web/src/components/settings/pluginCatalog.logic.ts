@@ -49,17 +49,22 @@ export function pluginOrigin(catalog: PluginCatalog, plugin: PluginCatalogEntry)
   ].filter((part) => part !== undefined);
 }
 
-/** The row a details page shows: the installed one, else the official one, else the first. */
-export function findCatalogPlugin(catalog: PluginCatalog, pluginId: string) {
+/**
+ * The row a details page shows: the installed one, else the listing the address names. Only an
+ * address without a source may fall back to the official listing or the first one.
+ */
+export function findCatalogPlugin(catalog: PluginCatalog, pluginId: string, source?: string) {
   const rows = catalog.plugins.filter((plugin) => plugin.pluginId === pluginId);
-  return (
-    rows.find((plugin) => plugin.installed) ??
-    rows.find((plugin) => isOfficialPlugin(catalog, plugin)) ??
-    rows[0]
-  );
+  const installed = rows.find((plugin) => plugin.installed);
+  if (installed || source === undefined) return installed ?? listedByDefault(catalog, rows);
+  return rows.find((plugin) => plugin.registryId === source);
 }
 
-/** A pasted `provider.json` adds that one plugin; any other address is read as a registry. */
+function listedByDefault(catalog: PluginCatalog, rows: ReadonlyArray<PluginCatalogEntry>) {
+  return rows.find((plugin) => isOfficialPlugin(catalog, plugin)) ?? rows[0];
+}
+
+/** An address that names one plugin. Any other is read as a registry first. */
 export function isProviderReleaseUrl(url: string) {
   return URL.parse(url)?.pathname.endsWith("/provider.json") === true;
 }

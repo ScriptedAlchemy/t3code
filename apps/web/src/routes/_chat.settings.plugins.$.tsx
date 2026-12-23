@@ -17,7 +17,7 @@ export const Route = createFileRoute("/_chat/settings/plugins/$")({
 function PluginDetailsRoute() {
   const { _splat } = Route.useParams();
   const search = Route.useSearch();
-  const { environmentId, projectId, threadId, resultKey, page } = search;
+  const { environmentId, projectId, threadId, resultKey, page, source } = search;
   if (!_splat || refusesPluginSettingsSearch(search))
     return (
       <SettingsPageContainer>
@@ -36,8 +36,9 @@ function PluginDetailsRoute() {
     );
   return (
     <PluginDetailsPanel
-      key={_splat}
+      key={JSON.stringify([_splat, source])}
       pluginId={_splat}
+      source={source}
       page={page}
       projectId={projectId}
       threadId={threadId}

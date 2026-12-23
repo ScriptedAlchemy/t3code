@@ -78,6 +78,7 @@ export function usePluginCatalog(environmentId: EnvironmentId) {
     },
     error: query.error,
     retry: query.refresh,
+    isLoading: query.isPending,
     canChange,
     /** The change in flight, so its control can show progress and the others can wait. */
     pending,

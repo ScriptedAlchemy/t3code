@@ -38,6 +38,11 @@ type SettingsApi = ReturnType<typeof usePluginSettings>;
 type ListField = Extract<PluginSettingsField, { readonly type: "list" }>;
 type ListRowValue = PluginSettings["lists"][string][number];
 type TestResult = NonNullable<PluginSettingsChangeResult["test"]>;
+/** One run of the connection test, for the values the row had when it started. */
+interface RowTest {
+  readonly row: ListRowValue;
+  readonly result: TestResult | null;
+}
 
 /** The options a provider plugin declares. The host draws, saves and tests them. */
 export function PluginSettingsForm({
@@ -59,6 +64,7 @@ export function PluginSettingsForm({
 }) {
   const gt = useGT();
   const { settings } = api;
+  const [tests, setTests] = useState<Readonly<Record<string, RowTest>>>({});
   if (!api.canChange) {
     return (
       <SettingsSection id="plugin-options" title={gt`Options`}>
@@ -83,8 +89,28 @@ export function PluginSettingsForm({
       </SettingsSection>
     );
   }
-  const save = async (edit: PluginSettingsEdit) => {
+  // A replaced key looks the same as the old one here, so every save ends what was tested before.
+  const change = async (edit: PluginSettingsEdit) => {
+    setTests({});
     const result = await api.change(edit);
+    setTests({});
+    return result;
+  };
+  const test = async (row: ListRowValue) => {
+    const started: RowTest = { row, result: null };
+    setTests((current) => ({ ...current, [row.rowId]: started }));
+    const response = await api.change({ action: "test", rowId: row.rowId });
+    const result = response.ok
+      ? (response.value.test ?? null)
+      : { ok: false, message: response.message };
+    setTests((current) => {
+      if (current[row.rowId] !== started) return current;
+      const { [row.rowId]: _started, ...others } = current;
+      return result ? { ...others, [row.rowId]: { row, result } } : others;
+    });
+  };
+  const save = async (edit: PluginSettingsEdit) => {
+    const result = await change(edit);
     if (!result.ok)
       toastManager.add({
         type: "error",
@@ -125,7 +151,9 @@ export function PluginSettingsForm({
           environmentId={environmentId}
           field={field}
           rows={settings.lists[field.key] ?? []}
-          api={api}
+          change={change}
+          tests={tests}
+          onTest={(row) => void test(row)}
           canEdit={canEdit}
           actions={actions}
           accountsUsing={accountsUsing}
@@ -162,17 +190,24 @@ function ScalarControl({
       );
     case "secret":
       return (
-        <SecretSourceInput
-          size="sm"
-          environmentId={environmentId}
-          sources={sources}
-          value={isSecretReference(value) ? value : ""}
-          configured={isSavedSecret(value)}
-          disabled={disabled}
-          aria-label={field.label}
-          onCommit={(next) => onSave(next === "" ? null : next)}
-          onSecretChange={(secret) => onSave(secret ?? null)}
-        />
+        <>
+          <SecretSourceInput
+            size="sm"
+            environmentId={environmentId}
+            sources={sources}
+            value={isSecretReference(value) ? value : ""}
+            configured={isSavedSecret(value)}
+            disabled={disabled}
+            aria-label={field.label}
+            onCommit={(next) => onSave(next === "" ? null : next)}
+            onSecretChange={(secret) => onSave(secret ?? null)}
+          />
+          {!field.required && isSavedSecret(value) && !disabled ? (
+            <Button size="xs" variant="ghost-muted" onClick={() => onSave(null)}>
+              <T>Remove the saved value</T>
+            </Button>
+          ) : null}
+        </>
       );
     case "number":
     case "text":
@@ -233,6 +268,9 @@ function DraftTextarea({
   );
 }
 
+const hasSavedSecret = (value: PluginSettingsValue | undefined) =>
+  isSavedSecret(value) || isSecretReference(value);
+
 const isSavedSecret = (value: PluginSettingsValue | undefined) =>
   typeof value === "object" && "saved" in value && value.saved;
 
@@ -240,7 +278,9 @@ function ListSection({
   environmentId,
   field,
   rows,
-  api,
+  change,
+  tests,
+  onTest,
   canEdit,
   actions,
   accountsUsing,
@@ -249,7 +289,9 @@ function ListSection({
   readonly environmentId: EnvironmentId;
   readonly field: ListField;
   readonly rows: ReadonlyArray<ListRowValue>;
-  readonly api: SettingsApi;
+  readonly change: SettingsApi["change"];
+  readonly tests: Readonly<Record<string, RowTest>>;
+  readonly onTest: (row: ListRowValue) => void;
   readonly canEdit: boolean;
   readonly actions: PluginActions;
   readonly accountsUsing: (rowId: string) => ReadonlyArray<string>;
@@ -296,7 +338,8 @@ function ListSection({
             key={row.rowId}
             field={field}
             row={row}
-            api={api}
+            test={tests[row.rowId]}
+            onTest={() => onTest(row)}
             canEdit={canEdit}
             accounts={accountsUsing(row.rowId)}
             onEdit={() => edit(row)}
@@ -328,7 +371,7 @@ function ListSection({
               environmentId={environmentId}
               field={field}
               row={editing.row}
-              api={api}
+              change={change}
               onClose={() => setOpen(false)}
             />
           ) : null}
@@ -346,7 +389,8 @@ const rowName = (field: ListField, row: ListRowValue) => {
 function ListRow({
   field,
   row,
-  api,
+  test,
+  onTest,
   canEdit,
   accounts,
   onEdit,
@@ -354,31 +398,20 @@ function ListRow({
 }: {
   readonly field: ListField;
   readonly row: ListRowValue;
-  readonly api: SettingsApi;
+  readonly test: RowTest | undefined;
+  readonly onTest: () => void;
   readonly canEdit: boolean;
   readonly accounts: ReadonlyArray<string>;
   readonly onEdit: () => void;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
-  const [test, setTest] = useState<
-    { readonly tested: ListRowValue; readonly result: TestResult | null } | undefined
-  >();
-  // A result describes the values it ran with, so an edit clears it.
-  const current = test?.tested === row ? test : undefined;
+  // Another client can also change the row.
+  const current = test?.row === row ? test : undefined;
   const summary = field.fields.find(
     (entry) => entry.type === "text" && entry.key !== field.displayNameField,
   );
   const detail = canEdit && summary ? row.values[summary.key] : undefined;
-  const run = async () => {
-    setTest({ tested: row, result: null });
-    const result = await api.change({ action: "test", rowId: row.rowId });
-    setTest(
-      !result.ok
-        ? { tested: row, result: { ok: false, message: result.message } }
-        : result.value.test && { tested: row, result: result.value.test },
-    );
-  };
   return (
     <SettingsRow
       title={rowName(field, row)}
@@ -421,7 +454,7 @@ function ListRow({
                 size="xs"
                 variant="outline"
                 disabled={current?.result === null}
-                onClick={() => void run()}
+                onClick={onTest}
               >
                 {current?.result === null ? <Spinner /> : null}
                 <T context="verb, checks a connection">Test</T>
@@ -444,13 +477,13 @@ function RowForm({
   environmentId,
   field,
   row,
-  api,
+  change,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly field: ListField;
   readonly row: ListRowValue | null;
-  readonly api: SettingsApi;
+  readonly change: SettingsApi["change"];
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -463,23 +496,30 @@ function RowForm({
   const [error, setError] = useState<string | null>(null);
   const values = { ...row?.values, ...draft };
   const set = (id: string, value: PluginSettingsInputValue) => setDraft({ ...draft, [id]: value });
+  const reset = (id: string) => {
+    const { [id]: _value, ...rest } = draft;
+    setDraft(rest);
+  };
   const missing = field.fields.some((entry) => {
     const value = values[entry.key];
     if (entry.type === "boolean" || !entry.required) return false;
-    if (entry.type === "secret")
-      return !(
-        value &&
-        (typeof value !== "object" || isSavedSecret(value) || isSecretReference(value))
-      );
+    if (entry.type === "secret") return !value && !hasSavedSecret(row?.values[entry.key]);
     return value === undefined || String(value).trim() === "";
   });
   const submit = async () => {
     setSaving(true);
     setError(null);
-    const result = await api.change(
+    // An emptied secret field keeps what is saved. Only its Remove button sends a removal.
+    const blank = new Set(
+      field.fields.flatMap(({ type, key }) =>
+        type === "secret" && draft[key] === "" ? [key] : [],
+      ),
+    );
+    const updates = Object.fromEntries(Object.entries(draft).filter(([key]) => !blank.has(key)));
+    const result = await change(
       row
-        ? { action: "updateRow", list: field.key, rowId: row.rowId, values: draft }
-        : { action: "addRow", list: field.key, values: draft },
+        ? { action: "updateRow", list: field.key, rowId: row.rowId, values: updates }
+        : { action: "addRow", list: field.key, values: updates },
     );
     setSaving(false);
     if (result.ok) onClose();
@@ -514,20 +554,33 @@ function RowForm({
                     onCheckedChange={(next) => set(entry.key, next)}
                   />
                 ) : entry.type === "secret" ? (
-                  <SecretSourceInput
-                    id={id}
-                    environmentId={environmentId}
-                    sources={sources}
-                    aria-label={entry.label}
-                    placeholder={entry.placeholder}
-                    configured={isSavedSecret(row?.values[entry.key])}
-                    value={
-                      isSecretReference(value) ? value : typeof value === "string" ? value : ""
-                    }
-                    onChange={(event) => set(entry.key, event.currentTarget.value)}
-                    onValidityChange={setSecretsReady}
-                    onSecretChange={(secret) => set(entry.key, secret ?? "")}
-                  />
+                  <>
+                    <SecretSourceInput
+                      id={id}
+                      environmentId={environmentId}
+                      sources={sources}
+                      aria-label={entry.label}
+                      placeholder={entry.placeholder}
+                      configured={value !== null && hasSavedSecret(row?.values[entry.key])}
+                      value={
+                        isSecretReference(value) ? value : typeof value === "string" ? value : ""
+                      }
+                      onChange={(event) => set(entry.key, event.currentTarget.value)}
+                      onValidityChange={setSecretsReady}
+                      onSecretChange={(secret) => set(entry.key, secret ?? "")}
+                    />
+                    {!entry.required && hasSavedSecret(row?.values[entry.key]) ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost-muted"
+                        className="w-fit"
+                        onClick={() => (value === null ? reset(entry.key) : set(entry.key, null))}
+                      >
+                        {value === null ? gt`Keep the saved value` : gt`Remove the saved value`}
+                      </Button>
+                    ) : null}
+                  </>
                 ) : entry.type === "text" && entry.multiline ? (
                   <Textarea
                     id={id}

@@ -1,4 +1,4 @@
-import { usePrimaryEnvironment } from "../../state/environments";
+import { useEnvironments, usePrimaryEnvironment } from "../../state/environments";
 import { usePluginSearchEntries } from "./pluginCatalog";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import type { SettingsSearchItem } from "./settingsSearch";
@@ -10,9 +10,14 @@ import type { SettingsSearchItem } from "./settingsSearch";
 export function useWithPluginSearchItems(
   items: ReadonlyArray<SettingsSearchItem>,
   searching: boolean,
+  /** The machine the caller is about. Defaults to the one Settings shows. */
+  machine?: string,
 ): ReadonlyArray<SettingsSearchItem> {
   const primary = usePrimaryEnvironment();
-  const environment = useOptionalSettingsScope()?.environment ?? primary;
+  const { environments } = useEnvironments();
+  const shown = useOptionalSettingsScope()?.environment;
+  const environment =
+    environments.find(({ environmentId }) => environmentId === machine) ?? shown ?? primary;
   const entries = usePluginSearchEntries(
     searching && environment?.serverConfig?.environment.capabilities.pluginCatalog === true
       ? environment.environmentId
@@ -32,6 +37,7 @@ export function useWithPluginSearchItems(
               to: "/settings/plugins",
               targetId: "plugin-summary",
               pluginId,
+              ...(environment && { machine: environment.environmentId }),
               searchTerms: terms,
             },
           ],

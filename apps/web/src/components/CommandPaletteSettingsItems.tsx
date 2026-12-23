@@ -36,7 +36,16 @@ export function useCommandPaletteSettingsItems(
   const navigate = useNavigate();
   const registry = useUiComposition();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const settingsItems = useWithPluginSearchItems(useAvailableSettingsSearchItems(), searching);
+  // The palette is outside Settings, so it reads the machine an open Settings page shows.
+  const settingsMachine = useLocation({
+    select: ({ pathname, search }) =>
+      pathname.startsWith("/settings/") ? search.machine : undefined,
+  });
+  const settingsItems = useWithPluginSearchItems(
+    useAvailableSettingsSearchItems(),
+    searching,
+    settingsMachine ?? scope?.environmentId,
+  );
   const settingsPages = useSettingsPages();
   if (!searching) return NO_SETTINGS_ITEMS;
   const pluginItems = settingsPages.map<CommandPaletteActionItem>((page) => ({

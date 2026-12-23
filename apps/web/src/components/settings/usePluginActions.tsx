@@ -1,6 +1,6 @@
 import type { PluginCatalogEntry, PluginKind } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   AlertDialog,
@@ -23,15 +23,27 @@ interface Confirmation {
   readonly run: () => Promise<unknown>;
 }
 
+/** Two sources can list one plugin, so its progress belongs to the listing. */
+export const installKey = (plugin: PluginCatalogEntry) =>
+  `install:${plugin.registryId}:${plugin.pluginId}`;
+
 /** The plugin changes both pages offer, each behind the confirmation it needs. */
 export function usePluginActions(
   api: ReturnType<typeof usePluginCatalog>,
   environmentLabel: string,
-  onInstalled?: (pluginId: string) => void,
+  onInstalled?: (plugin: PluginCatalogEntry) => void,
 ) {
   const gt = useGT();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [open, setOpen] = useState(false);
+  const mounted = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An install can finish after its page closed or switched environment, and must not navigate then.
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const ask = (next: Confirmation) => {
     setConfirmation(next);
     setOpen(true);
@@ -47,12 +59,22 @@ export function usePluginActions(
     }
     return result.ok;
   };
+  const checkForUpdates = async () => {
+    const result = await api.checkForUpdates();
+    if (!result.ok) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not check for updates`,
+        description: result.message,
+      });
+    }
+  };
   const sourceName = (plugin: PluginCatalogEntry) =>
     api.catalog?.registries.find(({ id }) => id === plugin.registryId)?.name ?? null;
   const fetchRelease = async (plugin: PluginCatalogEntry) => {
     if (!plugin.registryId) return false;
     const { registryId, pluginId } = plugin;
-    return run({ action: "install", registryId, pluginId }, `install:${pluginId}`);
+    return run({ action: "install", registryId, pluginId }, installKey(plugin));
   };
   /** The accounts a provider plugin takes down with it. */
   const affected = (plugin: PluginCatalogEntry, rest: ReactNode) =>
@@ -82,7 +104,7 @@ export function usePluginActions(
       ),
       confirm: gt({ context: "verb, installs a plugin" })`Install`,
       run: async () => {
-        if (await fetchRelease(plugin)) onInstalled?.(plugin.pluginId);
+        if ((await fetchRelease(plugin)) && mounted.current) onInstalled?.(plugin);
       },
     });
   };
@@ -180,7 +202,18 @@ export function usePluginActions(
       </AlertDialogPopup>
     </AlertDialog>
   );
-  return { ask, run, install, update, enable, disable, uninstall, rollback, dialog };
+  return {
+    ask,
+    run,
+    checkForUpdates,
+    install,
+    update,
+    enable,
+    disable,
+    uninstall,
+    rollback,
+    dialog,
+  };
 }
 
 export type PluginActions = ReturnType<typeof usePluginActions>;

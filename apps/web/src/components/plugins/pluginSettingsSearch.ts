@@ -9,7 +9,7 @@ const readId = (value: unknown) =>
 
 /**
  * The settings route validates the Settings scope axes. Here are only what a plugin adds: the
- * settings page to open, the thread and result it was opened from, and the environment and project
+ * settings page to open, the registry whose listing to show, the thread and result it was opened from, and the environment and project
  * of a direct link.
  */
 export function validatePluginSettingsSearch(raw: Record<string, unknown>) {
@@ -19,6 +19,7 @@ export function validatePluginSettingsSearch(raw: Record<string, unknown>) {
   const resultKey = readPluginPageResultKey(raw.resultKey);
   return {
     ...(Object.hasOwn(raw, "page") && { page: readId(raw.page) }),
+    ...(Object.hasOwn(raw, "source") && { source: readId(raw.source) }),
     ...(Object.hasOwn(raw, "environmentId") && {
       environmentId: environmentId ? EnvironmentId.make(environmentId) : undefined,
     }),

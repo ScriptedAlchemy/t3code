@@ -64,6 +64,8 @@ export interface SettingsSearchItem {
   readonly targetId?: string;
   /** Opens this plugin's details page instead of the list. */
   readonly pluginId?: string;
+  /** The machine that plugin was found on, so the result opens there. */
+  readonly machine?: string;
   readonly searchTerms?: ReadonlyArray<string | Msg>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
@@ -1899,10 +1901,18 @@ const SETTINGS_SEARCH_ITEMS = [
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
 /** Where a settings search result opens. */
-export function settingsSearchItemLocation(item: Pick<SettingsSearchItem, "to" | "pluginId">) {
+export function settingsSearchItemLocation(
+  item: Pick<SettingsSearchItem, "to" | "pluginId" | "machine">,
+) {
   return item.pluginId === undefined
     ? { to: item.to }
-    : { to: "/settings/plugins/$" as const, params: { _splat: item.pluginId } };
+    : {
+        to: "/settings/plugins/$" as const,
+        params: { _splat: item.pluginId },
+        ...(item.machine !== undefined && {
+          search: { machine: item.machine, project: undefined, checkout: undefined },
+        }),
+      };
 }
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];

@@ -24,7 +24,7 @@ import { usePluginCatalog } from "./pluginCatalog";
 import { isOfficialPlugin, pluginLists, pluginOrigin } from "./pluginCatalog.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { usePluginActions, type PluginActions } from "./usePluginActions";
+import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
 
 export function PluginsSettingsPanel() {
   const { environment } = useSettingsScope();
@@ -75,6 +75,7 @@ function UnmanagedPlugins({ environmentLabel }: { readonly environmentLabel: str
 
 function PluginRow({
   pluginId,
+  source,
   title,
   badge,
   description,
@@ -82,6 +83,8 @@ function PluginRow({
   children,
 }: {
   readonly pluginId: string;
+  /** The registry of this listing. An installed plugin keeps it for when it is uninstalled. */
+  readonly source?: string | undefined;
   readonly title: string;
   readonly badge?: ReactNode;
   readonly description?: string;
@@ -96,6 +99,7 @@ function PluginRow({
           <Link
             to="/settings/plugins/$"
             params={{ _splat: pluginId }}
+            search={{ source }}
             className="outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
           >
             {title}
@@ -126,13 +130,17 @@ function PluginList({
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const api = usePluginCatalog(environmentId);
-  const actions = usePluginActions(api, environmentLabel, (pluginId) => {
-    void navigate({ to: "/settings/plugins/$", params: { _splat: pluginId } });
+  const actions = usePluginActions(api, environmentLabel, (plugin) => {
+    void navigate({
+      to: "/settings/plugins/$",
+      params: { _splat: plugin.pluginId },
+      search: { source: plugin.registryId },
+    });
   });
   const { catalog } = api;
   if (!catalog) {
     return api.error ? (
-      <PluginLoadError message={api.error} onRetry={api.retry} />
+      <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
     ) : (
       <LoadingRows />
     );
@@ -175,7 +183,7 @@ function PluginList({
                 size="xs"
                 variant="ghost-muted"
                 disabled={busy}
-                onClick={() => void api.checkForUpdates()}
+                onClick={() => void actions.checkForUpdates()}
               >
                 <RefreshIcon refreshing={api.pending === "refresh"} />
                 <T>Check for updates</T>
@@ -220,6 +228,7 @@ function PluginList({
               <PluginRow
                 key={plugin.pluginId}
                 pluginId={plugin.pluginId}
+                source={plugin.registryId}
                 title={plugin.title}
                 badge={<PluginStateBadge plugin={plugin} />}
                 description={plugin.description}
@@ -232,7 +241,7 @@ function PluginList({
                     disabled={busy || catalog.overridden[plugin.kind]}
                     onClick={() => actions.update(plugin)}
                   >
-                    {api.pending === `install:${plugin.pluginId}` ? gt`Updating…` : gt`Update`}
+                    {api.pending === installKey(plugin) ? gt`Updating…` : gt`Update`}
                   </Button>
                 ) : null}
               </PluginRow>
@@ -305,7 +314,9 @@ function PluginList({
               }
               actions={actions}
               disabled={busy || !api.canChange}
-              onRetry={() => void api.checkForUpdates()}
+              checking={api.pending === "refresh"}
+              busy={busy}
+              onRetry={() => void actions.checkForUpdates()}
             />
           ))}
         </SettingsSection>
@@ -351,6 +362,7 @@ function AvailableRow({
   return (
     <PluginRow
       pluginId={plugin.pluginId}
+      source={plugin.registryId}
       title={plugin.title}
       badge={
         official ? (
@@ -370,7 +382,7 @@ function AvailableRow({
           aria-label={gt`Install ${{ plugin: plugin.title }}`}
           onClick={() => actions.install(plugin)}
         >
-          {pending === `install:${plugin.pluginId}`
+          {pending === installKey(plugin)
             ? gt`Installing…`
             : gt({ context: "verb, installs a plugin" })`Install`}
         </Button>
@@ -384,12 +396,16 @@ function SourceRow({
   installedCount,
   actions,
   disabled,
+  checking,
+  busy,
   onRetry,
 }: {
   readonly registry: PluginRegistryStatus;
   readonly installedCount: number;
   readonly actions: PluginActions;
   readonly disabled: boolean;
+  readonly checking: boolean;
+  readonly busy: boolean;
   readonly onRetry: () => void;
 }) {
   const gt = useGT();
@@ -419,8 +435,8 @@ function SourceRow({
         registry.enabled && registry.problem ? (
           <span role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
             {registry.problem}
-            <Button size="micro" variant="ghost-muted" onClick={onRetry}>
-              <T>Try again</T>
+            <Button size="micro" variant="ghost-muted" disabled={busy} onClick={onRetry}>
+              {checking ? gt`Checking…` : gt`Try again`}
             </Button>
           </span>
         ) : null

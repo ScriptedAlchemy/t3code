@@ -95,9 +95,11 @@ export function OfficialBadge() {
 
 export function PluginLoadError({
   message,
+  retrying,
   onRetry,
 }: {
   readonly message: string;
+  readonly retrying: boolean;
   readonly onRetry: () => void;
 }) {
   return (
@@ -105,7 +107,7 @@ export function PluginLoadError({
       <p role="alert" className="text-sm text-destructive">
         {message}
       </p>
-      <Button size="xs" variant="outline" onClick={onRetry}>
+      <Button size="xs" variant="outline" disabled={retrying} onClick={onRetry}>
         <T>Try again</T>
       </Button>
     </div>

@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
+import {
+  getProviderPluginClients,
+  isProviderPreparationLocked,
+} from "@t3tools/client-runtime/provider-plugins";
 import {
   readProviderPreparationSelection,
   type EnvironmentId,
@@ -20,6 +23,7 @@ import { ensureLocalApi } from "~/localApi";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import type { EnvironmentPresentation } from "../../state/environments";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { serverEnvironment } from "../../state/server";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { PageUnavailable } from "../plugins/PluginPageSurface";
@@ -30,6 +34,7 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { FeatureStartupSection } from "./FeatureStartupRows";
+import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { PeekabooAccessSettings } from "./PeekabooAccessSettings";
 import { OfficialBadge, PluginLoadError, PluginNotices, PluginStateBadge } from "./PluginNotices";
 import { PluginSettingsForm } from "./PluginSettingsForm";
@@ -48,7 +53,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { usePluginActions, type PluginActions } from "./usePluginActions";
+import { installKey, usePluginActions, type PluginActions } from "./usePluginActions";
 import { useToolsSettingsEnvironments } from "./useAvailableSettingsSearchItems";
 
 type InstalledPlugin = PluginCatalogEntry & {
@@ -57,6 +62,8 @@ type InstalledPlugin = PluginCatalogEntry & {
 
 interface PluginDetailsProps {
   readonly pluginId: string;
+  /** The registry whose listing to show while the plugin is not installed. */
+  readonly source: string | undefined;
   /** The plugin's settings page a link names. It alone gets the thread and result below. */
   readonly page: string | undefined;
   readonly projectId: ProjectId | undefined;
@@ -97,14 +104,14 @@ function PluginDetails(props: ScopedProps) {
   const { catalog } = api;
   if (!catalog) {
     return api.error ? (
-      <PluginLoadError message={api.error} onRetry={api.retry} />
+      <PluginLoadError message={api.error} retrying={api.isLoading} onRetry={api.retry} />
     ) : (
       <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
         <T>Loading plugin…</T>
       </p>
     );
   }
-  const plugin = findCatalogPlugin(catalog, pluginId);
+  const plugin = findCatalogPlugin(catalog, pluginId, props.source);
   if (!plugin) {
     return (
       <>
@@ -167,7 +174,7 @@ function PluginSummary({
   const gt = useGT();
   const { installed, available, homepage } = plugin;
   const locked = api.pending !== null || catalog.overridden[plugin.kind];
-  const installing = api.pending === `install:${plugin.pluginId}`;
+  const installing = api.pending === installKey(plugin);
   const from = installed?.source;
   const facts = [
     plugin.publisher ? gt`By ${{ publisher: plugin.publisher }}` : null,
@@ -479,10 +486,10 @@ function ProviderPluginOptions({
   const instances = useEnvironmentSettings(environmentId, (settings) => settings.providerInstances);
   const settingsApi = usePluginSettings(environmentId, pluginId);
   const entries = deriveProviderInstanceEntries(providers);
+  const instanceOf = (instanceId: string) =>
+    Object.entries(instances).find(([id]) => id === instanceId)?.[1];
   const selectionOf = (instanceId: string) =>
-    readProviderPreparationSelection(
-      Object.entries(instances).find(([id]) => id === instanceId)?.[1].environment,
-    );
+    readProviderPreparationSelection(instanceOf(instanceId)?.environment);
   const accountsUsing = (rowId: string) =>
     entries.flatMap((entry) =>
       selectionOf(entry.instanceId) === `${pluginId}#${rowId}` ? [entry.displayName] : [],
@@ -495,8 +502,15 @@ function ProviderPluginOptions({
     ),
   );
   const used = new Set(plugin.usedBy.map(({ instanceId }) => instanceId));
+  const managedPolicy = useManagedPolicy(environmentId);
+  // Only accounts whose page offers the choice, or the link leads to a control that isn't there.
   const connectable = entries.filter(
-    (entry) => prepares.has(entry.driverKind) && !used.has(entry.instanceId),
+    (entry) =>
+      prepares.has(entry.driverKind) &&
+      !used.has(entry.instanceId) &&
+      !isProviderPreparationLocked(managedPolicy, entry.driverKind) &&
+      (entry.driverKind !== "codex" ||
+        readCodexSetupMode(instanceOf(entry.instanceId)?.config) !== "managed"),
   );
   const lists =
     settingsApi.settings?.fields.flatMap((field) => (field.type === "list" ? [field.key] : [])) ??
