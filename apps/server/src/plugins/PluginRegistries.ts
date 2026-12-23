@@ -32,8 +32,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import { pluginWriteError } from "./pluginArtifactStore.ts";
 import { readCompanionCatalog } from "./companionCatalog.ts";
 import { readRemoteCompanionFile, readRemotePluginFile } from "./remoteFeatureCompanion.ts";
 
@@ -108,14 +110,28 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
   ).pipe(Effect.orDie);
   const companionCatalog = environment.T3CODE_FEATURE_COMPANION_CATALOG;
 
-  const load = readSavedRegistries(stateDir).pipe(Effect.provide(services));
+  const load = readSavedRegistries(stateDir).pipe(
+    Effect.mapError(({ cause }) =>
+      fail(
+        Schema.isSchemaError(cause)
+          ? "The server’s plugin-registries.json file is invalid. Repair it or restore a backup and try again."
+          : "Cannot read plugin-registries.json. Check file permissions on the server and try again.",
+        cause,
+      ),
+    ),
+    Effect.provide(services),
+  );
 
   const update = Effect.fn("PluginRegistries.update")(
     function* <E>(change: (saved: SavedRegistries) => Effect.Effect<SavedRegistries, E>) {
       yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => acquireServiceSelectionLock(file),
-          catch: (cause) => fail("Another change to the plugin registries is running.", cause),
+          catch: (cause) =>
+            pluginWriteError(
+              "Another change to the plugin registries is running. Try again when it is done.",
+              cause,
+            ),
         }),
         (release) =>
           Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
@@ -125,7 +141,12 @@ const make = Effect.fn("PluginRegistries.make")(function* (stateDir: string) {
       if (next === saved) return;
       yield* encodeSavedRegistries(next).pipe(
         Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
-        Effect.mapError((cause) => fail("Cannot save the plugin registries.", cause)),
+        Effect.mapError((cause) =>
+          pluginWriteError(
+            "Cannot save the plugin registries. Check the server’s plugin-registries.json file and try again.",
+            cause,
+          ),
+        ),
       );
     },
     Effect.scoped,

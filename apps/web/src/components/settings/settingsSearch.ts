@@ -1374,9 +1374,9 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "provider-preparation",
-    title: msg("Provider preparation"),
+    title: msg("Provider connection"),
     to: "/settings/providers",
-    searchTerms: [msg("provider account route profile endpoint model catalog")],
+    searchTerms: [msg("provider account route profile endpoint model catalog preparation proxy")],
     providerSettingsOnly: true,
   },
   {

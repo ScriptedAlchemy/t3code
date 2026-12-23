@@ -4,7 +4,7 @@
 
 Register a remote only if you trust the publisher and its artifact hosts. The plugin runs with the privileges of the T3 server and browser. The publisher can change the code at the same URLs after registration.
 
-In **Settings → Plugins**, select the environment, click **Add source**, and paste the publisher’s `provider.json` URL. Restart T3 Code on that machine, then reload any connected browsers. Use **Add provider** to create an account. For a plugin that prepares existing accounts, open the account and choose a profile under **Provider preparation**.
+In **Settings → Plugins**, select the environment, click **Add source**, and paste the publisher’s `provider.json` URL. Restart T3 Code on that machine, then reload any connected browsers. Use **Add provider** to create an account. For a plugin that prepares existing accounts, open the account and choose a profile under **Connection**.
 
 The page lists the saved releases. **Roll back** acts on the entire selection. Each change takes effect after restart. Changing plugins requires permission to operate terminals, manage providers, and maintain the selected environment. Managing another environment changes its saved plugins. To load the corresponding client on your desktop, add the same release to its local environment.
 
@@ -262,7 +262,7 @@ In Settings → Providers → Add provider, expand the provider list and choose 
 
 Install a format 2 release that declares provider preparations and configure its profiles on the server as directed by the plugin. Format 1 driver releases still work.
 
-Open **Settings → Providers** and choose a profile under **Provider preparation** on one account. For CPA, use an unmanaged Codex or Claude Code account without manual routing overrides. Check the endpoint number, model count and provider status. The catalog uses the endpoint's exact IDs. A successful catalog read does not verify generation.
+Open **Settings → Providers** and choose a profile under **Connection** on one account. For CPA, use an unmanaged Codex or Claude Code account without manual routing overrides. Check the endpoint number, model count and provider status. The catalog uses the endpoint's exact IDs. A successful catalog read does not verify generation.
 
 Accounts that used the retired CLI proxy stay unavailable until you choose a profile or **Direct**. T3 does not send old credentials to the plugin. **Direct** restores the account's saved launch settings, including any manual overrides. Picker preferences follow the account across profiles for matching model IDs. Missing profiles never fall back to Direct. Restart after changing profile names.
 

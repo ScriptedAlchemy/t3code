@@ -135,7 +135,7 @@ const review = Effect.fn("ProviderAccounts.review")(function* (
 });
 
 // Registry and plugin text is untrusted, and the command line prints it.
-const plain = (value: string) => value.replace(/\p{Cc}/gu, " ");
+const plain = (value: string) => value.replace(/[\p{Bidi_Control}\p{Cc}]/gu, " ");
 const describeSource = ({ origin, publisher, registry, url }: ProviderSource) =>
   origin === "registry"
     ? plain(`${publisher ?? "an unnamed publisher"} in ${registry}${url ? ` (${url})` : ""}`)

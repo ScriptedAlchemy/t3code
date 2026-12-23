@@ -10,9 +10,29 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 
 import { writeArtifactFiles } from "./artifactFiles.ts";
 import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+
+// Selection locks use Node directly. The other writes arrive through Effect's FileSystem.
+export function pluginWriteError(problem: string, cause: unknown) {
+  const error = PlatformError.isPlatformError(cause) ? cause.reason.cause : cause;
+  switch (Predicate.hasProperty(error, "code") ? error.code : undefined) {
+    case "EDQUOT":
+    case "ENOSPC":
+      problem = "There is no space for plugin changes. Free up space on the server and try again.";
+      break;
+    case "EACCES":
+    case "EPERM":
+    case "EROFS":
+      problem =
+        "T3 Code cannot write plugin files. Check folder permissions on the server and try again.";
+      break;
+  }
+  return new ProviderInstallationError({ problem, cause });
+}
 
 interface Distribution<Release> {
   readonly pointer: { readonly lockSha256: string };
@@ -88,7 +108,10 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
           Effect.tryPromise({
             try: () => acquireServiceSelectionLock(activationPath),
             catch: (cause) =>
-              new ProviderInstallationError({ problem: `Cannot lock ${kind} activation.`, cause }),
+              pluginWriteError(
+                `Cannot lock ${kind} activation. Wait for other plugin changes to finish and try again.`,
+                cause,
+              ),
           }),
           (release) =>
             Effect.sync(release).pipe(Effect.catchDefect((cause) => Effect.logWarning(cause))),
@@ -100,10 +123,7 @@ export const makePluginArtifactStore = Effect.fn("PluginArtifactStore.make")(fun
       Effect.mapError((cause) =>
         isProviderInstallationError(cause)
           ? cause
-          : new ProviderInstallationError({
-              problem: `Cannot ${operation} ${kind} installation.`,
-              cause,
-            }),
+          : pluginWriteError(`Cannot ${operation} ${kind} installation.`, cause),
       ),
     );
 

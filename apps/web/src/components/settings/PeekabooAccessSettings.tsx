@@ -75,20 +75,21 @@ export function PeekabooAccessSettings({
       <SettingsRow
         title={gt`Computer Use access`}
         description={gt`Let agents observe and click Mac app windows on this environment.`}
-      >
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={busy}
-          onClick={() => {
-            setOpen(true);
-            setStatus(undefined);
-            void run({ action: "status" });
-          }}
-        >
-          <T>Manage access</T>
-        </Button>
-      </SettingsRow>
+        control={
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              setOpen(true);
+              setStatus(undefined);
+              void run({ action: "status" });
+            }}
+          >
+            <T>Manage access</T>
+          </Button>
+        }
+      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup className="max-w-lg">
           <DialogHeader>

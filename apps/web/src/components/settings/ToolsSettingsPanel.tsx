@@ -95,6 +95,11 @@ export function ToolsSettingsPanel() {
         <p className="text-sm text-muted-foreground">
           <T>No environments available</T>
         </p>
+        {environment ? (
+          <PluginsLink environmentId={environment.environmentId}>
+            <T>Looking for feature companions or Peekaboo? They're in Plugins.</T>
+          </PluginsLink>
+        ) : null}
       </SettingsPageContainer>
     );
   }

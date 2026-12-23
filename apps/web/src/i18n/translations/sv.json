@@ -15798,6 +15798,7 @@
   "e62cedcbcdbafc75": "Hanteringsnyckel",
   "f1b3d0634ec035cb": "Etikett (valfritt)",
   "b35256ca61016104": "Lägg till källa",
+  "166240ed155efa18": "Klistra in adressen till ett register. På den här servern konfigureras leverantörsplugin utanför T3 Code.",
   "52814dd6f7d0a15c": "Lägg till hubb",
   "27b770d3402abfa2": "Avancerat",
   "2f0c483a5aea8b35": "Grafik",
@@ -18216,8 +18217,6 @@
   "965f8441ae89f0ab": ["Uppdateringskommandot för ", ["provider"], " kopierades"],
   "f8629709823c09c4": "Kör det i en terminal när du är redo att uppdatera.",
   "1dab73615bc88ab3": ["Kunde inte kopiera uppdateringskommandot för ", ["provider"]],
-  "f6b7991d8ed034de": ["Slutpunkt ", ["number"], " · Katalog vid start (", ["count"], ")"],
-  "c9a9af377eff09bf": "Förberedelse av leverantör",
   "939fb3a63e144fe3": "Direkt",
   "d756b352c0ab8b98": "Inkompatibel",
   "cefb1c0307768675": "Stöds inte",
@@ -18236,7 +18235,6 @@
   "9cd256a649ccf009": "Användningsåtkomst",
   "8b47a54db7cec7b7": ["Användningsåtkomst för ", ["provider"]],
   "35ec87449559ba42": "Konfiguration",
-  "592a06e022fdeaaa": "Välj en tillgänglig förberedelse eller återgå till Direkt.",
   "7785b9c923092c58": "Körmiljö",
   "245c4473a9c5c88f": "Modeller",
   "e141c49816ed7a1f": "Åsidosatt för det här projektet",
@@ -18676,8 +18674,6 @@
   ],
   "356a351409aa54b5": ["Servern ", ["label"]],
   "7c16da895b8f6c2a": "Uppdatera",
-  "d9580f97c71efcea": "Det här tillägget kommer från en ny källa",
-  "053468eb70105a52": "T3 Code kör det inte och ger det inte dina befintliga konton förrän du tillåter det.",
   "b0c86b3130480d20": ["Stäng av ", ["label"]],
   "84cc62623bcaa084": ["Slå på ", ["label"]],
   "9e36adf4dc5897ed": "Stäng av",
@@ -21389,7 +21385,6 @@
   "5984818f07f6decd": "Fångstanimeringar",
   "7d8c4fc69eb08bd8": "agenter cli codex claude cursor grok fx kiro opencode antigravity google logga in logga ut installera prenumeration instanser autentisering api-nyckel modeller konfiguration binär sökväg konfigurationskatalog codex_home skugghem slutpunkt argument miljövariabler visningsnamn accentfärg anpassad favorit dold automatisk komprimering inbyggda sessioner importera återuppta",
   "000e6726bcc5cd18": "Insticksprogram för leverantörer",
-  "063c0a75b33c3277": "leverantörskonto rutt profil slutpunkt modellkatalog",
   "c7d523a8080278d1": "Användningsleverantörer",
   "5adabd515ad931c3": "användningskällor CLIProxyAPI CLI-proxy hubb kvot prenumeration gränser hanteringsnyckel lägg till ta bort",
   "9064800223f7e641": "Textgeneratorer",
@@ -25059,13 +25054,6 @@
     " har tagits bort eller stängts av, så pluginet får inga uppdateringar."
   ],
   "1d38bde35353a290": "Pluginet installerades från lokala filer, så det får inga uppdateringar.",
-  "9bf319ae7073bfff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kör pluginet, men den här appen har inte läst in det. Läs in appen igen. Om det inte hjälper installerar du pluginet på datorn som tillhandahåller appen."
-  ],
   "4e79605e6da81c32": [
     {
       "i": 1,
@@ -25114,6 +25102,7 @@
   "bd2be494b5da8bae": "Återställ leverantörsplugins",
   "75e83ec1bf2d15a1": "Återställ appplugins",
   "547f8d12b12244c7": "Inga plugins än. Installera ett från listan nedan.",
+  "38323dafff7d21f9": "Inga plugin är installerade.",
   "13ac2fbb458c0977": [
     "Vissa plugins kan saknas eftersom ",
     {
@@ -25126,6 +25115,7 @@
   "24cada65426a0921": "Inga plugins matchar din sökning.",
   "f1a065bd59e1b9d1": "Det finns inget mer att installera från dina källor.",
   "d1e66e25f20838ea": "Slå på en källa nedan för att se plugins du kan installera.",
+  "2c89e66a52ff2d70": "Inga källor är aktiverade.",
   "d8ad38c1c8f74552": [
     "Där ",
     {
@@ -25157,7 +25147,6 @@
     },
     " för att slutföra"
   ],
-  "2d23211033f92df6": "Pluginändringar börjar gälla efter omstarten. En omstart stoppar agenter som körs.",
   "2324ba2b5457fce4": "Leverantörsplugins anges utanför T3 Code",
   "2517dab3e0e80993": "Appplugins anges utanför T3 Code",
   "6bf133e5b806bd4f": [
@@ -25189,7 +25178,6 @@
   "2c21739e2683ac5c": "Ändringar gäller utan omstart. Pågående sessioner behåller inställningarna de startade med.",
   "3d82e47755a19e14": ["Ta bort ", ["name"], "?"],
   "ecea0195303bda42": "Testar…",
-  "5fca58d0700744a3": ["Lägg till i ", ["list"]],
   "b019f1079e9ff531": "Behåll det sparade värdet",
   "5eaa72a3526a18c0": "Ta bort det sparade värdet",
   "9f8b5fb5ba56ac5b": "Den här anslutningen kan inte hantera leverantörer och kan därför inte se pluginets alternativ.",
@@ -25215,7 +25203,6 @@
     }
   ],
   "c34332a1e7a3c9f6": "Testa",
-  "3c8e21f3f4d4908d": ["Den här appen och ", ["environment"], " matchar inte"],
   "3a75efb959ba0044": "Använd det här pluginets redigerare",
   "110d9fd444230a9b": [["editor"], " ersätter den inbyggda meddelanderedigeraren."],
   "6bc328c8a4ced96e": "Ersätter den inbyggda meddelanderedigeraren.",
@@ -25223,7 +25210,6 @@
   "0b44371e5853ce19": "Du lägger till och ändrar de här kontona under Leverantörer.",
   "1453b02a6b39e44e": "Varje konto väljer sin egen anslutning under Leverantörer.",
   "9ae7dc472548fd0b": "Anslut en miljö för att se dess plugins.",
-  "8c56199a15cd9899": "Läser in plugin…",
   "2cde15126a347782": [
     "Det här pluginet är inte installerat på ",
     {
@@ -25300,6 +25286,52 @@
     },
     ", till exempel en installation eller uppdatering. Ett avinstallerat plugin kan inte återställas."
   ],
+  "40a88370dc955bd5": "Anslutningen bröts. Kontrollera tillägget när anslutningen har återupprättats innan du försöker igen.",
+  "324994b59ffaf94f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " får inte det här pluginet från källan i länken, men en annan källa har det."
+  ],
+  "772b45760857f50f": "Visa den andra posten",
+  "d8798672f3fb2cf2": ["Använder adress ", ["number"], ". Modeller: ", ["count"]],
+  "68f1c6fce251985a": "Anslutning",
+  "1e0d054bedd42ec0": "Välj en tillgänglig anslutning eller återgå till Direkt.",
+  "78acdd2e648a1a3f": "Välj ett plugins anslutning, eller behåll Direkt för att använda kontots egen inloggning.",
+  "645a80bd3e6aefd6": "Läs in igen för att använda pluginet här",
+  "57cd4c3d3a5351c0": "Leverantörsanslutning",
+  "9366c706e6e4abde": "leverantörskonto rutt profil slutpunkt modellkatalog förberedelse proxy",
+  "cee3a225865243e6": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kör pluginet, men den här appen har inte läst in det. Om det inte hjälper att läsa in igen installerar du pluginet på datorn som tillhandahåller appen."
+  ],
+  "99d0664a2e0b92a1": "Pluginändringar börjar gälla efter omstarten. Avsluta T3 Code-appen på den datorn och öppna den igen, eller starta om servern om den körs utan appen. En omstart stoppar agenter som körs.",
+  "0eaff39ddd09585f": "Läser in plugin…",
+  "6aab57afadf6f153": "Innan du installerar",
+  "ecd547300ae54f58": "Omstart krävs",
+  "24217a4efe22ecb1": "Ny post",
+  "0cca44fa7b306a41": [
+    "Plugin kan läsa, ändra och köra allt som T3 Code kan på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Installera bara från utgivare du litar på."
+  ],
+  "2445c58bd3dfb945": [
+    "Pluginet startar när du har startat om T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Om det har alternativ ställer du in dem på den här sidan."
+  ],
+  "d9580f97c71efcea": "Det här tillägget kommer från en ny källa",
+  "053468eb70105a52": "T3 Code kör det inte och ger det inte dina befintliga konton förrän du tillåter det.",
   "3564f91d21208a6e": ["Utgivare: ", ["publisher"]],
   "e246de5c6e0bc0ce": ["Register: ", ["registry"]],
   "6b117b2b1036ec6b": "Installerat från en lokal kopia.",

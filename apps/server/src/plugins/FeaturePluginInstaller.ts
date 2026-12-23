@@ -198,7 +198,9 @@ export class FeaturePluginInstaller extends Context.Service<
     readonly enableInstalled: (
       pluginId: string,
     ) => Effect.Effect<Status, ProviderInstallationError>;
-    readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
+    readonly status: (
+      selection?: "active" | "previous",
+    ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
     /** `revokePeekaboo` replaces deleting the saved access when a rollback drops Peekaboo. */
     readonly manageCompanions: (
       input: FeatureSelectionInput,
@@ -670,11 +672,12 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     Effect.provide(context),
   );
 
-  const status = Effect.fn("FeaturePluginInstaller.status")(function* () {
+  const status = Effect.fn("FeaturePluginInstaller.status")(function* (
+    selection: "active" | "previous" = "active",
+  ) {
     const activation = yield* readFeatureActivation(root);
-    return (
-      activation && describe(yield* inspect(activation.active), activation.previous !== undefined)
-    );
+    if (activation?.[selection] === undefined) return undefined;
+    return describe(yield* inspect(activation[selection]), activation.previous !== undefined);
   }, Effect.provide(context));
 
   const setEnabled = Effect.fn("FeaturePluginInstaller.setEnabled")(function* (

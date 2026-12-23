@@ -321,12 +321,18 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
     return message.slice(0, 512);
   }
 
+  function testableChoice(rowId: string) {
+    const row = document.rows.find((row) => row.id === rowId);
+    return row && listFor(row.list)?.testable && hooks?.test
+      ? choices.find((choice) => choice.id === rowId)
+      : undefined;
+  }
+
   const change = Effect.fn("ProviderPluginSettings.change")(function* (
     input: PluginSettingsChangeInput,
   ) {
     if (input.action === "test") {
-      const row = document.rows.find((row) => row.id === input.rowId);
-      if (!row || !listFor(row.list)?.testable || !hooks?.test)
+      if (!hooks?.test || !testableChoice(input.rowId))
         return yield* Effect.fail("This connection cannot be tested.");
       const settings = yield* resolve(input.rowId);
       const test = yield* hooks.test(settings).pipe(
@@ -380,7 +386,7 @@ export const make = Effect.fn("ProviderPluginSettings.make")(function* (
     yield* routes.refresh(ids);
     return { ...read(), ...(input.action === "addRow" && rowId ? { rowId } : {}) };
   }, lock.withPermits(1));
-  return { choices, onChange, read, change, resolve, hold: routes.hold };
+  return { choices, onChange, read, change, resolve, testableChoice, hold: routes.hold };
 });
 
 export type PluginSettingsRuntime = Effect.Success<ReturnType<typeof make>>;

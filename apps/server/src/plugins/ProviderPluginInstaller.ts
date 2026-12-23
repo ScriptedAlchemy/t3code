@@ -100,7 +100,9 @@ export class ProviderPluginInstaller extends Context.Service<
     readonly uninstall: (
       pluginId: string,
     ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
-    readonly status: () => Effect.Effect<Status | undefined, ProviderInstallationError>;
+    readonly status: (
+      selection?: "active" | "previous",
+    ) => Effect.Effect<Status | undefined, ProviderInstallationError>;
     readonly enable: (pluginId: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly disable: (pluginId?: string) => Effect.Effect<Status, ProviderInstallationError>;
     readonly rollback: () => Effect.Effect<Status, ProviderInstallationError>;
@@ -440,11 +442,12 @@ const make = Effect.fn("ProviderPluginInstaller.make")(function* (stateDir: stri
     );
   }, Effect.provide(context));
 
-  const status = Effect.fn("ProviderPluginInstaller.status")(function* () {
+  const status = Effect.fn("ProviderPluginInstaller.status")(function* (
+    selection: "active" | "previous" = "active",
+  ) {
     const activation = yield* readProviderActivation(root);
-    return (
-      activation && describe(yield* inspect(activation.active), activation.previous !== undefined)
-    );
+    if (activation?.[selection] === undefined) return undefined;
+    return describe(yield* inspect(activation[selection]), activation.previous !== undefined);
   }, Effect.provide(context));
 
   const setEnabled = Effect.fn("ProviderPluginInstaller.setEnabled")(function* (
