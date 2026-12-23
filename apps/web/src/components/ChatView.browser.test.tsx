@@ -635,6 +635,7 @@ it("a rejected send leaves the timeline and tells panels nothing, unlike an acce
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
   await expect.element(page.getByText("Failed prompt")).toBeVisible();
+  await editor.focus();
   await pressKeys("Next draft");
 
   await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");

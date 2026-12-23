@@ -755,19 +755,26 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
   await openFollow();
   const follow = screen.getByTestId("federated-follow-panel");
   const resource = follow.getByTestId("follow-resource");
+  const readLine = (text: string) => {
+    const panel = within(screen.container).getByTestId("federated-follow-panel");
+    const scroller = within(panel)
+      .getByTestId("follow-resource")
+      .querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    const line = Array.from(scroller.querySelectorAll("diffs-container"))
+      .flatMap((host) =>
+        Array.from(host.shadowRoot?.querySelectorAll<HTMLElement>("[data-line]") ?? []),
+      )
+      .find((element) => element.textContent?.trim() === text);
+    if (!line) throw new Error(`No rendered line for ${text}`);
+    return { line, scroller };
+  };
   const expectCitationInView = async () => {
-    const citation = resource.getByText("const line250 = 250;", { exact: true });
-    await expect.element(citation).toBeVisible();
+    const citation = "const line250 = 250;";
+    await expect.element(resource.getByText(citation, { exact: true })).toBeVisible();
     await rs.waitFor(() => {
-      const scroller = within(within(screen.container).getByTestId("federated-follow-panel"))
-        .getByTestId("follow-resource")
-        .querySelector<HTMLElement>(".file-preview-virtualizer")!;
+      const { line, scroller } = readLine(citation);
       const viewport = scroller.getBoundingClientRect();
-      const entry = Array.from(scroller.querySelectorAll("diffs-container"))
-        .flatMap((host) => Array.from(host.shadowRoot?.querySelectorAll("[data-line]") ?? []))
-        .find((line) => line.textContent?.trim() === "const line250 = 250;");
-      expect(entry).toBeDefined();
-      const row = entry!.getBoundingClientRect();
+      const row = line.getBoundingClientRect();
       expect(scroller.scrollTop).toBeGreaterThan(0);
       expect(row.top).toBeGreaterThanOrEqual(viewport.top);
       expect(row.bottom).toBeLessThanOrEqual(viewport.bottom);
@@ -788,11 +795,7 @@ it("opens the emitted Follow panel, reveals a source citation, and retains the d
 
   for (const number of [250, 251]) {
     const identifier = `line${number}`;
-    const line = within(
-      within(within(screen.container).getByTestId("federated-follow-panel")).getByTestId(
-        "follow-resource",
-      ),
-    ).getByText(`const ${identifier} = ${number};`);
+    const { line } = readLine(`const ${identifier} = ${number};`);
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
     let selected = walker.nextNode();
     while (selected && !selected.textContent?.includes(identifier)) selected = walker.nextNode();
