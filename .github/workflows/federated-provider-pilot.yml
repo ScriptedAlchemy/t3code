@@ -131,14 +131,23 @@ on:
       - apps/web/src/components/ChatView.tsx
       - apps/web/src/components/CommandPalette*
       - apps/web/src/routes/extensions.$.tsx
+      - apps/web/src/components/chat/*Approval*
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ComposerExtension*
       - apps/web/src/components/chat/ComposerPendingUserInputPanel*
       - apps/web/src/components/chat/MessagesTimeline*
+      - apps/web/src/components/chat/timelineRowContext.ts
       - apps/web/src/components/chat/usePendingThreadRequests.ts
       - apps/web/src/components/chat/composerSubmission*
+      - apps/web/src/components/diffs/StyledDiffCodeView*
+      - apps/web/src/components/files/FileSelectionToolbar*
+      - apps/web/src/components/files/ReadOnlySourcePreview*
+      - apps/web/src/components/files/fileSurfaceChrome*
+      - apps/web/src/components/files/sourceSelection*
       - apps/web/src/components/plugins/**
+      - apps/web/src/components/workflows/WorkflowThreadPane.tsx
+      - apps/web/src/components/workflows/useWorkflowThreadOpen.ts
       - apps/web/src/lib/workspaceFocus.ts
       - apps/web/src/questionAttachments.ts
       - apps/web/src/components/settings/ProviderSettingsPanel*
@@ -163,9 +172,16 @@ on:
       - apps/web/src/components/preview/previewExtensionActions*
       - apps/web/test/secret-provider-dialog*
       - apps/web/test/feature-*
+      - apps/web/test/fixtures/plugin-host/**
+      - apps/web/test/plugin-host*
+      - apps/web/test/pluginHost*
+      - apps/web/test/browserActions.ts
+      - apps/web/test/fakeEnvironment.ts
+      - apps/web/test/render.tsx
       - apps/desktop/**
       - packages/client-runtime/package.json
       - packages/client-runtime/vite.config.ts
+      - packages/client-runtime/src/operations/commands*
       - packages/client-runtime/src/providerClients*
       - packages/client-runtime/src/providerPlugins*
       - packages/client-runtime/src/secretRequest*
@@ -177,7 +193,9 @@ on:
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/rpc/threadPolicies*
+      - packages/client-runtime/src/state/threadCommands*
       - packages/client-runtime/src/state/threadPolicyRecovery*
+      - packages/client-runtime/src/state/threadRequests*
       - packages/client-runtime/src/platform/threadPolicyRecoveryStore.ts
       - packages/client-runtime/src/rpc/featureCommands*
       - packages/client-runtime/src/rpc/featureSubscriptions*
