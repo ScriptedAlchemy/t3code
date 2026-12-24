@@ -124,7 +124,7 @@ function readMarker(path: string, build: string): Marker | undefined {
 function hasEntries(folder: string, entries: ReadonlyArray<string>): boolean {
   try {
     const files = new Set(NodeFS.readdirSync(folder));
-    return entries.every((entry) => files.has(entry));
+    return entries.length > 0 && entries.every((entry) => files.has(entry));
   } catch {
     return false;
   }
@@ -180,12 +180,25 @@ export async function writeServerCompileCache(
     },
   });
   await loadServer();
+  // Node writes <cache key>.XXXXXX before renaming it and can leave it behind on ENOSPC.
+  const earlier = new Set(NodeFS.readdirSync(active));
   NodeModule.flushCompileCache();
   const expected = [...entries];
   // Node reports no write errors, so look for the files.
   const unconfirmed = hasEntries(active, expected)
     ? 0
     : (readMarker(marker, build)?.unconfirmed ?? 0) + 1;
+  if (unconfirmed > 0) {
+    const files = new Set(NodeFS.readdirSync(active));
+    for (const name of files) {
+      if (earlier.has(name) || !/^[0-9a-f]{8}\.[a-zA-Z0-9]{6}$/.test(name)) continue;
+      const key = name.slice(0, 8);
+      if (!entries.has(key) || files.has(key)) continue;
+      try {
+        NodeFS.unlinkSync(NodePath.join(active, name));
+      } catch {}
+    }
+  }
   const written: Marker = {
     build,
     folder: NodePath.basename(active),

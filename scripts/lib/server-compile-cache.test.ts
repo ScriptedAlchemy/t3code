@@ -65,6 +65,10 @@ it.each([
     NodeFS.mkdirSync(NodePath.dirname(helper), { recursive: true });
     NodeFS.writeFileSync(NodePath.join(dist, "binCli-fixture.mjs"), "export const answer = 42;");
     NodeFS.writeFileSync(NodePath.join(dist, "server-fixture.mjs"), "export const answer = 43;");
+    NodeFS.writeFileSync(
+      NodePath.join(dist, "MigrationPrograms-fixture.mjs"),
+      "export default 44;",
+    );
     writeUndiciFixture(archive);
     NodeFS.writeFileSync(
       helper,
@@ -106,6 +110,10 @@ it.each([
     ).toEqual([
       {
         module: "app.asar/apps/server/dist/binCli-fixture.mjs",
+        file: expect.stringMatching(/^[a-f0-9]{8}$/),
+      },
+      {
+        module: "app.asar/apps/server/dist/MigrationPrograms-fixture.mjs",
         file: expect.stringMatching(/^[a-f0-9]{8}$/),
       },
       {

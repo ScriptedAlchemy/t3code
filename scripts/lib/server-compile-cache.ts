@@ -182,9 +182,16 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
     .filter((file) => file !== cli && file !== server && file.endsWith(".mjs"))
     .sort()
     .map((file) => `apps/server/dist/${file}`);
-  // Every start loads undici, and Node writes what the cache lacks while the server quits.
-  // Windows ends the server without that, and limits how many files the package may hold.
+  // Windows terminates the server without flushing and caps the number of packaged files.
   if (process.platform !== "win32") {
+    // Importing the CLI and server alone skips the launcher, serve command and first-run migrations.
+    const startupChunk =
+      /^(binMain|outboundHttp|consoleStdin|serverCommand|MigrationPrograms)-.+\.mjs$/;
+    for (const file of files) {
+      if (file === "bin.mjs" || startupChunk.test(file)) {
+        await import(NodeURL.pathToFileURL(NodePath.join(dist, file)).href);
+      }
+    }
     const require = NodeModule.createRequire(NodePath.join(dist, server));
     require("undici");
     const root = NodePath.join(resources, archive);

@@ -90,6 +90,9 @@ it.each([
     ],
     {
       cwd: home,
+      // Leave time for finally to clean up even when the server never reports.
+      timeout: 60_000,
+      killSignal: "SIGKILL",
       stdio: "ignore",
       env: {
         PATH: process.env.PATH,
@@ -194,9 +197,21 @@ it.each([
     steps: [
       {
         body: `
-NodeModule.default.flushCompileCache = () => {};
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { crc32 } from "node:zlib";
+const url = ${JSON.stringify(new URL("./cli/consoleStdin.ts", import.meta.url).href)};
+const key = crc32(url, crc32(new Uint8Array([1]))).toString(16).padStart(8, "0");
+const temporary = suffix => path.join(NodeModule.getCompileCacheDir(), key + "." + suffix);
+NodeModule.default.flushCompileCache = () => fs.writeFileSync(temporary("new123"), "");
 NodeModule.syncBuiltinESMExports();
-${warmUp}`,
+await Cache.writeServerCompileCache(cli, () => {
+  fs.writeFileSync(temporary("old123"), "");
+  return load();
+});
+if (fs.existsSync(temporary("new123")) || !fs.existsSync(temporary("old123"))) {
+  throw new Error("Expected only the earlier temporary file to survive.");
+}`,
         env: {},
       },
     ],
@@ -224,7 +239,10 @@ ${warmUp}`,
       .filter((file) => /[\\/][0-9a-f]{8}$/.test(file))
       .sort();
   try {
-    for (const step of steps) run("args" in step ? step.args : script(step.body), step.env);
+    for (const step of steps) {
+      const result = run("args" in step ? step.args : script(step.body), step.env);
+      assert.strictEqual(result.status, 0, result.stderr);
+    }
     for (const entry of (await entries()).slice(0, lost)) {
       await NodeFSP.rm(NodePath.join(home, entry));
     }
