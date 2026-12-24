@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
+import { BUILTIN_CHAT_POLICY_BINDING } from "@t3tools/contracts";
 import {
   orderSidebarCollection,
   selectSidebarCollection,
@@ -22,14 +23,19 @@ export function selectSidebarThreadCollection(input: {
       threads:
         input.policies.length === 0
           ? []
-          : input.threads.map((thread) => ({
-              key: keyOf(thread),
-              environmentId: thread.environmentId,
-              projectId: thread.projectId,
-              threadId: thread.id,
-              title: thread.title,
-              parentThreadId: thread.lineage.parentThreadId,
-            })),
+          : input.threads.map((thread) => {
+              const { pluginId, localId } =
+                thread.source.policyKind ?? BUILTIN_CHAT_POLICY_BINDING.kind;
+              return {
+                policy: { pluginId, localId },
+                key: keyOf(thread),
+                environmentId: thread.environmentId,
+                projectId: thread.projectId,
+                threadId: thread.id,
+                title: thread.title,
+                parentThreadId: thread.lineage.parentThreadId,
+              };
+            }),
       protectedKeys: input.protectedKeys,
       hasUnloadedSettledThreads: input.hasUnloadedSettledThreads,
     },

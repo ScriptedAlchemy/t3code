@@ -10,11 +10,12 @@ export interface SidebarCollectionThread {
   readonly threadId: string;
   readonly title: string;
   readonly parentThreadId: string | null;
+  readonly policy: { readonly pluginId: string; readonly localId: string };
 }
 
 export interface SidebarCollectionInput {
   readonly threads: ReadonlyArray<SidebarCollectionThread>;
-  /** The routed row stays reachable even when a policy hides it. */
+  /** The routed thread and its listed ancestor stay reachable even when a policy hides it. */
   readonly protectedKeys: ReadonlyArray<string>;
   /** Policies only see loaded rows. Their ordering and counts cannot describe unloaded history. */
   readonly hasUnloadedSettledThreads: boolean;
@@ -71,7 +72,11 @@ export function selectSidebarCollection(
   let orderedKeys: ReadonlyArray<string> = [];
   const failedPolicies: string[] = [];
   const captured: SidebarCollectionInput = Object.freeze({
-    threads: Object.freeze(input.threads.map((thread) => Object.freeze({ ...thread }))),
+    threads: Object.freeze(
+      input.threads.map((thread) =>
+        Object.freeze({ ...thread, policy: Object.freeze({ ...thread.policy }) }),
+      ),
+    ),
     protectedKeys: Object.freeze([...input.protectedKeys]),
     hasUnloadedSettledThreads: input.hasUnloadedSettledThreads,
   });
