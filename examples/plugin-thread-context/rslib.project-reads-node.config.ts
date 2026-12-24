@@ -24,7 +24,10 @@ export default defineConfig({
       {
         name: "t3_project_reads_fixture_node",
         filename: "remoteEntry.js",
-        exposes: { "./feature": "./src/projectReadsServer.ts" },
+        exposes: {
+          "./feature": "./src/projectReadsServer.ts",
+          "./project-worker": "./src/projectWorkerServer.ts",
+        },
         dts: false,
         shared: threadContextProducerShares(featureNodeShareKeys),
       },

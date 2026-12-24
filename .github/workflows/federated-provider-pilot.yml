@@ -28,6 +28,7 @@ on:
       - apps/server/scripts/check-live-vault.ts
       - apps/server/scripts/check-feature-services-runtime.ts
       - apps/server/scripts/check-feature-project-reads-runtime.ts
+      - apps/server/scripts/check-feature-project-worker-runtime.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
@@ -382,6 +383,10 @@ jobs:
         run: |
           vp run --filter @t3tools/plugin-thread-context build:project-reads
           node apps/server/scripts/check-feature-project-reads-runtime.ts
+
+      - name: Verify emitted worker crash recovery, unload, restart, project move and process cleanup
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-project-worker-runtime.ts
 
       - name: Test delegated Stop and provider recovery
         working-directory: apps/server
