@@ -18,6 +18,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   EventId,
+  type FeatureCompanionManagementResult,
   MessageId,
   PluginPreviewHandle,
   PluginPreviewObservation,
@@ -259,7 +260,8 @@ const check = Effect.gen(function* () {
   const path = yield* Path.Path;
   const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v3/c6467f2b4ddd/";
   const pin = "c6467f2b4ddd873739f402d65275c016d41f498dc74530a62b81b5e4c102e37a";
-  const priorDist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
+  const priorDist =
+    "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
   const priorPin = "c6aa32b79eb702e4b68012040986896a9297c5d7926b413b0dd8f8802c1e61b8";
   yield* Effect.gen(function* () {
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
@@ -281,6 +283,10 @@ const check = Effect.gen(function* () {
   const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const installer = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
     Effect.provide(FeaturePluginInstaller.layer(root)),
+    // The address does not resolve, so enabling this release again must use the saved copy.
+    Effect.provideService(HostProcess.Environment, {
+      T3CODE_FEATURE_COMPANION_CATALOG: `[{"title":"Peekaboo","source":"https://releases.invalid/peekaboo/","manifestSha256":"${pin}"}]`,
+    }),
   );
   yield* Effect.flip(installer.enable(dist, "0".repeat(64)));
   const previous = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
@@ -294,6 +300,8 @@ const check = Effect.gen(function* () {
   const manifest = path.join(previous, FEATURE_COMPANION_MANIFEST);
   yield* fs.copyFile(path.join(store, "locks", priorPin + ".json"), manifest);
   yield* installer.enable(previous, priorPin);
+  const prior = yield* readFeatureInstallation(root);
+  NodeAssert.equal(prior?.selection.plugins[0]?.release.releaseId, "peekaboo-v2");
   yield* installer.stage(dist, pin);
   NodeAssert.equal((yield* installer.status())?.lockSha256, priorPin);
   NodeAssert.equal((yield* installer.enable(dist, pin)).lockSha256, pin);
@@ -853,6 +861,41 @@ const check = Effect.gen(function* () {
     const beforeDisable = yield* observe();
     NodeAssert.equal(clicks, 3);
     const companions = { installer, access, previews };
+    const granted = access.current();
+    NodeAssert.ok(granted);
+    // Roll back with every v2 source gone. Only the copy saved by the upgrade is left.
+    yield* fs.remove(previous, { recursive: true });
+    yield* fs.remove(staging, { recursive: true });
+    const saved = ({ companions, canRollback }: FeatureCompanionManagementResult) => ({
+      companions,
+      canRollback,
+    });
+    const companion = (releaseId: string, manifestSha256: string) => ({
+      companions: [{ pluginId: "t3/peekaboo", releaseId, manifestSha256, enabled: true }],
+      canRollback: true,
+    });
+    NodeAssert.deepEqual(
+      saved(yield* PeekabooAccess.manageCompanions({ action: "rollback" }, companions)),
+      companion("peekaboo-v2", priorPin),
+    );
+    const rolledBack = yield* readFeatureInstallation(root);
+    NodeAssert.equal(peekabooSelection(rolledBack), "installed");
+    NodeAssert.deepEqual(rolledBack?.selection, prior?.selection);
+    NodeAssert.deepEqual(rolledBack?.nodeFiles, prior?.nodeFiles);
+    NodeAssert.deepEqual(
+      saved(
+        yield* PeekabooAccess.manageCompanions(
+          { action: "enable", manifestSha256: pin },
+          companions,
+        ),
+      ),
+      companion(peekabooRelease.releaseId, pin),
+    );
+    const restored = yield* readFeatureInstallation(root);
+    NodeAssert.deepEqual(restored?.selection, installed.selection);
+    NodeAssert.deepEqual(restored?.nodeFiles, installed.nodeFiles);
+    // Both releases come from the same source, so the user's access stays.
+    NodeAssert.equal(access.current(), granted);
     yield* PeekabooAccess.manageCompanions(
       { action: "disable", pluginId: "t3/peekaboo" },
       companions,
