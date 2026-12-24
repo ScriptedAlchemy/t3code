@@ -290,6 +290,44 @@ const NavigationPageSearchTerms = Schema.Record(
   Schema.makeFilter((pages) => Object.keys(pages).every(isNavigationPageId)),
 );
 
+/** What a role runs on until the user chooses. An effort is a target: the host uses the nearest one a model offers. */
+export const PluginModelRoleDefault = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("inherit") }),
+  Schema.Struct({
+    kind: Schema.Literal("model"),
+    model: Schema.String.check(Schema.isNonEmpty(), Schema.isPattern(/^[^\s,#]+$/)),
+    effort: Schema.optionalKey(Schema.Literals(["low", "medium", "high", "xhigh", "max"])),
+  }),
+]);
+export type PluginModelRoleDefault = typeof PluginModelRoleDefault.Type;
+
+/** A job that a plugin's agents delegate. The user picks its models; the host resolves them per task. */
+export const PluginModelRole = Schema.Struct({
+  localId: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]*$/), Schema.isMaxLength(64)),
+  title: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(80)),
+  description: Schema.optionalKey(
+    Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(300)),
+  ),
+  /** A panel runs every seat. A pool runs one seat per task. */
+  kind: Schema.Literals(["panel", "pool"]),
+  defaults: Schema.NonEmptyArray(PluginModelRoleDefault).check(Schema.isMaxLength(8)),
+});
+export type PluginModelRole = typeof PluginModelRole.Type;
+
+/**
+ * Skills a plugin supplies to every provider. The operation returns the pack's index and bytes; the
+ * host writes the files, so the plugin never chooses where they go.
+ */
+export const PluginSkillPack = Schema.Struct({
+  /** Skills appear as `<prefix>:<name>`. */
+  prefix: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]*$/), Schema.isMaxLength(32)),
+  operationId: PluginOperationDeclaration.fields.localId,
+});
+export type PluginSkillPack = typeof PluginSkillPack.Type;
+
+/** The name an agent passes as `target.role`, and the key of the user's saved choice. */
+export const pluginModelRoleId = (pluginId: string, localId: string) => `${pluginId}/${localId}`;
+
 export const ServerFeaturePlugin = Schema.Struct({
   pluginId: Identifier,
   /** What the plugin calls its main page or panel. */
@@ -319,6 +357,8 @@ export const ServerFeaturePlugin = Schema.Struct({
   /** Declares background work that can call a model. Its servers also answer `plugins.generationUsage`. */
   usesModels: Schema.optionalKey(Schema.Boolean),
   threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),
+  modelRoles: Schema.optionalKey(Schema.Array(PluginModelRole)),
+  skillPack: Schema.optionalKey(PluginSkillPack),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;
 

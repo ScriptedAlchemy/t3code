@@ -1531,6 +1531,22 @@ const PluginGenerationSettings = Schema.Record(
   PluginGenerationSetting,
 );
 
+export const PluginModelRoleSeat = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("inherit") }),
+  Schema.Struct({ kind: Schema.Literal("model"), selection: ModelSelection }),
+]);
+export type PluginModelRoleSeat = typeof PluginModelRoleSeat.Type;
+/** The user's models by role ID. A role without an entry uses the plugin's defaults. */
+const PluginModelRoles = Schema.Record(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  Schema.NonEmptyArray(PluginModelRoleSeat).check(Schema.isMaxLength(8)),
+);
+
+const PluginModelPreferences = Schema.Record(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  Schema.String.check(Schema.isMaxLength(4096)),
+);
+
 export const ServerSettings = Schema.Struct({
   extensionSettings: Schema.optionalKey(ExtensionSettings).pipe(
     Schema.decodeTo(
@@ -1650,6 +1666,11 @@ export const ServerSettings = Schema.Struct({
   pausePluginGeneration: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Keyed by plugin id. A plugin without an entry may not call a model. */
   pluginGeneration: PluginGenerationSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  pluginModelRoles: PluginModelRoles.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** The user's rules for choosing role models, by plugin ID, such as "never use X". Agents read them. */
+  pluginModelPreferences: PluginModelPreferences.pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   /** Off by default: summarizing older history costs text generation calls. */
   enableConversationSummaries: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2531,6 +2552,12 @@ export const ServerSettingsPatch = Schema.Struct({
   enableMemoryCuration: Schema.optionalKey(Schema.Boolean),
   pausePluginGeneration: Schema.optionalKey(Schema.Boolean),
   pluginGeneration: Schema.optionalKey(PluginGenerationSettings),
+  /** Changes only the roles it names. Null returns a role to the plugin's defaults. */
+  setPluginModelRoles: Schema.optionalKey(
+    Schema.Record(PluginModelRoles.key, Schema.NullOr(PluginModelRoles.value)),
+  ),
+  /** Changes only the plugins it names. */
+  setPluginModelPreferences: Schema.optionalKey(PluginModelPreferences),
   enableConversationSummaries: Schema.optionalKey(Schema.Boolean),
   contextRestartAboveTokens: Schema.optionalKey(Schema.NullOr(ContextRestartAboveTokens)),
   enableModelEvaluations: Schema.optionalKey(Schema.Boolean),
