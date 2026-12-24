@@ -94,6 +94,7 @@ function threadContextServer() {
     ],
   } as unknown as ServerConfig;
   const scopes: FeatureReadScope[] = [];
+  let connected = true;
   const bind = rs.fn(
     (
       scope: Parameters<typeof createNativeServerReadSession>[0],
@@ -101,15 +102,16 @@ function threadContextServer() {
       isCurrent: () => boolean,
     ) =>
       createNativeServerReadSession(scope, release, isCurrent, {
-        snapshot: () => ({ session, config, canRead: true }),
+        snapshot: () => ({ session: connected ? session : null, config, canRead: true }),
         subscribe: () => () => {},
         invoke: async (_identity, _operation, _input, binding) => {
           scopes.push(binding.scope);
-          return { ok: true, value: { projectTitle: "Acme", threadTitle: "Triage" } as never };
+          const projectTitle = binding.scope.projectId === thread.projectId ? "Acme" : "Other";
+          return { ok: true, value: { projectTitle, threadTitle: "Triage" } as never };
         },
       }),
   );
-  return { bind, scopes };
+  return { bind, scopes, disconnect: () => (connected = false) };
 }
 
 const readButtonTitle = "Read server thread context";
@@ -163,6 +165,23 @@ it("reads the paired Thread Context release with the thread page's scope", async
   page.session.dispose();
   await act(async () => page.button!.click());
   expect(server.scopes).toHaveLength(1);
+});
+
+it("reads each thread's own project, then replaces the result once disconnected", async () => {
+  const server = threadContextServer();
+  const fixture = selectFixture(pairedPlugin, "--server-read");
+  const other = { environmentId, projectId: "project-b", threadId: "thread-b" };
+  const first = open(fixture, thread, server.bind);
+  const second = open(fixture, other, server.bind);
+  await act(async () => first.button!.click());
+  await act(async () => second.button!.click());
+  expect(first.container.textContent).toContain("Acme / Triage");
+  expect(second.container.textContent).toContain("Other / Triage");
+  server.disconnect();
+  await act(async () => second.button!.click());
+  expect(second.container.textContent).toContain("Server read: unavailable");
+  expect(second.container.textContent).not.toContain("Other / Triage");
+  expect(server.scopes).toEqual([thread, other]);
 });
 
 it("refuses the paired read from a Settings or project page without a thread", async () => {

@@ -327,6 +327,20 @@ Object.assign(globalThis, {
       return true;
     },
     state: () => JSON.stringify(snapshot()),
+    /** The app's connection phase for an environment; null until a mounted screen reads it. */
+    connectionPhase(environmentId: import("@t3tools/contracts").EnvironmentId) {
+      const { environmentConnectionAtom } =
+        require("@t3tools/client-runtime/state/runtime") as typeof import("@t3tools/client-runtime/state/runtime");
+      const { connectionAtomRuntime } =
+        require("../../connection/runtime") as typeof import("../../connection/runtime");
+      const { AsyncResult } = require("effect/reactivity") as typeof import("effect/reactivity");
+      const { appAtomRegistry } =
+        require("../../state/atom-registry") as typeof import("../../state/atom-registry");
+      const connection = appAtomRegistry.get(
+        environmentConnectionAtom(connectionAtomRuntime, environmentId),
+      );
+      return AsyncResult.getOrElse(connection, () => null)?.[0].phase ?? null;
+    },
     /** Read-only receipts for the real-app native federation acceptance run. */
     async nativeFederation() {
       const { currentNativePluginRegistry, nativePluginRuntimeVersion } =
