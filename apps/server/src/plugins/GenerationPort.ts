@@ -43,6 +43,8 @@ export interface GenerationTaskBinding {
   readonly sourcesCurrent?: (phase: "dispatch" | "delivery") => Effect.Effect<boolean>;
   /** The user's settings refused a call, so another attempt at this task would be refused too. */
   readonly onRefused?: () => void;
+  /** A decoded answer whose input did not include the host's live thread history. */
+  readonly onDelivered?: () => void;
 }
 
 type TaskGenerationService = FeatureGeneration["Service"] & {
@@ -207,6 +209,7 @@ const make = Effect.gen(function* () {
       admitted,
       sourcesCurrent,
       onRefused,
+      onDelivered,
     }) {
       const scope = yield* Effect.scope;
       const fence = EffectOutbox.taskClaimFence(claim);
@@ -334,6 +337,7 @@ const make = Effect.gen(function* () {
         effect: Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>,
         output: Schema.Codec<Output, unknown>,
         timeoutMs: number | undefined,
+        usesThreadHistory: boolean,
       ) {
         const request = Effect.gen(function* () {
           yield* assertCurrent();
@@ -370,11 +374,13 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-        return yield* Effect.acquireUseRelease(
+        const answer = yield* Effect.acquireUseRelease(
           Effect.forkIn(request, scope),
           Fiber.join,
           Fiber.interrupt,
         );
+        if (!usesThreadHistory) onDelivered?.();
+        return answer;
       });
 
       return {
@@ -405,6 +411,7 @@ const make = Effect.gen(function* () {
               }),
               request.output,
               input.timeoutMs,
+              false,
             );
           }),
         },
@@ -551,7 +558,12 @@ const make = Effect.gen(function* () {
             yield* assertCurrent();
             return result;
           }).pipe(Effect.scoped);
-          return yield* execute(operation, request.output, input.timeoutMs);
+          return yield* execute(
+            operation,
+            request.output,
+            input.timeoutMs,
+            policy.history === "thread",
+          );
         }),
       } satisfies TaskGenerationService;
     }),

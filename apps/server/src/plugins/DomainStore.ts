@@ -144,6 +144,7 @@ export interface DomainWrite extends DomainIdentity {
   readonly coreRevisions: ReadonlyArray<CoreRevision>;
   readonly projectStorageRevisions?: ReadonlyArray<ProjectStorageRevision>;
   readonly commandScopeFence?: CommandScopeFence;
+  readonly allowThreadAdvance?: boolean;
   readonly sources?: ReadonlyArray<FeatureTaskSourceReference>;
   readonly logicalTime: string;
   readonly eventIds: ReadonlyArray<string>;
@@ -894,14 +895,16 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           // Source invalidation cancels a job. Check it before a coincident
           // scope change can send the same obsolete job back for retry.
           yield* service.assertTaskSources(write, write.sources ?? []);
-          if (
-            write.commandScopeFence !== undefined &&
-            !Equal.equals(
-              write.commandScopeFence,
-              yield* readCommandScopeFence(write.scope, "include-archived"),
-            )
-          ) {
-            return yield* new DomainError({ operation: "command-scope", reason: "unavailable" });
+          // Compare under the commit lock. An unrelated reply can advance the task's own
+          // revision again between model delivery and settlement.
+          if (write.commandScopeFence !== undefined) {
+            const scope = yield* readCommandScopeFence(write.scope, "include-archived");
+            const expected = write.allowThreadAdvance
+              ? { ...write.commandScopeFence, threadRevision: scope.threadRevision }
+              : write.commandScopeFence;
+            if (!Equal.equals(expected, scope)) {
+              return yield* new DomainError({ operation: "command-scope", reason: "unavailable" });
+            }
           }
           const current = yield* inspect(write);
           if (current !== null && current.stateVersion !== write.stateVersion) {
@@ -921,7 +924,11 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             }
           }
           const revisions = yield* coreRevisions(
-            write.coreRevisions.map((entry) => entry.threadId),
+            write.coreRevisions
+              .filter(
+                (entry) => !write.allowThreadAdvance || entry.threadId !== write.scope.threadId,
+              )
+              .map((entry) => entry.threadId),
           );
           if (
             revisions.some(
