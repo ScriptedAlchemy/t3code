@@ -185,6 +185,7 @@ export interface AxNode {
   readonly role?: string;
   readonly identifier?: string;
   readonly hittable?: boolean;
+  readonly coveredBy?: { readonly kind?: string };
   readonly bundleId?: string;
   readonly visibleToUser?: boolean;
   /** Android status or navigation bar chrome drawn by System UI. */

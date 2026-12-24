@@ -718,7 +718,13 @@ const main = Command.make(
         yield* revealAndroidRow(device, "Federated notes");
       } else {
         yield* device.runOnce(["scroll", "down", "--until", 'label="Federated notes"']);
-        const rows = yield* device.nodes;
+        let rows = yield* device.nodes;
+        // The label can be on screen while its tap target is behind the floating tab bar.
+        const notes = rows.find((row) => row.label === "Federated notes");
+        if (notes?.enabled && !notes.hittable && notes.coveredBy?.kind === "tab-bar") {
+          yield* device.runOnce(["scroll", "down"]);
+          rows = yield* device.nodes;
+        }
         NodeAssert.ok(
           !rows.some((row) => row.type === "Alert" || row.kind === "alert"),
           "An iOS alert still covers Settings after the launch prompt.",
