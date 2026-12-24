@@ -256,7 +256,10 @@ export class FeaturePluginInstaller extends Context.Service<
       revokePeekaboo?: Effect.Effect<void, ProviderInstallationError>,
     ) => Effect.Effect<FeatureCompanionManagementResult, ProviderInstallationError>;
     readonly selectIntelligence: (
-      input: Extract<PluginChangeInput, { action: "setIntelligencePlugin" }>,
+      input: Extract<
+        PluginChangeInput,
+        { action: "setIntelligencePlugin" | "resetInvalidIntelligence" }
+      >,
     ) => Effect.Effect<void, ProviderInstallationError>;
     readonly selectEditor: (
       id: string | undefined,
@@ -440,12 +443,13 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       ),
     );
   });
-  // Approving a companion is such a permission. Fails when it cannot tell whether one is saved.
-  const forgetCompanionPins = Effect.fn("FeaturePluginInstaller.forgetCompanionPins")(function* (
+  // Read both selections before changing either. A missing approval disables a companion.
+  const forgetSelections = Effect.fn("FeaturePluginInstaller.forgetSelections")(function* (
     pluginIds: ReadonlySet<string>,
   ) {
     const pins = yield* readFeatureCompanionPins(root);
     const kept = new Map([...pins].filter(([pluginId]) => !pluginIds.has(pluginId)));
+    yield* IntelligencePlugins.forget(root, pluginIds);
     if (kept.size < pins.size) yield* writeFeatureCompanionPins(root, kept);
   });
   // Permissions go first. A crash or failed write may leave a plugin without them, never the
@@ -471,8 +475,7 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
       .symmetricDifference(pluginIds(next))
       .union(yield* replacedBySource(current, next, changesSource));
     if (changed.size > 0) {
-      yield* forgetCompanionPins(changed);
-      yield* IntelligencePlugins.forget(root, changed);
+      yield* forgetSelections(changed);
       yield* (yield* PluginSettingsLock)(
         forgetPluginPermissions(path.join(stateDir, "settings.json"), changed),
       ).pipe(
@@ -988,8 +991,12 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
 
   const selectIntelligence: FeaturePluginInstaller["Service"]["selectIntelligence"] = Effect.fn(
     "FeaturePluginInstaller.selectIntelligence",
-  )(function* ({ pluginId, capability, selected }) {
-    if (overridden || IntelligencePlugins.resolve(environment)[capability].overridden) {
+  )(function* (input) {
+    if (
+      overridden ||
+      (input.action === "setIntelligencePlugin" &&
+        IntelligencePlugins.resolve(environment)[input.capability].overridden)
+    ) {
       return yield* new ProviderInstallationError({
         problem: "An environment variable controls this choice.",
       });
@@ -997,6 +1004,9 @@ const make = Effect.fn("FeaturePluginInstaller.make")(function* (stateDir: strin
     yield* exclusive(
       "select intelligence for",
       Effect.gen(function* () {
+        if (input.action === "resetInvalidIntelligence")
+          return yield* IntelligencePlugins.resetInvalid(root);
+        const { pluginId, capability, selected } = input;
         const saved = yield* IntelligencePlugins.read(root);
         const next = { ...saved };
         if (selected) {

@@ -148,6 +148,62 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("plugin catalo
       }).pipe(Effect.scoped),
   );
 
+  it.effect("keeps the catalog usable and backs up only invalid intelligence settings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir, site, list, change } = yield* setup;
+      const { pluginId, pin } = yield* writeCompanion(site, { nodeOnly: true });
+      const service = yield* installer(stateDir);
+      yield* service.enable(site, pin);
+      const root = path.join(stateDir, "feature-artifacts");
+      const file = path.join(root, "intelligence.json");
+      const reset = { action: "resetInvalidIntelligence" } as const;
+      const broken = '{"format":1,"choices":';
+      yield* fs.writeFileString(file, broken);
+      const catalog = yield* list();
+      expect(catalog.intelligenceProblem?.canReset).toBe(true);
+      expect(catalog.plugins[0]?.pluginId).toBe(pluginId);
+      expect((yield* change({ action: "disable", pluginId })).plugins[0]?.installed?.enabled).toBe(
+        false,
+      );
+      expect((yield* change({ action: "uninstall", pluginId })).plugins).toHaveLength(0);
+      expect(yield* fs.readFileString(file)).toBe(broken);
+      const good = encodeJson({ format: 1, choices: { memory: pluginId } });
+      yield* fs.writeFileString(file, good);
+      yield* change(reset).pipe(Effect.flip);
+      expect(yield* fs.readFileString(file)).toBe(good);
+      yield* fs.writeFileString(file, broken);
+      expect((yield* change(reset)).intelligenceProblem).toBeUndefined();
+      const backup = (yield* fs.readDirectory(root)).find((name) =>
+        name.startsWith("intelligence-backup-"),
+      );
+      expect(yield* fs.readFileString(path.join(root, backup!, "intelligence.json"))).toBe(broken);
+      expect(yield* fs.exists(file)).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses an unreadable intelligence file before removing companion approvals", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir, site, list, change, activation } = yield* setup;
+      const { pluginId, pin } = yield* writeCompanion(site, { nodeOnly: true });
+      yield* (yield* installer(stateDir)).enable(site, pin);
+      const before = yield* activation;
+      const root = path.join(stateDir, "feature-artifacts");
+      const pins = path.join(root, "companions.json");
+      const approved = encodeJson({ format: 1, companions: { [pluginId]: pin } });
+      yield* fs.writeFileString(pins, approved);
+      yield* fs.makeDirectory(path.join(root, "intelligence.json"));
+      yield* change({ action: "uninstall", pluginId }).pipe(Effect.flip);
+      expect(yield* fs.readFileString(pins)).toBe(approved);
+      expect(yield* activation).toBe(before);
+      expect((yield* list()).intelligenceProblem?.canReset).toBe(false);
+      yield* change({ action: "resetInvalidIntelligence" }).pipe(Effect.flip);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("updates a plugin only from its own registry and only with the listed files", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;

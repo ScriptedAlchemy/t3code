@@ -120,6 +120,7 @@ export interface DomainPlanInput {
   readonly plan: FeatureDomainPlan;
   readonly sessionId?: string;
   readonly taskClaim?: FeatureTaskClaim;
+  readonly allowThreadAdvance?: boolean;
   readonly allowRelatedWork?: boolean;
   readonly allowRelatedWorkControls?: boolean;
 }
@@ -324,6 +325,9 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       expectedRevision: snapshot.revision,
       ...(resets.length === 0 ? {} : { resets }),
       coreRevisions: input.coreRevisions,
+      ...(input.taskClaim && input.allowThreadAdvance && !plan.intents.length && !plan.jobs.length
+        ? { allowThreadAdvance: true }
+        : {}),
       ...(input.projectStorageRevisions === undefined
         ? {}
         : { projectStorageRevisions: input.projectStorageRevisions }),

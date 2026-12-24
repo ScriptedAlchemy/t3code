@@ -61,14 +61,17 @@ const queryProjectCode = Effect.fn("ProjectCode.request")(function* (input: Proj
   yield* requireProjectCode();
   return yield* requestGuarded(WS_METHODS.projectCodeQuery, input).pipe(
     // Wire failures are tagged data, which every view shows as a generic error.
-    Effect.mapError((error) =>
-      error._tag === "analysis-failed" && error.plugin
+    Effect.mapError((error) => {
+      if (error._tag !== "analysis-failed") return error;
+      if (error.settingsProblem)
+        return Object.assign(new Error(error.settingsProblem), { pluginFailure: "unavailable" });
+      return error.plugin
         ? Object.assign(
             translatableError(pluginFailureMessage(error.plugin.id, error.plugin.failure)),
             { pluginFailure: error.plugin.failure },
           )
-        : error,
-    ),
+        : error;
+    }),
   );
 });
 

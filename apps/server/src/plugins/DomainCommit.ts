@@ -84,6 +84,7 @@ export class DomainCommit extends Context.Service<
       input: TaskPreparation & {
         readonly claim: FeatureTaskClaim;
         readonly plan: FeatureDomainPlan;
+        readonly allowThreadAdvance?: boolean;
       },
     ) => Effect.Effect<boolean, DomainStore.DomainError>;
   }
@@ -694,6 +695,7 @@ export const layer = Layer.effect(
         logicalTime: input.logicalTime,
         plan,
         taskClaim: input.claim,
+        allowThreadAdvance: input.allowThreadAdvance === true,
       });
       return yield* commitPlan(registration.scope, compiled).pipe(
         Effect.as(true),

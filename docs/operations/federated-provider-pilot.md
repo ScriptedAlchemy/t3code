@@ -495,6 +495,8 @@ Run `t3_project_code_query` with a project ID and a symbols query for a known fu
 
 The caller needs both `filesystem:read` and `orchestration:read`. Linked MCP callers cannot use the plugin. A provider session can query its own thread or the root of its own active project. An archived project or thread, a missing plugin, a timeout after 18 seconds, or a reply over 64 KB fails the query. T3 rejects a mismatched checkout or operation and never retries against its built-in index. Unset both variables, turn off the switch and restart to restore built-in queries. Switching readers does not migrate or delete data.
 
+If T3 cannot read `feature-artifacts/intelligence.json`, the Plugins page stays available. For invalid contents, **Reset** moves the file to a new `intelligence-backup-*` folder beside it. Restart to use the defaults or make new selections first. For a filesystem error, repair access to the file and refresh the list. Server environment overrides still apply.
+
 To exercise a local TraceDecay distribution before deployment, run the following command in a T3 checkout.
 
 ```sh

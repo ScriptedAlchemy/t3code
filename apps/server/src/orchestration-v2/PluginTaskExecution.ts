@@ -186,6 +186,7 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
               ),
             );
             let generationRefused = false;
+            let answerDelivered = false;
             const endRefused = Effect.gen(function* () {
               yield* Effect.logWarning("Plugin task ended: its model call was refused", {
                 effectId: effect.id,
@@ -281,6 +282,9 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                           ),
                           Effect.orElseSucceed(() => false),
                         ),
+                      onDelivered: () => {
+                        answerDelivered = true;
+                      },
                       onRefused: () => {
                         generationRefused = true;
                       },
@@ -435,12 +439,20 @@ export const layerPluginTaskExecution = (commits: TaskCommits, options?: TaskExe
                     "A task that refreshed its thread evidence cannot request host actions or jobs.",
                 });
               }
-              const completed = yield* commits.completeTask({ claim, plan, ...settlement }).pipe(
-                Effect.catchIf(
-                  (error) => error.operation === "task-sources" && error.reason === "stale",
-                  () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
-                ),
-              );
+              const completed = yield* commits
+                .completeTask({
+                  claim,
+                  plan,
+                  ...settlement,
+                  // An explicit revalidation pins the evidence the plugin chose to reread.
+                  allowThreadAdvance: answerDelivered && !used,
+                })
+                .pipe(
+                  Effect.catchIf(
+                    (error) => error.operation === "task-sources" && error.reason === "stale",
+                    () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
+                  ),
+                );
               if (!completed && (yield* outbox.isClaimCurrent(fence))) {
                 return yield* new OrchestrationEffectExecutionError({
                   effectId: effect.id,

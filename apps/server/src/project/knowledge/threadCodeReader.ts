@@ -25,6 +25,8 @@ const CODE_QUERY_DEADLINE_MS = 18_000;
 
 /** What to tell an agent or an operator about a plugin that gave no answer. */
 const describePluginFailure = (pluginId: string, failure: ProjectCodePluginFailure) => {
+  if (pluginId === IntelligencePlugins.unreadable)
+    return "T3 Code could not read intelligence.json at startup. Check Settings → Plugins on the server and restart.";
   const plugin = `Code query plugin '${pluginId}'`;
   const setting =
     "Check Settings → Plugins or T3CODE_PROJECT_CODE_PLUGIN and T3CODE_THREAD_CODE_PLUGIN on this server.";
@@ -54,6 +56,10 @@ export class ThreadCodePluginFailed extends Schema.TaggedError<ThreadCodePluginF
     failure: ProjectCodePluginFailure,
   },
 ) {
+  get settingsUnavailable(): boolean {
+    return this.pluginId === IntelligencePlugins.unreadable;
+  }
+
   override get message(): string {
     return describePluginFailure(this.pluginId, this.failure);
   }
