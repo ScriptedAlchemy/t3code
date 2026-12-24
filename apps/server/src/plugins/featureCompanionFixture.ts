@@ -35,6 +35,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
     readonly invalidExpansion?: boolean;
     readonly nodeOnly?: boolean;
     readonly resourceTarget?: string;
+    readonly providedServices?: FeaturePluginRelease["providedServices"];
     readonly finalizations?: Pick<FeaturePluginRelease, "domains" | "finalizations">;
   } = {},
 ) {
@@ -115,6 +116,7 @@ export const writeCompanion = Effect.fn("test.writeCompanion")(function* (
         },
       }),
     },
+    ...(options.providedServices && { providedServices: options.providedServices }),
     ...options.finalizations,
     ...(!options.hosted &&
       !options.finalizations && {

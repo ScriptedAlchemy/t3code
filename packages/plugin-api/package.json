@@ -42,6 +42,10 @@
       "types": "./src/providerPreparation.ts",
       "import": "./src/providerPreparation.ts"
     },
+    "./usage-limit-source": {
+      "types": "./src/usageLimitSource.ts",
+      "import": "./src/usageLimitSource.ts"
+    },
     "./release": {
       "types": "./src/release.ts",
       "import": "./src/release.ts"
