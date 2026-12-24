@@ -141,7 +141,7 @@
         "src/epubPreviewMain.tsx!",
         "rsbuild/hmrSocketUrl.ts!",
         "test/fixtures/**/*.mjs",
-        "test/fixtures/plugin-host/{alpha,beta,child}.tsx",
+        "test/fixtures/plugin-host/{alpha,beta,child,context}.tsx",
         "test/*.renders.tsx",
         "test/*.rstack.config.ts",
         "rstack.config.ts",
