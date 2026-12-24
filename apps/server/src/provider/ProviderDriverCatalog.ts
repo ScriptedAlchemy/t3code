@@ -10,6 +10,7 @@ import * as ServerConfig from "../config.ts";
 import { serveInstalledNode } from "../plugins/installedNodeArtifacts.ts";
 import * as ProviderPluginSource from "../plugins/ProviderPluginSource.ts";
 import type { PreparedProviderInputs } from "../plugins/providerPreparation.ts";
+import type { UsageLimitSourceClaim } from "../plugins/providerPlugins.ts";
 import { allowedAccountReason, heldAccountReason } from "../plugins/providerAccounts.ts";
 import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
@@ -37,6 +38,8 @@ export class ProviderDriverCatalog extends Context.Reference<{
     AnyProviderDriver<BuiltInDriversEnv, BuiltInUsageReadersEnv>
   >;
   readonly preparedInputs?: PreparedProviderInputs;
+  /** Usage source kinds a selected plugin reads instead of the bundled reader. */
+  readonly usageLimitSources?: ReadonlyMap<"cliproxy", UsageLimitSourceClaim>;
   readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
   readonly held?: HeldProviders;
 }>("t3/provider/ProviderDriverCatalog", {

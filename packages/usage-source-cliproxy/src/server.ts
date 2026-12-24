@@ -4,8 +4,12 @@ import {
   type ProviderConsumeResetCreditResult,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
-  type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
+import type {
+  UsageLimitSourceHost,
+  UsageLimitSourceHub,
+  UsageLimitSourceImplementation,
+} from "@t3tools/plugin-api/usage-limit-source";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -13,28 +17,10 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
-
-import { codexPlanLabel } from "../provider/CodexProvider.ts";
-import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
-import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
-import {
-  clampPercent,
-  makeUnavailableUsageLimits,
-  makeUsageLimits,
-} from "@t3tools/provider-core/server/usageLimits";
-
-/** A hub with its management key already read from wherever the setting keeps it. */
-export interface CliproxyHub {
-  readonly url: UsageLimitSourceConfig["url"];
-  readonly managementKey: string;
-}
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 const AuthFile = Schema.Struct({
   id: Schema.String,
@@ -161,7 +147,14 @@ function parsePeriodBoundary(value: string | undefined) {
   return Date.parse(value);
 }
 
-function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, checkedAt: string) {
+const clampPercent = (value: number) =>
+  Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
+
+function grokUsageResponseToLimits(
+  host: UsageLimitSourceHost,
+  response: typeof GrokUsageResponse.Type,
+  checkedAt: string,
+) {
   const period = response.config?.currentPeriod;
   const periodType = period?.type?.replace(/^USAGE_PERIOD_TYPE_/, "");
   const kind = periodType === "WEEKLY" ? "weekly" : periodType === "MONTHLY" ? "monthly" : "other";
@@ -174,7 +167,7 @@ function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, chec
     usedPercent = 0;
   }
   if (usedPercent === undefined || !Number.isFinite(usedPercent)) {
-    return makeUsageLimits({ checkedAt, windows: [] });
+    return host.usageLimits({ checkedAt, windows: [] });
   }
   const reset = period?.end ? DateTime.make(period.end) : Option.none();
   const window: ServerProviderUsageWindow = {
@@ -185,7 +178,7 @@ function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, chec
     ...(Option.isSome(reset) ? { resetsAt: DateTime.formatIso(reset.value) } : {}),
     ...(windowDurationMins > 0 ? { windowDurationMins } : {}),
   };
-  return makeUsageLimits({ checkedAt, windows: [window] });
+  return host.usageLimits({ checkedAt, windows: [window] });
 }
 
 const decodeGrokUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(GrokUsageResponse));
@@ -271,6 +264,7 @@ interface HubProvider {
     readonly account: AuthFile;
     readonly call: HubCall;
     readonly checkedAt: string;
+    readonly host: UsageLimitSourceHost;
   }) => Effect.Effect<HubReading, UsageLimitSourceError | Schema.SchemaError>;
 }
 
@@ -305,7 +299,7 @@ const CODEX_HUB: HubProvider = {
       ? { "Chatgpt-Account-Id": account.id_token.chatgpt_account_id }
       : {}),
   }),
-  read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
+  read: Effect.fnUntraced(function* ({ account, call, checkedAt, host }) {
     const [usage, available] = yield* Effect.all(
       [
         call(`${CODEX_BASE}/usage`).pipe(Effect.flatMap(decodeCodexUsage)),
@@ -332,15 +326,13 @@ const CODEX_HUB: HubProvider = {
       usage.plan_type ?? account.id_token?.plan_type ?? account.id_token?.chatgpt_plan_type;
     return {
       ...listedIdentity(account),
-      plan: codexPlanLabel(planType),
+      plan: host.codexPlanLabel(planType),
       usageLimits: {
-        ...codexRateLimitsToLimits({
+        ...host.codexLimits({
           checkedAt,
-          snapshot: {
-            planType: planType ?? null,
-            primary: toWindow(usage.rate_limit?.primary_window),
-            secondary: toWindow(usage.rate_limit?.secondary_window),
-          },
+          planType,
+          primary: toWindow(usage.rate_limit?.primary_window),
+          secondary: toWindow(usage.rate_limit?.secondary_window),
         }),
         ...(available
           ? {
@@ -375,7 +367,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         // The OAuth usage endpoint can return 429 without a Claude Code user agent.
         "User-Agent": "claude-code/2.1.273",
       }),
-      read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
+      read: Effect.fnUntraced(function* ({ account, call, checkedAt, host }) {
         const usage = yield* decodeClaudeUsage(
           yield* call("https://api.anthropic.com/api/oauth/usage"),
         );
@@ -400,10 +392,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         return {
           ...listedIdentity(account),
           plan: "Claude Subscription",
-          usageLimits: claudeUsageResponseToLimits({
-            checkedAt,
-            response: { rate_limits_available: true, rate_limits: rateLimits },
-          }).limits,
+          usageLimits: host.claudeLimits({ checkedAt, rateLimits }),
         };
       }),
     },
@@ -418,23 +407,23 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         "x-grok-client-version": GROK_CLI_VERSION,
         "User-Agent": `grok-cli/${GROK_CLI_VERSION}`,
       }),
-      read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
+      read: Effect.fnUntraced(function* ({ account, call, checkedAt, host }) {
         const usage = yield* decodeGrokUsage(yield* call(GROK_USAGE_URL));
         return {
           ...listedIdentity(account),
-          usageLimits: grokUsageResponseToLimits(usage, checkedAt),
+          usageLimits: grokUsageResponseToLimits(host, usage, checkedAt),
         };
       }),
     },
   ],
 ]);
 
-export const makeCliproxyApi = Effect.gen(function* () {
+const make = Effect.fn("CliproxyApi.make")(function* (host: UsageLimitSourceHost) {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
 
   const management = Effect.fn("CliproxyApi.management")(function* (
-    hub: CliproxyHub,
+    hub: UsageLimitSourceHub,
     path: string,
     body?: unknown,
   ) {
@@ -455,7 +444,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
       .pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
         Effect.flatMap((response) => response.json),
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
         Effect.timeout("15 seconds"),
         Effect.mapError(
           (error) => new UsageLimitSourceError({ detail: describeManagementFailure(error) }),
@@ -464,14 +452,14 @@ export const makeCliproxyApi = Effect.gen(function* () {
     return response;
   });
 
-  const authFiles = Effect.fn("CliproxyApi.authFiles")(function* (hub: CliproxyHub) {
+  const authFiles = Effect.fn("CliproxyApi.authFiles")(function* (hub: UsageLimitSourceHub) {
     const response = yield* management(hub, "auth-files");
     return (yield* decodeAuthFiles(response)).files;
   });
 
   // Older hubs lack this endpoint; the account then counts for every model of its driver.
   const routedModels = Effect.fn("CliproxyApi.routedModels")(function* (
-    hub: CliproxyHub,
+    hub: UsageLimitSourceHub,
     account: AuthFile,
   ) {
     const response = yield* management(
@@ -484,7 +472,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
   });
 
   const apiCall = Effect.fn("CliproxyApi.apiCall")(function* (
-    hub: CliproxyHub,
+    hub: UsageLimitSourceHub,
     account: AuthFile,
     header: Record<string, string>,
     url: string,
@@ -507,19 +495,18 @@ export const makeCliproxyApi = Effect.gen(function* () {
   });
 
   const readAccount = Effect.fn("CliproxyApi.readAccount")(function* (
-    hub: CliproxyHub,
+    hub: UsageLimitSourceHub,
     account: AuthFile,
     provider: HubProvider,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
-    const reading = yield* provider.read({ account, call, checkedAt }).pipe(
+    const reading = yield* provider.read({ account, call, checkedAt, host }).pipe(
       Effect.catch((error) =>
         Effect.succeed({
           ...listedIdentity(account),
-          usageLimits: makeUnavailableUsageLimits({
+          usageLimits: host.unreadableUsageLimits({
             checkedAt,
-            reason: "probeFailed",
             // Source-error details are already credential-free (status codes only).
             message: isUsageLimitSourceError(error)
               ? error.detail
@@ -532,7 +519,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
   });
 
   const readAccounts = Effect.fn("CliproxyApi.readAccounts")(function* (
-    hub: CliproxyHub,
+    hub: UsageLimitSourceHub,
   ): Effect.fn.Return<
     {
       readonly accounts: ReadonlyArray<UsageLimitSourceAccount>;
@@ -589,7 +576,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
   });
 
   const consume = Effect.fn("CliproxyApi.consume")(function* (
-    hub: CliproxyHub,
+    hub: UsageLimitSourceHub,
     accountId: string,
     creditId: string,
   ): Effect.fn.Return<ProviderConsumeResetCreditResult, UsageLimitSourceError> {
@@ -646,5 +633,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ),
     );
   });
-  return { readAccounts, consume };
+  return { read: readAccounts, consumeResetCredit: consume };
 });
+
+/** Reads CLIProxyAPI hubs through their management API. The host bounds, checks and redacts it. */
+export const cliproxyUsageLimitSource: UsageLimitSourceImplementation = {
+  kind: "cliproxy",
+  make,
+};

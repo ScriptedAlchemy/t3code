@@ -41,6 +41,7 @@ const EXPORT_WORKSPACES = [
   "packages/secret-provider-core",
   "packages/secret-provider-definitions",
   "packages/secret-provider-onepassword",
+  "packages/usage-source-cliproxy",
   "packages/source-control-core",
   "packages/source-control-cursor-origin",
   "packages/source-control-definitions",

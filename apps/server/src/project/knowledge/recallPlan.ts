@@ -1,4 +1,5 @@
 import * as NodeModule from "node:module";
+import type { ProjectId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -7,6 +8,8 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
+import * as FeaturePlanners from "../../plugins/FeaturePlanners.ts";
 import { eligibleForRecall } from "./recallPlanner.ts";
 import {
   measureRecallCandidates,
@@ -58,7 +61,7 @@ const callable = Schema.declare((value): value is (input: unknown) => unknown =>
 const decodeContainer = Schema.decodeUnknownSync(Schema.Struct({ init: callable, get: callable }));
 const decodePlanner = Schema.decodeUnknownSync(Schema.Struct({ planMemory: callable }));
 
-export const makeMemoryPlan = Effect.fn("ProjectKnowledge.makeMemoryPlan")(function* (
+const loadContainer = Effect.fn("ProjectKnowledge.loadMemoryContainer")(function* (
   entry: string | undefined,
 ) {
   if (entry === undefined) return undefined;
@@ -82,16 +85,36 @@ export const makeMemoryPlan = Effect.fn("ProjectKnowledge.makeMemoryPlan")(funct
     (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   );
 
+  return Effect.fn("ProjectKnowledge.invokeMemoryContainer")(function* (
+    _projectId: ProjectId,
+    input: unknown,
+  ) {
+    const planMemory = yield* load;
+    return yield* Effect.tryPromise({
+      try: async () => planMemory(input),
+      catch: (cause) => new MemoryPlanError({ reason: "unavailable", cause }),
+    });
+  });
+});
+
+export const makeMemoryPlan = Effect.fn("ProjectKnowledge.makeMemoryPlan")(function* (
+  entry: string | undefined,
+) {
+  const plugin = yield* FeaturePlanners.selected(
+    (yield* IntelligencePlugins.selected).memory.pluginId,
+  );
+  const invoke = plugin
+    ? (projectId: ProjectId, input: unknown) =>
+        plugin({ id: "t3/project-memory-plan", projectId, input })
+    : yield* loadContainer(entry);
+  if (!invoke) return undefined;
   return Effect.fn("ProjectKnowledge.planMemory")(function* (
+    projectId: ProjectId,
     input: typeof RecallInput.Type | CurationInput,
     canSelect: (index: number) => boolean,
   ) {
     const size = input.candidates.length;
-    const planMemory = yield* load;
-    const result = yield* Effect.tryPromise({
-      try: async () => planMemory(input),
-      catch: (cause) => new MemoryPlanError({ reason: "unavailable", cause }),
-    });
+    const result = yield* invoke(projectId, input);
     if (!Array.isArray(result) || result.length !== size)
       return yield* new MemoryPlanError({ reason: "invalid-output" });
     const decisions = yield* decodeDecisions(result);
@@ -109,6 +132,7 @@ export const selectedRecallPlan = Effect.gen(function* () {
   const plan = yield* makeMemoryPlan((yield* HostProcess.Environment).T3CODE_PROJECT_MEMORY_PLAN);
   if (!plan) return undefined;
   return Effect.fn("ProjectKnowledge.planRecall")(function* <Fact extends RecallFactText>(
+    projectId: ProjectId,
     query: string,
     facts: ReadonlyArray<Fact>,
     stats: RecallVocabulary,
@@ -119,7 +143,7 @@ export const selectedRecallPlan = Effect.gen(function* () {
       // Summing the same weights in fact and query order can round a full match above one.
       candidates: measured.map((row) => ({ ...row, factCoverage: Math.min(1, row.factCoverage) })),
     });
-    const decisions = yield* plan(input, (index) => eligibleForRecall(measured[index]!));
+    const decisions = yield* plan(projectId, input, (index) => eligibleForRecall(measured[index]!));
     return decisions.map(({ index, eligible }) => ({ fact: facts[index]!, passes: eligible }));
   });
 });

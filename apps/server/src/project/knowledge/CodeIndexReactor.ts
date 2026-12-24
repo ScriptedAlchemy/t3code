@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import * as IntelligencePlugins from "../../plugins/IntelligencePlugins.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../../persistence/OrchestrationEventStore.ts";
@@ -203,13 +204,6 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const afterSequence = yield* events.latestApplicationSequence;
-  yield* forkParked(
-    Stream.runForEach(events.streamApplicationEvents({ afterSequence }), guarded).pipe(
-      Effect.catchCause((cause) => Effect.logWarning("code index event stream failed", { cause })),
-    ),
-  );
-
   // Every Maintenance run, "Delete now" included. The stream starts with the latest report, so
   // this also sweeps at activation.
   yield* forkParked(
@@ -217,6 +211,16 @@ const make = Effect.gen(function* () {
       sweep().pipe(
         Effect.catchCause((cause) => Effect.logWarning("code index sweep failed", { cause })),
       ),
+    ),
+  );
+
+  // Keep maintenance for old caches, but avoid reading every agent run for a disabled indexer.
+  if ((yield* IntelligencePlugins.codePlugin)?.includeProject) return;
+
+  const afterSequence = yield* events.latestApplicationSequence;
+  yield* forkParked(
+    Stream.runForEach(events.streamApplicationEvents({ afterSequence }), guarded).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("code index event stream failed", { cause })),
     ),
   );
 
