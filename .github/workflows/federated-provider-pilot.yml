@@ -128,6 +128,8 @@ on:
       - apps/web/src/main*
       - apps/web/src/federation/**
       - apps/web/src/components/ChatView.tsx
+      - apps/web/src/components/CommandPalette*
+      - apps/web/src/routes/extensions.$.tsx
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ComposerExtension*
