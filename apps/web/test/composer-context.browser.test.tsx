@@ -217,10 +217,10 @@ it.each(["standalone", "mixed", "bare"] as const)("authorizes a %s draft on send
       app = await render(<AppRoot router={router} />, { router: false });
       await expect.element(page.getByText(`Answer 0 for ${mode}.`)).toBeVisible();
       await setSession(owner);
-      expect(held()).toMatchObject({ prompt, extensionContexts: [record] });
       await expect
         .element(page.getByRole("button", { name: "Decision 7. Show details" }))
         .toBeVisible();
+      expect(held()).toMatchObject({ prompt, extensionContexts: [record] });
       await page.getByTestId("composer-editor").click();
       await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
       await rs.waitFor(() => expect(held()?.extensionContexts ?? []).toEqual([]));

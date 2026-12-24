@@ -201,7 +201,16 @@ const spawnSshLaunchedOwner = (userdata: string) =>
       await new Promise((resolve) => child.stdout.once("data", resolve));
       return child;
     }),
-    (child) => Effect.sync(() => child.kill("SIGKILL")),
+    // Windows cannot remove the SQLite lock file until its owner has exited.
+    (child) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            if (child.exitCode !== null || child.signalCode !== null) return resolve();
+            child.once("exit", () => resolve());
+            child.kill("SIGKILL");
+          }),
+      ),
   );
 
 describe("DesktopHomeOwner.signedToken", () => {
