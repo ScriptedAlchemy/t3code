@@ -5,9 +5,14 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
 import { createRsbuild, type RsbuildPlugin } from "@rsbuild/core";
-import { uiClientShareKeys, uiShareConfig } from "@t3tools/plugin-api/ui-sharing";
+import {
+  uiHostContextProducerShares,
+  uiClientShareKeys,
+  uiShareConfig,
+} from "@t3tools/plugin-api/ui-sharing";
 import { UI_PLUGIN_API_VERSION } from "@t3tools/plugin-api/ui-release";
 
+import { contextVersions } from "../rsbuild/contextVersions.ts";
 import { installedEntry } from "./pluginHostEntries.ts";
 
 const root = NodeURL.fileURLToPath(new URL("./fixtures/plugin-host/", import.meta.url));
@@ -27,6 +32,7 @@ async function emit(input: {
   readonly directory: string;
   readonly exposes: Record<string, string>;
   readonly remotes: Record<string, string>;
+  readonly contexts?: ReturnType<typeof uiHostContextProducerShares>;
 }) {
   const rsbuild = await createRsbuild({
     cwd: root,
@@ -48,7 +54,7 @@ async function emit(input: {
           exposes: input.exposes,
           remotes: input.remotes,
           dts: false,
-          shared,
+          shared: { ...shared, ...input.contexts },
         }),
       ],
     },
@@ -85,6 +91,15 @@ export function pluginHostFixture(): RsbuildPlugin {
       api.onBeforeStartDevServer(async ({ server }) => {
         output = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-plugin-host-"));
         await emitPluginHostFixture(output);
+        await emit({
+          name: "example_context",
+          contexts: uiHostContextProducerShares(contextVersions, (key) =>
+            NodeURL.fileURLToPath(import.meta.resolve(key)),
+          ),
+          directory: NodePath.join(output, "federation/installed/context"),
+          exposes: { "./probe": "./context.tsx" },
+          remotes: {},
+        });
         const installed = NodePath.join(output, "federation/installed");
         server.middlewares.use("/federation/installed", (request, response, next) => {
           const pathname = new URL(request.url ?? "/", "http://fixture").pathname;

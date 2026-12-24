@@ -29,6 +29,7 @@ import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
+import { setLocale } from "gt-react";
 import { use } from "react";
 import { expect, it, rs } from "@rstest/core";
 import { page } from "@rstest/browser";
@@ -1208,4 +1209,29 @@ it("gives two plugins on screen their own scope and actions", async () => {
   await act(dispose);
   await expect(alpha.openRuntimeRequest(request)).resolves.toEqual(refused("inactive"));
   expect(opened).toEqual(["alpha", "beta"]);
+});
+
+it("shares the host router and locale with an independently emitted remote", async () => {
+  const host = createTestFederationHost();
+  host.registerRemotes([
+    {
+      name: "example_context",
+      entry: new URL("/federation/installed/context/mf-manifest.json", window.location.origin).href,
+    },
+  ]);
+  const remote =
+    await host.loadRemote<typeof import("./fixtures/plugin-host/context")>("example_context/probe");
+  if (!remote) throw new Error("Missing context remote");
+  await using screen = await render(<remote.ContextProbe />, { locale: "en" });
+  const readout = screen.getByTestId("plugin-context");
+  await expect.element(readout).toContainText("· en");
+  await screen.getByRole("link", { name: "Open plugin target" }).click();
+  await expect.element(readout).toContainText("from-plugin · en");
+  expect(screen.router?.history.location.href).toBe("/#from-plugin");
+  try {
+    await act(() => setLocale("de"));
+    await expect.element(readout).toContainText("from-plugin · de");
+  } finally {
+    await act(() => setLocale("en"));
+  }
 });
