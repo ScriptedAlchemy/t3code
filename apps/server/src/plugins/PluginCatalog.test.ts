@@ -15,7 +15,12 @@ import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as PluginCatalog from "./PluginCatalog.ts";
 import * as ProviderPluginInstaller from "./ProviderPluginInstaller.ts";
 import { featureToolName } from "./canonicalIdentity.ts";
-import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
+import {
+  companionPlatform,
+  installer,
+  onCompanionHost,
+  writeCompanion,
+} from "./featureCompanionFixture.ts";
 
 const official = "https://official.example.test/registry.json";
 const community = "https://community.example.test/registry.json";
@@ -32,7 +37,7 @@ const listing = (
   releaseId: companion.releaseId,
   hostApiVersion: featureHostCompatibility.hostApiVersion,
   effectVersion: featureHostCompatibility.effectVersion,
-  platforms: ["darwin-arm64"],
+  platforms: [`${companionPlatform}-arm64`],
   url: `${path}/federation-artifacts.json`,
   sha256: companion.pin,
 });

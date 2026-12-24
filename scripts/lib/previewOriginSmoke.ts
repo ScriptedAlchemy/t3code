@@ -16,6 +16,8 @@ const BLOCKED_REASON = "A browser extension blocked this address.";
 const DENIED_PATHS = ["/direct", "/redirected", "/popup"];
 
 type GuestElement = HTMLElement & {
+  getURL(): string;
+  isLoading(): boolean;
   executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
 };
 
@@ -119,11 +121,14 @@ export async function checkPreviewOriginRules(
     );
   const waitForGuest = (url: string) =>
     page.waitForFunction(
-      async ({ selector, url }) => {
+      ({ selector, url }) => {
         const guest = document.querySelector<GuestElement>(selector);
-        // The guest rejects scripts until its first document is ready.
-        const href = await guest?.executeJavaScript("location.href").catch(() => undefined);
-        return href === url;
+        // Playwright stops polling on a Promise. Electron's synchronous getters throw until attached.
+        try {
+          return guest?.getURL() === url && !guest.isLoading();
+        } catch {
+          return false;
+        }
       },
       { selector: GUEST, url },
       { polling: 100, timeout },

@@ -15,10 +15,15 @@ import {
   bundledCompanionSource,
   listBundledCompanions,
 } from "./bundledFeatureCompanions.ts";
-import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
+import {
+  companionPlatform,
+  installer,
+  onCompanionHost,
+  writeCompanion,
+} from "./featureCompanionFixture.ts";
 import * as FeatureRuntime from "./FeatureRuntime.ts";
 
-// Control fixture: a darwin/arm64 companion laid out the way build-cli-archive packages it.
+// Control fixture: an arm64 companion laid out the way build-cli-archive packages it.
 const setup = Effect.fn("test.setupBundledCompanion")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -129,10 +134,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           "engine.mjs",
         );
         expect(yield* fs.readFileString(engine)).toBe("export {};");
-        expect((yield* fs.lstat(engine)).mode & 0o7777).toBe(0o555);
+        const windows = companionPlatform === "win32";
+        expect((yield* fs.lstat(engine)).mode & 0o7777).toBe(windows ? 0o444 : 0o555);
 
-        // Installed copies must match the declared mode exactly, unlike extracted ones.
-        for (const mode of [0o500, 0o755]) {
+        // Windows exposes the read-only attribute but cannot preserve Unix execute bits.
+        for (const mode of windows ? [0o755] : [0o500, 0o755]) {
           yield* fs.chmod(engine, mode);
           expect((yield* service.status())?.unavailable).toEqual([
             { pluginId: companion.pluginId, reason: "Artifact file mode differs from inventory." },
@@ -185,7 +191,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
       }).pipe(Effect.scoped),
     );
 
-    it.effect("refuses extracted modes that change owner-execute or add special bits", () =>
+    it.effect("checks extracted execute and special bits only on hosts that preserve them", () =>
       Effect.gen(function* () {
         const { fs, path, home, link, bundled, companion } = yield* setup();
         const executable = asExecutable(link);
@@ -200,6 +206,13 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         const data = path.join(files, "node", "remoteEntry.js");
         const service = yield* installer(path.join(home, "state"));
         const source = yield* executable(bundledCompanionSource(companion.pin));
+        if (companionPlatform === "win32") {
+          yield* fs.chmod(worker, 0o644);
+          yield* fs.chmod(data, 0o744);
+          yield* service.enable(source, companion.pin);
+          expect((yield* service.status())?.unavailable).toEqual([]);
+          return;
+        }
         const problem = "Artifact file mode differs from inventory.";
 
         for (const [file, accepted, refused] of [

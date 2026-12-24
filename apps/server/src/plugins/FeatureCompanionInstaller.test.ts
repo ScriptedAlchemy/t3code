@@ -20,7 +20,12 @@ import * as Schema from "effect/Schema";
 
 import { packFeaturePlugin } from "../../../../scripts/pack-feature-plugin.ts";
 import { featureToolName } from "./canonicalIdentity.ts";
-import { installer, onCompanionHost, writeCompanion } from "./featureCompanionFixture.ts";
+import {
+  companionPlatform,
+  installer,
+  onCompanionHost,
+  writeCompanion,
+} from "./featureCompanionFixture.ts";
 import * as FeaturePluginInstaller from "./FeaturePluginInstaller.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
 import { PEEKABOO_ACCESS_FILE, PEEKABOO_PLUGIN_ID } from "./Peekaboo.ts";
@@ -565,7 +570,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
           const problem = "Invalid feature release in the companion manifest.";
           expect((yield* select().pipe(Effect.flip)).problem).toBe(problem);
           foreign.release.projectWorkers[0].resources[0].platforms = ["linux"];
-          expect((yield* select()).platform).toBe("darwin");
+          expect((yield* select()).platform).toBe(companionPlatform);
           foreign.release.operations.push(foreign.release.operations[0]);
           expect((yield* select().pipe(Effect.flip)).problem).toBe(problem);
         }).pipe(Effect.scoped),
@@ -617,7 +622,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
         [
           "a host below the Node-API minimum",
           "napi",
-          "No companion variant supports darwin/arm64 with Node-API 7.",
+          `No companion variant supports ${companionPlatform}/arm64 with Node-API 7.`,
         ],
       ] as const)("refuses %s and keeps the previous selection", ([, fault, problem]) =>
         Effect.gen(function* () {
@@ -724,7 +729,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))(
                   path: "engine.mjs",
                   size: bytes.length,
                   sha256: yield* digest.digestHex(Digest.sha256, bytes),
-                  platforms: ["darwin"],
+                  platforms: [companionPlatform],
                   architectures: ["arm64"],
                   maxInputBytes: 1024,
                   maxFrameBytes: 1024,
