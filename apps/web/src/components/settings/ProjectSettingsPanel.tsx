@@ -19,7 +19,8 @@ import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { canMoveDraftToProject, DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { reportRefusedDraftMove } from "../../lib/reportRefusedDraftMove";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
@@ -363,6 +364,34 @@ function ProjectDetail({
 
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
     if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
+    const remainingMember = allMembers.find(
+      (candidate) =>
+        !members.some(
+          (member) =>
+            member.environmentId === candidate.environmentId && member.id === candidate.id,
+        ),
+    );
+    // Drafts on a removed checkout move to the remaining one, so one that cannot stops the removal.
+    const hasStrandedDraft = (targets: ReadonlyArray<SidebarProjectGroupMember>) => {
+      if (!remainingMember) return false;
+      const state = useComposerDraftStore.getState();
+      const destination = scopeProjectRef(remainingMember.environmentId, remainingMember.id);
+      return Object.entries(state.draftThreadsByThreadKey).some(
+        ([draftId, draft]) =>
+          !draft.promotedTo &&
+          targets.some(
+            (target) =>
+              target.environmentId === draft.environmentId && target.id === draft.projectId,
+          ) &&
+          !canMoveDraftToProject(state, DraftId.make(draftId), destination),
+      );
+    };
+    const refuseStrandedDraft = (targets: ReadonlyArray<SidebarProjectGroupMember>) => {
+      if (!hasStrandedDraft(targets)) return false;
+      reportRefusedDraftMove(gt`Failed to remove project`, resolveMessage);
+      return true;
+    };
+    if (refuseStrandedDraft(members)) return;
     const api = readLocalApi();
     if (!api) return;
 
@@ -388,17 +417,12 @@ function ProjectDetail({
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return;
     if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
+    if (refuseStrandedDraft(members)) return;
 
     const draftStore = useComposerDraftStore.getState();
-    const remainingMember = allMembers.find(
-      (candidate) =>
-        !members.some(
-          (member) =>
-            member.environmentId === candidate.environmentId && member.id === candidate.id,
-        ),
-    );
     for (const member of members) {
       if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage)) return;
+      if (refuseStrandedDraft([member])) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
       );
@@ -442,7 +466,8 @@ function ProjectDetail({
           });
         }
       }
-      draftStore.clearProjectDraftThreadId(projectRef);
+      // A draft that gained such context during the deletion is kept, not erased.
+      if (!hasStrandedDraft([member])) draftStore.clearProjectDraftThreadId(projectRef);
     }
 
     if (isWholeGroup && !hasOtherMembers) {

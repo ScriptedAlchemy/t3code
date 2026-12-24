@@ -178,6 +178,7 @@ import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { reportRefusedDraftMove } from "../../lib/reportRefusedDraftMove";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   hasUnavailablePluginContext,
@@ -324,6 +325,7 @@ interface ComposerSendInput {
   readonly openUsageLimits: UsageLimitsPanel["open"];
   readonly clearUsageLimitsFor: UsageLimitsPanel["clearFor"];
   readonly needsLoadBalancing: boolean;
+  readonly balancedMoveRefused: DraftEnvironmentRouting["balancedMoveRefused"];
   readonly loadBalancing: DraftEnvironmentRouting["loadBalancing"];
   readonly refreshBeforeSend: DraftEnvironmentRouting["refreshBeforeSend"];
   readonly readPendingEnvironmentChange: DraftEnvironmentRouting["readPendingEnvironmentChange"];
@@ -428,6 +430,7 @@ export function useComposerSend(input: ComposerSendInput) {
     openUsageLimits,
     clearUsageLimitsFor,
     needsLoadBalancing,
+    balancedMoveRefused,
     loadBalancing,
     refreshBeforeSend,
     readPendingEnvironmentChange,
@@ -644,6 +647,10 @@ export function useComposerSend(input: ComposerSendInput) {
           }),
         );
       }
+      return;
+    }
+    if (balancedMoveRefused) {
+      reportRefusedDraftMove(m(msg("Could not switch machine")), m);
       return;
     }
     if (needsLoadBalancing) {
