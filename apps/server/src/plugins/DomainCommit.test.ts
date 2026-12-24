@@ -441,6 +441,131 @@ function command(
   };
 }
 
+const Summary = Schema.NullOr(
+  Schema.Struct({ source: Schema.Struct({ revision: Schema.Int }), text: Schema.String }),
+);
+const summaryDomain = (localId: string, derived = true): FeatureDomainImplementation => ({
+  declaration: {
+    localId,
+    stateVersion: 1,
+    commands: [{ localId: "summarize", version: "1" }],
+    events: [],
+    tasks: [],
+  },
+  ...(derived && {
+    projectDerivation: { collectionId: "facts", revisionPath: ["source", "revision"] as const },
+  }),
+  state: Summary,
+  initialState: null,
+  commands: [
+    defineFeatureDomainCommand({
+      localId: "summarize",
+      version: "1",
+      input: Schema.Struct({ revision: Schema.Int }),
+      output: Schema.Null,
+      error: Schema.Never,
+      decide: ({ command }) =>
+        Result.succeed({
+          state: { source: command, text: `Summary of ${command.revision}` },
+          events: [],
+          intents: [],
+          jobs: [],
+          result: null,
+        }),
+    }),
+  ],
+  events: [],
+  tasks: [],
+});
+
+const RetractInput = Schema.Struct({
+  target: Schema.String,
+  receiptRevision: Schema.Int,
+  change: Schema.Literals(["delete", "put"]),
+});
+const sourceDomain: FeatureDomainImplementation = {
+  declaration: {
+    localId: domainId,
+    stateVersion: 1,
+    commands: [
+      { localId: "save", version: "1" },
+      { localId: "retract", version: "1" },
+    ],
+    events: [],
+    tasks: [],
+  },
+  projectDerivation: { collectionId: "facts", revisionPath: ["count"] },
+  state: Counter,
+  initialState: { count: 0 },
+  commands: [
+    defineFeatureDomainCommand({
+      localId: "save",
+      version: "1",
+      input: Schema.Struct({ revision: Schema.Int }),
+      output: Counter,
+      error: Schema.Never,
+      decide: ({ command }) =>
+        Result.succeed({
+          state: { count: command.revision },
+          events: [],
+          intents: [],
+          jobs: [],
+          projectWrites: [
+            {
+              collectionId: "facts",
+              mutationId: `save-${command.revision}`,
+              expectedRevision: command.revision - 1,
+              changes: [{ type: "put", key: "entry", value: { count: command.revision } }],
+            },
+          ],
+          result: { count: command.revision },
+        }),
+    }),
+    defineFeatureDomainCommand({
+      localId: "retract",
+      version: "1",
+      input: RetractInput,
+      output: Counter,
+      error: Schema.Never,
+      decide: ({ command }) =>
+        Result.succeed({
+          state: { count: 0 },
+          events: [],
+          intents: [
+            {
+              type: "receipt.erase",
+              collectionId: "facts",
+              revision: command.receiptRevision,
+              retainResultFor: [],
+            },
+            {
+              type: "derived-state.erase",
+              domainId: command.target,
+              collectionId: "facts",
+              revision: 1,
+            },
+          ],
+          jobs: [],
+          projectWrites: [
+            {
+              collectionId: "facts",
+              mutationId: "retract",
+              expectedRevision: 2,
+              changes: [
+                command.change === "delete"
+                  ? { type: "delete", key: "entry" }
+                  : { type: "put", key: "entry", value: { count: 3 } },
+              ],
+            },
+          ],
+          result: { count: 0 },
+        }),
+    }),
+  ],
+  events: [],
+  tasks: [],
+};
+
 const readOutcome = Effect.fn("DomainCommitTest.readOutcome")(function* (...commandIds: string[]) {
   const commits = yield* DomainCommit.DomainCommit;
   const domainStore = yield* DomainStore.DomainStore;
@@ -816,6 +941,106 @@ describe("domain command transactions", () => {
         });
         expect(validations).toBe(1);
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect(
+    "retracting a source resets its summaries with the receipt and fences late writes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "domain-retraction-" });
+        const host = testLayer({ filename: `${directory}/state.sqlite` });
+        const registerAll = Effect.gen(function* () {
+          const registry = yield* DomainRegistry.DomainRegistry;
+          const projectStorage = bindValidationStorage(
+            yield* FeatureProjectStorageStore.FeatureProjectStorageStore,
+          );
+          for (const domain of [
+            sourceDomain,
+            summaryDomain("summary"),
+            summaryDomain("notes", false),
+          ])
+            yield* registry.register({
+              pluginId,
+              releaseId: "domain-v1",
+              generation,
+              domain,
+              projectStorage,
+            });
+          return yield* DomainCommit.DomainCommit;
+        });
+        const run = (id: string, commandName: string, input: PluginCommandInput["input"]) =>
+          command(id, {}, { commandName, input });
+        const summarize = (threadScope: typeof scope, revision: number, expectedRevision = 0) =>
+          command(
+            `summarize:${threadScope.threadId}:${expectedRevision}`,
+            {},
+            {
+              domainId: "summary",
+              commandName: "summarize",
+              scope: threadScope,
+              input: { revision },
+              expectedRevision,
+            },
+          );
+        const current = { ...scope, threadId: relatedThreadId };
+        const foreign = { environmentId, projectId: otherProjectId, threadId: otherThreadId };
+        const summaries = Effect.gen(function* () {
+          const commits = yield* DomainCommit.DomainCommit;
+          return yield* Effect.forEach([scope, current, foreign], (target) =>
+            commits
+              .snapshot({ pluginId, domainId: "summary", scope: target })
+              .pipe(Effect.map(({ revision, state }) => ({ revision, state }))),
+          );
+        });
+        const summary = (revision: number) => ({
+          revision: 1,
+          state: { source: { revision }, text: `Summary of ${revision}` },
+        });
+        const retract = { target: "summary", receiptRevision: 1, change: "delete" };
+
+        yield* Effect.gen(function* () {
+          yield* seedThreads;
+          const commits = yield* registerAll;
+          const store = yield* DomainStore.DomainStore;
+          yield* commits.execute(run("save-1", "save", { revision: 1 }), principal);
+          yield* commits.execute(run("save-2", "save", { revision: 2 }), principal);
+          yield* commits.execute(summarize(scope, 1), principal);
+          yield* commits.execute(summarize(current, 2), principal);
+          yield* commits.execute(summarize(foreign, 1), principal);
+          const saved = yield* store.receipt(pluginId, domainId, "save-1");
+
+          for (const [reason, invalid] of Object.entries({
+            "unregistered target": { ...retract, target: "missing" },
+            "target without a declared source": { ...retract, target: "notes" },
+            "its own domain": { ...retract, target: domainId },
+            "another revision's receipt": { ...retract, receiptRevision: 2 },
+            "a source that is not deleted": { ...retract, change: "put" },
+          })) {
+            const refused = yield* commits
+              .execute(run(`refused:${reason}`, "retract", invalid), principal)
+              .pipe(Effect.flip);
+            expect(refused.code, reason).toBe("invalid-input");
+          }
+          expect(yield* summaries).toEqual([summary(1), summary(2), summary(1)]);
+          expect(yield* store.receipt(pluginId, domainId, "save-1")).toEqual(saved);
+
+          yield* commits.execute(run("retract", "retract", retract), principal);
+          expect(yield* summaries).toEqual([{ revision: 2, state: null }, summary(2), summary(1)]);
+          expect(yield* store.receipt(pluginId, domainId, "save-1")).toMatchObject({
+            value: null,
+            erased: true,
+          });
+        }).pipe(Effect.provide(host), Effect.scoped);
+
+        yield* Effect.gen(function* () {
+          const commits = yield* registerAll;
+          expect(
+            yield* commits.execute(summarize(scope, 1, 1), principal).pipe(Effect.flip),
+          ).toMatchObject({ code: "conflict" });
+          expect(yield* summaries).toEqual([{ revision: 2, state: null }, summary(2), summary(1)]);
+        }).pipe(Effect.provide(host), Effect.scoped);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect.each(["undeclared", "invalid-key", "read-limit"] as const)(

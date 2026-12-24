@@ -34,14 +34,24 @@ it.effect("keeps the checks head through conditional 304 revalidation and head c
     const read = yield* makeChecksRevalidator;
     const detail = Effect.sync(() => {
       reads++;
-      return { state: "open" as const, headSha: head, checks: [], workflowApprovalsRequired: 0 };
+      return {
+        state: "open" as const,
+        headSha: head,
+        checks: [],
+        checksRevisions: { targetSha: head, baseSha: "c".repeat(40) },
+        workflowApprovalsRequired: 0,
+      };
     });
     const input = { cwd: "/repo", host: "github.com", repository: "acme/web", number: 1 };
-    expect((yield* read(input, detail)).headSha).toBe(head);
-    expect((yield* read(input, detail)).headSha).toBe(head);
+    const atHead = () => ({
+      headSha: head,
+      checksRevisions: { targetSha: head, baseSha: "c".repeat(40) },
+    });
+    expect(yield* read(input, detail)).toMatchObject(atHead());
+    expect(yield* read(input, detail)).toMatchObject(atHead());
     expect(reads).toBe(1);
     head = "b".repeat(40);
-    expect((yield* read(input, detail)).headSha).toBe(head);
+    expect(yield* read(input, detail)).toMatchObject(atHead());
     expect(reads).toBe(2);
   }).pipe(
     Effect.provide(layer),

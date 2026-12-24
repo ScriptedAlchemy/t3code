@@ -586,13 +586,14 @@ const checkContextsPage = (
   endCursor: string | null,
   headRefOid = "abc123",
   rollupOid = headRefOid,
+  baseRefOid = "b".repeat(40),
 ) =>
   encodeJson({
     data: {
       repository: {
         pullRequest: {
           headRefOid,
-          baseRefOid: "b".repeat(40),
+          baseRefOid,
           headRefName: "feat/page",
           headRepositoryOwner: { __typename: "User", login: "octocat" },
           isCrossRepository: true,
@@ -867,7 +868,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect.each(["stable", "head changed", "rollup changed"])(
+  it.effect.each(["stable", "base changed", "head changed", "rollup changed"])(
     "reads checks across pages without mixing revisions (%s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -892,12 +893,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
                 null,
                 scenario === "head changed" ? moved : head,
                 scenario === "rollup changed" ? moved : head,
+                scenario === "base changed" ? moved : "b".repeat(40),
               ),
             ),
           ),
         );
         const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-        if (scenario !== "stable") {
+        if (scenario === "head changed" || scenario === "rollup changed") {
           expect(yield* api.getPullRequestChecks(pullRequestInput).pipe(Effect.flip)).toMatchObject(
             {
               _tag: "GitHubPullRequestReadError",
@@ -909,10 +911,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
           expect(result).toMatchObject({
             state: "open",
             headSha: head,
-            checksRevisions: { targetSha: head, baseSha: "b".repeat(40) },
             headBranch: "feat/page",
             headRepositoryOwner: "octocat",
             isCrossRepository: true,
+          });
+          expect(result.checksRevisions).toEqual({
+            targetSha: head,
+            ...(scenario === "stable" && { baseSha: "b".repeat(40) }),
           });
           expect(result.checks.map(({ name, status }) => ({ name, status }))).toEqual([
             { name: "tests", status: "failure" },
@@ -927,6 +932,50 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(mockedExecute).toHaveBeenCalledTimes(2);
       }),
   );
+
+  it.effect.each([
+    { name: "stays put", moved: false, second: "next2", truncated: false },
+    { name: "moves and then moves back", moved: true, second: "next2", truncated: false },
+    {
+      name: "moves on a page that repeats its cursor",
+      moved: true,
+      second: "next",
+      truncated: true,
+    },
+  ])("pins a detail's paged checks to a base only if it holds ($name)", (scenario) =>
+    Effect.gen(function* () {
+      const head = "a".repeat(40);
+      const baseRefOid = "b".repeat(40);
+      const contexts = (name: string, endCursor: string | null) => ({
+        nodes: [checkRun({ name })],
+        pageInfo: { hasNextPage: endCursor !== null, endCursor },
+      });
+      const page = (name: string, cursor: string | null, base = baseRefOid) =>
+        Effect.succeed(output(checkContextsPage([checkRun({ name })], cursor, head, head, base)));
+      const core = coreResponse({
+        headRefOid: head,
+        baseRefOid,
+        commits: {
+          nodes: [
+            { commit: { oid: head, statusCheckRollup: { contexts: contexts("first", "next") } } },
+          ],
+        },
+      });
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(core))));
+      mockedExecute.mockReturnValueOnce(
+        page("second", scenario.second, scenario.moved ? "c".repeat(40) : baseRefOid),
+      );
+      if (!scenario.truncated) mockedExecute.mockReturnValueOnce(page("third", null));
+      const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* api.getPullRequestDetail(pullRequestInput);
+      expect(detail.checksRevisions).toEqual({
+        targetSha: head,
+        ...(!scenario.moved && { baseSha: baseRefOid }),
+      });
+      expect(detail.checksTruncated).toBe(scenario.truncated);
+    }),
+  );
+
   it.effect("tails Actions job logs and re-runs a run's failed jobs together", () =>
     Effect.gen(function* () {
       const runOf: Record<string, number> = {
