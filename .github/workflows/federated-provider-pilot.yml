@@ -166,6 +166,9 @@ on:
       - apps/web/test/fixtures/plugin-host/**
       - apps/web/test/plugin-host*
       - apps/web/test/pluginHost*
+      - apps/web/test/browserActions.ts
+      - apps/web/test/fakeEnvironment.ts
+      - apps/web/test/render.tsx
       - apps/desktop/**
       - packages/client-runtime/package.json
       - packages/client-runtime/vite.config.ts

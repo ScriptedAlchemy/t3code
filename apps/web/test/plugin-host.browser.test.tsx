@@ -174,7 +174,8 @@ const advertised = names.map((name) => ({
 }));
 const other = { id: ProjectId.make("project-other"), title: "Other project" };
 const pageId = "example/alpha/page";
-const checkoutDigest = "a".repeat(64);
+const projectDigest = "a".repeat(64);
+const worktreeDigest = "d".repeat(64);
 const refused = (reason: string) => ({ status: "refused", reason });
 
 function withRequest(
@@ -196,12 +197,12 @@ function withRequest(
   } satisfies OrchestrationV2RuntimeRequest;
   return {
     ...thread,
-    runtimeRequests: [request],
+    runtimeRequests: [...(thread.runtimeRequests ?? []), request],
     items: [
       ...thread.items,
       {
         ...source,
-        id: TurnItemId.make(`${thread.id}-approval`),
+        id: TurnItemId.make(`${request.id}-approval`),
         nodeId: request.nodeId,
         ordinal: source.ordinal + 1,
         status: "waiting",
@@ -259,7 +260,7 @@ async function openHost(
   gates.dialogPane = undefined;
   gates.sidePane = undefined;
   const own = threadWithHistory(`own-${foreignThreads + 1}`, 1);
-  const asking = withRequest(
+  const initial = withRequest(
     // T3 keeps a thread's details between tests, so each test has its own thread.
     {
       ...threadWithHistory(`foreign-${++foreignThreads}`, 1),
@@ -267,6 +268,7 @@ async function openHost(
     },
     requestKind,
   );
+  const asking = answerable ? withRequest(initial, "command", "second") : initial;
   const foreign: FakeThread = answerable
     ? {
         ...asking,
@@ -335,7 +337,10 @@ async function openHost(
           contents,
           byteLength: contents.length,
           truncated: false,
-          sourceIdentity: { checkoutDigest, sha256: "b".repeat(64) },
+          sourceIdentity: {
+            checkoutDigest: input.cwd === foreign.worktreePath ? worktreeDigest : projectDigest,
+            sha256: "b".repeat(64),
+          },
         }),
         Effect.uninterruptible,
       );
@@ -391,7 +396,7 @@ async function openHost(
     environmentId: ENVIRONMENT_ID,
     projectId,
     threadId: projectId === PROJECT_ID ? own.id : foreign.id,
-    checkoutDigest,
+    checkoutDigest: projectId === other.id && foreign.worktreePath ? worktreeDigest : projectDigest,
     path: "src/main.ts",
   });
   const request = (projectId: string = other.id) =>
@@ -421,7 +426,7 @@ async function openHost(
     },
     /** Answers the pending approval and asks a question in the same thread. */
     askNext: async (answered: FakeThread) => {
-      const next = withRequest(answered, "user_input", "next");
+      const next = withRequest({ ...answered, runtimeRequests: [] }, "user_input", "next");
       const requests = [
         { ...answered.runtimeRequests![0]!, status: "resolved" as const },
         ...next.runtimeRequests!,
@@ -520,13 +525,16 @@ it("sends only the user's approval to its owner, then opens the exact source fro
   const responses = () =>
     dispatchedCommands().filter((command) => command.type === "runtime-request.respond");
   const { actions } = host.reading("alpha:child");
-  const resource = host.request();
+  const first = host.request();
+  const resource = { ...first, requestId: host.foreign.runtimeRequests![1]!.id };
   await expect(actions!.openRuntimeRequest(resource)).resolves.toEqual({ status: "completed" });
   const dialog = page.getByRole("dialog", {
     name: `${host.foreign.title} · ${other.title}`,
     exact: true,
   });
-  const approval = dialog.getByRole("group", { name: "Command approval", exact: true });
+  const row = (id: RuntimeRequestId) => dialog.locator(`[data-runtime-request-id="${id}"]`);
+  const approval = row(resource.requestId);
+  await expect.element(approval).toBeFocused();
   const approve = approval.getByRole("button", { name: "Approve", exact: true });
   await expect.element(approve).toBeEnabled();
   expect(responses()).toEqual([]);
@@ -569,12 +577,19 @@ it("sends only the user's approval to its owner, then opens the exact source fro
     }),
   );
   await expect.element(approval).not.toBeAttached();
+  await expect
+    .element(row(first.requestId).getByRole("button", { name: "Approve", exact: true }))
+    .toBeEnabled();
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect.element(dialog).not.toBeAttached();
   await expect.element(host.visits).toBeFocused();
   await expect(actions!.openRuntimeRequest(resource)).resolves.toEqual(refused("unavailable"));
 
   const cited = { ...host.source(), line: 1, sha256: "b".repeat(64) };
+  await expect(actions!.openSource!({ ...cited, checkoutDigest: projectDigest })).resolves.toEqual(
+    refused("source-changed"),
+  );
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
   await expect(actions!.openSource!({ ...cited, sha256: "c".repeat(64) })).resolves.toEqual(
     refused("source-changed"),
   );
@@ -583,6 +598,7 @@ it("sends only the user's approval to its owner, then opens the exact source fro
   const fileName = `Read-only · src/main.ts:1 · ${other.title}`;
   const file = page.getByRole("dialog", { name: fileName, exact: true });
   await expect.element(file).toBeVisible();
+  await expect.element(file).toContainText(`bytes of ${host.foreign.worktreePath}`);
   await rs.waitFor(() =>
     expect(
       within(document.body)
@@ -593,7 +609,7 @@ it("sends only the user's approval to its owner, then opens the exact source fro
   expect(
     host.reads.map(({ input }) => input).filter(({ relativePath }) => relativePath === cited.path),
   ).toEqual(
-    Array.from({ length: 2 }, () => ({
+    Array.from({ length: 3 }, () => ({
       cwd: host.foreign.worktreePath,
       relativePath: cited.path,
       includeSourceIdentity: true,
