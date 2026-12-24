@@ -25293,10 +25293,10 @@
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
   "5f1ca6a116a5f77e": "Automatically find and search agent conversations on an environment. Sources stay in place.",
-  "19b202b56bb35328": [
-    "Offer Lauren Tan's pstack workflows as skills in every provider. Run ",
+  "138ce7607c3a4a83": [
+    "Propose les workflows du plugin pstack sous forme de skills chez tous les fournisseurs. Installez pstack dans Paramètres → Plugins, puis exécutez ",
     ["command"],
-    " once to choose models."
+    " une fois pour choisir les modèles."
   ],
   "7cd11a39c4f59f53": "Reset pstack to default",
   "a4ebecc4a44a34f7": [

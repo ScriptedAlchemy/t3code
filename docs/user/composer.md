@@ -290,8 +290,7 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 
 The slash menu also includes skills unless you turn off **Settings → Chat →
 Show skills in slash menu**, under Advanced. Only skills enabled for the provider are listed.
-Built-in [pstack](./pstack.md) skills, unless turned off, are listed for every
-provider.
+If the [pstack](./pstack.md) plugin is installed, its skills are listed for every provider.
 
 After you add or change skills, plugins, or MCP servers, use **Restart agent
 session** in the command palette on web and desktop. The conversation continues,

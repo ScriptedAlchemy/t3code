@@ -292,7 +292,7 @@ function PstackRow() {
       serverScoped
       settingKeys={["pstackEnabled"]}
       {...setting("pstack")}
-      description={gt`Offer Lauren Tan's pstack workflows as skills in every provider. Run ${{
+      description={gt`Offer the pstack plugin's workflows as skills in every provider. Install pstack in Settings → Plugins, then run ${{
         command: "$pstack:setup-pstack",
       }} once to choose models.`}
       resetAction={

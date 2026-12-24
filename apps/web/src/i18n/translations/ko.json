@@ -23921,10 +23921,10 @@
   "c6f7c073fad4a794": "Reset restart from summaries to off",
   "6fa48f8e2a7bbf02": "Restart above tokens",
   "5f1ca6a116a5f77e": "Automatically find and search agent conversations on an environment. Sources stay in place.",
-  "19b202b56bb35328": [
-    "Offer Lauren Tan's pstack workflows as skills in every provider. Run ",
+  "138ce7607c3a4a83": [
+    "모든 제공자에서 pstack 플러그인의 워크플로를 스킬로 제공합니다. 설정 → 플러그인에서 pstack을 설치한 다음 ",
     ["command"],
-    " once to choose models."
+    " 명령을 한 번 실행해 모델을 선택하세요."
   ],
   "7cd11a39c4f59f53": "Reset pstack to default",
   "a4ebecc4a44a34f7": [
