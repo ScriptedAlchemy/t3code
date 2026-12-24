@@ -1,11 +1,13 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
+  ProviderSessionId,
   RuntimeRequestId,
   TurnItemId,
   WS_METHODS,
@@ -245,6 +247,7 @@ async function openHost(
   at: "page" | "thread" = "page",
   requestKind: "command" | "user_input" = "command",
   requestProject: ProjectId = other.id,
+  answerable = false,
 ) {
   await using stack = new AsyncDisposableStack();
   await page.viewport(1360, 900);
@@ -255,7 +258,7 @@ async function openHost(
   gates.dialogPane = undefined;
   gates.sidePane = undefined;
   const own = threadWithHistory(`own-${foreignThreads + 1}`, 1);
-  const foreign = withRequest(
+  const asking = withRequest(
     // T3 keeps a thread's details between tests, so each test has its own thread.
     {
       ...threadWithHistory(`foreign-${++foreignThreads}`, 1),
@@ -263,9 +266,25 @@ async function openHost(
     },
     requestKind,
   );
+  const foreign: FakeThread = answerable
+    ? {
+        ...asking,
+        runtimeRequests: asking.runtimeRequests!.map((request) => ({
+          ...request,
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make(`${asking.id}-session`),
+          },
+        })),
+      }
+    : asking;
   const threads = [own, foreign];
   stack.use(
-    installFakeEnvironment(threads, { featurePlugins: advertised, extraProjects: [other] }),
+    installFakeEnvironment(threads, {
+      acceptCommands: answerable,
+      featurePlugins: advertised,
+      extraProjects: [other],
+    }),
   );
   const members = { gate: Promise.resolve(), started: 0, answered: 0 };
   const projectOf = (id: ThreadId) =>
@@ -489,6 +508,83 @@ it("opens another project's request over the page and returns focus to the contr
   await expect.element(host.visits).toBeFocused();
   await expect.element(host.visits).toContainText("alpha visits 1");
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
+
+it("sends only the user's approval to its owner, then opens the exact source from the same page", async () => {
+  const host = await openHost("page", "command", other.id, true);
+  await using _app = host.app;
+  await host.visits.click();
+  const path = host.router.history.location.href;
+  const responses = () =>
+    dispatchedCommands().filter(({ type }) => type === "runtime-request.respond");
+  const { actions } = host.reading("alpha:child");
+  const resource = host.request();
+  await expect(actions!.openRuntimeRequest(resource)).resolves.toEqual({ status: "completed" });
+  const dialog = page.getByRole("dialog", {
+    name: `${host.foreign.title} · ${other.title}`,
+    exact: true,
+  });
+  const approval = dialog.getByRole("group", { name: "Command approval", exact: true });
+  const approve = approval.getByRole("button", { name: "Approve", exact: true });
+  await expect.element(approve).toBeEnabled();
+  expect(responses()).toEqual([]);
+
+  // Reading a request never implies answering it.
+  await act(() =>
+    grant(AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationOperateScope)),
+  );
+  await expect.element(approve).toBeDisabled();
+  await act(() => grant(AuthStandardClientScopes));
+  await expect.element(approve).toBeEnabled();
+  await approve.click();
+  await rs.waitFor(() => expect(responses()).toHaveLength(1));
+  expect(responses()[0]).toMatchObject({
+    threadId: host.foreign.id,
+    requestId: resource.requestId,
+    decision: "accept",
+  });
+
+  await act(() =>
+    publishFakeThread({
+      ...host.foreign,
+      runtimeRequests: host.foreign.runtimeRequests!.map((request) => ({
+        ...request,
+        status: "resolved",
+      })),
+    }),
+  );
+  await expect.element(approval).not.toBeAttached();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect.element(dialog).not.toBeAttached();
+  await expect.element(host.visits).toBeFocused();
+  await expect(actions!.openRuntimeRequest(resource)).resolves.toEqual(refused("unavailable"));
+
+  const cited = { ...host.source(), line: 1, sha256: "b".repeat(64) };
+  await expect(actions!.openSource!({ ...cited, sha256: "c".repeat(64) })).resolves.toEqual(
+    refused("source-changed"),
+  );
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
+  await expect(actions!.openSource!(cited)).resolves.toEqual({ status: "completed" });
+  const file = page.getByRole("dialog", {
+    name: `Read-only · src/main.ts:1 · ${other.title}`,
+    exact: true,
+  });
+  await expect.element(file).toBeVisible();
+  expect(
+    host.reads.map(({ input }) => input).filter(({ relativePath }) => relativePath === cited.path),
+  ).toEqual(
+    Array.from({ length: 2 }, () => ({
+      cwd: `/workspace/${other.title}`,
+      relativePath: cited.path,
+      includeSourceIdentity: true,
+    })),
+  );
+  await pressKeys("{Escape}");
+  await expect.element(file).not.toBeAttached();
+  await expect.element(host.visits).toBeFocused();
+  await expect.element(host.visits).toContainText("alpha visits 1");
+  expect(host.router.history.location.href).toBe(path);
+  expect(responses()).toHaveLength(1);
 });
 
 it("opens another project's question over the page", async () => {

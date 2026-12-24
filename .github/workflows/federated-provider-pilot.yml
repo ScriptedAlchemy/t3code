@@ -154,6 +154,9 @@ on:
       - apps/web/src/components/preview/previewExtensionActions*
       - apps/web/test/secret-provider-dialog*
       - apps/web/test/feature-*
+      - apps/web/test/fixtures/plugin-host/**
+      - apps/web/test/plugin-host*
+      - apps/web/test/pluginHost*
       - apps/desktop/**
       - packages/client-runtime/package.json
       - packages/client-runtime/vite.config.ts
