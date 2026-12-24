@@ -139,6 +139,7 @@ describe("compact shell wire codec", () => {
   it("compacts and interns a 27-thread HTTP shell snapshot with >=65% byte savings and exact parity", () => {
     const parentId = ThreadId.make("thread:root-active");
     const richSubagent = makeFullThreadShell("thread:subagent-rich", {
+      policyKind: { pluginId: "example/tools", localId: "worker", contractVersion: "1" },
       projectId: projectB,
       createdBy: "agent",
       creationSource: "mcp",

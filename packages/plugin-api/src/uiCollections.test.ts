@@ -14,6 +14,7 @@ const collection: SidebarCollectionInput = {
     threadId: key,
     title: key,
     parentThreadId: null,
+    policy: { pluginId: "fixture", localId: key === "private-worker" ? "worker" : "chat" },
   })),
   protectedKeys: ["open"],
   hasUnloadedSettledThreads: true,
@@ -29,6 +30,7 @@ describe("sidebar collection policies", () => {
         select: (input) => {
           sawIncomplete = input.hasUnloadedSettledThreads;
           expect(Object.isFrozen(input.threads[0])).toBe(true);
+          expect(Object.isFrozen(input.threads[0]!.policy)).toBe(true);
           return { hiddenKeys: ["open", "private-worker"], orderedKeys: ["older", "open"] };
         },
       },

@@ -539,6 +539,7 @@ function useSidebarThreads(input: {
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly routeThreadKey: string | null;
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
@@ -555,6 +556,7 @@ function useSidebarThreads(input: {
     optimisticDrop,
     threads,
     delegatedUnderParent,
+    routeThreadKey,
     routeRowThreadKey,
     departingThreadKey,
     folderGroups,
@@ -621,7 +623,12 @@ function useSidebarThreads(input: {
   const collection = selectSidebarThreadCollection({
     threads,
     policies: collectionPolicies,
-    protectedKeys: routeRowThreadKey === null ? [] : [routeRowThreadKey],
+    protectedKeys:
+      routeThreadKey === null
+        ? []
+        : routeRowThreadKey === null || routeRowThreadKey === routeThreadKey
+          ? [routeThreadKey]
+          : [routeThreadKey, routeRowThreadKey],
     hasUnloadedSettledThreads:
       collectionPolicies.length > 0 && olderSettledShelf.unloadedCount(threads) > 0,
   });
@@ -1550,6 +1557,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     optimisticDrop,
     threads: listedThreads,
     delegatedUnderParent,
+    routeThreadKey,
     routeRowThreadKey,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
