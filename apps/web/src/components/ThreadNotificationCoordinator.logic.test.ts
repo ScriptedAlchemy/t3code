@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   createThreadNotificationGate,
@@ -30,12 +30,12 @@ const visible = { archived: false, quiet: false, snoozed: false };
 const snoozed = { ...visible, snoozed: true };
 
 function fakeTimers(): Disposable {
-  vi.useFakeTimers();
-  return { [Symbol.dispose]: () => void vi.useRealTimers() };
+  rs.useFakeTimers();
+  return { [Symbol.dispose]: () => void rs.useRealTimers() };
 }
 
 function harness() {
-  const notify = vi.fn();
+  const notify = rs.fn();
   const gate = createThreadNotificationGate<string>(notify);
   let prior: ThreadNotificationObservation | undefined;
   const observe = (next: ThreadNotificationObservation, options = visible) => {
@@ -137,10 +137,10 @@ describe("createThreadNotificationGate", () => {
     observe(woke(2));
     expect(notify).toHaveBeenCalledTimes(1);
     observe(working);
-    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    rs.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
     expect(notify).toHaveBeenCalledTimes(1);
     observe(completed(3));
-    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    rs.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
     expect(notify.mock.calls).toEqual([
       ["thread", "completion"],
       ["thread", "completion"],

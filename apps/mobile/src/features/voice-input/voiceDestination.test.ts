@@ -1,23 +1,25 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceDestination";
 import { readVoiceGrant } from "./voiceGrantStorage";
+import * as effectHttp from "effect/http" with { rstest: "importActual" };
+import * as effectOption from "effect/Option" with { rstest: "importActual" };
 
-const mocks = vi.hoisted(() => ({
-  read: vi.fn<() => Promise<string | null>>(async () => null),
-  write: vi.fn(),
-  markerRead: vi.fn<() => string>(),
-  markerWrite: vi.fn<(id: string) => void>(),
-  probe: vi.fn(),
-  fetch: vi.fn<typeof fetch>(),
+const mocks = rs.hoisted(() => ({
+  read: rs.fn<() => Promise<string | null>>(async () => null),
+  write: rs.fn(),
+  markerRead: rs.fn<() => string>(),
+  markerWrite: rs.fn<(id: string) => void>(),
+  probe: rs.fn(),
+  fetch: rs.fn<typeof fetch>(),
 }));
-vi.mock("expo", () => ({
+rs.mock("expo", () => ({
   requireOptionalNativeModule: () => ({ decodeRecording: async () => new Uint8Array([0, 0]) }),
 }));
-vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
-vi.mock("expo-file-system", () => ({
+rs.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
+rs.mock("expo-file-system", () => ({
   Paths: { document: "file:///app/" },
   File: class {
     textSync = mocks.markerRead;
@@ -27,20 +29,20 @@ vi.mock("expo-file-system", () => ({
     }
   },
 }));
-vi.mock("expo-secure-store", () => ({
+rs.mock("expo-secure-store", () => ({
   getItemAsync: mocks.read,
   setItem: mocks.write,
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
 }));
-vi.mock("../../lib/uuid", () => {
+rs.mock("../../lib/uuid", () => {
   let nextGrant = 0;
   return { uuidv4: () => `test-grant-${++nextGrant}` };
 });
-vi.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async () => {} }));
-vi.mock("../../connection/runtime", async () => ({
-  connectionAtomRuntime: Atom.runtime((await import("effect/http")).FetchHttpClient.layer),
+rs.mock("../../lib/protectedData", () => ({ whenProtectedDataAvailable: async () => {} }));
+rs.mock("../../connection/runtime", () => ({
+  connectionAtomRuntime: Atom.runtime(effectHttp.FetchHttpClient.layer),
 }));
-vi.mock("../../state/presentation", () => ({
+rs.mock("../../state/presentation", () => ({
   environmentPresentations: {
     presentationAtom: Atom.family((id: string) => {
       mocks.probe(id);
@@ -55,8 +57,8 @@ vi.mock("../../state/presentation", () => ({
     }),
   },
 }));
-vi.mock("../../state/session", async () => {
-  const Option = await import("effect/Option");
+rs.mock("../../state/session", () => {
+  const Option = effectOption;
   return {
     environmentSession: {
       preparedConnectionValueAtom: Atom.family((environmentId: string) =>

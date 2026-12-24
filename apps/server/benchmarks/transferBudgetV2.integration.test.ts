@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Measures real local HTTP/WebSocket sockets.
 import * as NodeHttp from "node:http";
 import * as NodeUtil from "node:util";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";

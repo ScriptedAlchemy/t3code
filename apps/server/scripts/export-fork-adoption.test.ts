@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

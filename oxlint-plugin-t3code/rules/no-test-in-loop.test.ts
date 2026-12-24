@@ -1,4 +1,4 @@
-import { assert, describe } from "@effect/vitest";
+import { assert, describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -10,7 +10,7 @@ describe("t3code/no-test-in-loop", () => {
   rule.valid(
     "allows it.each and it.effect.each",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
 
       it.each([1, 2])("handles %s", (value) => {});
@@ -32,7 +32,7 @@ describe("t3code/no-test-in-loop", () => {
   rule.invalid(
     "reports it inside a for...of loop",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
 
       for (const value of [1, 2]) {
         it(\`handles \${value}\`, () => {});
@@ -46,7 +46,7 @@ describe("t3code/no-test-in-loop", () => {
   rule.invalid(
     "reports it.effect inside a for loop nested in describe",
     `
-      import { describe, it } from "@effect/vitest";
+      import { describe, it } from "effect-rstest";
       import * as Effect from "effect/Effect";
 
       describe("cases", () => {
@@ -63,7 +63,7 @@ describe("t3code/no-test-in-loop", () => {
   rule.invalid(
     "reports a describe inside a loop once, not the tests inside it",
     `
-      import { describe, it } from "vitest";
+      import { describe, it } from "@rstest/core";
 
       for (const bundle of ["a.js", "b.js"]) {
         describe(bundle, () => {

@@ -18,7 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { makeThreadProjectionFixture } from "~/test-fixtures";
 import { createPageRequestAction, type PluginPageActionHost } from "./pluginPageActions";
@@ -71,7 +71,7 @@ function liveThread(
 }
 
 function setup() {
-  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  rs.stubGlobal("CSS", { escape: (value: string) => value });
   const config = {
     environment: { environmentId },
     featurePlugins: [
@@ -133,8 +133,8 @@ function setup() {
   let routed: ScopedThreadRef | null = null;
   const popouts = new Map<ThreadId, Window>();
   const revealedPopouts: ScopedThreadRef[] = [];
-  const focus = vi.fn<RuntimeRequestFocusController>();
-  const reportUnavailable = vi.fn();
+  const focus = rs.fn<RuntimeRequestFocusController>();
+  const reportUnavailable = rs.fn();
   const prepared: ScopedThreadRef[] = [];
   const navigation = { current: null as AbortController | null };
   let focusController: AbortController | null = null;
@@ -229,7 +229,7 @@ function setup() {
     leaveRoute: () => {
       routed = null;
     },
-    [Symbol.dispose]: () => vi.unstubAllGlobals(),
+    [Symbol.dispose]: () => rs.unstubAllGlobals(),
   };
 }
 
@@ -241,7 +241,7 @@ describe("project page request travel", () => {
   it("opens the exact request in its owner's thread and completes only on focus there", async () => {
     using fixture = setup();
     const result = fixture.request();
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
 
     expect(fixture.membershipReads).toEqual([
       [pageThread, owner],
@@ -296,7 +296,7 @@ describe("project page request travel", () => {
     expect(fixture.routes).toEqual([]);
     fixture.membership.set(pageThread, projectId);
     const result = open(request);
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
     fixture.lifecycle().onSettled("focused");
     await expect(result).resolves.toEqual({ status: "completed" });
   });
@@ -348,10 +348,10 @@ describe("project page request travel", () => {
     using fixture = setup();
     fixture.states.set(owner, liveThread(owner, [pending(earlier)]));
     const result = fixture.request();
-    await vi.waitFor(() => expect(fixture.held).toHaveLength(1));
+    await rs.waitFor(() => expect(fixture.held).toHaveLength(1));
     await settled();
     fixture.updateOwner(liveThread(owner, [pending(earlier), pending(wanted)]));
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
     fixture.lifecycle().onSettled("focused");
     await expect(result).resolves.toEqual({ status: "completed" });
   });
@@ -359,7 +359,7 @@ describe("project page request travel", () => {
   it("opens a pending request whose thread starts catching up during the last project check", async () => {
     using fixture = setup();
     const read = fixture.membership.get.bind(fixture.membership);
-    using _reads = vi.spyOn(fixture.membership, "get").mockImplementation((threadId) => {
+    using _reads = rs.spyOn(fixture.membership, "get").mockImplementation((threadId) => {
       // The second check runs after the retained copy has shown the pending request.
       if (fixture.membershipReads.length === 2)
         fixture.states.set(owner, {
@@ -369,11 +369,11 @@ describe("project page request travel", () => {
       return read(threadId);
     });
     const result = fixture.request();
-    await vi.waitFor(() => expect(fixture.membershipReads).toHaveLength(2));
+    await rs.waitFor(() => expect(fixture.membershipReads).toHaveLength(2));
     await settled();
     expect(fixture.routes).toEqual([]);
     fixture.updateOwner(liveThread(owner, [pending(wanted)]));
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
     fixture.lifecycle().onSettled("focused");
     await expect(result).resolves.toEqual({ status: "completed" });
   });
@@ -381,7 +381,7 @@ describe("project page request travel", () => {
   it("keeps a pending request available while its thread catches up", async () => {
     using fixture = setup();
     const result = fixture.request();
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
     fixture.states.set(owner, {
       ...liveThread(owner, [pending(wanted)]),
       status: "synchronizing",
@@ -410,7 +410,7 @@ describe("project page request travel", () => {
     using fixture = setup();
     const load = fixture.delayOwner();
     const result = fixture.request();
-    await vi.waitFor(() => expect(fixture.held).toHaveLength(1));
+    await rs.waitFor(() => expect(fixture.held).toHaveLength(1));
     if (change === "the environment disconnected") fixture.disconnect();
     else if (change === "read access was revoked") fixture.revoke();
     else {
@@ -429,12 +429,12 @@ describe("project page request travel", () => {
     using fixture = setup();
     const load = fixture.delayOwner();
     const first = fixture.request();
-    await vi.waitFor(() => expect(fixture.held).toHaveLength(1));
+    await rs.waitFor(() => expect(fixture.held).toHaveLength(1));
     const second = fixture.request(sibling);
     load();
 
     await expect(first).resolves.toEqual({ status: "refused", reason: "inactive" });
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
     const siblingRef = scopeThreadRef(environmentId, sibling);
     expect(fixture.routes).toEqual([siblingRef]);
     expect(fixture.focusCall()[0].selector).toBe(
@@ -449,7 +449,7 @@ describe("project page request travel", () => {
     async (change) => {
       using fixture = setup();
       const result = fixture.request();
-      await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+      await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
       fixture.states.set(
         owner,
         change === "is deleted"
@@ -470,7 +470,7 @@ describe("project page request travel", () => {
   it("holds the newly loaded owner until the focus phase settles", async () => {
     using fixture = setup();
     const result = fixture.request();
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
     expect(fixture.released).toEqual([]);
     fixture.lifecycle().onSettled("focused");
     await expect(result).resolves.toEqual({ status: "completed" });
@@ -480,7 +480,7 @@ describe("project page request travel", () => {
   it("leaves a later navigation by the user in place when focus fails", async () => {
     using fixture = setup();
     const result = fixture.request();
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
     fixture.leaveRoute();
 
     fixture.lifecycle().onSettled("unavailable");
@@ -494,7 +494,7 @@ describe("project page request travel", () => {
     const popoutDocument = { title: "pop-out" } as Document;
     fixture.popouts.set(owner, { document: popoutDocument } as Window);
     const result = fixture.request();
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
 
     expect(fixture.revealedPopouts).toEqual([fixture.target]);
     expect(fixture.routes).toEqual([]);
@@ -508,11 +508,11 @@ describe("project page request travel", () => {
     using fixture = setup();
     fixture.popouts.set(owner, { document: { title: "pop-out" } as Document } as Window);
     const first = fixture.request();
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledOnce());
     const second = fixture.request(sibling);
 
     await expect(first).resolves.toEqual({ status: "refused", reason: "inactive" });
-    await vi.waitFor(() => expect(fixture.focus).toHaveBeenCalledTimes(2));
+    await rs.waitFor(() => expect(fixture.focus).toHaveBeenCalledTimes(2));
     fixture.lifecycle(0).onSettled("unavailable");
     expect(fixture.reportUnavailable).not.toHaveBeenCalled();
     fixture.lifecycle(1).onSettled("focused");

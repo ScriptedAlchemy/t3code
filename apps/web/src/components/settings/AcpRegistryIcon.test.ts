@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   officialAcpRegistryIconUrlForAgentId,
@@ -7,19 +7,19 @@ import {
 
 describe("ACP Registry icon cache", () => {
   const stored = new Map<string, Response>();
-  const match = vi.fn(async (url: string) => stored.get(url)?.clone());
-  const put = vi.fn(async (url: string, response: Response) => {
+  const match = rs.fn(async (url: string) => stored.get(url)?.clone());
+  const put = rs.fn(async (url: string, response: Response) => {
     stored.set(url, response.clone());
   });
-  const fetchIcon = vi.fn();
+  const fetchIcon = rs.fn();
 
   beforeEach(() => {
     stored.clear();
     match.mockClear();
     put.mockClear();
     fetchIcon.mockReset();
-    vi.stubGlobal("caches", { open: vi.fn(async () => ({ match, put })) });
-    vi.stubGlobal("fetch", fetchIcon);
+    rs.stubGlobal("caches", { open: rs.fn(async () => ({ match, put })) });
+    rs.stubGlobal("fetch", fetchIcon);
   });
 
   it("accepts only credential-free HTTPS URLs on the official CDN", () => {

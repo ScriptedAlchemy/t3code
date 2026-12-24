@@ -1,7 +1,7 @@
 import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -16,30 +16,31 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import type * as Tracer from "effect/Tracer";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as SqliteClient from "./nodeSqliteClient.ts";
+import * as actualNodeWorkerThreads from "node:worker_threads" with { rstest: "importActual" };
 
-const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
-const workerExits = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
-const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }));
-const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
-const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
-const posts = vi.hoisted(() => new Set<(sql: string, worker: NodeWorkerThreads.Worker) => void>());
-const readerWorkers = vi.hoisted(() => new WeakSet<NodeWorkerThreads.Worker>());
+const startedWorkers = rs.hoisted((): Array<NodeWorkerThreads.Worker> => []);
+const workerExits = rs.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
+const silentWorkers = rs.hoisted(() => ({ on: false, readyOnTerminate: false }));
+const failingWorkers = rs.hoisted(() => ({ message: undefined as string | undefined }));
+const checkpointWorkers = rs.hoisted((): Array<NodeWorkerThreads.Worker> => []);
+const posts = rs.hoisted(() => new Set<(sql: string, worker: NodeWorkerThreads.Worker) => void>());
+const readerWorkers = rs.hoisted(() => new WeakSet<NodeWorkerThreads.Worker>());
 // Statements marked "/* hold */" wait in their worker until the gate opens.
-const statementGate = vi.hoisted(() => {
+const statementGate = rs.hoisted(() => {
   const gate = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
   gate[0] = 1;
   return gate;
 });
-const heldExits = vi.hoisted(() => ({
+const heldExits = rs.hoisted(() => ({
   on: false,
   held: [] as Array<{ worker: NodeWorkerThreads.Worker; code: unknown }>,
 }));
 
-vi.mock("node:worker_threads", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeWorkerThreads>();
+rs.mock("node:worker_threads", () => {
+  const actual = actualNodeWorkerThreads;
   class RecordedWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
       const [source, options] = args;
@@ -275,7 +276,7 @@ it.effect("coalesces savepoints with queries and preserves nested rollback", () 
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const worker = startedWorkers.filter((entry) => !checkpointWorkers.includes(entry)).at(-1)!;
-      using messages = vi.spyOn(worker, "postMessage");
+      using messages = rs.spyOn(worker, "postMessage");
       yield* sql.withTransaction(
         Effect.forEach(Array.from({ length: 53 }), () => sql.withTransaction(Effect.void)),
       );
@@ -337,7 +338,7 @@ it.effect("reuses a worker query after an iterator constraint failure", () =>
       assert.equal(error.reason._tag, "UniqueViolation");
       assert.deepEqual(yield* insert("second"), [{ name: "second" }]);
       const worker = startedWorkers.filter((entry) => !checkpointWorkers.includes(entry)).at(-1)!;
-      using messages = vi.spyOn(worker, "postMessage");
+      using messages = rs.spyOn(worker, "postMessage");
       const failed = yield* SqliteClient.withAtomicBatches(sql, (batch) =>
         batch([insert("third"), insert("first")]),
       ).pipe(Effect.flip);
@@ -383,25 +384,25 @@ it.effect("notifies the checkpoint worker once per 50 ms window, including the t
     // Faked before the writer opens, so its startup notification waits on the same clock.
     // Only the notifier's timer is faked; the writer and worker run on real I/O.
     yield* Effect.acquireRelease(
-      Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout"] })),
-      () => Effect.sync(() => vi.useRealTimers()),
+      Effect.sync(() => rs.useFakeTimers({ toFake: ["setTimeout"] })),
+      () => Effect.sync(() => rs.useRealTimers()),
     );
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      using notifications = vi.spyOn(checkpointWorkers.at(-1)!, "postMessage");
+      using notifications = rs.spyOn(checkpointWorkers.at(-1)!, "postMessage");
       for (let write = 0; write < 20; write++) {
         yield* sql`UPDATE counters SET value = ${write} WHERE id = 1`;
       }
       // The first reply opened one window, and the other replies share its timer.
       assert.equal(notifications.mock.calls.length, 0);
-      vi.advanceTimersByTime(49);
+      rs.advanceTimersByTime(49);
       assert.equal(notifications.mock.calls.length, 0);
       // A reply at 49 ms must not push the deadline out: a debounced timer would fire at 99 ms.
       yield* sql`UPDATE counters SET value = 20 WHERE id = 1`;
-      vi.advanceTimersByTime(1);
+      rs.advanceTimersByTime(1);
       assert.equal(notifications.mock.calls.length, 1);
       yield* sql`UPDATE counters SET value = 21 WHERE id = 1`;
-      vi.advanceTimersByTime(50);
+      rs.advanceTimersByTime(50);
       assert.equal(notifications.mock.calls.length, 2);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   AuthSessionId,
   type AuthEnvironmentScope,

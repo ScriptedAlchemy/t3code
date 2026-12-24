@@ -1,6 +1,6 @@
 import * as NodeEvents from "node:events";
 
-import { it as effectIt } from "@effect/vitest";
+import { it as effectIt } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
@@ -28,7 +28,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -99,27 +99,27 @@ const {
   webviewSend,
   writeFile,
   writeClipboard,
-} = vi.hoisted(() => ({
+} = rs.hoisted(() => ({
   /** The Leave/Stay box; 0 is Leave. */
-  showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
-  browserWindowConstructor: vi.fn(),
-  clipboardItemConstructor: vi.fn(),
-  createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
+  showMessageBoxSync: rs.fn((_options: Electron.MessageBoxSyncOptions) => 0),
+  browserWindowConstructor: rs.fn(),
+  clipboardItemConstructor: rs.fn(),
+  createFromPath: rs.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
     isEmpty: () => false,
     toPNG: () => Buffer.from("png"),
   })),
-  fromId: vi.fn<(_id?: number) => Electron.WebContents | null>((_id?: number) => null),
-  getFocusedWebContents: vi.fn(() => null),
-  mkdir: vi.fn((_path: string) => undefined),
-  previewSession: { on: vi.fn() },
-  showItemInFolder: vi.fn(),
-  webviewSend: vi.fn(),
-  writeFile: vi.fn((_path: string, _data: Uint8Array) => undefined),
-  writeClipboard: vi.fn(async () => undefined),
+  fromId: rs.fn<(_id?: number) => Electron.WebContents | null>((_id?: number) => null),
+  getFocusedWebContents: rs.fn(() => null),
+  mkdir: rs.fn((_path: string) => undefined),
+  previewSession: { on: rs.fn() },
+  showItemInFolder: rs.fn(),
+  webviewSend: rs.fn(),
+  writeFile: rs.fn((_path: string, _data: Uint8Array) => undefined),
+  writeClipboard: rs.fn(async () => undefined),
 }));
 
-vi.mock("electron", () => ({
-  app: { getPath: vi.fn() },
+rs.mock("electron", () => ({
+  app: { getPath: rs.fn() },
   BrowserWindow: browserWindowConstructor,
   // oxlint-disable-next-line typescript/no-extraneous-class -- This constructor-only mock implements the browser ClipboardItem API.
   ClipboardItem: class {
@@ -137,7 +137,7 @@ vi.mock("electron", () => ({
     showItemInFolder,
   },
   session: {
-    fromPartition: vi.fn(),
+    fromPartition: rs.fn(),
   },
   webContents: {
     fromId,
@@ -254,16 +254,16 @@ type TestDisplayMediaHandler = (
 interface TestHostWebContents {
   readonly id: number;
   readonly mainFrame: { readonly frameTreeNodeId: number };
-  readonly executeJavaScript: ReturnType<typeof vi.fn>;
+  readonly executeJavaScript: ReturnType<typeof rs.fn>;
   readonly isDestroyed: () => boolean;
   readonly session: {
-    readonly setDisplayMediaRequestHandler: ReturnType<typeof vi.fn>;
+    readonly setDisplayMediaRequestHandler: ReturnType<typeof rs.fn>;
   };
   readonly displayMediaHandler: () => TestDisplayMediaHandler | undefined;
 }
 
 type TestPreviewWebContents = Electron.WebContents & {
-  readonly setBackgroundThrottling: ReturnType<typeof vi.fn<(enabled: boolean) => void>>;
+  readonly setBackgroundThrottling: ReturnType<typeof rs.fn<(enabled: boolean) => void>>;
 };
 
 const makeTestHostWebContents = (): TestHostWebContents => {
@@ -271,10 +271,10 @@ const makeTestHostWebContents = (): TestHostWebContents => {
   return {
     id: 7,
     mainFrame: { frameTreeNodeId: 7 },
-    executeJavaScript: vi.fn(async () => true),
+    executeJavaScript: rs.fn(async () => true),
     isDestroyed: () => false,
     session: {
-      setDisplayMediaRequestHandler: vi.fn((next: TestDisplayMediaHandler) => {
+      setDisplayMediaRequestHandler: rs.fn((next: TestDisplayMediaHandler) => {
         handler = next;
       }),
     },
@@ -287,35 +287,35 @@ const makeTestPreviewWebContents = (
   id = 42,
   hostWebContents: TestHostWebContents = makeTestHostWebContents(),
 ) => {
-  const setBackgroundThrottling = vi.fn<(enabled: boolean) => void>();
+  const setBackgroundThrottling = rs.fn<(enabled: boolean) => void>();
   return {
     id,
     mainFrame: { routingId: id },
     hostWebContents,
-    executeJavaScript: vi.fn(async () => ({ width: 1280, height: 720 })),
+    executeJavaScript: rs.fn(async () => ({ width: 1280, height: 720 })),
     isDestroyed: () => false,
     getType: () => "webview",
     getURL: () => "https://example.com",
     getTitle: () => "Example",
     isLoadingMainFrame: () => false,
     getZoomFactor: () => 1,
-    setZoomFactor: vi.fn(),
-    setAudioMuted: vi.fn(),
+    setZoomFactor: rs.fn(),
+    setAudioMuted: rs.fn(),
     setBackgroundThrottling,
     isCurrentlyAudible: () => false,
-    on: vi.fn(),
-    off: vi.fn(),
-    ipc: { on: vi.fn(), off: vi.fn() },
+    on: rs.fn(),
+    off: rs.fn(),
+    ipc: { on: rs.fn(), off: rs.fn() },
     send: webviewSend,
     navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-    setIgnoreMenuShortcuts: vi.fn(),
-    setWindowOpenHandler: vi.fn(),
+    setIgnoreMenuShortcuts: rs.fn(),
+    setWindowOpenHandler: rs.fn(),
     debugger: {
       isAttached: () => false,
-      attach: vi.fn(),
-      sendCommand: vi.fn(async () => undefined),
-      on: vi.fn(),
-      off: vi.fn(),
+      attach: rs.fn(),
+      sendCommand: rs.fn(async () => undefined),
+      on: rs.fn(),
+      off: rs.fn(),
     },
     capturePage,
   } as unknown as TestPreviewWebContents;
@@ -339,7 +339,7 @@ const holdStillImagePaint = (
   wc: TestPreviewWebContents,
   paint: Promise<void> | Array<Promise<void>>,
 ) => {
-  vi.mocked(wc.debugger.sendCommand).mockImplementation(async (method) => {
+  rs.mocked(wc.debugger.sendCommand).mockImplementation(async (method) => {
     if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
     if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
     if (method === "Runtime.evaluate") {
@@ -353,7 +353,7 @@ const holdStillImagePaint = (
 const setupStill = (manager: PreviewManager.PreviewManager["Service"], paint = Promise.resolve()) =>
   Effect.gen(function* () {
     const image = makeStillImage();
-    const capturePage = vi.fn<() => Promise<typeof image>>().mockResolvedValue(image);
+    const capturePage = rs.fn<() => Promise<typeof image>>().mockResolvedValue(image);
     const wc = makeTestStillImageWebContents(capturePage);
     holdStillImagePaint(wc, paint);
     fromId.mockReturnValue(wc);
@@ -365,7 +365,7 @@ const setupStill = (manager: PreviewManager.PreviewManager["Service"], paint = P
 
 const setupRecordingRaceTabs = (manager: PreviewManager.PreviewManager["Service"]) =>
   Effect.gen(function* () {
-    const capturePage = vi.fn(async () => ({
+    const capturePage = rs.fn(async () => ({
       toJPEG: () => Buffer.from("unused-recording-frame"),
       getSize: () => ({ width: 1280, height: 720 }),
     }));
@@ -373,7 +373,7 @@ const setupRecordingRaceTabs = (manager: PreviewManager.PreviewManager["Service"
     const destroyedIds = new Set<number>();
     const makeWebContents = (id: number) =>
       Object.assign(makeTestPreviewWebContents(capturePage, id, host), {
-        executeJavaScript: vi.fn(async () => ({ width: 1280, height: 720 })),
+        executeJavaScript: rs.fn(async () => ({ width: 1280, height: 720 })),
         isDestroyed: () => destroyedIds.has(id),
       });
     const webContentsById = new Map([
@@ -427,12 +427,12 @@ const makeFaviconWebContents = (options?: {
       new Response(new Uint8Array(sourcePng), {
         headers: { "content-type": "image/png" },
       }));
-  const fetch = vi.fn((url: string, init?: RequestInit) => {
+  const fetch = rs.fn((url: string, init?: RequestInit) => {
     const response = fetchImpl(url, init);
     options?.changes?.notify();
     return response;
   });
-  const executeJavaScriptInIsolatedWorld = vi.fn(
+  const executeJavaScriptInIsolatedWorld = rs.fn(
     (_worldId: number, scripts: ReadonlyArray<{ readonly code: string }>) => {
       const result = options?.rasterize
         ? options.rasterize(scripts[0]?.code ?? "")
@@ -441,12 +441,12 @@ const makeFaviconWebContents = (options?: {
       return result;
     },
   );
-  const reload = vi.fn();
-  const loadURL = vi.fn(async (url: string) => {
+  const reload = rs.fn();
+  const loadURL = rs.fn(async (url: string) => {
     currentUrl = url;
   });
-  const off = vi.fn();
-  const debuggerOff = vi.fn();
+  const off = rs.fn();
+  const debuggerOff = rs.fn();
   const webContents = {
     id: options?.id ?? 42,
     isDestroyed: () => destroyed,
@@ -456,30 +456,30 @@ const makeFaviconWebContents = (options?: {
     isLoadingMainFrame: () => loading,
     isDevToolsOpened: () => false,
     getZoomFactor: () => 1,
-    setZoomFactor: vi.fn(),
-    setAudioMuted: vi.fn(),
+    setZoomFactor: rs.fn(),
+    setAudioMuted: rs.fn(),
     isCurrentlyAudible: () => false,
     reload,
-    reloadIgnoringCache: vi.fn(),
+    reloadIgnoringCache: rs.fn(),
     loadURL,
-    on: vi.fn((event: string, listener: (...args: never[]) => void) => {
+    on: rs.fn((event: string, listener: (...args: never[]) => void) => {
       listeners.set(event, listener);
     }),
     off,
-    ipc: { on: vi.fn(), off: vi.fn() },
+    ipc: { on: rs.fn(), off: rs.fn() },
     send: webviewSend,
     session: { fetch },
     navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-    isFocused: vi.fn(() => true),
+    isFocused: rs.fn(() => true),
     focusedFrame: {} as object | null,
-    setIgnoreMenuShortcuts: vi.fn(),
-    setWindowOpenHandler: vi.fn(),
+    setIgnoreMenuShortcuts: rs.fn(),
+    setWindowOpenHandler: rs.fn(),
     executeJavaScriptInIsolatedWorld,
     debugger: {
       isAttached: () => false,
-      attach: vi.fn(),
-      sendCommand: vi.fn(async () => undefined),
-      on: vi.fn(),
+      attach: rs.fn(),
+      sendCommand: rs.fn(async () => undefined),
+      on: rs.fn(),
       off: debuggerOff,
     },
   };
@@ -530,32 +530,32 @@ type ChangeSignal = ReturnType<typeof makeChangeSignal>;
 const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () => undefined) => {
   const listeners = new Map<string, () => void>();
   const webContentsListeners = new Map<string, () => void>();
-  const send = vi.fn();
+  const send = rs.fn();
   let destroyed = false;
   const webContents = {
-    on: vi.fn((event: string, listener: () => void) => {
+    on: rs.fn((event: string, listener: () => void) => {
       webContentsListeners.set(event, listener);
     }),
-    off: vi.fn((event: string) => {
+    off: rs.fn((event: string) => {
       webContentsListeners.delete(event);
     }),
     send,
   };
   const pictureInPictureWindow = {
-    isDestroyed: vi.fn(() => destroyed),
-    once: vi.fn((event: string, listener: () => void) => {
+    isDestroyed: rs.fn(() => destroyed),
+    once: rs.fn((event: string, listener: () => void) => {
       listeners.set(event, listener);
     }),
-    setAlwaysOnTop: vi.fn(),
-    setVisibleOnAllWorkspaces: vi.fn(),
-    setAspectRatio: vi.fn(),
-    getContentSize: vi.fn(() => [480, 320]),
-    setContentSize: vi.fn(),
-    loadURL: vi.fn(loadURL),
-    showInactive: vi.fn(() => {
+    setAlwaysOnTop: rs.fn(),
+    setVisibleOnAllWorkspaces: rs.fn(),
+    setAspectRatio: rs.fn(),
+    getContentSize: rs.fn(() => [480, 320]),
+    setContentSize: rs.fn(),
+    loadURL: rs.fn(loadURL),
+    showInactive: rs.fn(() => {
       if (destroyed) throw new Error("Picture-in-picture window is closed.");
     }),
-    close: vi.fn(() => {
+    close: rs.fn(() => {
       if (destroyed) return;
       destroyed = true;
       listeners.get("closed")?.();
@@ -595,7 +595,7 @@ describe("PreviewManager", () => {
         (manager) =>
           Effect.gen(function* () {
             const preview = makeFaviconWebContents();
-            const send = vi.fn();
+            const send = rs.fn();
             Object.assign(preview.webContents, {
               hostWebContents: { isDestroyed: () => false, send },
             });
@@ -605,7 +605,7 @@ describe("PreviewManager", () => {
             yield* manager.setForwardedShortcuts([
               { command: "view.reopenClosed", shortcut: parseKeybindingShortcut(chord)! },
             ]);
-            const preventDefault = vi.fn();
+            const preventDefault = rs.fn();
             preview.listeners.get("before-input-event")!(
               { preventDefault } as never,
               {
@@ -638,7 +638,7 @@ describe("PreviewManager", () => {
             fromId.mockReturnValue(preview.webContents);
             yield* manager.createTab("tab_refresh");
             yield* manager.registerWebview("tab_refresh", 42);
-            const preventDefault = vi.fn();
+            const preventDefault = rs.fn();
             preview.listeners.get("before-input-event")!(
               { preventDefault } as never,
               { type: "keyDown", key: "r", meta, control, shift: false, alt: false } as never,
@@ -692,10 +692,10 @@ describe("PreviewManager", () => {
           },
           debugger: {
             isAttached: () => false,
-            attach: vi.fn(),
+            attach: rs.fn(),
             sendCommand,
-            on: vi.fn(),
-            off: vi.fn(),
+            on: rs.fn(),
+            off: rs.fn(),
           },
         });
         fromId.mockReturnValue(preview.webContents);
@@ -740,9 +740,9 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const preview = makeFaviconWebContents();
-        const goBack = vi.fn();
-        const goForward = vi.fn();
-        const send = vi.fn();
+        const goBack = rs.fn();
+        const goForward = rs.fn();
+        const send = rs.fn();
         let canGoBack = false;
         Object.assign(preview.webContents, {
           navigationHistory: {
@@ -762,7 +762,7 @@ describe("PreviewManager", () => {
         const beforeMouse = preview.listeners.get("before-mouse-event");
         expect(beforeMouse, "guest has no before-mouse-event listener").toBeDefined();
         const press = (type: "mouseDown" | "mouseUp", button: string) => {
-          const preventDefault = vi.fn();
+          const preventDefault = rs.fn();
           beforeMouse!({ preventDefault } as never, { type, button, x: 10, y: 10 } as never);
           return preventDefault;
         };
@@ -802,8 +802,8 @@ describe("PreviewManager", () => {
   effectIt.effect("keeps editing and forwarded shortcuts in whichever tab holds focus", () =>
     withManager((manager) =>
       Effect.gen(function* () {
-        const send = vi.fn();
-        const focus = vi.fn();
+        const send = rs.fn();
+        const focus = rs.fn();
         const host = { isDestroyed: () => false, send, focus };
         const older = makeFaviconWebContents({ id: 42 });
         const newer = makeFaviconWebContents({ id: 43 });
@@ -821,14 +821,14 @@ describe("PreviewManager", () => {
         const beforeInput = older.listeners.get("before-input-event")!;
         const key = { type: "keyDown", meta: true, control: false, alt: false };
         beforeInput(
-          { preventDefault: vi.fn() } as never,
+          { preventDefault: rs.fn() } as never,
           { ...key, key: "v", shift: false } as never,
         );
         expect(
           (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
         ).toHaveBeenLastCalledWith(false);
 
-        const preventDefault = vi.fn();
+        const preventDefault = rs.fn();
         beforeInput({ preventDefault } as never, { ...key, key: "T", shift: true } as never);
         expect(preventDefault).toHaveBeenCalledOnce();
         expect(send).toHaveBeenCalledExactlyOnceWith("desktop:menu-action", "view.reopenClosed");
@@ -860,7 +860,7 @@ describe("PreviewManager", () => {
 
         Object.assign(newer.webContents, { focusedFrame: null });
         const agentInput = newer.listeners.get("before-input-event")!;
-        const agentPreventDefault = vi.fn();
+        const agentPreventDefault = rs.fn();
         agentInput(
           { preventDefault: agentPreventDefault } as never,
           { ...key, key: "v", shift: false } as never,
@@ -885,7 +885,7 @@ describe("PreviewManager", () => {
         (manager) =>
           Effect.gen(function* () {
             const preview = makeFaviconWebContents();
-            const send = vi.fn();
+            const send = rs.fn();
             const mainFrame = { processId: 1, routingId: 1 };
             Object.assign(preview.webContents, {
               hostWebContents: { isDestroyed: () => false, send },
@@ -900,7 +900,7 @@ describe("PreviewManager", () => {
               { command: "preview.zoomIn", shortcut: parseKeybindingShortcut("mod+=")! },
             ]);
             const beforeInput = preview.listeners.get("before-input-event")!;
-            const keepsZoom = vi.fn();
+            const keepsZoom = rs.fn();
             beforeInput(
               { preventDefault: keepsZoom } as never,
               {
@@ -921,7 +921,7 @@ describe("PreviewManager", () => {
               meta: usesMeta,
               control: !usesMeta,
             };
-            const preventDefault = vi.fn();
+            const preventDefault = rs.fn();
 
             beforeInput(
               { preventDefault } as never,
@@ -931,7 +931,7 @@ describe("PreviewManager", () => {
             expect(send).not.toHaveBeenCalled();
 
             const ipcOn = (preview.webContents as Electron.WebContents).ipc.on as ReturnType<
-              typeof vi.fn
+              typeof rs.fn
             >;
             const pageUnhandledShortcut = ipcOn.mock.calls.find(
               ([channel]) => channel === "preview:page-unhandled-shortcut",
@@ -982,8 +982,8 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const preview = makeFaviconWebContents();
-        const findInPage = vi.fn();
-        const stopFindInPage = vi.fn();
+        const findInPage = rs.fn();
+        const stopFindInPage = rs.fn();
         Object.assign(preview.webContents, { findInPage, stopFindInPage });
         fromId.mockReturnValue(preview.webContents);
         yield* manager.createTab("tab_find");
@@ -1021,7 +1021,7 @@ describe("PreviewManager", () => {
   effectIt.effect("queues navigation until the webview registers", () =>
     withManager((manager) =>
       Effect.gen(function* () {
-        const loadURL = vi.fn(async () => undefined);
+        const loadURL = rs.fn(async () => undefined);
         const listeners = new Map<string, (...args: never[]) => void>();
         fromId.mockReturnValue({
           id: 42,
@@ -1031,25 +1031,25 @@ describe("PreviewManager", () => {
           getTitle: () => "",
           isLoadingMainFrame: () => false,
           getZoomFactor: () => 1,
-          setZoomFactor: vi.fn(),
-          setAudioMuted: vi.fn(),
+          setZoomFactor: rs.fn(),
+          setAudioMuted: rs.fn(),
           isCurrentlyAudible: () => false,
           loadURL,
-          on: vi.fn((event: string, listener: (...args: never[]) => void) => {
+          on: rs.fn((event: string, listener: (...args: never[]) => void) => {
             listeners.set(event, listener);
           }),
-          off: vi.fn(),
-          ipc: { on: vi.fn(), off: vi.fn() },
+          off: rs.fn(),
+          ipc: { on: rs.fn(), off: rs.fn() },
           send: webviewSend,
           navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-          setIgnoreMenuShortcuts: vi.fn(),
-          setWindowOpenHandler: vi.fn(),
+          setIgnoreMenuShortcuts: rs.fn(),
+          setWindowOpenHandler: rs.fn(),
           debugger: {
             isAttached: () => false,
-            attach: vi.fn(),
-            sendCommand: vi.fn(async () => undefined),
-            on: vi.fn(),
-            off: vi.fn(),
+            attach: rs.fn(),
+            sendCommand: rs.fn(async () => undefined),
+            on: rs.fn(),
+            off: rs.fn(),
           },
         } as never);
 
@@ -1070,13 +1070,13 @@ describe("PreviewManager", () => {
       withManager((manager) =>
         Effect.gen(function* () {
           const preview = makeFaviconWebContents();
-          const windowOpen = vi.fn<Electron.WebContents["setWindowOpenHandler"]>();
+          const windowOpen = rs.fn<Electron.WebContents["setWindowOpenHandler"]>();
           Object.assign(preview.webContents, { setWindowOpenHandler: windowOpen });
           fromId.mockReturnValue(preview.webContents);
           yield* manager.createTab("policy-tab");
           yield* manager.registerWebview("policy-tab", 42);
           for (const event of ["will-redirect", "will-frame-navigate"]) {
-            const preventDefault = vi.fn();
+            const preventDefault = rs.fn();
             preview.listeners.get(event)!({
               url: "https://blocked.example/path",
               preventDefault,
@@ -1091,7 +1091,7 @@ describe("PreviewManager", () => {
           const listener = previewSession.on.mock.calls.find(
             ([event]) => event === "will-download",
           )![1] as (event: object, item: object, source: object) => void;
-          const preventDownload = vi.fn();
+          const preventDownload = rs.fn();
           listener(
             { preventDefault: preventDownload },
             { getURLChain: () => ["https://blocked.example/a", "https://allowed.example/file"] },
@@ -1182,7 +1182,7 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const preview = makeFaviconWebContents();
-        const setWindowOpenHandler = vi.fn<Electron.WebContents["setWindowOpenHandler"]>();
+        const setWindowOpenHandler = rs.fn<Electron.WebContents["setWindowOpenHandler"]>();
         Object.assign(preview.webContents, { setWindowOpenHandler });
         fromId.mockReturnValue(preview.webContents);
 
@@ -1266,7 +1266,7 @@ describe("PreviewManager", () => {
         yield* manager.navigate("tab_redirect", "https://example.com/reload");
 
         // The page blocks the unload and the person chooses Stay: no navigation and no error.
-        const stayEvent = { preventDefault: vi.fn() };
+        const stayEvent = { preventDefault: rs.fn() };
         showMessageBoxSync.mockReturnValueOnce(1);
         preview.loadURL.mockImplementationOnce(async () => {
           (preview.listeners.get("will-prevent-unload") as (event: typeof stayEvent) => void)(
@@ -1304,7 +1304,7 @@ describe("PreviewManager", () => {
         yield* manager.registerWebview("tab_unload", 42);
 
         // Electron cancels the unload unless a `will-prevent-unload` handler calls preventDefault.
-        const unloadEvent = { preventDefault: vi.fn() };
+        const unloadEvent = { preventDefault: rs.fn() };
         preview.reload.mockImplementationOnce(() => {
           const listener = preview.listeners.get("will-prevent-unload") as
             | ((event: typeof unloadEvent) => void)
@@ -1334,7 +1334,7 @@ describe("PreviewManager", () => {
         const reloaded = Promise.withResolvers<void>();
         preview.reload.mockImplementationOnce(() => reloaded.resolve());
         (preview.listeners.get("before-input-event") as (event: never, input: never) => void)(
-          { preventDefault: vi.fn() } as never,
+          { preventDefault: rs.fn() } as never,
           { type: "keyDown", key: "r", code: "KeyR", meta: true, control: false } as never,
         );
         yield* Effect.promise(() => reloaded.promise);
@@ -1348,9 +1348,9 @@ describe("PreviewManager", () => {
 
   const makeAttachingGuest = (id: number) => {
     const listeners = new Map<string, () => void>();
-    const attach = vi.fn();
-    const detach = vi.fn();
-    const sendCommand = vi.fn<(method: string, params?: unknown) => Promise<unknown>>(
+    const attach = rs.fn();
+    const detach = rs.fn();
+    const sendCommand = rs.fn<(method: string, params?: unknown) => Promise<unknown>>(
       async () => undefined,
     );
     const detachListeners = new Set<(event: unknown, reason?: string) => void>();
@@ -1368,19 +1368,19 @@ describe("PreviewManager", () => {
       getTitle: () => "README.md",
       isLoadingMainFrame: () => true,
       getZoomFactor: () => 1,
-      setZoomFactor: vi.fn(),
-      setAudioMuted: vi.fn(),
+      setZoomFactor: rs.fn(),
+      setAudioMuted: rs.fn(),
       isCurrentlyAudible: () => false,
-      on: vi.fn(),
-      off: vi.fn(),
+      on: rs.fn(),
+      off: rs.fn(),
       once: (event: string, listener: () => void) => {
         listeners.set(event, listener);
       },
-      ipc: { on: vi.fn(), off: vi.fn() },
+      ipc: { on: rs.fn(), off: rs.fn() },
       send: webviewSend,
       navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-      setIgnoreMenuShortcuts: vi.fn(),
-      setWindowOpenHandler: vi.fn(),
+      setIgnoreMenuShortcuts: rs.fn(),
+      setWindowOpenHandler: rs.fn(),
       debugger: {
         isAttached: () => attach.mock.calls.length > detach.mock.calls.length + chromiumDetaches,
         attach,
@@ -1476,7 +1476,7 @@ describe("PreviewManager", () => {
           toJPEG: () => png,
           getSize: () => ({ width: 1280, height: 720 }),
         });
-        const capturePage = vi
+        const capturePage = rs
           .fn<() => Promise<ReturnType<typeof pngImage>>>()
           .mockResolvedValueOnce(pngImage(firstPng))
           .mockResolvedValueOnce(pngImage(firstPng))
@@ -1517,10 +1517,10 @@ describe("PreviewManager", () => {
             .mockResolvedValueOnce(makeStillImage("discarded-warmup"))
             .mockReturnValueOnce(first.promise)
             .mockReturnValueOnce(second.promise);
-          const hostThrottling = vi.fn();
+          const hostThrottling = rs.fn();
           yield* manager.setMainWindow({
             isDestroyed: () => false,
-            once: vi.fn(),
+            once: rs.fn(),
             webContents: { setBackgroundThrottling: hostThrottling },
           } as never);
           const one = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
@@ -1567,8 +1567,8 @@ describe("PreviewManager", () => {
   effectIt.effect("keeps every recorded guest unthrottled until its frame capture stops", () =>
     withManager((manager) =>
       Effect.gen(function* () {
-        const setBackgroundThrottling = vi.fn();
-        const capturePage = vi.fn(async () => ({
+        const setBackgroundThrottling = rs.fn();
+        const capturePage = rs.fn(async () => ({
           toJPEG: () => Buffer.from("recording-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -1589,7 +1589,7 @@ describe("PreviewManager", () => {
         yield* manager.registerWebview("tab_capture_throttling_2", 42);
         yield* manager.setMainWindow({
           isDestroyed: () => false,
-          once: vi.fn(),
+          once: rs.fn(),
           webContents: { setBackgroundThrottling },
         } as never);
 
@@ -1624,7 +1624,7 @@ describe("PreviewManager", () => {
       const nextType = Queue.take(lines).pipe(
         Effect.map((line) => /"type":"(\w+)"/.exec(line)?.[1]),
       );
-      const capturePage = vi.fn(async () => ({
+      const capturePage = rs.fn(async () => ({
         toPNG: () => Buffer.from("png"),
         toBitmap: () => Buffer.alloc(0),
         toJPEG: () => Buffer.from("jpeg"),
@@ -1651,7 +1651,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
         const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
-        const windowThrottling = vi.fn<(enabled: boolean) => void>();
+        const windowThrottling = rs.fn<(enabled: boolean) => void>();
         const mainWebContents = Object.assign(makeTestHostWebContents(), {
           setBackgroundThrottling: windowThrottling,
         });
@@ -1666,18 +1666,18 @@ describe("PreviewManager", () => {
           {
             isDevToolsOpened: () => false,
             getUserAgent: () => "Electron",
-            loadURL: vi.fn(async () => undefined),
+            loadURL: rs.fn(async () => undefined),
           },
         );
         const screenshot = Promise.withResolvers<unknown>();
-        contents.debugger.sendCommand = vi.fn((method: string) =>
+        contents.debugger.sendCommand = rs.fn((method: string) =>
           method === "Page.captureScreenshot" ? screenshot.promise : Promise.resolve(undefined),
         ) as unknown as typeof contents.debugger.sendCommand;
         fromId.mockReturnValue(contents);
         const manager = yield* PreviewManager.PreviewManager;
         yield* manager.setMainWindow({
           isDestroyed: () => false,
-          once: vi.fn(),
+          once: rs.fn(),
           webContents: mainWebContents,
         } as never);
         const capturing = yield* Queue.unbounded<boolean>();
@@ -1771,7 +1771,7 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_1", { serverTab });
         yield* manager.registerWebview("tab_1", 42);
         yield* Deferred.await(attached);
-        const openWindow = vi.mocked(contents.setWindowOpenHandler).mock.calls[0]![0];
+        const openWindow = rs.mocked(contents.setWindowOpenHandler).mock.calls[0]![0];
         const openBlankLink = Effect.suspend(() => {
           openWindow({
             url: "https://example.com/next",
@@ -1824,7 +1824,7 @@ describe("PreviewManager", () => {
           {
             isDevToolsOpened: () => false,
             getUserAgent: () => "Electron",
-            once: vi.fn(),
+            once: rs.fn(),
             on: (event: string, listener: (...args: unknown[]) => void) => {
               listeners.set(event, [...(listeners.get(event) ?? []), listener]);
             },
@@ -1898,16 +1898,16 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const firstJpeg = Buffer.from("first-recording-frame");
         const secondJpeg = Buffer.from("second-recording-frame");
-        const firstCapturePage = vi.fn(async () => ({
+        const firstCapturePage = rs.fn(async () => ({
           toJPEG: () => firstJpeg,
           getSize: () => ({ width: 800, height: 600 }),
         }));
-        const secondCapturePage = vi.fn(async () => ({
+        const secondCapturePage = rs.fn(async () => ({
           toJPEG: () => secondJpeg,
           getSize: () => ({ width: 390, height: 844 }),
         }));
-        const firstSendCommand = vi.fn(async () => undefined);
-        const secondSendCommand = vi.fn(async () => undefined);
+        const firstSendCommand = rs.fn(async () => undefined);
+        const secondSendCommand = rs.fn(async () => undefined);
         const host = makeTestHostWebContents();
         const makeWebContents = (
           id: number,
@@ -1918,7 +1918,7 @@ describe("PreviewManager", () => {
             id,
             mainFrame: { routingId: id },
             hostWebContents: host,
-            executeJavaScript: vi.fn(async () =>
+            executeJavaScript: rs.fn(async () =>
               id === 41 ? { width: 800, height: 600 } : { width: 390, height: 844 },
             ),
             isDestroyed: () => false,
@@ -1927,23 +1927,23 @@ describe("PreviewManager", () => {
             getTitle: () => `Example ${id}`,
             isLoadingMainFrame: () => false,
             getZoomFactor: () => 1,
-            setZoomFactor: vi.fn(),
-            setAudioMuted: vi.fn(),
-            setBackgroundThrottling: vi.fn(),
+            setZoomFactor: rs.fn(),
+            setAudioMuted: rs.fn(),
+            setBackgroundThrottling: rs.fn(),
             isCurrentlyAudible: () => false,
-            on: vi.fn(),
-            off: vi.fn(),
-            ipc: { on: vi.fn(), off: vi.fn() },
+            on: rs.fn(),
+            off: rs.fn(),
+            ipc: { on: rs.fn(), off: rs.fn() },
             send: webviewSend,
             navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-            setIgnoreMenuShortcuts: vi.fn(),
-            setWindowOpenHandler: vi.fn(),
+            setIgnoreMenuShortcuts: rs.fn(),
+            setWindowOpenHandler: rs.fn(),
             debugger: {
               isAttached: () => false,
-              attach: vi.fn(),
+              attach: rs.fn(),
               sendCommand,
-              on: vi.fn(),
-              off: vi.fn(),
+              on: rs.fn(),
+              off: rs.fn(),
             },
             capturePage,
           }) as never;
@@ -2133,7 +2133,7 @@ describe("PreviewManager", () => {
                 channel: string,
                 callback: (event: unknown, input: unknown) => Fiber.Fiber<void, never> | undefined,
               ) => callbacks.set(channel, callback),
-              off: vi.fn(),
+              off: rs.fn(),
             },
           },
         );
@@ -2189,7 +2189,7 @@ describe("PreviewManager", () => {
   effectIt.effect("closes an initializing picture-in-picture without blocking later opens", () =>
     withManager((manager) =>
       Effect.gen(function* () {
-        const capturePage = vi.fn(async () => ({
+        const capturePage = rs.fn(async () => ({
           toJPEG: () => Buffer.from("serialized-preview-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -2274,30 +2274,30 @@ describe("PreviewManager", () => {
           isLoadingMainFrame: () => false,
           isFocused: () => true,
           getZoomFactor: () => 1,
-          setZoomFactor: vi.fn(),
-          setAudioMuted: vi.fn(),
+          setZoomFactor: rs.fn(),
+          setAudioMuted: rs.fn(),
           isCurrentlyAudible: () => false,
-          on: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+          on: rs.fn((event: string, listener: (...args: unknown[]) => void) => {
             listeners.set(event, listener);
           }),
-          once: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+          once: rs.fn((event: string, listener: (...args: unknown[]) => void) => {
             listeners.set(event, (...args) => {
               listeners.delete(event);
               listener(...args);
             });
           }),
-          off: vi.fn(),
-          ipc: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+          off: rs.fn(),
+          ipc: { on: rs.fn(), off: rs.fn(), removeListener: rs.fn() },
           send: webviewSend,
           navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-          setIgnoreMenuShortcuts: vi.fn(),
-          setWindowOpenHandler: vi.fn(),
+          setIgnoreMenuShortcuts: rs.fn(),
+          setWindowOpenHandler: rs.fn(),
           debugger: {
             isAttached: () => false,
-            attach: vi.fn(),
-            sendCommand: vi.fn(async () => undefined),
-            on: vi.fn(),
-            off: vi.fn(),
+            attach: rs.fn(),
+            sendCommand: rs.fn(async () => undefined),
+            on: rs.fn(),
+            off: rs.fn(),
           },
         } as never);
 
@@ -2388,7 +2388,7 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const picked = new Map<number, (event: unknown, ...args: unknown[]) => void>();
-        const capturePage = vi.fn(async () => ({
+        const capturePage = rs.fn(async () => ({
           toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("annotation"),
           toDataURL: () => "data:image/png;base64,YW5ub3RhdGlvbg==",
@@ -2401,15 +2401,15 @@ describe("PreviewManager", () => {
                 id,
                 Object.assign(makeTestPreviewWebContents(capturePage, id), {
                   isFocused: () => true,
-                  once: vi.fn(),
+                  once: rs.fn(),
                   ipc: {
-                    on: vi.fn(
+                    on: rs.fn(
                       (channel: string, listener: (event: unknown, ...args: unknown[]) => void) => {
                         if (channel === "preview:element-picked") picked.set(id, listener);
                       },
                     ),
-                    off: vi.fn(),
-                    removeListener: vi.fn(),
+                    off: rs.fn(),
+                    removeListener: rs.fn(),
                   },
                 }),
               ] as const,
@@ -2473,7 +2473,7 @@ describe("PreviewManager", () => {
       withManager((manager) =>
         Effect.gen(function* () {
           let onPicked: ((event: unknown, ...args: unknown[]) => void) | undefined;
-          const crop = vi.fn((rect: Electron.Rectangle) => ({
+          const crop = rs.fn((rect: Electron.Rectangle) => ({
             isEmpty: () => emptyImage === "crop",
             getSize: () =>
               emptyImage === "crop"
@@ -2481,7 +2481,7 @@ describe("PreviewManager", () => {
                 : { width: rect.width, height: rect.height },
             toDataURL: () => (emptyImage === "crop" ? "data:," : "data:image/png;base64,cropped"),
           }));
-          const capturePage = vi.fn(async () => ({
+          const capturePage = rs.fn(async () => ({
             isEmpty: () => emptyImage === "viewport",
             getSize: () =>
               emptyImage === "viewport" ? { width: 0, height: 0 } : { width: 2000, height: 1200 },
@@ -2493,13 +2493,13 @@ describe("PreviewManager", () => {
           fromId.mockReturnValue(
             Object.assign(makeTestPreviewWebContents(capturePage), {
               isFocused: () => true,
-              once: vi.fn(),
+              once: rs.fn(),
               ipc: {
-                on: vi.fn((channel: string, listener: typeof onPicked) => {
+                on: rs.fn((channel: string, listener: typeof onPicked) => {
                   if (channel === "preview:element-picked") onPicked = listener;
                 }),
-                off: vi.fn(),
-                removeListener: vi.fn(),
+                off: rs.fn(),
+                removeListener: rs.fn(),
               },
             }),
           );

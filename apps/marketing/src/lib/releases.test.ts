@@ -1,15 +1,15 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { createLatestReleaseLoader, fetchLatestRelease, withChannel } from "./releases";
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  rs.unstubAllGlobals();
 });
 
 describe("fetchLatestRelease", () => {
   it("rejects a GitHub API error response instead of returning it as a release", async () => {
-    vi.stubGlobal("sessionStorage", { getItem: () => null });
-    vi.stubGlobal("fetch", async () =>
+    rs.stubGlobal("sessionStorage", { getItem: () => null });
+    rs.stubGlobal("fetch", async () =>
       Response.json({ message: "API rate limit exceeded" }, { status: 403 }),
     );
 
@@ -40,8 +40,8 @@ describe("createLatestReleaseLoader", () => {
     };
     const responses = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
     let call = 0;
-    vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => {} });
-    vi.stubGlobal("fetch", () => responses[call++]!.promise);
+    rs.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => {} });
+    rs.stubGlobal("fetch", () => responses[call++]!.promise);
 
     const loadLatestRelease = createLatestReleaseLoader();
     const first = loadLatestRelease("stable");

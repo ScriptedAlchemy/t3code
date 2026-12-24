@@ -4,7 +4,7 @@ import {
   type ProjectId,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import type { SettingsTarget } from "./settings-environment-filter";
 import {

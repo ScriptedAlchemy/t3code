@@ -1,8 +1,10 @@
 import { fakeTimers, render } from "../../../test/render";
-import { expect, it, vi } from "vite-plus/test";
-import { commands, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { commands } from "@rstest/browser";
 
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
+import { asLocator, pressKeys } from "../../../test/browserActions";
+import { page } from "@rstest/browser";
 
 function MergeButton({ scopeKey, onConfirm }: { scopeKey: string; onConfirm: () => void }) {
   const confirm = useInlineActionConfirm(scopeKey);
@@ -27,42 +29,42 @@ async function clickAgain(): Promise<void> {
 }
 
 it("confirms on the second click and disarms on Escape", async () => {
-  const onConfirm = vi.fn();
+  const onConfirm = rs.fn();
   await using screen = await render(<MergeButton scopeKey="a" onConfirm={onConfirm} />);
   // An armed action disarms after 3s, and a slow runner can take longer between two clicks.
   using _timers = fakeTimers();
   const button = screen.getByRole("button");
 
-  await userEvent.click(button);
-  await expect.element(button).toHaveTextContent("Confirm merge?");
+  await asLocator(button).click();
+  await expect.element(button).toContainText("Confirm merge?");
   expect(pressEscape().defaultPrevented).toBe(true);
-  await expect.element(button).toHaveTextContent("Merge");
+  await expect.element(button).toContainText("Merge");
 
-  await userEvent.click(button);
+  await asLocator(button).click();
   await clickAgain();
   expect(onConfirm).toHaveBeenCalledTimes(1);
-  await expect.element(button).toHaveTextContent("Merge");
+  await expect.element(button).toContainText("Merge");
 });
 
 it("stops swallowing Escape once the scope changes", async () => {
-  const onConfirm = vi.fn();
+  const onConfirm = rs.fn();
   await using screen = await render(<MergeButton scopeKey="a" onConfirm={onConfirm} />);
   const button = screen.getByRole("button");
 
-  await userEvent.click(button);
-  await expect.element(button).toHaveTextContent("Confirm merge?");
+  await asLocator(button).click();
+  await expect.element(button).toContainText("Confirm merge?");
   await screen.rerender(<MergeButton scopeKey="b" onConfirm={onConfirm} />);
-  await expect.element(button).toHaveTextContent("Merge");
+  await expect.element(button).toContainText("Merge");
   expect(pressEscape().defaultPrevented).toBe(false);
 
   await screen.rerender(<MergeButton scopeKey="a" onConfirm={onConfirm} />);
-  await expect.element(button).toHaveTextContent("Merge");
+  await expect.element(button).toContainText("Merge");
 });
 
 it.each(["merge", "enable-auto-merge"] as const)(
   "keeps a blocked %s action reachable without arming or performing it",
   async (primaryAction) => {
-    const perform = vi.fn(async () => true);
+    const perform = rs.fn(async () => true);
     const { PullRequestPrimaryAction } = await import("./PullRequestDetailActions");
     const control = (mergeBlockedReason: string | null) => (
       <PullRequestPrimaryAction
@@ -83,13 +85,13 @@ it.each(["merge", "enable-auto-merge"] as const)(
     await using screen = await render(control("Checking stack membership…"));
     using _timers = fakeTimers();
     const button = screen.getByRole("button");
-    await userEvent.tab();
-    await expect.element(button).toHaveFocus();
+    await page.keyboard.tab();
+    await expect.element(button).toBeFocused();
     await expect.element(button).toHaveAccessibleDescription("Checking stack membership…");
-    await userEvent.keyboard("{Enter}{Enter} ");
+    await pressKeys("{Enter}{Enter} ");
     expect(perform).not.toHaveBeenCalled();
     await screen.rerender(control(null));
-    await userEvent.click(button);
+    await asLocator(button).click();
     expect(perform).not.toHaveBeenCalled();
     await clickAgain();
     expect(perform).toHaveBeenCalledExactlyOnceWith(primaryAction, "squash");

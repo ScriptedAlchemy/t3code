@@ -1,4 +1,4 @@
-import { expect, it, vi } from "@effect/vitest";
+import { expect, it, rs } from "effect-rstest";
 import * as NodeZlib from "node:zlib";
 import { ROUTINE_ATTRIBUTE } from "@t3tools/shared/routineSpan";
 import * as Context from "effect/Context";
@@ -153,7 +153,7 @@ it.effect("honors the reconnected server's policy if the connection drops during
   Effect.gen(function* () {
     const { requests, routine, sent, spans, update } = yield* setup(() => Effect.succeed(204));
     update(local);
-    vi.stubGlobal(
+    rs.stubGlobal(
       "CompressionStream",
       class extends CompressionStream {
         constructor(format: CompressionFormat) {
@@ -172,7 +172,7 @@ it.effect("honors the reconnected server's policy if the connection drops during
       expect(requests[0]?.headers["content-encoding"]).toBeUndefined();
       expect(spans().map((span) => span.name)).toEqual(["slow"]);
     } finally {
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   }).pipe(Effect.provide(OtlpExporter.layerFlusher)),
 );

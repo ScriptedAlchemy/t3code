@@ -13,8 +13,8 @@ import {
   webThreadLabelService,
 } from "@t3tools/plugin-thread-context/web-service-metadata";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -32,6 +32,8 @@ import {
 import { mountServiceClient, setSession } from "./feature-service-client";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
+import { within } from "@testing-library/dom";
+import { pressKeys, accessibleName } from "./browserActions";
 
 type WebRemote =
   | typeof import("@t3tools/plugin-thread-context/web-service-provider")
@@ -105,7 +107,7 @@ it("revokes an emitted service on disconnect and re-acquires it for a replacemen
   const previous = view.client();
   await expect(call(previous)).resolves.toEqual(expected);
   await setSession(null);
-  await vi.waitFor(() => expect(installed.events.at(-1)).toBe("provider:dispose"));
+  await rs.waitFor(() => expect(installed.events.at(-1)).toBe("provider:dispose"));
   await expect(call(view.client())).resolves.toMatchObject({ ok: false, code: "unavailable" });
   await setSession(Object.freeze({}) as RpcSession);
   const reconnected = view.client();
@@ -152,16 +154,16 @@ it("withdraws the consumer only on a failed thread and reacquires it on navigati
   const result = page.getByTestId("federated-web-service-status");
   await expect.element(action).toBeEnabled();
   await action.click();
-  await expect.element(result).toHaveTextContent(`Web: from consumer (${first.id})`);
+  await expect.element(result).toContainText(`Web: from consumer (${first.id})`);
   installed.failNextAcquisition();
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${failed.id}` }));
   const notice = screen.getByTestId("unavailable-extensions");
   await expect
     .element(notice)
-    .toHaveTextContent(
+    .toContainText(
       `The ${webServiceConsumerIdentity.pluginId} extension is unavailable because a plugin providing a service it needs is unavailable.`,
     );
-  await expect.element(action).not.toBeInTheDocument();
+  await expect.element(action).not.toBeAttached();
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   expect(installed.events.slice(-3)).toEqual([
     "provider:dispose",
@@ -170,11 +172,11 @@ it("withdraws the consumer only on a failed thread and reacquires it on navigati
   ]);
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
   await expect.element(action).toBeEnabled();
-  await expect.element(notice).not.toBeInTheDocument();
+  await expect.element(notice).not.toBeAttached();
   await action.click();
-  await expect.element(result).toHaveTextContent(`Web: from consumer (${second.id})`);
+  await expect.element(result).toContainText(`Web: from consumer (${second.id})`);
   await screen.unmount();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(installed.events).toEqual([
       "provider:activate",
       "consumer:activate",
@@ -216,20 +218,20 @@ it("reports withheld extensions above the host controls and removes the notices 
   const notice = screen.getByTestId("unavailable-extensions");
   const action = page.getByTestId("federated-web-service");
   const missingMessage = `The ${webServiceConsumerIdentity.pluginId} extension is unavailable because no loaded plugin provides a service it needs.`;
-  await expect.element(notice).toHaveTextContent(missingMessage);
+  await expect.element(notice).toContainText(missingMessage);
   await expect.element(notice).toHaveAttribute("role", "status");
-  expect(action.elements()).toHaveLength(0);
+  expect(within(document.body).queryAllByTestId("federated-web-service")).toHaveLength(0);
   await page.getByRole("button", { name: "Expand composer" }).click();
   const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toHaveFocus();
-  await userEvent.keyboard("still typing");
-  await expect.element(editor).toMatchTextContent(/still typing/);
+  await expect.element(editor).toBeFocused();
+  await pressKeys("still typing");
+  await expect.element(editor).toContainText(/still typing/);
   const send = screen.getByRole("button", { name: "Submit message" });
   await expect.element(send).toBeEnabled();
   using mismatch = await act(() => install(webServiceConsumerRelease("2"), provider));
   expect(mismatch.events).toEqual(["provider:activate"]);
-  await expect.element(notice).toHaveTextContent(missingMessage);
-  expect(action.elements()).toHaveLength(0);
+  await expect.element(notice).toContainText(missingMessage);
+  expect(within(document.body).queryAllByTestId("federated-web-service")).toHaveLength(0);
 
   using both = await act(() =>
     install(consumer, {
@@ -238,7 +240,9 @@ it("reports withheld extensions above the host controls and removes the notices 
     }),
   );
   expect(both.events).toEqual([]);
-  const messages = notice.getByRole("listitem").elements();
+  const messages = within(
+    within(screen.container).getByTestId("unavailable-extensions"),
+  ).queryAllByRole("listitem");
   expect(messages).toHaveLength(2);
   const text = messages.map((message) => message.textContent?.trim());
   expect(text).toEqual(
@@ -247,13 +251,19 @@ it("reports withheld extensions above the host controls and removes the notices 
       `The ${webServiceProviderIdentity.pluginId} extension is unavailable because no loaded plugin provides a service it needs.`,
     ]),
   );
-  expect(notice.element().textContent).toBe(text.join("\n"));
+  expect(within(screen.container).getByTestId("unavailable-extensions").textContent).toBe(
+    text.join("\n"),
+  );
   expect(messages.every((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(messages[0]!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
     messages[1]!.getBoundingClientRect().top,
   );
-  expect(notice.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
-    send.element().getBoundingClientRect().top,
+  expect(
+    within(screen.container).getByTestId("unavailable-extensions").getBoundingClientRect().bottom,
+  ).toBeLessThanOrEqual(
+    within(screen.container)
+      .getByRole("button", { name: accessibleName("Submit message", false) })
+      .getBoundingClientRect().top,
   );
   await expect.element(send).toBeInViewport();
   const expectReachable = (control: Element) => {
@@ -264,10 +274,12 @@ it("reports withheld extensions above the host controls and removes the notices 
       ),
     ).toBe(true);
   };
-  await expect.element(editor).toMatchTextContent(/still typing/);
-  expectReachable(send.element());
+  await expect.element(editor).toContainText(/still typing/);
+  expectReachable(
+    within(screen.container).getByRole("button", { name: accessibleName("Submit message", false) }),
+  );
   await send.click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({
         type: "message.dispatch",
@@ -280,13 +292,21 @@ it("reports withheld extensions above the host controls and removes the notices 
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${running.id}` }));
   const stop = screen.getByRole("button", { name: "Stop generation" });
   await expect.element(stop).toBeEnabled();
-  expect(notice.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
-    stop.element().getBoundingClientRect().top,
+  expect(
+    within(screen.container).getByTestId("unavailable-extensions").getBoundingClientRect().bottom,
+  ).toBeLessThanOrEqual(
+    within(screen.container)
+      .getByRole("button", { name: accessibleName("Stop generation", false) })
+      .getBoundingClientRect().top,
   );
   await expect.element(stop).toBeInViewport();
-  expectReachable(stop.element());
+  expectReachable(
+    within(screen.container).getByRole("button", {
+      name: accessibleName("Stop generation", false),
+    }),
+  );
   await stop.click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ type: "thread.stop", threadId: running.id }),
     ),
@@ -294,13 +314,13 @@ it("reports withheld extensions above the host controls and removes the notices 
   using recovered = await act(() => install(consumer, provider));
   await expect.element(action).toBeEnabled();
   await expect.element(action).toBeInViewport();
-  expect(notice.elements()).toHaveLength(0);
+  expect(within(screen.container).queryAllByTestId("unavailable-extensions")).toHaveLength(0);
   expect([window.innerWidth, window.innerHeight]).toEqual([390, 844]);
-  expectReachable(action.element());
+  expectReachable(within(document.body).getByTestId("federated-web-service"));
   await action.click();
   await expect
     .element(page.getByTestId("federated-web-service-status"))
-    .toHaveTextContent(`Web: from consumer (${running.id})`);
+    .toContainText(`Web: from consumer (${running.id})`);
   expect(recovered.events.filter((event) => event.startsWith("call:"))).toEqual([
     `call:${running.id}`,
   ]);
@@ -371,17 +391,22 @@ it.each([false, true])(
     const notice = screen.getByTestId("unavailable-extensions");
     await expect
       .element(notice)
-      .toHaveTextContent(
+      .toContainText(
         `The ${consumer.pluginId} extension is unavailable because a plugin providing a service it needs is unavailable.`,
       );
     const send = screen.getByRole("button", { name: "Submit message" });
     const submit = async (text: string) => {
       const expand = screen.getByRole("button", { name: "Expand composer" });
-      if (expand.elements().length) await expand.click();
+      if (
+        within(screen.container).queryAllByRole("button", {
+          name: accessibleName("Expand composer", false),
+        }).length
+      )
+        await expand.click();
       const editor = screen.getByTestId("composer-editor");
       await editor.click();
-      await userEvent.keyboard(text);
-      await expect.element(editor).toHaveTextContent(text);
+      await pressKeys(text);
+      await expect.element(editor).toContainText(text);
       await send.click();
     };
     const messages = () => dispatchedCommands().filter(({ type }) => type === "message.dispatch");
@@ -396,13 +421,13 @@ it.each([false, true])(
         .toBeVisible();
       expect(messages()).toEqual([]);
     } else {
-      await vi.waitFor(() =>
+      await rs.waitFor(() =>
         expect(messages()).toMatchObject([{ threadId: first.id, text: "plain text" }]),
       );
     }
     expect(calls).toEqual([]);
     await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${next.id}` }));
-    await expect.element(notice).not.toBeInTheDocument();
+    await expect.element(notice).not.toBeAttached();
     await submit("recovered");
     await expect.element(screen.getByText("Review this draft")).toBeVisible();
     expect(calls).toEqual(["recovered"]);

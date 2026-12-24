@@ -1,11 +1,11 @@
 import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { act, render } from "../../../test/render";
-const detail = vi.hoisted(() => ({
+const detail = rs.hoisted(() => ({
   tracker: "github",
   host: "github.com",
   scope: "owner/repo",
@@ -52,20 +52,22 @@ const detail = vi.hoisted(() => ({
   linkedPullRequests: [],
 })) as unknown as IssueDetail;
 
-const state = vi.hoisted(() => ({
-  openLink: vi.fn(async () => {}),
-  comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+const state = rs.hoisted(() => ({
+  openLink: rs.fn(async () => {}),
+  comment: rs.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
-  update: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+  update: rs.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
 }));
 
-vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
-vi.mock(import("~/state/use-atom-command"), async (original) => {
-  const actual = await original();
-  const { issueEnvironment } = await import("~/state/issues");
+rs.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
+rs.mock(import("~/state/use-atom-command"), () => {
+  const actual = rs.requireActual<typeof import("~/state/use-atom-command")>(
+    "~/state/use-atom-command",
+  );
+  const { issueEnvironment } = rs.requireActual<typeof import("~/state/issues")>("~/state/issues");
   return {
     useAtomCommand: ((command, options) =>
       command.label === issueEnvironment.comment.label
@@ -75,13 +77,13 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
           : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
 });
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   useEnvironmentScope: () => true,
 }));
-vi.mock(import("~/state/issues"), async (original) => {
-  const { Atom } = await import("effect/reactivity");
-  const actual = await original();
+rs.mock(import("~/state/issues"), () => {
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
+  const actual = rs.requireActual<typeof import("~/state/issues")>("~/state/issues");
   const detailAtom = Atom.make(AsyncResult.success(detail));
   const serviceDeskDetail = {
     ...detail,
@@ -135,6 +137,9 @@ vi.mock(import("~/state/issues"), async (original) => {
 });
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
+import { accessibleName, asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
+
 const reference = {
   projectId: "project-1" as never,
   tracker: "github" as never,
@@ -157,15 +162,21 @@ describe("IssueDetailPanel", () => {
     const editTitleButton = page.getByRole("button", { name: "Edit title" });
     const input = page.getByRole("textbox", { name: "Issue title" });
     for (const title of [null, "", "Renamed issue"]) {
-      await act(() => (editTitleButton.element() as HTMLElement).click());
-      await expect.element(input).toHaveFocus();
+      await act(() =>
+        (
+          within(document.body).getByRole("button", {
+            name: accessibleName("Edit title", false),
+          }) as HTMLElement
+        ).click(),
+      );
+      await expect.element(input).toBeFocused();
       if (title !== null) {
-        await userEvent.clear(input);
-        if (title) await userEvent.type(input, title);
+        await asLocator(input).clear();
+        if (title) await typeKeys(input, title);
       }
-      await userEvent.keyboard("{Enter}");
-      await expect.element(input).not.toBeInTheDocument();
-      await expect.element(editTitleButton).toHaveFocus();
+      await pressKeys("{Enter}");
+      await expect.element(input).not.toBeAttached();
+      await expect.element(editTitleButton).toBeFocused();
     }
     expect(state.update).toHaveBeenCalledOnce();
     expect(state.update).toHaveBeenCalledWith(
@@ -183,17 +194,27 @@ describe("IssueDetailPanel", () => {
     const input = page.getByRole("textbox", { name: "Issue title" });
     const editDescriptionButton = page.getByRole("button", { name: "Edit description" });
     await act(() =>
-      (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
+      (
+        within(document.body).getByRole("button", {
+          name: accessibleName("Edit title", false),
+        }) as HTMLElement
+      ).click(),
     );
-    await userEvent.clear(input);
-    await userEvent.type(input, "Renamed issue");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
-    await act(() => (editDescriptionButton.element() as HTMLElement).focus());
+    await asLocator(input).clear();
+    await typeKeys(input, "Renamed issue");
+    await pressKeys("{Enter}");
+    await rs.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    await act(() =>
+      (
+        within(document.body).getByRole("button", {
+          name: accessibleName("Edit description", false),
+        }) as HTMLElement
+      ).focus(),
+    );
 
     await act(async () => saved.resolve(AsyncResult.success(undefined)));
-    await expect.element(input).not.toBeInTheDocument();
-    await expect.element(editDescriptionButton).toHaveFocus();
+    await expect.element(input).not.toBeAttached();
+    await expect.element(editDescriptionButton).toBeFocused();
   });
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
@@ -213,27 +234,27 @@ describe("IssueDetailPanel", () => {
     const internal = screen.getByRole("button", { name: "Internal note" });
     const reply = screen.getByRole("button", { name: "Reply to customer" });
 
-    await userEvent.fill(field, body);
-    await userEvent.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
+    await asLocator(field).fill(body);
+    await pressKeys("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
     expect(state.comment).not.toHaveBeenCalled();
     await internal.click();
     await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
 
     await screen.rerender(panel("SUP-13"));
     await expect.element(field).toHaveValue("");
-    await expect.element(internal).toBeInTheDocument();
+    await expect.element(internal).toBeAttached();
 
     await screen.rerender(panel("SUP-12"));
     await expect.element(field).toHaveValue(body);
-    await expect.element(reply).toBeInTheDocument();
+    await expect.element(reply).toBeAttached();
     await send.click();
     await expect.element(send).toBeEnabled();
     await expect.element(field).toHaveValue(body);
 
     await send.click();
     await expect.element(field).toHaveValue("");
-    await expect.element(field).toHaveFocus();
-    await expect.element(internal).toBeInTheDocument();
+    await expect.element(field).toBeFocused();
+    await expect.element(internal).toBeAttached();
     expect(state.comment).toHaveBeenLastCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );

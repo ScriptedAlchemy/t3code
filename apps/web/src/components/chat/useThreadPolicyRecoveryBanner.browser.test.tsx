@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import { threadEnvironment } from "../../state/threads";
@@ -95,5 +95,5 @@ it("warns before a policy reset only while a message is waiting for approval", a
   await expect.element(warning).toBeVisible();
   await screen.rerender(show("declined"));
   await expect.element(screen.getByRole("button", { name: "Reset to chat policy" })).toBeVisible();
-  await expect.element(warning).not.toBeInTheDocument();
+  await expect.element(warning).not.toBeAttached();
 });

@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a plain loopback server stands in for a CPA hub.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   AuthSessionId,
   DEFAULT_SERVER_SETTINGS,

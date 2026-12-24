@@ -21,13 +21,13 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   config: null as unknown as Atom.Writable<unknown>,
   providerAuthQuery: null as unknown,
@@ -39,20 +39,20 @@ const state = vi.hoisted(() => ({
   readEnvironmentIds: [] as string[],
   updateEnvironmentIds: [] as string[],
   mutationEnvironmentIds: [] as string[],
-  refresh: vi.fn(),
-  updateProvider: vi.fn(),
-  uninstall: vi.fn(),
-  acceptUrlAuth: vi.fn(),
-  updateSettings: vi.fn(),
-  updateModelPreferences: vi.fn(),
-  toggleFavorite: vi.fn(),
-  mutateProviderInstance: vi.fn(),
-  confirm: vi.fn<() => Promise<boolean>>(),
+  refresh: rs.fn(),
+  updateProvider: rs.fn(),
+  uninstall: rs.fn(),
+  acceptUrlAuth: rs.fn(),
+  updateSettings: rs.fn(),
+  updateModelPreferences: rs.fn(),
+  toggleFavorite: rs.fn(),
+  mutateProviderInstance: rs.fn(),
+  confirm: rs.fn<() => Promise<boolean>>(),
 }));
 
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+rs.mock(import("../../state/server"), () => {
+  const actual = rs.requireActual<typeof import("../../state/server")>("../../state/server");
+  const { Atom } = rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
   const config = Atom.make<unknown>(null).pipe(Atom.keepAlive);
@@ -83,35 +83,37 @@ vi.mock(import("../../state/server"), async (original) => {
     } as never,
   };
 });
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("../../state/use-atom-command")>(
+    "../../state/use-atom-command",
+  ),
   useAtomCommand: ((command: { label?: string }) =>
     ({
       refresh: state.refresh,
       update: state.updateProvider,
       uninstall: state.uninstall,
       "accept-url-auth": state.acceptUrlAuth,
-    })[command.label ?? ""] ?? vi.fn()) as never,
+    })[command.label ?? ""] ?? rs.fn()) as never,
 }));
-vi.mock(import("~/localApi"), async (original) => {
+rs.mock(import("~/localApi"), () => {
   const api = { dialogs: { confirm: state.confirm } };
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("~/localApi")>("~/localApi"),
     readLocalApi: (() => api) as never,
     ensureLocalApi: (() => api) as never,
   };
 });
-vi.mock(import("../../state/query"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/query"), () => ({
+  ...rs.requireActual<typeof import("../../state/query")>("../../state/query"),
   useEnvironmentQuery: ((query: unknown) => ({
     data: query === state.providerAuthQuery ? state.providerAuth : null,
     error: null,
     isPending: false,
-    refresh: vi.fn(),
+    refresh: rs.fn(),
   })) as never,
 }));
-vi.mock(import("../../hooks/useSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../hooks/useSettings"), () => ({
+  ...rs.requireActual<typeof import("../../hooks/useSettings")>("../../hooks/useSettings"),
   useEnvironmentSettings: ((environmentId: string) => {
     state.readEnvironmentIds.push(environmentId);
     return state.settings;
@@ -127,7 +129,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
     return state.mutateProviderInstance;
   }) as never,
 }));
-vi.mock(import("../../state/session"), async (original) => {
+rs.mock(import("../../state/session"), () => {
   const scope = (environmentId: string, requested: string) =>
     environmentId === "remote-device" &&
     (requested === "providers:manage"
@@ -136,17 +138,17 @@ vi.mock(import("../../state/session"), async (original) => {
         ? state.canWriteSettings
         : requested === "orchestration:read");
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("../../state/session")>("../../state/session"),
     useEnvironmentScope: scope as never,
     readEnvironmentScope: scope as never,
   };
 });
-vi.mock(import("../../state/entities"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/entities"), () => ({
+  ...rs.requireActual<typeof import("../../state/entities")>("../../state/entities"),
   useProjects: (() => []) as never,
 }));
-vi.mock(import("./settingsLayout"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./settingsLayout"), () => ({
+  ...rs.requireActual<typeof import("./settingsLayout")>("./settingsLayout"),
   useSettingsSearchTargetId: () => state.searchTargetId,
   SettingsRow: (({
     id,
@@ -172,18 +174,21 @@ vi.mock(import("./settingsLayout"), async (original) => ({
     </div>
   )) as never,
 }));
-vi.mock(import("./UsageProviderSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./UsageProviderSettings"), () => ({
+  ...rs.requireActual<typeof import("./UsageProviderSettings")>("./UsageProviderSettings"),
   UsageProviderSettings: (() => null) as never,
 }));
-vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../ProviderUpdatesAction"), () => ({
+  ...rs.requireActual<typeof import("../ProviderUpdatesAction")>("../ProviderUpdatesAction"),
   ProviderUpdatesAction: (() => null) as never,
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
+
+import { accessibleName, asLocator } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const environmentId = EnvironmentId.make("remote-device");
 const codexId = ProviderInstanceId.make("codex");
@@ -312,12 +317,13 @@ describe("EnvironmentProviderSettings routing", () => {
         await expect.element(page.getByText(/Its configuration is preserved/)).toBeVisible();
         const status = page.getByRole("heading", { name: "Status", exact: true });
         await expect.element(status).toBeVisible();
-        const statusRow = page.elementLocator(status.element().parentElement!);
+        const statusRow = page.elementLocator(
+          within(document.body).getByRole("heading", { name: accessibleName("Status", true) })
+            .parentElement!,
+        );
         await expect.element(statusRow.getByText("Unavailable", { exact: true })).toBeVisible();
         await expect.element(statusRow.getByText(reason, { exact: false })).toBeVisible();
-        await expect
-          .element(page.getByRole("textbox", { name: "Binary path" }))
-          .not.toBeInTheDocument();
+        await expect.element(page.getByRole("textbox", { name: "Binary path" })).not.toBeAttached();
       } finally {
         initializeProviderPluginClients(original);
       }
@@ -347,7 +353,7 @@ describe("EnvironmentProviderSettings routing", () => {
       },
     };
     await using _screen = await render(panel());
-    await userEvent.click(page.getByRole("switch", { name: "Enable Work" }).first());
+    await page.getByRole("switch", { name: "Enable Work" }).first().click();
 
     expect(state.mutateProviderInstance).toHaveBeenCalledWith(
       {
@@ -387,8 +393,10 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await using _screen = await render(panel({ targetInstanceId: instanceId }));
     const link = page.getByRole("link", { name: "Continue authentication" });
-    link.element().addEventListener("click", (event) => event.preventDefault());
-    await userEvent.click(link);
+    within(document.body)
+      .getByRole("link", { name: accessibleName("Continue authentication", false) })
+      .addEventListener("click", (event) => event.preventDefault());
+    await asLocator(link).click();
 
     expect(state.acceptUrlAuth).toHaveBeenCalledWith({
       environmentId,
@@ -423,7 +431,11 @@ describe("EnvironmentProviderSettings routing", () => {
       .element(page.getByRole("switch", { name: "Enable Antigravity" }).first())
       .toBeVisible();
 
-    expect(page.getByRole("switch", { name: "Enable Antigravity" }).elements()).toHaveLength(1);
+    expect(
+      within(document.body).queryAllByRole("switch", {
+        name: accessibleName("Enable Antigravity", false),
+      }),
+    ).toHaveLength(1);
   });
 
   it("lets a signed-out managed Codex account switch to the existing CLI", async () => {
@@ -457,7 +469,11 @@ describe("EnvironmentProviderSettings routing", () => {
     ]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));
     await expect.element(page.getByRole("button", { name: "Reconnect account" })).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Use existing CLI" }).element());
+    await asLocator(
+      within(document.body).getByRole("button", {
+        name: accessibleName("Use existing CLI", false),
+      }),
+    ).click();
 
     expect(state.mutateProviderInstance).toHaveBeenCalledWith(
       {
@@ -506,14 +522,14 @@ describe("EnvironmentProviderSettings instance removal", () => {
     };
     await using _screen = await render(panel({ targetInstanceId: customId }));
     const remove = page.getByRole("button", { name: `Delete instance ${customId}` });
-    await userEvent.click(remove);
+    await asLocator(remove).click();
 
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
     expect(state.confirm).toHaveBeenCalledOnce();
 
     state.confirm.mockResolvedValue(true);
-    await userEvent.click(remove);
-    await vi.waitFor(() =>
+    await asLocator(remove).click();
+    await rs.waitFor(() =>
       expect(state.mutateProviderInstance).toHaveBeenCalledWith({
         operation: "remove",
         instanceId: customId,
@@ -524,7 +540,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await setup();
     state.canWriteSettings = false;
     await using _screen = await render(panel());
-    await userEvent.click(page.getByRole("switch", { name: "Automatically update provider CLIs" }));
+    await page.getByRole("switch", { name: "Automatically update provider CLIs" }).click();
 
     expect(state.updateSettings).toHaveBeenCalledWith({ autoUpdateProviders: true });
   });
@@ -542,7 +558,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     );
 
     await using _screen = await render(panel());
-    await userEvent.click(page.getByRole("button", { name: /Refresh provider status/ }));
+    await page.getByRole("button", { name: /Refresh provider status/ }).click();
     expect(state.refresh).toHaveBeenCalledTimes(1);
 
     // A concurrent provider push advances checkedAt before the refresh RPC resolves.
@@ -649,8 +665,8 @@ describe("provider preparation opt-in", () => {
       },
     ]);
     await screen.rerender(panel({ targetInstanceId: codexId }));
-    await expect.element(selector()).toHaveTextContent("Synthetic preparation · Backup");
-    await expect.element(screen.getByText(/Using address/)).not.toBeInTheDocument();
+    await expect.element(selector()).toContainText("Synthetic preparation · Backup");
+    await expect.element(screen.getByText(/Using address/)).not.toBeAttached();
     await setProviders([
       {
         ...provider(),
@@ -668,7 +684,7 @@ describe("provider preparation opt-in", () => {
     await expect.element(screen.getByText("vendor/model", { exact: true })).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Add custom model" }))
-      .not.toBeInTheDocument();
+      .not.toBeAttached();
     await expect.element(screen.getByRole("button", { name: "Disable all" })).toBeEnabled();
     await screen
       .getByRole("switch", { name: "Show Vendor/Model in the model picker", exact: true })
@@ -682,8 +698,8 @@ describe("provider preparation opt-in", () => {
   it("starts off and writes a non-sensitive marker only on selection", async () => {
     using _clients = await prepare([extra]);
     await using screen = await render(panel({ targetInstanceId: codexId }));
-    await expect.element(selector()).toHaveTextContent("Direct");
-    await expect.element(field()).not.toBeInTheDocument();
+    await expect.element(selector()).toContainText("Direct");
+    await expect.element(field()).not.toBeAttached();
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
     await selector().click();
     await page.getByRole("option", { name: option.label }).click();
@@ -698,10 +714,10 @@ describe("provider preparation opt-in", () => {
   it("edits a selected field without changing the marker or other environment entries", async () => {
     using _clients = await prepare([extra, marker, target]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));
-    await expect.element(selector()).toHaveTextContent(option.label);
+    await expect.element(selector()).toContainText(option.label);
     await expect.element(field()).toHaveValue(target.value);
-    await userEvent.fill(field(), "edited-target");
-    await userEvent.tab();
+    await asLocator(field()).fill("edited-target");
+    await page.keyboard.tab();
     expectEnvironment([extra, marker, { ...target, value: "edited-target" }]);
   });
 
@@ -709,7 +725,7 @@ describe("provider preparation opt-in", () => {
     const missing = { ...marker, value: "synthetic/missing" };
     using _clients = await prepare([extra, missing, target]);
     await using screen = await render(panel({ targetInstanceId: codexId }));
-    await expect.element(selector()).toHaveTextContent("Unavailable");
+    await expect.element(selector()).toContainText("Unavailable");
     await expect.element(screen.getByText(missing.value, { exact: false })).toBeVisible();
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
     await selector().click();
@@ -725,7 +741,7 @@ describe("provider preparation opt-in", () => {
       await using _screen = await render(panel({ targetInstanceId: codexId }));
       await expect
         .element(selector())
-        .toHaveTextContent(release === "matching" ? option.label : "Unavailable");
+        .toContainText(release === "matching" ? option.label : "Unavailable");
       expect(state.mutateProviderInstance).not.toHaveBeenCalled();
       await selector().click();
       await page.getByRole("option", { name: "Direct", exact: true }).click();

@@ -1,5 +1,5 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { isUnmeteredCodexGateway } from "./delegateGateway.ts";
 
 const gateway = {

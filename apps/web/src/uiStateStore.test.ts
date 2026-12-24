@@ -1,5 +1,5 @@
 import { ThreadId } from "@t3tools/contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   markThreadUnread,
@@ -121,18 +121,18 @@ describe("uiStateStore persistence", () => {
 
   beforeEach(() => {
     localStorageStub = createLocalStorageStub();
-    vi.stubGlobal("window", { localStorage: localStorageStub });
-    vi.stubGlobal("localStorage", localStorageStub);
+    rs.stubGlobal("window", { localStorage: localStorageStub });
+    rs.stubGlobal("localStorage", localStorageStub);
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    rs.unstubAllGlobals();
   });
 
   it("keeps another tab's preferences and visits when flushing local changes", async () => {
     const tab = Object.assign(new EventTarget(), { localStorage: localStorageStub });
-    vi.stubGlobal("window", tab);
-    vi.resetModules();
+    rs.stubGlobal("window", tab);
+    rs.resetModules();
     const { useUiStateStore } = await import("./uiStateStore");
     const local = useUiStateStore.getState();
     const earlier = "2026-02-25T12:30:00.000Z";

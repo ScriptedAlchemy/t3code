@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
-vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
+import { describe, expect, it } from "effect-rstest";
+import { rs } from "@rstest/core";
+rs.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 
 import {
   composerAttachmentUploadBlockReason,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import type { ServerConfigStreamEvent } from "@t3tools/contracts";
 
 import { createKeybindingsUpdateToastController } from "./KeybindingsUpdateToast.logic";

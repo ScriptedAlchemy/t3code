@@ -1,10 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- isolated filesystem and SQLite fixtures exercise the cross-process lock protocol.
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
+import * as ActualNodeFS from "node:fs" with { rstest: "importActual" };
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import {
   hasLegacyIndexFiles,
@@ -19,6 +19,9 @@ import {
   readPublishedGeneration,
   writeIndexedCheckout,
 } from "./codeIndexLayout.ts";
+
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- Intercept the pointer read to reproduce the cross-process race.
+rs.mock("node:fs", { spy: true });
 
 it("removes checkout links while preserving a pinned generation and its source files", () => {
   const temporary = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-index-cleanup-"));
@@ -69,10 +72,8 @@ it("keeps a rebuilt index when a reader releases a generation with the same numb
     NodeFS.mkdirSync(generation, { recursive: true });
     NodeFS.writeFileSync(payload, contents);
   };
-  // Spy on the mutable module, then update the named exports that codeIndexLayout.ts imported.
-  const fs = NodeModule.createRequire(import.meta.url)("node:fs") as typeof NodeFS;
-  const read = fs.readFileSync;
-  const spy = vi.spyOn(fs, "readFileSync");
+  const read = ActualNodeFS.readFileSync;
+  const spy = rs.spyOn(NodeFS, "readFileSync");
   try {
     writeGeneration("old index");
     publishGeneration(root, 1);
@@ -91,7 +92,6 @@ it("keeps a rebuilt index when a reader releases a generation with the same numb
       }
       return contents;
     });
-    NodeModule.syncBuiltinESMExports();
     pin.release();
 
     expect(rebuilt).toBe(true);
@@ -99,7 +99,6 @@ it("keeps a rebuilt index when a reader releases a generation with the same numb
     expect(NodeFS.existsSync(payload)).toBe(true);
   } finally {
     spy.mockRestore();
-    NodeModule.syncBuiltinESMExports();
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
 });

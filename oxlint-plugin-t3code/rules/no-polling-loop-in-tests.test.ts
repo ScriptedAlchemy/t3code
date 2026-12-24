@@ -1,4 +1,4 @@
-import { assert, describe } from "@effect/vitest";
+import { assert, describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -10,7 +10,7 @@ describe("t3code/no-polling-loop-in-tests", () => {
   rule.valid(
     "allows a fixed-count flush followed by unrelated error handling",
     `
-      import { it } from "@effect/vitest";
+      import { it } from "effect-rstest";
       import * as Effect from "effect/Effect";
       it.effect("flushes", () =>
         Effect.gen(function* () {

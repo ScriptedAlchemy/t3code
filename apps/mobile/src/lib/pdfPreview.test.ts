@@ -1,13 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({
-  download: vi.fn(),
-  dispose: vi.fn(),
-  read: vi.fn(),
-  close: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  download: rs.fn(),
+  dispose: rs.fn(),
+  read: rs.fn(),
+  close: rs.fn(),
 }));
-vi.mock("./attachmentDownload", () => ({ downloadAttachmentForPreview: mocks.download }));
-vi.mock("expo-file-system", () => ({
+rs.mock("./attachmentDownload", () => ({ downloadAttachmentForPreview: mocks.download }));
+rs.mock("expo-file-system", () => ({
   File: class {
     open() {
       return { readBytes: mocks.read, close: mocks.close };
@@ -19,7 +19,7 @@ vi.mock("expo-file-system", () => ({
 import { isPdfPreviewUri, pdfLinkUrl, preparePdfPreview } from "./pdfPreview";
 
 beforeEach(() => {
-  vi.resetAllMocks();
+  rs.resetAllMocks();
   mocks.download.mockResolvedValue({ uri: "file:///cache/preview.pdf", dispose: mocks.dispose });
   mocks.read.mockResolvedValue(new TextEncoder().encode("%PDF-"));
 });

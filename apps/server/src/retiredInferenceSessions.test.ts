@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
@@ -11,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as ServerConfig from "./config.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
@@ -19,7 +19,7 @@ import { makeClaudeContinuationGroupKey } from "./provider/Drivers/ClaudeHome.ts
 import * as Registry from "./provider/ProviderInstanceRegistry.ts";
 import { adoptSessions } from "./retiredInferenceSessions.ts";
 
-vi.mock("node:fs/promises", { spy: true });
+rs.mock("node:fs/promises", { spy: true });
 
 const claude = ProviderInstanceId.make("claudeAgent");
 const driverKind = ProviderDriverKind.make("claudeAgent");
@@ -251,9 +251,9 @@ it.layer(
       yield* fs.makeDirectory(path.dirname(child), { recursive: true });
       yield* fs.writeFileString(child, "child history");
       const { link } = yield* Effect.promise(() =>
-        vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        rs.importActual<typeof NodeFSP>("node:fs/promises"),
       );
-      using _crossVolume = vi
+      using _crossVolume = rs
         .spyOn(NodeFSP, "link")
         .mockImplementation((source, destination) =>
           typeof source === "string" && source.startsWith(retiredInferenceRoot)

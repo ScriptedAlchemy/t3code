@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { describe, expect, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
@@ -1547,7 +1547,7 @@ describe("acpRegistryManagedBinaryDirectories", () => {
 describe("on a Windows host", () => {
   // Node's report walks worker threads and can corrupt the heap on Windows (nodejs/node#67133).
   it.effect("never builds a Node diagnostic report to detect Linux libc", () => {
-    const getReport = vi.spyOn(process.report, "getReport");
+    const getReport = rs.spyOn(process.report, "getReport");
     return Effect.gen(function* () {
       const cacheDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
       yield* AcpRegistrySupport.makeAcpRegistryCatalog({

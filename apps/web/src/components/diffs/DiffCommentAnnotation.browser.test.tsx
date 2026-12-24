@@ -1,14 +1,16 @@
 import { useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { act, render } from "../../../test/render";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
+import { accessibleName, pressKeys } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 it.each(["textbox", "button"] as const)(
   "Escape from a diff comment %s cancels the comment without closing the right panel sheet",
   async (target) => {
-    const onCloseSheet = vi.fn();
+    const onCloseSheet = rs.fn();
     function Draft() {
       const [open, setOpen] = useState(true);
       if (!open) return null;
@@ -29,17 +31,23 @@ it.each(["textbox", "button"] as const)(
       </RightPanelSheet>,
     );
     const draft = page.getByRole("textbox", { name: "Comment on lines 3" });
-    await act(() => (draft.element() as HTMLElement).focus());
+    await act(() =>
+      (
+        within(document.body).getByRole("textbox", {
+          name: accessibleName("Comment on lines 3", false),
+        }) as HTMLElement
+      ).focus(),
+    );
     if (target === "button") {
-      await userEvent.tab();
-      await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+      await page.keyboard.tab();
+      await expect.element(page.getByRole("button", { name: "Cancel" })).toBeFocused();
     }
 
-    await userEvent.keyboard("{Escape}");
+    await pressKeys("{Escape}");
     expect(onCloseSheet).not.toHaveBeenCalled();
-    await expect.element(draft).not.toBeInTheDocument();
+    await expect.element(draft).not.toBeAttached();
 
-    await userEvent.keyboard("{Escape}");
+    await pressKeys("{Escape}");
     expect(onCloseSheet).toHaveBeenCalledOnce();
   },
 );

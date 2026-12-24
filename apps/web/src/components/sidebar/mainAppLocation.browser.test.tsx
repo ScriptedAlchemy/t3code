@@ -1,6 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 import {
@@ -29,7 +28,7 @@ function ReturnControls() {
 // The tracker records on onResolved, which the router emits only once React commits the page.
 async function settled(router: AnyRouter, navigation: Promise<void>) {
   await navigation;
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(router.state.resolvedLocation?.href).toBe(router.state.location.href),
   );
 }
@@ -40,11 +39,11 @@ describe("main app return location", () => {
     const router = screen.router!;
     await settled(router, router.navigate({ href: THREAD_PATH }));
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
-    using go = vi.spyOn(router.history, "go");
+    using go = rs.spyOn(router.history, "go");
 
     await settled(router, router.navigate({ href: "/usage" }));
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    await screen.getByRole("button", { name: "Close modal" }).click();
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
     // Only the thread's own entry, never the entry before this document.
     expect(go.mock.calls).toEqual([[-1]]);
   });
@@ -55,8 +54,8 @@ describe("main app return location", () => {
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/usage\/?$/));
+    await screen.getByRole("button", { name: "Close modal" }).click();
+    await rs.waitFor(() => expect(router.state.location.pathname).not.toMatch(/^\/usage\/?$/));
   });
 
   it("does not return Back to a utility page loaded at its trailing-slash URL", async () => {
@@ -65,8 +64,8 @@ describe("main app return location", () => {
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
     await settled(router, router.navigate({ href: "/pull-requests" }));
 
-    await userEvent.click(screen.getByRole("button", { name: "Back to app" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).not.toBe("/pull-requests"));
+    await screen.getByRole("button", { name: "Back to app" }).click();
+    await rs.waitFor(() => expect(router.state.location.pathname).not.toBe("/pull-requests"));
     expect(router.state.location.pathname).not.toMatch(/^\/workflows\/?$/);
   });
 
@@ -77,8 +76,8 @@ describe("main app return location", () => {
 
     await settled(router, router.navigate({ href: "/approve-agent" }));
     await settled(router, router.navigate({ href: "/settings/general" }));
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    await screen.getByRole("button", { name: "Close modal" }).click();
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
   });
 
   it("closes Settings to the page before it after Back from the Settings project importer", async () => {
@@ -90,8 +89,8 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/welcome#projects:environment-one" }));
     // The importer's Back, as the /welcome route wires it.
     await settled(router, router.navigate({ to: "/settings/projects", replace: true }));
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    await screen.getByRole("button", { name: "Close modal" }).click();
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
   });
 
   it("closes Settings to the page before it after history back from the Settings project importer", async () => {
@@ -102,11 +101,11 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/settings/projects" }));
     await settled(router, router.navigate({ href: "/welcome#projects:environment-one" }));
     router.history.back();
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(router.state.resolvedLocation?.pathname).toBe("/settings/projects"),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    await screen.getByRole("button", { name: "Close modal" }).click();
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
   });
 
   it("leaves no stop on Settings for history back after Start from the Settings importer", async () => {
@@ -119,7 +118,7 @@ describe("main app return location", () => {
     // The importer's Start, as the /welcome route's onDone wires it.
     await settled(router, router.navigate({ to: "/", replace: true }));
     router.history.back();
-    await vi.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe(THREAD_PATH));
+    await rs.waitFor(() => expect(router.state.resolvedLocation?.pathname).toBe(THREAD_PATH));
   });
 
   it("closes Settings after Back from a project importer that has no page before it", async () => {
@@ -130,8 +129,8 @@ describe("main app return location", () => {
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
     await settled(router, router.navigate({ to: "/settings/projects", replace: true }));
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
+    await screen.getByRole("button", { name: "Close modal" }).click();
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });
 
   it("closes Settings opened over the Settings project importer back to the importer", async () => {
@@ -143,8 +142,8 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/settings/projects" }));
     await settled(router, router.navigate({ href: importerHref }));
     await settled(router, router.navigate({ href: "/settings/providers" }));
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.href).toBe(importerHref));
+    await screen.getByRole("button", { name: "Close modal" }).click();
+    await rs.waitFor(() => expect(router.state.location.href).toBe(importerHref));
   });
 
   it("leaves no stop on Settings for history back after it closes", async () => {
@@ -155,16 +154,16 @@ describe("main app return location", () => {
 
     await settled(router, router.navigate({ href: otherThreadPath }));
     await settled(router, router.navigate({ href: "/settings/general" }));
-    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    await screen.getByRole("button", { name: "Close modal" }).click();
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
 
     router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
     router.history.back();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
     router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
     router.history.forward();
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    await rs.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
   });
 });

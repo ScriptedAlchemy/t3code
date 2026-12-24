@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 
 import { ProviderInstanceId, type ProviderOptionSelection } from "@t3tools/contracts";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
@@ -65,12 +65,12 @@ function modelOption(
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  rs.useFakeTimers();
 });
 
 afterEach(() => {
-  vi.clearAllTimers();
-  vi.useRealTimers();
+  rs.clearAllTimers();
+  rs.useRealTimers();
   appAtomRegistry.set(modelOptionMemoryAtom, {});
 });
 

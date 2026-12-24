@@ -12,18 +12,18 @@ import {
   Variant,
   type MessageBus,
 } from "dbus-next";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 
-const { connect, resize, imageSize } = vi.hoisted(() => ({
-  connect: vi.fn(),
-  resize: vi.fn(() => ({ toPNG: () => Buffer.from("resized") })),
+const { connect, resize, imageSize } = rs.hoisted(() => ({
+  connect: rs.fn(),
+  resize: rs.fn(() => ({ toPNG: () => Buffer.from("resized") })),
   imageSize: { width: 800, height: 600 },
 }));
-vi.mock("dbus-next", async (original) => ({
-  ...(await original<typeof import("dbus-next")>()),
+rs.mock("dbus-next", () => ({
+  ...actualDbusNext,
   sessionBus: connect,
 }));
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   nativeImage: {
     createFromBuffer: () => ({
       isEmpty: () => false,
@@ -34,6 +34,7 @@ vi.mock("electron", () => ({
 }));
 
 import { captureLinuxWindow, getLinuxCaptureSupport } from "./LinuxSnapShot.ts";
+import * as actualDbusNext from "dbus-next" with { rstest: "importActual" };
 
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
 const appId = "com.t3tools.T3Code";
@@ -62,9 +63,9 @@ class FakeBus extends NodeEvents.EventEmitter {
   sendResponse = true;
   differentHandle = false;
   wrongSender = false;
-  requestName = vi.fn(async () => RequestNameReply.PRIMARY_OWNER);
-  disconnect = vi.fn();
-  send = vi.fn();
+  requestName = rs.fn(async () => RequestNameReply.PRIMARY_OWNER);
+  disconnect = rs.fn();
+  send = rs.fn();
 
   signal(path: string, body: unknown[], sender = ":1.2") {
     this.emit(
@@ -155,21 +156,21 @@ beforeEach(async () => {
   await NodeFSP.writeFile(NodePath.join(directory, "image.png"), png);
   imageSize.width = 800;
   imageSize.height = 600;
-  vi.stubEnv("FLATPAK_ID", "");
-  vi.stubEnv("SNAP", "");
-  vi.stubEnv("NIRI_SOCKET", "");
-  vi.stubEnv("XDG_CURRENT_DESKTOP", "GNOME");
+  rs.stubEnv("FLATPAK_ID", "");
+  rs.stubEnv("SNAP", "");
+  rs.stubEnv("NIRI_SOCKET", "");
+  rs.stubEnv("XDG_CURRENT_DESKTOP", "GNOME");
 });
 
 it("uses native KWin only in an unsandboxed KDE session", async () => {
-  vi.stubEnv("XDG_CURRENT_DESKTOP", "KDE");
+  rs.stubEnv("XDG_CURRENT_DESKTOP", "KDE");
   expect((await getLinuxCaptureSupport(appId)).linuxBackend).toBe("kde");
-  vi.stubEnv("FLATPAK_ID", "com.example.App");
+  rs.stubEnv("FLATPAK_ID", "com.example.App");
   expect((await getLinuxCaptureSupport(appId)).linuxBackend).not.toBe("kde");
 });
 afterEach(async () => {
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
+  rs.useRealTimers();
+  rs.unstubAllEnvs();
   await NodeFSP.rm(directory, { recursive: true });
 });
 

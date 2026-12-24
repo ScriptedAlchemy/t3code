@@ -7,33 +7,33 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   scopes: new Map<string, Set<string>>(),
   requests: [] as { action: string; environmentId: string | null }[],
 }));
 
-vi.mock("gt-react", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react")>();
+rs.mock("gt-react", () => {
+  const gt = actualGtReact;
   return { ...gt, useMessages: () => gt.mSource };
 });
-vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
-vi.mock("@effect/atom-react", () => ({
+rs.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
+rs.mock("@effect/atom-react", () => ({
   useAtomValue: () => ({ operation: null, error: null, isRunning: false }),
 }));
-vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
-vi.mock("../components/sourceControlAppAccessToast", () => ({
+rs.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+rs.mock("../components/sourceControlAppAccessToast", () => ({
   suggestAppAccessForRemote: () => Promise.resolve(),
 }));
-vi.mock("./session", () => ({
+rs.mock("./session", () => ({
   useEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
   readEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
 }));
-vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ refresh: () => {} }) }));
-vi.mock("./use-atom-command", () => ({
+rs.mock("./query", () => ({ useEnvironmentQuery: () => ({ refresh: () => {} }) }));
+rs.mock("./use-atom-command", () => ({
   useAtomCommand:
     (command: { action: string; environmentId?: string }) =>
     async (input: { environmentId?: string }) => {
@@ -44,7 +44,7 @@ vi.mock("./use-atom-command", () => ({
       return AsyncResult.success({});
     },
 }));
-vi.mock("./vcs", () => ({
+rs.mock("./vcs", () => ({
   vcsEnvironment: { init: { action: "init" }, pull: { action: "pull" } },
   vcsActionManager: {
     stateAtom: () => "state",
@@ -54,10 +54,10 @@ vi.mock("./vcs", () => ({
     runStackedAction: (scope: { environmentId: string }) => ({ action: "stack", ...scope }),
   },
 }));
-vi.mock("./sourceControl", () => ({
+rs.mock("./sourceControl", () => ({
   sourceControlEnvironment: { publishRepository: { action: "publish" } },
 }));
-vi.mock("./git", () => ({
+rs.mock("./git", () => ({
   gitEnvironment: { preparePullRequestThread: { action: "prepare" } },
 }));
 
@@ -68,6 +68,7 @@ import {
   useVcsInitAction,
   useVcsPullAction,
 } from "./sourceControlActions";
+import * as actualGtReact from "gt-react" with { rstest: "importActual" };
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");

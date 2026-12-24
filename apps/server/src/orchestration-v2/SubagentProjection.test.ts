@@ -1,5 +1,5 @@
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   type OrchestrationV2TurnItem,
   EnvironmentId,

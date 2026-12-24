@@ -10,11 +10,11 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   config: null as unknown,
   allowed: null as unknown,
   sources: null as unknown,
@@ -23,9 +23,9 @@ const state = vi.hoisted(() => ({
   read: null as unknown,
   readNext: null as unknown,
   requests: [] as ExternalHistoryRequest[],
-  update: vi.fn(),
+  update: rs.fn(),
 }));
-vi.mock(
+rs.mock(
   import("../../state/server"),
   () =>
     ({
@@ -35,7 +35,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/externalHistory"),
   () =>
     ({
@@ -49,7 +49,7 @@ vi.mock(
       },
     }) as never,
 );
-vi.mock(
+rs.mock(
   import("../../state/use-atom-command"),
   () => ({ useAtomCommand: () => state.update }) as never,
 );
@@ -197,15 +197,15 @@ it("continues an empty bounded search, opens exact source pages, and hides revok
   );
   await expect
     .element(page.getByRole("alert"))
-    .toHaveTextContent("The source changed. Search again before opening this evidence.");
+    .toContainText("The source changed. Search again before opening this evidence.");
   await expect
     .element(page.getByText("remaining exact source text", { exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect
     .element(page.getByText("Native compiler investigation", { exact: true }))
     .toBeVisible();
-  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("alert")).not.toBeAttached();
   registry.set(allowed, false);
   await expect
     .element(page.getByRole("switch", { name: "Allow external history search" }))
@@ -216,16 +216,16 @@ it("continues an empty bounded search, opens exact source pages, and hides revok
     .toBeVisible();
   await expect
     .element(page.getByRole("switch", { name: "Include archived threads" }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   registry.set(config, configFor(false));
   await expect
     .element(page.getByText("External history search is off for this environment."))
     .toBeVisible();
   await expect
     .element(page.getByRole("textbox", { name: "Search external history" }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
   registry.set(config, configFor(false, false));
   await expect
     .element(page.getByRole("button", { name: "External history", exact: true }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
 });

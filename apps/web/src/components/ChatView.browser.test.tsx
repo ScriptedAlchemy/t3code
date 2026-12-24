@@ -28,14 +28,13 @@ import {
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { makeUnconfirmedSideChatForks } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -90,11 +89,14 @@ import {
   publishFakeThreads,
   rejectPendingCommand,
   threadWithHistory,
-  type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { closeDraftTabs, openDraftTab } from "../../test/draftTab";
 import { act, render, stubGlobal } from "../../test/render";
+
+import { commands as commands2 } from "@rstest/browser";
+import { asLocator, pressKeys, accessibleName } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 /**
  * The fake environment, which takes what a test leaves behind along: an upload that never ends keeps
@@ -152,8 +154,8 @@ function acceptAttachmentUploads(until?: Promise<void>): Disposable {
   const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
     Effect.succeed({ relativeUrl: "/upload-1", expiresAt: 0 }),
   );
-  const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
-  const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+  const status = rs.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
+  const send = rs.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {
     void Promise.resolve(until).then(
@@ -172,7 +174,7 @@ function acceptAttachmentUploads(until?: Promise<void>): Disposable {
 }
 
 // One input event, where typing a key at a time takes seconds on a loaded CI runner.
-const insertText = (text: string) => cdp().send("Input.insertText", { text });
+const insertText = (text: string) => commands2.sendCdp("Input.insertText", { text });
 
 /** Holds every call to `method` until `release`, then ends it with `end`, until disposed. */
 class LaunchRefused extends Schema.TaggedError<LaunchRefused>()("LaunchRefused", {}) {}
@@ -191,19 +193,22 @@ function holdRpc<Input>(method: string, end: Effect.Effect<never, Error>) {
 }
 
 // The socket is the only fake layer.
-vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../test/fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
+rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
+  const [actual, { fakeDriver }, Layer] = [
+    rs.requireActual<typeof import("../../../../packages/client-runtime/src/connection/driver.ts")>(
+      "../../../../packages/client-runtime/src/connection/driver.ts",
+    ),
+    rs.requireActual<typeof import("../../test/fakeEnvironment")>("../../test/fakeEnvironment"),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
+  ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
 // Null runs the real compression; a test sets it to hold an image in preparation.
-const compression = vi.hoisted(() => ({ gate: null as Promise<void> | null }));
-vi.mock(import("~/lib/imageCompression"), async (original) => {
-  const actual = await original();
+const compression = rs.hoisted(() => ({ gate: null as Promise<void> | null }));
+rs.mock(import("~/lib/imageCompression"), () => {
+  const actual =
+    rs.requireActual<typeof import("~/lib/imageCompression")>("~/lib/imageCompression");
   return {
     ...actual,
     prepareImageForAttachment: async (...args) => {
@@ -215,7 +220,7 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);
-  using fetchSpy = vi.spyOn(globalThis, "fetch");
+  using fetchSpy = rs.spyOn(globalThis, "fetch");
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -270,21 +275,21 @@ it("a first New worktree send reaches launch while Git status is pending", async
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toBeVisible();
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
-  await userEvent.click(editor);
+  await asLocator(editor).click();
   await insertText("Start without waiting for status");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  await pressKeys("{Enter}");
+  await rs.waitFor(() => expect(launch.calls).toHaveLength(1));
   expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
   const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
   await expect.element(projectCheck).toBeVisible();
   const setup = page.getByRole("region", { name: "Worktree setup" });
   await expect.element(setup.getByText("Check out files")).toBeVisible();
   await expect.element(setup.getByText("Start agent")).toBeVisible();
-  await userEvent.click(setup.getByRole("button", { name: "Details" }));
+  await setup.getByRole("button", { name: "Details" }).click();
   await expect.element(setup.getByText("Project", { exact: true })).toBeVisible();
   launch.release();
-  await expect.element(projectCheck).not.toBeInTheDocument();
-  await expect.element(editor).toHaveTextContent("Start without waiting for status");
+  await expect.element(projectCheck).not.toBeAttached();
+  await expect.element(editor).toContainText("Start without waiting for status");
 });
 
 it.each(["image only", "text with an image"] as const)(
@@ -320,39 +325,39 @@ it.each(["image only", "text with an image"] as const)(
     await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
     // Each case starts blank, so the pasted image sits beside the text rather than inline.
-    expect(editor.element().textContent).toBe("");
-    await userEvent.click(editor);
+    expect(within(document.body).getByTestId("composer-editor").textContent).toBe("");
+    await asLocator(editor).click();
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
-    editor
-      .element()
+    within(document.body)
+      .getByTestId("composer-editor")
       .dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
     await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Preview shot.png" })).toBeEnabled();
     if (kind === "text with an image") await insertText("Describe this");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-    await userEvent.keyboard("next draft");
-    await expect.element(editor).toHaveTextContent("next draft");
+    await pressKeys("{Enter}");
+    await rs.waitFor(() => expect(launch.calls).toHaveLength(1));
+    await pressKeys("next draft");
+    await expect.element(editor).toContainText("next draft");
     launch.release();
 
     await expect.element(page.getByText("Message not sent")).toBeVisible();
-    await expect.element(editor).toHaveTextContent("next draft");
+    await expect.element(editor).toContainText("next draft");
     if (kind === "image only") {
       // With no text there is nothing to copy.
-      expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
+      expect(within(document.body).queryByText("Copy message")).toBeNull();
       return;
     }
 
     const copied = new DataTransfer();
-    using _copyText = vi
+    using _copyText = rs
       .spyOn(navigator.clipboard, "writeText")
       .mockImplementation(async (text) => {
         copied.setData("text/plain", text);
       });
-    using _copy = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
+    using _copy = rs.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
       for (const item of items) {
         for (const type of item.types) {
           const blob = await item.getType(type);
@@ -362,18 +367,22 @@ it.each(["image only", "text with an image"] as const)(
       }
     });
     await page.getByRole("button", { name: "Copy message", exact: true }).click();
-    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
+    await rs.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
     await editor.click();
     await act(() =>
-      editor
-        .element()
+      within(document.body)
+        .getByTestId("composer-editor")
         .dispatchEvent(
           new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
         ),
     );
-    expect(editor.element().textContent).toContain("Describe this");
-    await vi.waitFor(() =>
-      expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
+    expect(within(document.body).getByTestId("composer-editor").textContent).toContain(
+      "Describe this",
+    );
+    await rs.waitFor(() =>
+      expect(
+        within(document.body).queryAllByRole("img", { name: accessibleName("shot.png", false) }),
+      ).toHaveLength(1),
     );
   },
 );
@@ -417,41 +426,41 @@ it.each(["new", "existing"] as const)(
     await expect.element(editor).toBeVisible();
     await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
-    await userEvent.click(editor);
+    await asLocator(editor).click();
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
-    editor
-      .element()
+    within(document.body)
+      .getByTestId("composer-editor")
       .dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
 
     // Enter arms the send and shows the banner plus a disabled spinner button.
-    await userEvent.keyboard("check image{Enter}");
+    await pressKeys("check image{Enter}");
     await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
     const waitingButton = page.getByRole("button", { name: "Sending when ready", exact: true });
     await expect.element(waitingButton).toBeDisabled();
     await expect.element(waitingButton).toHaveAttribute("aria-busy", "true");
 
     // Typing disarms the queued send and keeps the edit.
-    await userEvent.keyboard(" now");
-    await expect.element(page.getByText("Sending once image is ready")).not.toBeInTheDocument();
-    await expect.element(editor).toHaveTextContent("check image now");
+    await pressKeys(" now");
+    await expect.element(page.getByText("Sending once image is ready")).not.toBeAttached();
+    await expect.element(editor).toContainText("check image now");
 
     // Enter arms again; Esc cancels cleanly.
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
     await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByText("Sending once image is ready")).not.toBeInTheDocument();
+    await pressKeys("{Escape}");
+    await expect.element(page.getByText("Sending once image is ready")).not.toBeAttached();
 
     // Enter arms again; leaving the thread still sends once the image is ready.
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
     await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
     await router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
     await expect.element(page.getByText(`Answer 0 for upload-wait-other-${kind}.`)).toBeVisible();
 
     compressed.resolve();
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       if (kind === "new") {
         expect(launch.calls).toHaveLength(1);
       } else {
@@ -487,7 +496,7 @@ it("a file picked after the phone composer collapses still attaches", async () =
   using _uploads = acceptAttachmentUploads();
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  await userEvent.click(editor);
+  await asLocator(editor).click();
   await expect.element(page.getByRole("button", { name: "Attach files" })).toBeVisible();
   const input = document.querySelector<HTMLInputElement>(
     'form[data-chat-composer-form] input[type="file"]',
@@ -495,8 +504,8 @@ it("a file picked after the phone composer collapses still attaches", async () =
   expect(input).not.toBeNull();
 
   // Opening the native picker blurs the editor, which collapses the phone composer.
-  (editor.element() as HTMLElement).blur();
-  await expect.element(page.getByRole("button", { name: "Attach files" })).not.toBeInTheDocument();
+  (within(document.body).getByTestId("composer-editor") as HTMLElement).blur();
+  await expect.element(page.getByRole("button", { name: "Attach files" })).not.toBeAttached();
   const files = new DataTransfer();
   files.items.add(new File([PNG], "picked.png", { type: "image/png" }));
   input!.files = files.files;
@@ -529,13 +538,17 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
   const editor = page.getByTestId("composer-editor");
-  await userEvent.click(editor);
-  await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
-  await expect.element(chip).not.toBeInTheDocument();
-  await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+  await asLocator(editor).click();
+  await pressKeys("{ControlOrMeta>}s{/ControlOrMeta}");
+  await expect.element(chip).not.toBeAttached();
+  await pressKeys("{ControlOrMeta>}s{/ControlOrMeta}");
 
-  await vi.waitFor(() => expect(editor.element().textContent).toContain("Check"));
-  expect(editor.element().textContent).not.toContain("[package.json](package.json)");
+  await rs.waitFor(() =>
+    expect(within(document.body).getByTestId("composer-editor").textContent).toContain("Check"),
+  );
+  expect(within(document.body).getByTestId("composer-editor").textContent).not.toContain(
+    "[package.json](package.json)",
+  );
   await expect.element(chip).toBeVisible();
 });
 
@@ -578,21 +591,26 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   });
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor.getByRole("button", { name: /#7/ })).toBeVisible();
-  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toBeFocused();
 
   await insertText("/");
   // Typed text belongs after the chip; before it, `/` touches the chip's link and reads as a path.
-  await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
+  await rs.waitFor(() =>
+    expect(
+      within(document.body).getByTestId("composer-editor").textContent?.trimEnd().endsWith("/"),
+    ).toBe(true),
+  );
 });
 
 it("a rejected send leaves the timeline and tells panels nothing, unlike an accepted one", async () => {
   const thread = threadWithHistory("rejected-send", 1);
   let hold = true;
+  using _runs = answerRuns(() => []);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     holdCommand: (command) => hold && command.type === "message.dispatch",
   });
-  const actions = vi.fn((event: Event) => "detail" in event && event.detail);
+  const actions = rs.fn((event: Event) => "detail" in event && event.detail);
   document.addEventListener("t3:operator-action", actions);
   using _actions = {
     [Symbol.dispose]: () => document.removeEventListener("t3:operator-action", actions),
@@ -612,22 +630,27 @@ it("a rejected send leaves the timeline and tells panels nothing, unlike an acce
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
   const editor = page.getByTestId("composer-editor");
-  await userEvent.click(editor);
-  await userEvent.keyboard("Failed prompt{Enter}");
-  await vi.waitFor(() =>
+  await asLocator(editor).click();
+  await pressKeys("Failed prompt{Enter}");
+  await rs.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
   await expect.element(page.getByText("Failed prompt")).toBeVisible();
-  await userEvent.keyboard("Next draft");
+  await editor.focus();
+  await insertText("Next draft");
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  await rs.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe("Next draft"));
 
   await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");
 
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   // It is offered beside the new draft, once, and is nowhere in the timeline.
   const failed = page.getByRole("region", { name: "Another version of this draft" });
-  await expect.element(failed.getByText("Failed prompt")).toBeVisible();
-  await expect.poll(() => page.getByText("Failed prompt").elements()).toHaveLength(1);
-  expect(editor.element().textContent).toContain("Next draft");
+  await expect.element(failed.getByText("Failed prompt")).toBeVisible(LATE);
+  await expect
+    .poll(() => within(document.body).queryAllByText("Failed prompt", { exact: false }))
+    .toHaveLength(1);
+  expect(within(document.body).getByTestId("composer-editor").textContent).toContain("Next draft");
 
   expect(actions).not.toHaveBeenCalled();
   hold = false;
@@ -635,10 +658,12 @@ it("a rejected send leaves the timeline and tells panels nothing, unlike an acce
   document
     .querySelector<HTMLButtonElement>('[data-chat-composer-form] button[type="submit"]')!
     .click();
-  await expect.poll(() => editor.element().textContent).toBe("");
-  await userEvent.click(editor);
-  await userEvent.keyboard("Typed by hand{Enter}");
-  await vi.waitFor(() => expect(actions).toHaveReturnedWith({ kind: "sent" }));
+  await expect
+    .poll(() => within(document.body).getByTestId("composer-editor").textContent)
+    .toBe("");
+  await asLocator(editor).click();
+  await pressKeys("Typed by hand{Enter}");
+  await rs.waitFor(() => expect(actions).toHaveReturnedWith({ kind: "sent" }));
   expect(actions).toHaveBeenCalledOnce();
 });
 
@@ -661,10 +686,10 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   });
   await expect.element(page.getByRole("button", { name: "Resume thread" })).toBeVisible();
 
-  await userEvent.click(page.getByTestId("composer-editor"));
-  await userEvent.keyboard("{Enter}");
+  await page.getByTestId("composer-editor").click();
+  await pressKeys("{Enter}");
 
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ manualContinuationOfRunId: interruptedRun.id }),
     ),
@@ -690,10 +715,10 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   });
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
-  await userEvent.click(page.getByTestId("composer-editor"));
-  await userEvent.keyboard("{Escape}");
+  await page.getByTestId("composer-editor").click();
+  await pressKeys("{Escape}");
 
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
     ),
@@ -701,8 +726,8 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   // The accepted interrupt's events never arrive, so the run stays active, as it does while
   // the provider is still stopping.
   await expect
-    .element(page.getByRole("button", { name: "Stopping" }), { timeout: 2_000 })
-    .toBeDisabled();
+    .element(page.getByRole("button", { name: "Stopping", exact: true }))
+    .toBeDisabled({ timeout: 2_000 });
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
@@ -731,28 +756,28 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
   const image = page.getByRole("img", { name: "shot.png" });
   const sendImageToSideChat = async () => {
-    await userEvent.click(editor);
+    await asLocator(editor).click();
     const clipboardData = new DataTransfer();
     clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
-    editor
-      .element()
+    within(document.body)
+      .getByRole("textbox", { name: accessibleName(`Message ${thread.title}`, true) })
       .dispatchEvent(
         new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
       );
     await expect.element(image).toBeVisible();
     await insertText("/side what is this?");
-    await userEvent.keyboard("{Enter}");
-    await expect.element(image).not.toBeInTheDocument();
+    await pressKeys("{Enter}");
+    await expect.element(image).not.toBeAttached();
   };
   // The tab opens once the start finished; until then `/side` refuses another side chat.
   const sideChatTabs = page.getByRole("button", { name: "Side chat", exact: true });
   const sentMessage = async (fields: Record<string, unknown>, openTabs: number) => {
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(dispatchedCommands()).toContainEqual(
         expect.objectContaining({ type: "message.dispatch", ...fields }),
       ),
     );
-    await expect.element(sideChatTabs).toHaveLength(openTabs);
+    await expect.element(sideChatTabs).toHaveCount(openTabs);
   };
 
   await sendImageToSideChat();
@@ -770,9 +795,9 @@ it("/side sends the draft's attachments and context, and keeps them when it does
 
   // A reply alone is enough to send.
   await page.getByRole("button", { name: "Reply to this response" }).first().click();
-  await userEvent.click(editor);
+  await asLocator(editor).click();
   await insertText("/side ");
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   await sentMessage(
     {
       context: expect.objectContaining({
@@ -786,17 +811,17 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   holdFork = true;
   await sendImageToSideChat();
   await insertText("next draft");
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands().filter((command) => command.type === "thread.fork")).toHaveLength(
       3,
     ),
   );
   await rejectPendingCommand("Side chats are paused.");
-  await expect.element(otherVersion.getByText("/side what is this?"), LATE).toBeVisible();
-  await expect.element(editor).toHaveTextContent("next draft");
+  await expect.element(otherVersion.getByText("/side what is this?")).toBeVisible(LATE);
+  await expect.element(editor).toContainText("next draft");
   await useOtherVersion();
   await expect.element(image).toBeVisible();
-  await expect.element(editor).toHaveTextContent("/side what is this?");
+  await expect.element(editor).toContainText("/side what is this?");
   await expect.element(otherVersion.getByText("next draft")).toBeVisible();
 });
 
@@ -890,10 +915,10 @@ async function renderSideChatDraft(
   await page
     .getByRole("button", { name: message.plans ? "Refine" : "Submit message", exact: true })
     .click();
-  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe(""));
+  await rs.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe(""));
   // An ordinary message shows its image in the timeline.
   if (message.prompt.startsWith("/side"))
-    await expect.element(page.getByRole("img", { name: "shot.png" })).not.toBeInTheDocument();
+    await expect.element(page.getByRole("img", { name: "shot.png" })).not.toBeAttached();
   return {
     thread,
     threadRef,
@@ -905,7 +930,7 @@ async function renderSideChatDraft(
       const stored = { ...localStorage };
       const { sendInFlight } = draftSendState(scopedThreadKey(threadRef));
       await stop();
-      await vi.waitFor(() => expect(sendInFlight.current).toBe(false));
+      await rs.waitFor(() => expect(sendInFlight.current).toBe(false));
       await app[Symbol.asyncDispose]();
       // A page that is gone writes nothing more.
       localStorage.clear();
@@ -1000,7 +1025,7 @@ it.each([
     const [send] = selectSavedSends(draft.threadRef)(useComposerDraftStore.getState());
     upload.resolve();
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
     );
     // Where a second window would send it too.
@@ -1048,7 +1073,7 @@ it.each([
     draft.store.setRuntimeMode(draft.threadRef, "full-access");
     upload.resolve();
 
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
     );
     const forks = dispatchedCommands().filter((command) => command.type === "thread.fork");
@@ -1080,13 +1105,13 @@ it.each([
       acceptCommands: true,
       holdCommand: (command) => command.type === refused,
     });
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(dispatchedCommands().map((command) => command.type)).toContain(refused),
     );
     await rejectPendingCommand("The setting is unavailable.");
 
     const fork = dispatchedCommands().find((command) => command.type === "thread.fork");
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(dispatchedCommands()).toContainEqual(
         expect.objectContaining({
           type: "thread.delete",
@@ -1129,7 +1154,7 @@ it.each([
       dispatchedCommands().filter(
         (command): command is Extract<typeof command, { type: T }> => command.type === type,
       );
-    await vi.waitFor(() => expect(commands(refused)).toHaveLength(1));
+    await rs.waitFor(() => expect(commands(refused)).toHaveLength(1));
     const [{ deliveries }] = selectSavedSends(draft.threadRef)(
       useComposerDraftStore.getState(),
     ) as [SavedSend];
@@ -1141,21 +1166,21 @@ it.each([
     await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
     await page.getByRole("button", { name: "Submit message", exact: true }).click();
 
-    const [fork, forkAgain] = await vi.waitFor(() => {
+    const [fork, forkAgain] = await rs.waitFor(() => {
       expect(commands("thread.fork")).toHaveLength(2);
       return commands("thread.fork");
     });
     // The server repeats its refusal of an id, so a new side chat needs a new one.
     expect(forkAgain!.commandId).not.toBe(fork!.commandId);
     if (refused === "message.dispatch") {
-      await vi.waitFor(() => expect(commands("message.dispatch")).toHaveLength(2));
+      await rs.waitFor(() => expect(commands("message.dispatch")).toHaveLength(2));
       // This is: the receipt says so. The message goes on under its next ids by itself.
       refusing = false;
       const receipt = new Error("Command was previously rejected.");
       receipt.name = "OrchestratorCommandPreviouslyRejectedError";
       await rejectPendingCommand("Failed to dispatch orchestration V2 command", receipt);
     }
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(commands("message.dispatch").map(({ commandId }) => commandId)).toEqual(
         refused === "message.dispatch"
           ? [
@@ -1181,7 +1206,7 @@ it.each([
       refused === "thread.fork" ? [] : [{ threadId: fork!.targetThreadId, onlyIfUnused: true }],
     );
     // The thread keeps what the user picked for it.
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(draft.store.getComposerDraft(draft.threadRef)).toMatchObject({
         prompt: "",
         runtimeMode: "full-access",
@@ -1225,18 +1250,18 @@ it.each([
       return rejectPendingCommand("Failed to dispatch orchestration V2 command", cause);
     };
     const comesBack = () =>
-      vi.waitFor(() =>
+      rs.waitFor(() =>
         expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?"),
       );
-    await vi.waitFor(() => expect(sent()).toHaveLength(1));
+    await rs.waitFor(() => expect(sent()).toHaveLength(1));
     await fail();
     await comesBack();
     await page.getByRole("button", { name: "Submit message", exact: true }).click();
-    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    await rs.waitFor(() => expect(sent()).toHaveLength(2));
     // This time the server had saved the message before it failed.
     saved = true;
     await fail();
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toEqual([]),
     );
     expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
@@ -1258,15 +1283,15 @@ it("an ordinary message after /side keeps what the user picked for the thread", 
     dispatchedCommands().flatMap((command) =>
       command.type === "message.dispatch" ? [command] : [],
     );
-  await vi.waitFor(() => expect(sent()).toHaveLength(1));
-  await vi.waitFor(() =>
+  await rs.waitFor(() => expect(sent()).toHaveLength(1));
+  await rs.waitFor(() =>
     expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toEqual([]),
   );
   // The side chat covers the narrow page's composer.
   useRightPanelStore.getState().close(draft.threadRef);
   draft.store.setPrompt(draft.threadRef, "carry on");
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  await rs.waitFor(() => expect(sent()).toHaveLength(2));
   expect(sent()[1]).toMatchObject({
     threadId: draft.threadRef.threadId,
     modelSelection: { model: "gpt-5.5" },
@@ -1313,10 +1338,14 @@ it("a desktop relaunch keeps the page, its pop-outs and text typed just before i
       useThreadPopoutStore.getState().popouts.map((popout) => popout.threadRef),
     ),
   };
+  const firstPopoutHidden = Promise.withResolvers<void>();
   {
     await using _app = await open();
     await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
     expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+    const firstPopout = threadPopoutWindow(threadRef);
+    expect(firstPopout).toBeDefined();
+    firstPopout!.addEventListener("pagehide", () => firstPopoutHidden.resolve(), { once: true });
     window.history.replaceState(null, "", "#/settings/plugins");
     useComposerDraftStore.getState().setPrompt(threadRef, "typed just before");
     window.dispatchEvent(new Event(DESKTOP_RELAUNCH_EVENT));
@@ -1327,12 +1356,14 @@ it("a desktop relaunch keeps the page, its pop-outs and text typed just before i
     expect(drafts).toMatchObject([{ content: { prompt: "typed just before" } }]);
   }
   expect(threadPopoutWindow(threadRef)).toBeUndefined();
+  // The real relaunch exits the old window before reopening a pop-out for the same thread.
+  await firstPopoutHidden.promise;
 
   window.history.replaceState(null, "", address.split("#")[0]);
   restoreRelaunchState();
   expect(window.location.hash).toBe("#/settings/plugins");
   await using _app = await open();
-  await vi.waitFor(() => expect(threadPopoutWindow(threadRef)).toBeDefined());
+  await rs.waitFor(() => expect(threadPopoutWindow(threadRef)).toBeDefined());
 
   // A later start is not a relaunch.
   window.history.replaceState(null, "", address.split("#")[0]);
@@ -1349,14 +1380,14 @@ it("losing the environment during a /side send brings the message back", async (
     holdCommand: (command) => command.type === "thread.fork",
     openSession: (session) => (gone ? Effect.never : Effect.succeed(session)),
   });
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("thread.fork"),
   );
   gone = true;
   dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Gone" }));
   // The socket takes the request with it.
   await abandonPendingCommand();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toMatchObject([
       { status: "returned", shown: {}, draft: { prompt: "/side what is this?" } },
     ]),
@@ -1383,7 +1414,7 @@ it.each([
     { acceptCommands: true, holdCommand: (command) => holding && command.type === held },
   );
   if (held !== null) {
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(dispatchedCommands().map((command) => command.type)).toContain(held),
     );
   }
@@ -1409,7 +1440,7 @@ it.each([
     dispatchedCommands().flatMap((command) =>
       command.type === "message.dispatch" ? [command] : [],
     );
-  await vi.waitFor(() => expect(sent()).toHaveLength(held === "message.dispatch" ? 2 : 1));
+  await rs.waitFor(() => expect(sent()).toHaveLength(held === "message.dispatch" ? 2 : 1));
   const { commandId, messageId } = saved!;
   // The server answers a repeated command from its receipt, so these ids keep it to one run.
   for (const message of sent()) expect(message).toMatchObject({ commandId, messageId });
@@ -1432,24 +1463,24 @@ it("a /side message that got no answer goes out again as the same message", asyn
     dispatchedCommands().flatMap((command) =>
       command.type === "message.dispatch" ? [command] : [],
     );
-  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  await rs.waitFor(() => expect(sent()).toHaveLength(1));
   await abandonPendingCommand();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?"),
   );
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  await rs.waitFor(() => expect(sent()).toHaveLength(2));
   const { threadId, commandId, messageId } = sent()[0]!;
   expect(sent()[1]).toMatchObject({ threadId, commandId, messageId });
 
   // Edited, it is another message, and leaves no empty side chat behind.
   await abandonPendingCommand();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?"),
   );
   draft.store.setPrompt(draft.threadRef, "/side what is that?");
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  await rs.waitFor(() => expect(sent()).toHaveLength(3));
   expect(sent()[2]!.threadId).toBe(threadId);
   expect(sent()[2]!.commandId).not.toBe(commandId);
   expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.delete");
@@ -1478,13 +1509,13 @@ it.each([
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
   });
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
   await draft.reload();
   const fork = dispatchedCommands().find((command) => command.type === "thread.fork");
-  await vi.waitFor(() => expect(asked).toContain(fork!.targetThreadId));
-  await vi.waitFor(() =>
+  await rs.waitFor(() => expect(asked).toContain(fork!.targetThreadId));
+  await rs.waitFor(() =>
     expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toEqual([]),
   );
   expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
@@ -1515,14 +1546,23 @@ it("a reload keeps a /side message beside what the user typed after it, still th
     dispatchedCommands().flatMap((command) =>
       command.type === "message.dispatch" ? [command] : [],
     );
-  await vi.waitFor(() => expect(sent()).toHaveLength(1));
-  await userEvent.click(page.getByTestId("composer-editor"));
+  await rs.waitFor(() => expect(sent()).toHaveLength(1));
+  await page.getByTestId("composer-editor").click();
   await insertText("Next draft");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
+  await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
+  await rs.waitFor(() => {
+    const versions = visibleDraftVersions(
+      readDraftVersions(localStorage),
+      scopedThreadKey(draft.threadRef),
+    );
+    expect(versions).toContainEqual(
+      expect.objectContaining({ content: expect.objectContaining({ prompt: "Next draft" }) }),
+    );
+  });
   await draft.reload();
   holding = false;
-  await expect.element(otherVersion.getByText("/side what is this?"), LATE).toBeVisible();
-  await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
+  await expect.element(otherVersion.getByText("/side what is this?")).toBeVisible(LATE);
+  await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
   await useOtherVersion();
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
   expect(useComposerDraftStore.getState().getComposerDraft(draft.threadRef)).toMatchObject({
@@ -1531,7 +1571,7 @@ it("a reload keeps a /side message beside what the user typed after it, still th
   });
   await expect.element(otherVersion.getByText("Next draft")).toBeVisible();
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  await rs.waitFor(() => expect(sent()).toHaveLength(2));
   const { threadId, commandId, messageId } = sent()[0]!;
   expect(sent()[1]).toMatchObject({ threadId, commandId, messageId });
   // The side chat covers the narrow page's composer.
@@ -1563,7 +1603,7 @@ it.each([{ page: "offline" }, { page: "without an answer" }])(
             : Effect.succeed(session),
       },
     );
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
     );
     await draft.reload(async () => {
@@ -1573,17 +1613,17 @@ it.each([{ page: "offline" }, { page: "without an answer" }])(
       dropConnection(new ConnectionTransientError({ reason: "transport", detail: "Offline" }));
     });
     expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
-    await vi.waitFor(
+    await rs.waitFor(
       () => expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?"),
       7_000,
     );
     await expect.element(page.getByText("/side what is this?")).toBeVisible();
     answer.resolve();
-    await vi.waitFor(
+    await rs.waitFor(
       () => expect(selectSavedSends(draft.threadRef)(useComposerDraftStore.getState())).toEqual([]),
       5_000,
     );
-    await expect.element(page.getByText("/side what is this?")).not.toBeInTheDocument();
+    await expect.element(page.getByText("/side what is this?")).not.toBeAttached();
   },
 );
 
@@ -1670,7 +1710,7 @@ it.each([
       undefined,
       text,
     );
-    await vi.waitFor(async () =>
+    await rs.waitFor(async () =>
       expect((await navigator.locks.query()).pending?.map(({ name }) => name)).toContain(
         beside.lock,
       ),
@@ -1680,7 +1720,7 @@ it.each([
     beside.senderCloses();
     await expect.element(page.getByText(text)).toBeVisible();
     await beside.senderSettles();
-    await expect.element(page.getByText(text)).not.toBeInTheDocument();
+    await expect.element(page.getByText(text)).not.toBeAttached();
     expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
   },
 );
@@ -1694,36 +1734,36 @@ it("two /side messages of one thread and another tab's text are all in reach, on
     { acceptCommands: true },
     "/side and how?",
   );
-  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("/side and how?");
+  await expect.element(page.getByTestId("composer-editor")).toContainText("/side and how?");
   beside.senderCloses();
-  await expect.element(otherVersion.getByText("/side why?"), LATE).toBeVisible();
+  await expect.element(otherVersion.getByText("/side why?")).toBeVisible(LATE);
   const tab = await openDraftTab(beside.threadRef);
   await tab.type("From another tab");
   await tab.save();
-  await expect.element(otherVersion.getByText("From another tab")).toBeVisible();
+  await expect.element(otherVersion.getByText("From another tab", { exact: true })).toBeVisible();
 
   const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
   const send = () => page.getByRole("button", { name: "Submit message", exact: true }).click();
   await send();
-  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  await rs.waitFor(() => expect(sent()).toHaveLength(1));
   useRightPanelStore.getState().close(beside.threadRef);
   // The composer stays empty, so that a second Enter sends nothing.
   expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
   await useOtherVersion();
-  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("From another tab");
+  await expect.element(page.getByTestId("composer-editor")).toContainText("From another tab");
   await expect.element(otherVersion.getByText("/side why?")).toBeVisible();
   await useOtherVersion();
   expect(savedSends(beside.threadRef)).toMatchObject([
     { deliveries: [beside.delivery], shown: {}, draft: { prompt: "/side why?" } },
   ]);
   await send();
-  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  await rs.waitFor(() => expect(sent()).toHaveLength(2));
   useRightPanelStore.getState().close(beside.threadRef);
   expect(sent()).toMatchObject([
     { messageId: beside.otherDelivery!.messageId },
     { messageId: beside.delivery.messageId },
   ]);
-  await expect.element(otherVersion.getByText("From another tab")).toBeVisible();
+  await expect.element(otherVersion.getByText("From another tab", { exact: true })).toBeVisible();
 });
 
 it("typing does not ask the server again about a message that waits", async () => {
@@ -1743,7 +1783,7 @@ it("typing does not ask the server again about a message that waits", async () =
   // The first edit makes the shown one a new message; the other still waits.
   setPrompt(beside.threadRef, "/side and how? T");
   const waits = () => selectSavedSends(beside.threadRef)(useComposerDraftStore.getState());
-  await vi.waitFor(() => expect(waits()).toMatchObject([{ deliveries: [beside.delivery] }]));
+  await rs.waitFor(() => expect(waits()).toMatchObject([{ deliveries: [beside.delivery] }]));
   await expect.element(page.getByText("/side and how? T")).toBeVisible();
   const before = asked;
   for (const typed of ["Ty", "Typ", "Typi"]) {
@@ -1764,7 +1804,7 @@ it("a second window never shows a /side message that settled before it could hea
   await using beside = await renderBesideSender("side-settled-unheard", { acceptCommands: true });
   await beside.senderSettles();
   beside.senderCloses();
-  await vi.waitFor(
+  await rs.waitFor(
     () => expect(selectSavedSends(beside.threadRef)(useComposerDraftStore.getState())).toEqual([]),
     5_000,
   );
@@ -1783,14 +1823,14 @@ it("a failed /side message stays away when another window settled it meanwhile",
   beside.senderCloses();
   await expect.element(page.getByText("/side why?")).toBeVisible();
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
   await beside.senderSettles();
   await rejectPendingCommand("Not now.");
   const { sendInFlight } = draftSendState(scopedThreadKey(beside.threadRef));
-  await vi.waitFor(() => expect(sendInFlight.current).toBe(false));
-  await vi.waitFor(() =>
+  await rs.waitFor(() => expect(sendInFlight.current).toBe(false));
+  await rs.waitFor(() =>
     expect(selectSavedSends(beside.threadRef)(useComposerDraftStore.getState())).toEqual([]),
   );
   expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
@@ -1808,7 +1848,7 @@ it("a /side message the server ran for another window is not sent as a new one",
   await expect.element(page.getByText("/side why?")).toBeVisible();
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
   const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
-  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  await rs.waitFor(() => expect(sent()).toHaveLength(1));
   expect(sent()).toMatchObject([
     { commandId: beside.delivery.commandId, messageId: beside.delivery.messageId },
   ]);
@@ -1816,11 +1856,11 @@ it("a /side message the server ran for another window is not sent as a new one",
   handled.name = "OrchestratorCommandIdConflictError";
   await rejectPendingCommand("Failed to dispatch orchestration V2 command", handled);
   const { sendInFlight } = draftSendState(scopedThreadKey(beside.threadRef));
-  await vi.waitFor(() => expect(sendInFlight.current).toBe(false));
+  await rs.waitFor(() => expect(sendInFlight.current).toBe(false));
   expect(readComposerDraftPrompt(beside.threadRef)).toBe("");
   expect(selectSavedSends(beside.threadRef)(useComposerDraftStore.getState())).toEqual([]);
   // The side chat made for the repeat stays empty.
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ type: "thread.delete", onlyIfUnused: true }),
     ),
@@ -1861,10 +1901,10 @@ it.each([
   using _uploads = acceptAttachmentUploads(upload.promise);
   using _runs = answerRuns(() => []);
   await using draft = await renderOrdinarySend(`reload-${image}-${uploads}`, { image });
-  if (uploads) await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  if (uploads) await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   const [{ deliveries }] = savedSends(draft.threadRef) as [SavedSend];
   await draft.reload(uploads ? undefined : () => upload.reject(new Error("The page is gone.")));
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(useComposerDraftStore.getState().getComposerDraft(draft.threadRef)).toMatchObject({
       prompt: "Ordinary message",
       runtimeMode: "approval-required",
@@ -1875,7 +1915,7 @@ it.each([
   expect(savedSends(draft.threadRef)).toMatchObject([{ kind: "thread", deliveries }]);
   if (!uploads) return;
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
   for (const { threadId, commandId, messageId } of sentMessages()) {
     expect({ threadId, commandId, messageId }).toEqual(deliveries[0]);
   }
@@ -1884,10 +1924,10 @@ it.each([
 it("a failed message comes back with an image that still has its preview", async () => {
   using _uploads = acceptAttachmentUploads();
   await using draft = await renderOrdinarySend("failed-image", { image: true });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   // Its row in the timeline goes, and takes the preview it had there with it.
   await rejectPendingCommand("Not now.");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Ordinary message"));
+  await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Ordinary message"));
   const [shot] = useComposerDraftStore.getState().getComposerDraft(draft.threadRef)!.images;
   await expect(fetch(shot!.previewUrl)).resolves.toMatchObject({ ok: true });
 });
@@ -1921,10 +1961,10 @@ it.each([
   await using draft = await renderOrdinarySend(`arrived-${how.replaceAll(" ", "-")}`, {
     image: false,
   });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await draft.reload();
   if (how === "arrives late") {
-    await vi.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
+    await rs.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
     const { thread } = draft;
     const item = {
       ...thread.items[0]!,
@@ -1934,7 +1974,7 @@ it.each([
     };
     await act(() => publishFakeThread({ ...thread, items: [...thread.items, item] }));
   }
-  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
+  await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
   expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
 });
 
@@ -1950,10 +1990,10 @@ it("a message that one of two answers finds settles at once", async () => {
         : Effect.never,
   );
   await using draft = await renderOrdinarySend("one-answer", { image: false });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await draft.reload();
   // Well before the message would come back without an answer.
-  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]), 3_000);
+  await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]), 3_000);
   expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
 });
 
@@ -1961,7 +2001,7 @@ it("a message that the thread on screen shows needs no answer", async () => {
   using _uploads = acceptAttachmentUploads();
   using _records = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () => Effect.never);
   await using draft = await renderOrdinarySend("live-thread", { image: false });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   const { thread } = draft;
   const item = {
     ...thread.items[0]!,
@@ -1971,7 +2011,7 @@ it("a message that the thread on screen shows needs no answer", async () => {
   };
   publishFakeThreads([{ ...thread, items: [...thread.items, item] }]);
   await draft.reload();
-  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]), 3_000);
+  await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]), 3_000);
   expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
 });
 
@@ -1979,11 +2019,11 @@ it("a message that the server ran for another window is done", async () => {
   using _uploads = acceptAttachmentUploads();
   using _runs = answerRuns(() => []);
   await using draft = await renderOrdinarySend("ordinary-conflict", { image: false });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   const handled = new Error("Already handled.");
   handled.name = "OrchestratorCommandIdConflictError";
   await rejectPendingCommand("Failed to dispatch orchestration V2 command", handled);
-  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
+  await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
   expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
 });
 
@@ -1999,10 +2039,10 @@ it("a /side message is not sent again while the server does not answer", async (
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
   });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await abandonPendingCommand();
   const backWithIds = () =>
-    vi.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
+    rs.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
   await backWithIds();
   const before = dispatchedCommands().length;
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
@@ -2012,7 +2052,7 @@ it("a /side message is not sent again while the server does not answer", async (
   expect(dispatchedCommands()).toHaveLength(before);
   answers = true;
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
   const [first, again] = sentMessages();
   const { threadId, commandId, messageId } = first!;
   expect(again).toMatchObject({ threadId, commandId, messageId });
@@ -2042,29 +2082,29 @@ it.each([{ late: "arrived" }, { late: "missing" }, { late: "no-thread" }] as con
       acceptCommands: true,
       holdCommand: (command) => command.type === "message.dispatch",
     });
-    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
     await abandonPendingCommand();
     const deliveries = () => savedSends(draft.threadRef).map((send) => send.deliveries);
     const isBack = () => {
       expect(readComposerDraftPrompt(draft.threadRef)).toBe("/side what is this?");
       expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]);
     };
-    await vi.waitFor(isBack);
+    await rs.waitFor(isBack);
     const before = { commands: dispatchedCommands().length, deliveries: deliveries() };
 
     const send = () => page.getByRole("button", { name: "Submit message", exact: true }).click();
     const { sendInFlight } = draftSendState(scopedThreadKey(draft.threadRef));
     await send();
-    await vi.waitFor(() => expect(sendInFlight.current).toBe(true));
-    await vi.waitFor(() => expect(sendInFlight.current).toBe(false), 9_000);
-    await vi.waitFor(isBack);
+    await rs.waitFor(() => expect(sendInFlight.current).toBe(true));
+    await rs.waitFor(() => expect(sendInFlight.current).toBe(false), 9_000);
+    await rs.waitFor(isBack);
     const unchanged = () =>
       expect({ commands: dispatchedCommands().length, deliveries: deliveries() }).toEqual(before);
     unchanged();
 
     answered.resolve();
     if (late === "arrived") {
-      await vi.waitFor(() => expect(deliveries()).toEqual([]));
+      await rs.waitFor(() => expect(deliveries()).toEqual([]));
       expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
       expect(dispatchedCommands()).toHaveLength(before.commands);
       return;
@@ -2074,7 +2114,7 @@ it.each([{ late: "arrived" }, { late: "missing" }, { late: "no-thread" }] as con
     isBack();
     unchanged();
     await send();
-    await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+    await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
     const [first, again] = sentMessages();
     expect(again).toMatchObject({ commandId: first!.commandId, messageId: first!.messageId });
     if (late === "missing") expect(again!.threadId).toBe(first!.threadId);
@@ -2102,7 +2142,7 @@ it("a reused side chat is saved before the server hears of it", async () => {
     },
     unconfirmed,
   );
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   expect(savedAtFork).toMatchObject([{ threadId: unconfirmed.id, forkCommandId: `${name}-fork` }]);
   expect(savedSends(draft.threadRef)).toEqual([]);
 });
@@ -2115,15 +2155,15 @@ it("a message used from the card goes out as a new one once it is edited", async
     acceptCommands: true,
     holdCommand: (command) => holding && command.type === "message.dispatch",
   });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   draft.store.setPrompt(draft.threadRef, "/side and how?");
   await draft.reload();
   holding = false;
-  await expect.element(otherVersion.getByText("/side what is this?"), LATE).toBeVisible();
+  await expect.element(otherVersion.getByText("/side what is this?")).toBeVisible(LATE);
   await useOtherVersion();
   draft.store.setPrompt(draft.threadRef, "/side what is that?");
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
   const [first, second] = sentMessages();
   expect(second!.commandId).not.toBe(first!.commandId);
   expect(second!.messageId).not.toBe(first!.messageId);
@@ -2136,27 +2176,27 @@ it.each([{ used: false }, { used: true }])(
     let arrived: ReadonlyArray<string> = [];
     using _runs = answerRuns(() => arrived);
     await using draft = await renderOrdinarySend(`card-arrives-${used}`, { image: false });
-    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
-    await userEvent.click(page.getByTestId("composer-editor"));
+    await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    await page.getByTestId("composer-editor").click();
     await insertText("Next draft");
-    await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
+    await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
     await draft.reload();
-    await expect.element(otherVersion.getByText("Ordinary message"), LATE).toBeVisible();
+    await expect.element(otherVersion.getByText("Ordinary message")).toBeVisible(LATE);
     if (used) await useOtherVersion();
     const tab = await openDraftTab(draft.threadRef);
     const { messageId } = sentMessages()[0]!;
     arrived = [messageId];
     const item = { ...draft.thread.items[0]!, id: TurnItemId.make("late"), ordinal: 99, messageId };
     await act(() => publishFakeThread({ ...draft.thread, items: [...draft.thread.items, item] }));
-    await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
+    await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
     if (used) {
       expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
       await expect.element(otherVersion.getByText("Next draft")).toBeVisible();
     } else {
-      await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
-      await expect.element(otherVersion).not.toBeInTheDocument();
+      await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft"));
+      await expect.element(otherVersion).not.toBeAttached();
     }
-    await vi.waitFor(async () => expect(await tab.text()).toBe("Next draft"));
+    await rs.waitFor(async () => expect(await tab.text()).toBe("Next draft"));
     expect(await tab.offered()).toBeNull();
     expect(storedSends()).toEqual([]);
   },
@@ -2170,14 +2210,14 @@ it("a failed message is offered beside a new draft only once the server was aske
     Effect.promise(() => answer.promise).pipe(Effect.as({ runs: [], messages: [], turnItems: [] })),
   );
   await using draft = await renderOrdinarySend("failed-beside-draft", { image: false });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   draft.store.setPrompt(draft.threadRef, "Next draft");
   await rejectPendingCommand("Not now.");
   await expect.element(page.getByText("Message not sent")).toBeVisible();
   await expect.element(page.getByText(OFFERED_IF_MISSING)).toBeVisible();
   // It may have arrived. Offered now, the user would send it a second time.
   expect(savedSends(draft.threadRef)).toMatchObject([{ status: "unconfirmed" }]);
-  await expect.element(otherVersion).not.toBeInTheDocument();
+  await expect.element(otherVersion).not.toBeAttached();
   answer.resolve();
   await expect.element(otherVersion.getByText("Ordinary message")).toBeVisible();
   expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft");
@@ -2190,13 +2230,13 @@ it("the notice of a failure does not promise the card for a message that arrived
   const arrived: string[] = [];
   using _runs = answerRuns(() => arrived);
   await using draft = await renderOrdinarySend("failed-but-arrived", { image: false });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   draft.store.setPrompt(draft.threadRef, "Next draft");
   arrived.push(sentMessages()[0]!.messageId);
   await rejectPendingCommand("Not now.");
   await expect.element(page.getByText(OFFERED_IF_MISSING)).toBeVisible();
-  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
-  await expect.element(otherVersion).not.toBeInTheDocument();
+  await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
+  await expect.element(otherVersion).not.toBeAttached();
 });
 
 it("a message that another tab sends again leaves the composer until the server was asked", async () => {
@@ -2208,12 +2248,12 @@ it("a message that another tab sends again leaves the composer until the server 
     return Effect.promise(() => answer).pipe(Effect.as({ runs: [], messages: [], turnItems: [] }));
   });
   await using draft = await renderOrdinarySend("sent-again-elsewhere", { image: false });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await rejectPendingCommand("Not now.");
   const prompt = () => readComposerDraftPrompt(draft.threadRef);
-  await vi.waitFor(() => expect(prompt()).toBe("Ordinary message"));
+  await rs.waitFor(() => expect(prompt()).toBe("Ordinary message"));
   // That this page asked once already must not stop it from asking again.
-  await vi.waitFor(() => expect(questions).toBe(2));
+  await rs.waitFor(() => expect(questions).toBe(2));
   const asked = Promise.withResolvers<void>();
   answer = asked.promise;
   const tab = await openDraftTab(draft.threadRef);
@@ -2225,10 +2265,10 @@ it("a message that another tab sends again leaves the composer until the server 
       activeProvider: null } } });`,
     deliveries,
   );
-  await vi.waitFor(() => expect(prompt()).toBe(""), 3_000);
+  await rs.waitFor(() => expect(prompt()).toBe(""), 3_000);
   expect(savedSends(draft.threadRef)).toMatchObject([{ status: "unconfirmed", deliveries }]);
   asked.resolve();
-  await vi.waitFor(() => expect(prompt()).toBe("Ordinary message"), 3_000);
+  await rs.waitFor(() => expect(prompt()).toBe("Ordinary message"), 3_000);
 });
 
 it.each([
@@ -2244,22 +2284,22 @@ it.each([
       { acceptCommands: true, holdCommand: (command) => command.type === "message.dispatch" },
       undefined,
       () => {
-        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        rs.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
           throw new DOMException("full", "QuotaExceededError");
         });
       },
       { prompt: "Ordinary message", image: false },
     );
     try {
-      await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+      await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
       draft.store.setPrompt(draft.threadRef, "Next draft");
       await (how === "without an answer or room"
         ? abandonPendingCommand()
         : rejectPendingCommand("Not now."));
       await expect.element(page.getByText(notice)).toBeVisible();
-      await expect.element(page.getByText(/it will be offered/)).not.toBeInTheDocument();
+      await expect.element(page.getByText(/it will be offered/)).not.toBeAttached();
     } finally {
-      vi.restoreAllMocks();
+      rs.restoreAllMocks();
     }
   },
 );
@@ -2274,10 +2314,10 @@ it("a message on the card is shown with a permission that was narrowed meanwhile
     undefined,
     { prompt: "Ordinary message", image: false },
   );
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   draft.store.setPrompt(draft.threadRef, "Next draft");
   await rejectPendingCommand("Not now.");
-  await expect.element(otherVersion.getByText("Ordinary message"), LATE).toBeVisible();
+  await expect.element(otherVersion.getByText("Ordinary message")).toBeVisible(LATE);
   publishFakeThreads([{ ...draft.thread, shell: { runtimeMode: "approval-required" } }]);
   await useOtherVersion();
   await expect.element(page.getByRole("button", { name: "Permissions: Supervised" })).toBeVisible();
@@ -2291,7 +2331,7 @@ it("a message is one run through a database error, a rejection and a retry", asy
   using _uploads = acceptAttachmentUploads();
   using _runs = answerRuns(() => []);
   await using draft = await renderOrdinarySend("ordinary-retries", { image: false });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   const { commandId, messageId } = sentMessages()[0]!;
   const fail = (name: string) => {
     const answer = new Error("Not now.");
@@ -2302,11 +2342,11 @@ it("a message is one run through a database error, a rejection and a retry", asy
     return rejectPendingCommand("Failed to dispatch orchestration V2 command", cause);
   };
   await fail("OrchestratorDispatchError");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Ordinary message"));
+  await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("Ordinary message"));
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
   await fail("OrchestratorCommandPreviouslyRejectedError");
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(3));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(3));
   expect(sentMessages()).toMatchObject([
     { commandId, messageId },
     { commandId, messageId },
@@ -2346,7 +2386,7 @@ it.each([{ typed: false }, { typed: true }])(
         ],
       },
     );
-    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
     const { commandId, messageId } = sentMessages()[0]!;
     expect(savedSends(draft.threadRef)).toMatchObject([
       { deliveries: [{ commandId, messageId }], draft: { prompt: "Keep it smaller" } },
@@ -2355,11 +2395,11 @@ it.each([{ typed: false }, { typed: true }])(
     await abandonPendingCommand();
     // Its text once went without a word when another draft had the composer.
     if (typed) {
-      await expect.element(otherVersion.getByText("Keep it smaller"), LATE).toBeVisible();
+      await expect.element(otherVersion.getByText("Keep it smaller")).toBeVisible(LATE);
       expect(readComposerDraftPrompt(draft.threadRef)).toBe("Next draft");
       await useOtherVersion();
     }
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(readComposerDraftPrompt(draft.threadRef)).toBe("Keep it smaller"),
     );
     expect(savedSends(draft.threadRef)).toMatchObject([
@@ -2459,12 +2499,12 @@ it.each(
         }),
       },
     );
-    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
     expect(sentMessages()[0]).toMatchObject({ modelSelection: sent });
     if (after === "a failure") await rejectPendingCommand("Not now.");
     else await draft.reload();
     holding = false;
-    await vi.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
+    await rs.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
     expect(readComposerDraftPrompt(draft.threadRef)).toBe(prompt);
     if (off)
       await act(() =>
@@ -2491,7 +2531,7 @@ it.each(
     await page
       .getByRole("button", { name: kind === "plan" ? "Refine" : "Submit message", exact: true })
       .click();
-    await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+    await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
     const [first, second] = sentMessages();
     expect(second).toMatchObject({ messageId: first!.messageId, modelSelection: picked });
     // The thread, and a side chat of it, has full access and chat mode of its own.
@@ -2546,10 +2586,10 @@ async function renderNewThreadSend(name: string, options: { readonly elsewhere?:
   // AppRoot brings its own router.
   let app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
-  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent(text);
+  await expect.element(page.getByTestId("composer-editor")).toContainText(text);
   const submit = () => page.getByRole("button", { name: "Submit message", exact: true }).click();
   await submit();
-  await vi.waitFor(() => expect(launches).toHaveLength(1), 5_000);
+  await rs.waitFor(() => expect(launches).toHaveLength(1), 5_000);
   const fail = async (cause: string, details: { readonly threadIdTaken?: true } = {}) => {
     const waiting = answer;
     answer = Promise.withResolvers<Error>();
@@ -2591,7 +2631,7 @@ async function renderNewThreadSend(name: string, options: { readonly elsewhere?:
       const stored = { ...localStorage };
       await fail("The page is gone.");
       const { sendInFlight } = draftSendState(scopedThreadKey(threadRef));
-      await vi.waitFor(() => expect(sendInFlight.current).toBe(false));
+      await rs.waitFor(() => expect(sendInFlight.current).toBe(false));
       await app[Symbol.asyncDispose]();
       localStorage.clear();
       for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, value);
@@ -2642,7 +2682,7 @@ it("a new thread's message comes back to its draft after a reload, and starts on
   using _threads = answerThread(() => null);
   await using send = await renderNewThreadSend("reload");
   await send.reload();
-  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent(send.text);
+  await expect.element(page.getByTestId("composer-editor")).toContainText(send.text);
   expect(send.store.getDraftSession(send.draftId)).toMatchObject({
     threadId: send.threadId,
     promotedTo: null,
@@ -2652,7 +2692,7 @@ it("a new thread's message comes back to its draft after a reload, and starts on
     runtimeMode: "approval-required",
   });
   await send.submit();
-  await vi.waitFor(() => expect(send.launches).toHaveLength(2));
+  await rs.waitFor(() => expect(send.launches).toHaveLength(2));
   expect(ids(send.launches[1]!)).toEqual(ids(send.launches[0]!));
   expect(send.launches[0]!.threadId).toBe(send.threadId);
 });
@@ -2667,8 +2707,8 @@ it.each([{ typed: "" }, { typed: "Next step" }])(
     if (typed) send.store.setPrompt(send.draftId, typed);
     await send.reload();
     // The list of threads is not here yet, but the server says that it has the message.
-    await vi.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
-    await vi.waitFor(() => expect(send.saved()).toEqual([]));
+    await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+    await rs.waitFor(() => expect(send.saved()).toEqual([]));
     expect(readComposerDraftPrompt(send.threadRef)).toBe(typed);
     expect(useComposerDraftStore.getState().getDraftSession(send.draftId)).toBeNull();
     expect(send.launches).toHaveLength(1);
@@ -2679,7 +2719,7 @@ it("a new thread's message comes back to a draft that is not open", async () => 
   using _threads = answerThread(() => null);
   await using send = await renderNewThreadSend("elsewhere", { elsewhere: true });
   await send.reload();
-  await vi.waitFor(() => expect(readComposerDraftPrompt(send.draftId)).toBe(send.text), 5_000);
+  await rs.waitFor(() => expect(readComposerDraftPrompt(send.draftId)).toBe(send.text), 5_000);
   // The sidebar lists it.
   await expect.element(page.getByText(send.text).first()).toBeVisible();
 });
@@ -2688,11 +2728,11 @@ it("a new thread starts once through a database error, a rejection and a retry",
   using _threads = answerThread(() => null);
   await using send = await renderNewThreadSend("errors");
   await send.fail("OrchestratorDispatchError");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(send.draftId)).toBe(send.text));
+  await rs.waitFor(() => expect(readComposerDraftPrompt(send.draftId)).toBe(send.text));
   await send.submit();
-  await vi.waitFor(() => expect(send.launches).toHaveLength(2));
+  await rs.waitFor(() => expect(send.launches).toHaveLength(2));
   await send.fail("OrchestratorCommandPreviouslyRejectedError");
-  await vi.waitFor(() => expect(send.launches).toHaveLength(3));
+  await rs.waitFor(() => expect(send.launches).toHaveLength(3));
   const first = ids(send.launches[0]!);
   expect(send.launches.map(ids)).toEqual([
     first,
@@ -2707,7 +2747,7 @@ it("a launch that fails after the server has the message opens the thread", asyn
   await using send = await renderNewThreadSend("error-after-save");
   messageIds.push(send.launches[0]!.initialMessage!.messageId!);
   await send.fail("OrchestratorProjectionError");
-  await vi.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+  await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
   expect(readComposerDraftPrompt(send.threadRef)).toBe("");
   expect(send.launches).toHaveLength(1);
 });
@@ -2725,10 +2765,10 @@ it.each([{ reads: "hang" }, { reads: "fail" }])(
     await using send = await renderNewThreadSend(`taken-reads-${reads}`);
     await send.fail("OrchestratorThreadAlreadyExistsError", { threadIdTaken: true });
     const { sendInFlight } = draftSendState(scopedThreadKey(send.threadRef));
-    await vi.waitFor(() => expect(sendInFlight.current).toBe(false), 9_000);
+    await rs.waitFor(() => expect(sendInFlight.current).toBe(false), 9_000);
     expect(readComposerDraftPrompt(send.draftId)).toBe(send.text);
     await send.submit();
-    await vi.waitFor(() => expect(send.launches).toHaveLength(2));
+    await rs.waitFor(() => expect(send.launches).toHaveLength(2));
     expect(ids(send.launches[1]!)).toEqual(ids(send.launches[0]!));
   },
 );
@@ -2744,7 +2784,7 @@ it("a taken thread id that already holds this message opens the thread and settl
   });
   using _stop = { [Symbol.dispose]: stop };
   await send.fail("OrchestratorThreadAlreadyExistsError", { threadIdTaken: true });
-  await vi.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+  await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
   expect(send.saved()).toEqual([]);
   expect(readComposerDraftPrompt(send.threadRef)).toBe("");
   expect(cameBack).toBe(false);
@@ -2758,15 +2798,15 @@ it.each([{ exists: false }, { exists: true }])(
     await send.fail("OrchestratorThreadAlreadyExistsError", { threadIdTaken: true });
     if (exists) {
       // The text goes to that thread's composer, for the user to compare.
-      await vi.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
+      await rs.waitFor(() => expect(send.path()).toBe(`/${ENVIRONMENT_ID}/${send.threadId}`));
       expect(readComposerDraftPrompt(send.threadRef)).toBe(send.text);
       // Sent there, it is the same message still.
       expect(send.saved()).toMatchObject([{ deliveries: [ids(send.launches[0]!)] }]);
       return;
     }
-    await vi.waitFor(() => expect(readComposerDraftPrompt(send.draftId)).toBe(send.text));
+    await rs.waitFor(() => expect(readComposerDraftPrompt(send.draftId)).toBe(send.text));
     await send.submit();
-    await vi.waitFor(() => expect(send.launches).toHaveLength(2));
+    await rs.waitFor(() => expect(send.launches).toHaveLength(2));
     const [first, second] = send.launches.map(ids);
     expect(second!.threadId).not.toBe(first!.threadId);
     expect(second).toMatchObject({
@@ -2785,11 +2825,11 @@ it("signing out during a send forgets the message with the machine's drafts", as
   expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain(send.text);
   await send.fail("The machine is gone.");
   const { sendInFlight } = draftSendState(scopedThreadKey(send.threadRef));
-  await vi.waitFor(() => expect(sendInFlight.current).toBe(false));
+  await rs.waitFor(() => expect(sendInFlight.current).toBe(false));
   expect(send.saved()).toEqual([]);
   // The notice has the only copy left.
   await expect.element(page.getByRole("button", { name: "Copy message" })).toBeVisible();
-  await expect.element(page.getByText(/new draft was kept/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/new draft was kept/)).not.toBeAttached();
   window.dispatchEvent(new Event("beforeunload"));
   expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain(send.text);
 });
@@ -2816,7 +2856,7 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
 
   expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
   const popout = threadPopoutWindow(threadRef)!.document;
-  const send = await vi.waitFor(() => {
+  const send = await rs.waitFor(() => {
     const button = popout.querySelector<HTMLButtonElement>('button[type="submit"]');
     expect(button?.disabled).toBe(false);
     return button!;
@@ -2824,7 +2864,7 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   send.click();
 
   // The text once went to the thread as an ordinary message.
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(`${document.body.textContent}${popout.body.textContent}`).toContain(
       "Side chat not started",
     ),
@@ -2854,7 +2894,7 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
   expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
   const popoutWindow = threadPopoutWindow(threadRef)!;
   const popout = popoutWindow.document;
-  const trigger = await vi.waitFor(() => {
+  const trigger = await rs.waitFor(() => {
     const button = popout.querySelector<HTMLButtonElement>('button[aria-label="GPT-5.4"]');
     expect(button).not.toBeNull();
     return button!;
@@ -2868,7 +2908,7 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
     trigger.focus();
     trigger.click();
   });
-  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+  await rs.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
   const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
   await act(async () => {
     popout.activeElement?.dispatchEvent(
@@ -2876,8 +2916,8 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
     );
   });
 
-  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
-  await vi.waitFor(() =>
+  await rs.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+  await rs.waitFor(() =>
     expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
   );
 });
@@ -2903,7 +2943,7 @@ it("copies the Markdown selected in a thread pop-out", async () => {
 
   expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
   const popout = threadPopoutWindow(threadRef)!.document;
-  const paragraph = await vi.waitFor(() => {
+  const paragraph = await rs.waitFor(() => {
     const match = [...popout.querySelectorAll("p")].find((p) => p.textContent === answer);
     expect(match).toBeDefined();
     return match!;
@@ -2933,7 +2973,7 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
     ),
   );
   const realMatchMedia = window.matchMedia.bind(window);
-  using _touchOnly = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+  using _touchOnly = rs.spyOn(window, "matchMedia").mockImplementation((query) => {
     if (query === "(any-pointer: fine)" || query === "(pointer: coarse)") {
       return {
         matches: query === "(pointer: coarse)",
@@ -2965,20 +3005,22 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
   // Collapsed phone composer surfaces the suggestion before expanding.
   await expect
     .element(page.getByRole("button", { name: "Expand composer" }))
-    .toHaveTextContent("Check the touch composer tests");
+    .toContainText("Check the touch composer tests");
   await page.getByRole("button", { name: "Expand composer" }).click();
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
   const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toHaveTextContent("Check the touch composer tests");
-  await userEvent.click(editor);
-  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
-  await vi.waitFor(() => expect(editor.element().textContent).toBe(""));
+  await expect.element(editor).toContainText("Check the touch composer tests");
+  await asLocator(editor).click();
+  await pressKeys("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await rs.waitFor(() =>
+    expect(within(document.body).getByTestId("composer-editor").textContent).toBe(""),
+  );
 
   // At iPad width with no fine pointer, the expanded composer shows and accepts the suggestion.
   await page.viewport(820, 1180);
   await expect.element(page.getByText(/Check the touch composer tests/)).toBeVisible();
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
-  await expect.element(editor).toHaveTextContent("Check the touch composer tests");
+  await expect.element(editor).toContainText("Check the touch composer tests");
 });
 
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
@@ -2998,11 +3040,15 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   });
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
-  await userEvent.click(editor);
+  await asLocator(editor).click();
   await insertText("extract this OLD please");
-  await userEvent.keyboard(
-    "{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{Shift>}{ArrowLeft}{ArrowLeft}{ArrowLeft}{/Shift}",
-  );
+  const selectText = (start: number, end: number) => {
+    const textbox = within(document.body).getByRole("textbox", { name: `Message ${thread.title}` });
+    const text = textbox.querySelector("p")!.firstChild!;
+    document.getSelection()!.setBaseAndExtent(text, start, text, end);
+    document.dispatchEvent(new Event("selectionchange"));
+  };
+  selectText("extract this ".length, "extract this OLD".length);
 
   const archive = new File(["x"], "Fight Night Round 3 (USA).7z", {
     type: "application/x-7z-compressed",
@@ -3024,7 +3070,9 @@ it("pastes oversized local files as path chips in full access and keeps the limi
           format === "text/plain" ? files.map((file) => file.name).join("\n") : "",
       },
     });
-    editor.element().dispatchEvent(event);
+    within(document.body)
+      .getByRole("textbox", { name: accessibleName(`Message ${thread.title}`, true) })
+      .dispatchEvent(event);
   };
 
   {
@@ -3042,8 +3090,8 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   await expect
     .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
     .toBeVisible();
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() =>
+  await pressKeys("{Enter}");
+  await rs.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({
         type: "message.dispatch",
@@ -3054,9 +3102,9 @@ it("pastes oversized local files as path chips in full access and keeps the limi
 
   // Mixed ordinary-file + oversized local paste mid-prompt keeps both chips together at the caret.
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  await userEvent.click(editor);
+  await asLocator(editor).click();
   await insertText("check this please");
-  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+  selectText("check this ".length, "check this ".length);
   const note = new File(["hello"], "note.txt", { type: "text/plain" });
   {
     using _bridge = stubGlobal("desktopBridge", {
@@ -3069,7 +3117,7 @@ it("pastes oversized local files as path chips in full access and keeps the limi
       dispatchFilePaste([note, archive]);
     });
   }
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(readComposerDraftPrompt(threadRef)).toMatch(
       /^check this \[note\.txt\]\(t3-context:\/\/v1\/file\/[^)]+\) \[Fight Night Round 3 \(USA\)\.7z\]\(\/tmp\/Fight%20Night%20Round%203%20%28USA%29\.7z\) please$/,
     ),
@@ -3080,7 +3128,7 @@ it("pastes oversized local files as path chips in full access and keeps the limi
 
   // On a WSL local backend, Windows paths convert before insertion.
   {
-    const toLocalBackendPath = vi.fn(async (_backendId: string, windowsPath: string) =>
+    const toLocalBackendPath = rs.fn(async (_backendId: string, windowsPath: string) =>
       windowsPath.replace(/^C:\\Users\\test\\/, "/mnt/c/Users/test/").replaceAll("\\", "/"),
     );
     using _bridge = stubGlobal("desktopBridge", {
@@ -3125,7 +3173,7 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   await expect.element(page.getByText(/exceeds the .* attachment limit\./)).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
-    .not.toBeInTheDocument();
+    .not.toBeAttached();
 });
 
 it("opening the right panel keeps the chat on screen", async () => {
@@ -3149,7 +3197,7 @@ it("opening the right panel keeps the chat on screen", async () => {
   act(() => useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, thread.id), "diff"));
 
   // The chat once rendered forever here, and the app's error screen replaced both.
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
   );
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
@@ -3236,7 +3284,7 @@ it("reports what the user views to its own thread only", async () => {
     // Observes the app's document from outside its router.
     { router: false },
   );
-  await userEvent.click(page.getByTestId("composer-editor"));
+  await page.getByTestId("composer-editor").click();
 
   const panel = useRightPanelStore.getState();
   const surface = "[data-right-panel-surface-content]";
@@ -3260,15 +3308,19 @@ it("reports what the user views to its own thread only", async () => {
   ];
   for (const { open, target, activity } of views) {
     if (open) await act(open);
-    const element = await vi.waitFor(() => {
+    const element = await rs.waitFor(() => {
       const found = document.querySelector(target);
       expect(found).toBeVisible();
       return found!;
     });
-    await userEvent.click(element);
+    await asLocator(element).click();
     await act(() => {});
-    expect(observers.getByLabelText("viewed activity")).toHaveTextContent(JSON.stringify(activity));
-    expect(observers.getByLabelText("elsewhere activity")).toHaveTextContent("null");
+    expect(within(observers.container).getByLabelText("viewed activity")).toHaveTextContent(
+      JSON.stringify(activity),
+    );
+    expect(within(observers.container).getByLabelText("elsewhere activity")).toHaveTextContent(
+      "null",
+    );
   }
 });
 
@@ -3326,8 +3378,8 @@ it("a delegated thread names its source by the environment's current name in bot
 
   await expect.element(page.getByText("Subagent of")).toBeVisible();
   await expect
-    .element(page.getByText(/^From /), { timeout: 5_000 })
-    .toHaveTextContent("From Render scenarios");
+    .element(page.getByText(/^From /))
+    .toContainText("From Render scenarios", { timeout: 5_000 });
 });
 
 it("a sent message keeps its prompt in the saved draft until its file finishes uploading", async () => {
@@ -3350,10 +3402,10 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
   );
   // The upload never finishes, as on a slow link when the page reloads.
-  using _send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => {});
+  using _send = rs.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => {});
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  await userEvent.click(editor);
+  await asLocator(editor).click();
   const input = document.querySelector<HTMLInputElement>(
     'form[data-chat-composer-form] input[type="file"]',
   );
@@ -3363,9 +3415,9 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   input!.dispatchEvent(new Event("change", { bubbles: true }));
   await expect.element(page.getByText("build.log").first()).toBeVisible();
 
-  await userEvent.click(editor);
+  await asLocator(editor).click();
   await insertText("Summarise the slowest steps");
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   await expect.element(page.getByText("Sending…").first()).toBeVisible();
 
   expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
@@ -3405,7 +3457,7 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   });
   const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
   const betaRow = page.elementLocator(
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       const row = document.querySelector<HTMLElement>(
         `[role="button"][data-sidebar-row="${betaKey}"]`,
       );
@@ -3415,13 +3467,13 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   );
   await expect.element(betaRow).toBeVisible();
 
-  await userEvent.click(betaRow);
-  await vi.waitFor(() => expect(router.state.location.pathname).toContain(beta.id));
+  await asLocator(betaRow).click();
+  await rs.waitFor(() => expect(router.state.location.pathname).toContain(beta.id));
   const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toBeFocused();
 
-  await userEvent.click(betaRow);
-  await expect.element(editor).toHaveFocus();
+  await asLocator(betaRow).click();
+  await expect.element(editor).toBeFocused();
 });
 
 it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {
@@ -3443,7 +3495,7 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   });
   const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
   const betaRow = page.elementLocator(
-    await vi.waitFor(() => {
+    await rs.waitFor(() => {
       const row = document.querySelector<HTMLElement>(
         `[role="button"][data-sidebar-row="${betaKey}"]`,
       );
@@ -3452,18 +3504,18 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
     }),
   );
   const editor = page.getByTestId("composer-editor");
-  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toBeFocused();
 
-  await userEvent.click(betaRow);
-  await expect.element(editor).toHaveFocus();
+  await asLocator(betaRow).click();
+  await expect.element(editor).toBeFocused();
   const focusedKeys: string[] = [];
   const recordKey = (event: Event) => {
     if (event instanceof KeyboardEvent) focusedKeys.push(event.key);
   };
-  editor.element().addEventListener("keydown", recordKey);
-  await userEvent.keyboard("{F2}");
-  editor.element().removeEventListener("keydown", recordKey);
-  await vi.waitFor(() =>
+  within(document.body).getByTestId("composer-editor").addEventListener("keydown", recordKey);
+  await pressKeys("{F2}");
+  within(document.body).getByTestId("composer-editor").removeEventListener("keydown", recordKey);
+  await rs.waitFor(() =>
     expect(document.querySelector(`[data-sidebar-row="${betaKey}"] input`)).toHaveFocus(),
   );
   // The focused surface (a terminal, when one has focus) must not also receive the F2.
@@ -3485,7 +3537,7 @@ it("Send in a tab whose draft was sent elsewhere sends nothing and says so", asy
   await using _app = await render(<AppRoot router={router} />, { router: false });
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  await userEvent.click(editor);
+  await asLocator(editor).click();
   await insertText("Fix the build");
   window.dispatchEvent(new Event("beforeunload"));
   const other = await openDraftTab(threadRef);
@@ -3495,27 +3547,31 @@ it("Send in a tab whose draft was sent elsewhere sends nothing and says so", asy
   menu.role = "menu";
   using _menu = { [Symbol.dispose]: () => menu.remove() };
   await other.send();
-  await vi.waitFor(() => expect(Object.values(localStorage).join()).not.toContain("Fix the build"));
-  await expect.element(editor).toHaveTextContent("Fix the build");
+  await rs.waitFor(() => expect(Object.values(localStorage).join()).not.toContain("Fix the build"));
+  await expect.element(editor).toContainText("Fix the build");
 
   const sent = () => dispatchedCommands().filter(({ type }) => type === "message.dispatch");
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   const notice = page.getByText("Nothing was sent.", { exact: false });
   await expect.element(notice).toBeVisible();
-  expect(notice.element().closest('[role="status"]')).not.toBeNull();
+  expect(
+    within(document.body)
+      .getByText("Nothing was sent.", { exact: false })
+      .closest('[role="status"]'),
+  ).not.toBeNull();
   menu.remove();
-  await expect.element(editor).toHaveTextContent("");
-  await expect.element(editor).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toContainText("");
+  await expect.element(editor).toBeFocused();
+  await pressKeys("{Enter}");
   expect(sent()).toEqual([]);
 
   // The next message is sent once, and a second Enter sends nothing.
   await insertText("Run the tests");
-  await expect.element(notice).not.toBeInTheDocument();
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(sent()).toHaveLength(1));
-  await userEvent.keyboard("{Enter}");
-  await expect.element(editor).toHaveTextContent("");
+  await expect.element(notice).not.toBeAttached();
+  await pressKeys("{Enter}");
+  await rs.waitFor(() => expect(sent()).toHaveLength(1));
+  await pressKeys("{Enter}");
+  await expect.element(editor).toContainText("");
   expect(sent()).toHaveLength(1);
 });
 
@@ -3538,28 +3594,32 @@ it("a draft that two tabs changed shows both texts, to use or to discard", async
   const second = await openDraftTab(threadRef);
 
   // An unused composer takes over what another tab wrote, but not while a character is composed.
-  await userEvent.click(editor);
-  editor.element().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  await asLocator(editor).click();
+  within(document.body)
+    .getByTestId("composer-editor")
+    .dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
   await first.type("From the first tab");
   // The other unused tab has it, so this one heard of it too.
-  await vi.waitFor(async () => expect(await second.text()).toBe("From the first tab"));
-  await expect.element(editor).toHaveTextContent("");
-  editor.element().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-  await expect.element(editor).toHaveTextContent("From the first tab");
+  await rs.waitFor(async () => expect(await second.text()).toBe("From the first tab"));
+  await expect.element(editor).toContainText("");
+  within(document.body)
+    .getByTestId("composer-editor")
+    .dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  await expect.element(editor).toContainText("From the first tab");
 
   // All three change it before any of them saves.
   await insertText(", and here");
   await Promise.all([second.type("From the second tab"), first.type("From the first tab, more")]);
   await second.save();
   await first.save();
-  await expect.element(editor).toHaveTextContent("From the first tab, and here");
+  await expect.element(editor).toContainText("From the first tab, and here");
   window.dispatchEvent(new Event("beforeunload"));
   const card = page.getByRole("region", { name: "Another version of this draft" });
   await expect.element(card.getByText("From the first tab, more")).toBeVisible();
-  await expect.element(editor).toHaveTextContent("From the first tab, and here");
+  await expect.element(editor).toContainText("From the first tab, and here");
 
   await card.getByRole("button", { name: "Use this version" }).click();
-  await expect.element(editor).toHaveTextContent("From the first tab, more");
+  await expect.element(editor).toContainText("From the first tab, more");
   // What was here is kept, and the newest of the others is offered.
   await expect.element(card.getByText("From the first tab, and here")).toBeVisible();
   for (const text of ["From the first tab, and here", "From the second tab"]) {
@@ -3567,17 +3627,21 @@ it("a draft that two tabs changed shows both texts, to use or to discard", async
     await card.getByRole("button", { name: "Discard" }).click();
     // Without the app's styles the dialog's layers overlap, so a pointer cannot reach the button.
     const confirm = page.getByRole("alertdialog").getByRole("button", { name: "Discard" });
-    await expect.element(confirm).toBeInTheDocument();
-    (confirm.element() as HTMLElement).click();
-    await expect.element(confirm).not.toBeInTheDocument();
+    await expect.element(confirm).toBeAttached();
+    (
+      within(within(document.body).getByRole("alertdialog")).getByRole("button", {
+        name: accessibleName("Discard", false),
+      }) as HTMLElement
+    ).click();
+    await expect.element(confirm).not.toBeAttached();
   }
-  await expect.element(card).not.toBeInTheDocument();
-  await expect.element(editor).toHaveTextContent("From the first tab, more");
+  await expect.element(card).not.toBeAttached();
+  await expect.element(editor).toContainText("From the first tab, more");
 });
 
 const goal = { objective: "Ship it", status: "paused" } as const;
 const comesBack = (ref: ScopedThreadRef) =>
-  vi.waitFor(() => expect(readComposerDraftPrompt(ref)).toBe("/side what is this?"));
+  rs.waitFor(() => expect(readComposerDraftPrompt(ref)).toBe("/side what is this?"));
 const followThreadModes = (ref: ScopedThreadRef) => {
   const store = useComposerDraftStore.getState();
   store.setRuntimeMode(ref, null);
@@ -3591,7 +3655,7 @@ it("clearing a goal uses the thread’s permissions, plan mode and model while /
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch" && command.text !== "/goal clear",
   });
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   draft.store.setRuntimeMode(draft.threadRef, "full-access");
   // Release a matching pick as reconciliation would. The returned message retains its model.
   const own = draft.store.getComposerDraft(draft.threadRef)!;
@@ -3609,7 +3673,7 @@ it("clearing a goal uses the thread’s permissions, plan mode and model while /
   publishFakeThreads([{ ...threadWithHistory("side-goal", 1), shell: { goal } }]);
   const before = dispatchedCommands().length;
   await page.getByRole("button", { name: "Clear", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages().map((c) => c.text)).toContain("/goal clear"));
+  await rs.waitFor(() => expect(sentMessages().map((c) => c.text)).toContain("/goal clear"));
   expect(dispatchedCommands().slice(before)).toMatchObject([
     { type: "message.dispatch", modelSelection: { model: "gpt-5.4" } },
   ]);
@@ -3626,7 +3690,7 @@ it("a returned /side message follows a narrower thread mode from another client"
     undefined,
     followThreadModes,
   );
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await rejectPendingCommand("Not now.");
   await comesBack(draft.threadRef);
   // From the phone. A side chat forked now would copy this mode; the fake one always says full access.
@@ -3637,7 +3701,7 @@ it("a returned /side message follows a narrower thread mode from another client"
   hold = false;
   const before = dispatchedCommands().length;
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
   expect(dispatchedCommands().slice(before)).toContainEqual(
     expect.objectContaining({ type: "thread.runtime-mode.set", runtimeMode: "approval-required" }),
   );
@@ -3657,7 +3721,7 @@ it("clearing a goal respects a narrower thread mode received after /side returns
     undefined,
     followThreadModes,
   );
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await rejectPendingCommand("Not now.");
   await comesBack(draft.threadRef);
   publishFakeThreads([
@@ -3669,7 +3733,7 @@ it("clearing a goal respects a narrower thread mode received after /side returns
   await expect.element(page.getByRole("button", { name: "Permissions: Supervised" })).toBeVisible();
   const before = dispatchedCommands().length;
   await page.getByRole("button", { name: "Clear", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages().map((c) => c.text)).toContain("/goal clear"));
+  await rs.waitFor(() => expect(sentMessages().map((c) => c.text)).toContain("/goal clear"));
   expect(dispatchedCommands().slice(before)).toMatchObject([
     { type: "message.dispatch", modelSelection: { model: "gpt-5.5" } },
   ]);
@@ -3705,7 +3769,7 @@ it("the user's pending pick of another provider survives a failed /side message"
             { explicit: true, replaceOptions: true },
           ),
     );
-    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
     draft.store.setModelSelection(
       draft.threadRef,
       { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-4-6" },
@@ -3740,9 +3804,9 @@ it("an ordinary retry honors the permission picked on a second page", async () =
     undefined,
     { prompt: "ordinary", image: false },
   );
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await rejectPendingCommand("Not now.");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("ordinary"));
+  await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("ordinary"));
   window.dispatchEvent(new Event("beforeunload"));
   const other: typeof import("~/composerDraftStore") =
     // @ts-expect-error A separate module gives this page its own memory.
@@ -3756,7 +3820,7 @@ it("an ordinary retry honors the permission picked on a second page", async () =
   hold = false;
   const before = dispatchedCommands().length;
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
   expect(dispatchedCommands().slice(before)).toContainEqual(
     expect.objectContaining({ type: "thread.runtime-mode.set", runtimeMode: "approval-required" }),
   );
@@ -3780,12 +3844,12 @@ it.each([
       undefined,
       { prompt: "steer it", image: false },
     );
-    await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
     const { messageId } = sentMessages()[0]!;
     steer = { type: "user_message", inputIntent: "steer", messageId, ...item };
     await draft.reload();
     // The thread shows it, with a notice when it needs another message; its own ids would not run.
-    await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
+    await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
     expect(readComposerDraftPrompt(draft.threadRef)).toBe("");
   },
 );
@@ -3800,12 +3864,12 @@ it("a returned message survives a page that dies at the first key of an edit", a
     undefined,
     { prompt: "ordinary", image: false },
   );
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await rejectPendingCommand("Not now.");
-  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
+  await rs.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
   await page.getByTestId("composer-editor").click();
   await insertText("!");
-  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
+  await rs.waitFor(() => expect(savedSends(draft.threadRef)).toEqual([]));
   expect(readComposerDraftPrompt(draft.threadRef)).toContain("!");
   const next: typeof import("~/composerDraftStore") =
     // @ts-expect-error A separate module is a new page over the same storage.
@@ -3838,13 +3902,13 @@ it("a returned message keeps its permission on a provider that does not offer it
     undefined,
     { prompt: "ordinary", image: false },
   );
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await rejectPendingCommand("Not now.");
-  await vi.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
+  await rs.waitFor(() => expect(savedSends(draft.threadRef)).toMatchObject([{ shown: {} }]));
   await expect.element(page.getByRole("button", { name: "Permissions: Supervised" })).toBeVisible();
   hold = false;
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
   expect(
     dispatchedCommands().flatMap((command) =>
       command.type === "thread.runtime-mode.set" ? [command.runtimeMode] : [],
@@ -3889,10 +3953,10 @@ it("refining a plan leaves a mode picked meanwhile alone", async () => {
       ],
     },
   );
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   expect(sentMessages()[0]).toMatchObject({ text: expect.stringContaining("Shorter, please") });
   expect(picked).toBe(true);
-  await vi.waitFor(() => expect(savedSends(threadRef)).toEqual([]));
+  await rs.waitFor(() => expect(savedSends(threadRef)).toEqual([]));
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.interactionMode).toBe(
     "default",
   );
@@ -3908,9 +3972,9 @@ it("only a local permission pick after return can override the current thread mo
     undefined,
     { prompt: "ordinary", image: false },
   );
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await rejectPendingCommand("Not now.");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("ordinary"));
+  await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("ordinary"));
   const publish = (runtimeMode: RuntimeMode) =>
     publishFakeThreads([{ ...threadWithHistory("local-override", 1), shell: { runtimeMode } }]);
   const supervised = page.getByRole("button", { name: "Permissions: Supervised" });
@@ -3918,13 +3982,13 @@ it("only a local permission pick after return can override the current thread mo
   const chooseFull = async () => {
     await supervised.click();
     await page.getByRole("menuitemradio", { name: "Full access" }).click();
-    await vi.waitFor(() =>
+    await rs.waitFor(() =>
       expect(
         shownSendSettings(useComposerDraftStore.getState(), draft.threadRef, "approval-required")
           ?.runtimeMode,
       ).toBe("full-access"),
     );
-    await expect.element(supervised).not.toBeInTheDocument();
+    await expect.element(supervised).not.toBeAttached();
   };
   publish("approval-required");
   await chooseFull();
@@ -3937,13 +4001,13 @@ it("only a local permission pick after return can override the current thread mo
   await chooseFull();
   const before = dispatchedCommands().length;
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(2));
+  await rs.waitFor(() => expect(sentMessages()).toHaveLength(2));
   expect(dispatchedCommands().slice(before)).toContainEqual(
     expect.objectContaining({ type: "thread.runtime-mode.set", runtimeMode: "full-access" }),
   );
   // An exception ends with the page it was picked in.
   await rejectPendingCommand("Not now.");
-  await vi.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("ordinary"));
+  await rs.waitFor(() => expect(readComposerDraftPrompt(draft.threadRef)).toBe("ordinary"));
   await chooseFull();
   await draft.close();
   expect(

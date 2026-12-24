@@ -1,4 +1,3 @@
-import "vite-plus/test/config";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tsdown needs the asset path when it reads this config.
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -10,7 +9,6 @@ import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
-import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 import { resolveCliExecutableTarget } from "./scripts/cliExecutableTarget.ts";
 
 // NSIS install time tracks file count, not bytes.
@@ -56,14 +54,11 @@ const packExecutableTarget = resolveCliExecutableTarget({
   hostArch: Effect.runSync(HostProcess.Architecture),
 });
 
-// The root config's `projects` route repo-root runs to package configs,
-// including this one. Inheriting them would make this config a container.
-const { projects: _rootTestProjects, ...baseTestConfig } = baseConfig.test ?? {};
 // Workspace cache configuration is invalid on a package config.
 const { run: _rootRunConfig, ...basePackageConfig } = baseConfig;
 
 export default mergeConfig(
-  { ...basePackageConfig, test: baseTestConfig },
+  basePackageConfig,
   defineConfig({
     run: {
       tasks: {
@@ -168,17 +163,6 @@ export default mergeConfig(
           repoEnv.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() ?? "",
         ),
       },
-    },
-    test: {
-      // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
-      fileParallelism: false,
-      sequence: { sequencer: WeightedShardSequencer },
-      setupFiles: [
-        "./src/testUtils/gitConfig.setup.ts",
-        "./src/testUtils/managedServiceEnv.setup.ts",
-      ],
-      hookTimeout: 120_000,
-      testTimeout: 120_000,
     },
   }),
 );

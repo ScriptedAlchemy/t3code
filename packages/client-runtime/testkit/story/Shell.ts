@@ -12,7 +12,7 @@ import {
   type ServerConfig as ServerConfigType,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { expect } from "@effect/vitest";
+import { expect } from "effect-rstest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

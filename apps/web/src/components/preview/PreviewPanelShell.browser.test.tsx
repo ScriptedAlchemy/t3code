@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import stylesheet from "~/index.css?inline";
 import { act, render, type Screen, stubGlobal } from "../../../test/render";
 import { PreviewPanelShell } from "./PreviewPanelShell";
+import { accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 function Workspace(props: { open: boolean; present?: boolean; children?: ReactNode }) {
   return (
@@ -24,9 +25,13 @@ function Workspace(props: { open: boolean; present?: boolean; children?: ReactNo
 
 // Mirrors rightPanel.toggle from the composer: the panel opens and the shortcut focuses its content.
 async function openPanelFromComposer(screen: Screen) {
-  await userEvent.click(screen.getByRole("textbox", { name: "Message New thread" }));
+  await screen.getByRole("textbox", { name: "Message New thread" }).click();
   await screen.rerender(<Workspace open />);
-  await act(() => screen.getByRole("region", { name: "Open a surface" }).element().focus());
+  await act(() =>
+    within(screen.container)
+      .getByRole("region", { name: accessibleName("Open a surface", false) })
+      .focus(),
+  );
 }
 
 describe("PreviewPanelShell focus", () => {
@@ -36,7 +41,7 @@ describe("PreviewPanelShell focus", () => {
 
     await screen.rerender(<Workspace open={false} />);
 
-    await expect.element(screen.getByRole("textbox", { name: "Message New thread" })).toHaveFocus();
+    await expect.element(screen.getByRole("textbox", { name: "Message New thread" })).toBeFocused();
   });
 
   it("returns focus to the composer when a panel opened from it unmounts", async () => {
@@ -45,7 +50,7 @@ describe("PreviewPanelShell focus", () => {
 
     await screen.rerender(<Workspace open={false} present={false} />);
 
-    await expect.element(screen.getByRole("textbox", { name: "Message New thread" })).toHaveFocus();
+    await expect.element(screen.getByRole("textbox", { name: "Message New thread" })).toBeFocused();
   });
 });
 
@@ -70,20 +75,22 @@ describe("PreviewPanelShell resize", () => {
     try {
       using _width = stubGlobal("innerWidth", 1000);
       await using screen = await render(panel(true));
-      const handle = screen.getByRole("separator").element();
+      const handle = within(screen.container).getByRole("separator");
       const host = handle.parentElement!;
-      const content = screen.getByRole("region", { name: "Panel content" }).element();
+      const content = within(screen.container).getByRole("region", {
+        name: accessibleName("Panel content", false),
+      });
       const inheritedWidth = () => getComputedStyle(content).getPropertyValue("--resizable-width");
       const before = inheritedWidth();
       const pointer = { bubbles: true, pointerId: 1, button: 0 };
       // Synthetic events have no active browser pointer to capture.
-      using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+      using _capture = rs.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
       await act(() => {
         handle.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: 500 }));
         handle.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: 460 }));
       });
 
-      await vi.waitFor(() => {
+      await rs.waitFor(() => {
         expect(host.getBoundingClientRect().width).toBe(440);
         expect(content.getBoundingClientRect().width).toBe(439);
       });

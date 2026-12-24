@@ -1,7 +1,7 @@
 import { VcsStatusResult } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { revisionedQuery, workingTreeStatusRevision } from "./revisionedQuery.ts";
 

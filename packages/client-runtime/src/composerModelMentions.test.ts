@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import {
   collectComposerModelMentions,
@@ -107,7 +107,7 @@ describe("collectComposerModelMentions", () => {
     ["(model:codex/gpt-5.4)[1]", ["codex/gpt-5.4"]],
   ])("bounds the reference in %s", (text, expected) => {
     const { mentions, rescans } = (() => {
-      using split = vi.spyOn(String.prototype, "split");
+      using split = rs.spyOn(String.prototype, "split");
       const mentions = collectComposerModelMentions(text);
       return { mentions, rescans: split.mock.calls.length };
     })();

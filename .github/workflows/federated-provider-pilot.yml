@@ -119,7 +119,7 @@ on:
       - apps/web/test/uiReleases.ts
       - apps/web/package.json
       - apps/web/tsconfig.json
-      - apps/web/vite.config.ts
+      - apps/web/rstack.browser.ts
       - apps/web/rsbuild.config.ts
       - apps/web/rsbuild/**
       - apps/web/src/bootstrap*
@@ -268,11 +268,11 @@ jobs:
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-thread-context build:federation
 
       - name: Check the repository models and their counterexamples
-        run: vp test run scripts/tla.test.ts
+        run: vp exec rs test run scripts/tla.test.ts
 
       - name: Verify the default server recall planner
         run: >-
-          vp test run apps/server/src/project/knowledge/ProjectKnowledge.test.ts
+          vp exec rs test run apps/server/src/project/knowledge/ProjectKnowledge.test.ts
           -t 'recall does not score with the holographic kernel|recall preserves trust order|automatic recall requires human support|a selected recall planner'
 
       - name: Verify provider context from two independent Node plugins
@@ -283,7 +283,7 @@ jobs:
       - name: Check feature tool discovery and recorded results offline
         working-directory: evals
         run: |
-          vp test run --config ../vite.config.ts --maxWorkers=1 mcp-tool-use
+          vp exec rs test run -c ../rstack.config.ts --pool.maxWorkers=1 mcp-tool-use
           cases=mcp-tool-use/cases/federated-features.ndjson
           node mcp-tool-use/run.ts --cases "$cases" --dry-run > /dev/null
           node mcp-tool-use/run.ts --cases "$cases" --model gpt-6.3-astra --dry-run > /dev/null
@@ -321,16 +321,16 @@ jobs:
           vp run --filter @t3tools/plugin-thread-context build:thread-continuation
           node apps/server/scripts/check-thread-continuation-runtime.ts
           cd apps/server
-          vp test run --maxWorkers=1 src/plugins/ThreadPolicyContinuationStore.test.ts src/orchestration-v2/ThreadContinuation.integration.test.ts
+          vp exec rs test run --pool.maxWorkers=1 src/plugins/ThreadPolicyContinuationStore.test.ts src/orchestration-v2/ThreadContinuation.integration.test.ts
 
       - name: Test the 1Password CLI driver and reference validation
         working-directory: packages/secret-provider-onepassword
-        run: vp test run --config ../../vite.config.ts --dir . --maxWorkers=1
+        run: vp exec rs test run -c ../../rstack.config.ts --pool.maxWorkers=1
 
       - name: Test server catalog, hydration, installation, and usage
         working-directory: apps/server
         run: >-
-          vp test run --maxWorkers=2
+          vp exec rs test run --pool.maxWorkers=2
           src/provider/ProviderDriverCatalog.test.ts
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
@@ -385,7 +385,7 @@ jobs:
       - name: Test delegated Stop and provider recovery
         working-directory: apps/server
         run: >-
-          vp test run --maxWorkers=1
+          vp exec rs test run --pool.maxWorkers=1
           src/orchestration-v2/EffectOutbox.test.ts
           src/orchestration-v2/EffectWorker.test.ts
           src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts
@@ -395,7 +395,7 @@ jobs:
       - name: Test thread policy binding and dispatch
         working-directory: apps/server
         run: >-
-          vp test run --maxWorkers=1
+          vp exec rs test run --pool.maxWorkers=1
           src/plugins/ThreadPolicyRegistry.test.ts
           src/plugins/DomainProjectionRollback.test.ts
           src/orchestration-v2/ThreadPolicy.integration.test.ts
@@ -409,7 +409,7 @@ jobs:
       - name: Test the shared client catalog
         working-directory: packages/client-runtime
         run: >-
-          vp test run --maxWorkers=2
+          vp exec rs test run --pool.maxWorkers=2
           src/providerClients.test.ts
           src/providerPlugins.test.ts
           src/secretRequest.test.ts
@@ -422,12 +422,12 @@ jobs:
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
-        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts --maxWorkers=1
+        run: vp exec rs test run -c ../rstack.config.ts lib/third-party-licenses.test.ts --pool.maxWorkers=1
 
       - name: Test browser bootstrap and unavailable remotes
         working-directory: apps/web
         run: >-
-          vp test run --project unit --maxWorkers=2
+          vp exec rs test run --project unit --pool.maxWorkers=2
           src/federation/providerClients.test.ts
           src/federation/uiPlugins.test.ts
           src/federation/featurePlugins.test.ts
@@ -443,7 +443,7 @@ jobs:
       - name: Verify the changed composer still compiles with React Compiler
         working-directory: apps/web
         run: >-
-          vp test run --project unit --maxWorkers=1
+          vp exec rs test run --project unit --pool.maxWorkers=1
           src/reactCompilerCoverage.test.ts
           -t 'ChatComposer|ComposerExtensionSurface|federation/(ui|feature)'
 
@@ -455,13 +455,13 @@ jobs:
         run: |
           node apps/server/scripts/check-browser-credential.ts
           cd apps/server
-          vp test run --maxWorkers=1 src/preview/ServerBrowser.test.ts -t "fills only the field"
+          vp exec rs test run --pool.maxWorkers=1 src/preview/ServerBrowser.test.ts -t "fills only the field"
 
       - name: Verify provider settings and discovery against connected environments
         working-directory: apps/web
         timeout-minutes: 5
         run: >-
-          vp test run --project browser --maxWorkers=1
+          vp exec rs test run --project browser --pool.maxWorkers=1
           src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx
           src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
 
@@ -470,13 +470,13 @@ jobs:
         run: |
           (cd examples/plugin-thread-context && vp exec rslib build --config rslib.web-services.config.ts)
           cd apps/web
-          vp test run --project browser --maxWorkers=1 src/federation/featureClient.services.browser.test.tsx
-          vp test run --config test/feature-web-services.vite.config.ts
+          vp exec rs test run --project browser --pool.maxWorkers=1 src/federation/featureClient.services.browser.test.tsx
+          vp exec rs test run -c test/feature-web-services.rstack.config.ts
 
       - name: Load the real browser artifact in Chromium
         working-directory: apps/web
         timeout-minutes: 3
-        run: vp test run --config test/federation.vite.config.ts
+        run: vp exec rs test run -c test/federation.rstack.config.ts
 
       - name: Build the browser toolbar fixture
         run: vp run --filter @t3tools/plugin-browser-action build:federation
@@ -484,23 +484,23 @@ jobs:
       - name: Run the emitted toolbar actions in Chromium
         working-directory: apps/web
         timeout-minutes: 3
-        run: vp test run --config test/browser-toolbar.vite.config.ts
+        run: vp exec rs test run -c test/browser-toolbar.rstack.config.ts
 
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web
         timeout-minutes: 5
-        run: vp test run --config test/composer-ui.vite.config.ts
+        run: vp exec rs test run -c test/composer-ui.rstack.config.ts
 
       - name: Use the host hooks from emitted plugins and a nested remote
         working-directory: apps/web
         timeout-minutes: 5
-        run: vp test run --config test/plugin-host.vite.config.ts
+        run: vp exec rs test run -c test/plugin-host.rstack.config.ts
 
       - name: Verify keyboard request navigation in the composer and timeline
         working-directory: apps/web
         timeout-minutes: 5
         run: >-
-          vp test run --project browser --maxWorkers=1
+          vp exec rs test run --project browser --pool.maxWorkers=1
           src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx
           src/components/chat/MessagesTimeline.browser.test.tsx
           src/components/plugins/workspaceRuntimeRequests.browser.test.tsx
@@ -510,12 +510,12 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 5
         run: |
-          vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
-          vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
-          vp test run --config test/feature-ui.vite.config.ts test/feature-defaults.browser.test.tsx
-          vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
-          vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
-          vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
+          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-ui.browser.test.tsx
+          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-layout.browser.test.tsx
+          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-defaults.browser.test.tsx
+          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-transaction.browser.test.tsx
+          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-index.browser.test.tsx
+          vp exec rs test run -c test/feature-ui.rstack.config.ts test/feature-scoring.browser.test.tsx
 
       - name: Verify the transaction release, command replay, and durable task recovery
         timeout-minutes: 3
@@ -523,7 +523,7 @@ jobs:
 
       - name: Recover a policy change through the emitted composer controls
         working-directory: apps/web
-        run: vp test run --config test/feature-ui.vite.config.ts --maxWorkers=1 test/feature-thread-policy.browser.test.tsx
+        run: vp exec rs test run -c test/feature-ui.rstack.config.ts --pool.maxWorkers=1 test/feature-thread-policy.browser.test.tsx
 
       - name: Upload thread policy controls before and after recovery
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -564,7 +564,7 @@ jobs:
           vp run --filter @t3tools/plugin-thread-context build:thread-routing
           node apps/server/scripts/check-thread-routing-runtime.ts
           cd apps/server
-          vp test run --maxWorkers=1 src/orchestration-v2/ThreadRouting.integration.test.ts
+          vp exec rs test run --pool.maxWorkers=1 src/orchestration-v2/ThreadRouting.integration.test.ts
 
       - name: Verify the emitted vault, settings, and real credential consumer
         timeout-minutes: 3

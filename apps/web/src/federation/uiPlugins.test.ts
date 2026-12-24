@@ -10,10 +10,10 @@ import {
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import type { ComposerIntent } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
-import { it as effectIt } from "@effect/vitest";
+import { it as effectIt } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { getUiComposition, getWebServiceContainer } from "./uiComposition";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
@@ -72,7 +72,7 @@ const intent: ComposerIntent = {
 
 describe("UI release startup", () => {
   it("refuses feature-only contribution kinds before evaluating a UI-only remote", async () => {
-    const loader = vi.fn(async () => moduleFor());
+    const loader = rs.fn(async () => moduleFor());
     await expect(
       initializeFederatedUiPlugins(
         selection({
@@ -96,7 +96,7 @@ describe("UI release startup", () => {
     "http://plugins.example.test/draft/mf-manifest.json",
     "http://192.168.1.20:3111/draft/mf-manifest.json",
   ])("refuses a UI plugin served over plain HTTP from a non-loopback host at %s", async (entry) => {
-    vi.stubGlobal("window", { location: { href: "https://app.example.test/settings" } });
+    rs.stubGlobal("window", { location: { href: "https://app.example.test/settings" } });
     try {
       const loaded = await initializeFederatedUiPlugins(
         selection({ ...release, artifacts: { web: { entry, expose: "./ui" } } }),
@@ -112,7 +112,7 @@ describe("UI release startup", () => {
         loaded.dispose();
       }
     } finally {
-      vi.unstubAllGlobals();
+      rs.unstubAllGlobals();
     }
   });
 
@@ -127,7 +127,7 @@ describe("UI release startup", () => {
       ],
       artifacts: { web: { entry: "/federation/layout/mf-manifest.json", expose: "./ui" } },
     };
-    const loader = vi.fn(async () => ({
+    const loader = rs.fn(async () => ({
       uiPlugin: {
         pluginId: layout.pluginId,
         releaseId: layout.releaseId,
@@ -170,7 +170,7 @@ describe("UI release startup", () => {
       load: () => Promise.resolve(moduleFor({ ...release, releaseId: "different-release" })),
     },
   ])("preserves required validation when a release is $name", async ({ selected, load }) => {
-    const loader = vi.fn(load);
+    const loader = rs.fn(load);
     const loaded = await initializeFederatedUiPlugins(selection(selected), loader);
     try {
       expect(loaded.registry.getSnapshot().toolbar).toEqual([]);
@@ -190,11 +190,11 @@ describe("UI release startup", () => {
 
   it("starts without a stalled artifact and ignores the result after the deadline", async () => {
     const pending = Promise.withResolvers<unknown>();
-    const activate = vi.fn();
-    vi.useFakeTimers();
+    const activate = rs.fn();
+    rs.useFakeTimers();
     try {
       const startup = initializeFederatedUiPlugins(selection(), () => pending.promise);
-      await vi.advanceTimersByTimeAsync(10_000);
+      await rs.advanceTimersByTimeAsync(10_000);
       const loaded = await startup;
       try {
         expect(getUiComposition().validate(intent)).toMatchObject({
@@ -213,14 +213,14 @@ describe("UI release startup", () => {
         loaded.dispose();
       }
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 
   it("keeps serving the latest policy without activating a superseded artifact", async () => {
     const pending = Promise.withResolvers<unknown>();
-    const currentActivation = vi.fn();
-    const supersededActivation = vi.fn();
+    const currentActivation = rs.fn();
+    const supersededActivation = rs.fn();
     const first = initializeFederatedUiPlugins(selection(), () => pending.promise);
     const latest = await initializeFederatedUiPlugins(selection(), async () =>
       moduleFor(release, currentActivation, "Review the current draft"),
@@ -392,7 +392,7 @@ describe("web service dependencies", () => {
 });
 
 it("never acquires a service added to an ordinary remote during activation", async () => {
-  const acquired = vi.fn();
+  const acquired = rs.fn();
   const remote = moduleFor(release, () => {
     Object.assign(remote.uiPlugin, {
       providedServices: [{ localId: "late", acquire: Effect.sync(acquired) }],

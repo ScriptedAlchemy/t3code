@@ -4,7 +4,7 @@ import {
   ProviderInstanceId,
   type ServerConfig,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
 

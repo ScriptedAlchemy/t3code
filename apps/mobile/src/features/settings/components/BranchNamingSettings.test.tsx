@@ -2,7 +2,7 @@ import type { BranchNamingMode } from "@t3tools/contracts";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 type InputProps = {
   accessibilityLabel: string;
@@ -11,20 +11,20 @@ type InputProps = {
   onEndEditing: (event: { nativeEvent: { text: string } }) => void;
 };
 
-const inputs = vi.hoisted(() => new Map<string, InputProps>());
+const inputs = rs.hoisted(() => new Map<string, InputProps>());
 
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("../../../components/ui/AppText", () => ({
+rs.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   AppTextInput: (props: InputProps) => {
     inputs.set(props.accessibilityLabel, props);
     return null;
   },
 }));
-vi.mock("../../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
-vi.mock("./SettingsSection", () => ({
+rs.mock("../../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
+rs.mock("./SettingsSection", () => ({
   SettingsSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
@@ -34,7 +34,7 @@ const PREFIX = "Branch prefix";
 const INSTRUCTIONS = "Branch naming instructions";
 
 let root: Root;
-const onChange = vi.fn();
+const onChange = rs.fn();
 
 function render(
   mode: BranchNamingMode,

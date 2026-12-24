@@ -3,7 +3,7 @@ import {
   RelayEnvironmentEndpointUnavailableError,
   type RelayProtectedError,
 } from "@t3tools/contracts/relay";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import {

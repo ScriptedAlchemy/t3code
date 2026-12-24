@@ -14,7 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
 
 import { initializeNativePluginRuntime } from "./nativeLoader";
 import { createNativePageSession } from "./pageController";
@@ -85,7 +85,7 @@ async function settled<T>(promise: Promise<T>): Promise<T> {
   void promise.then(() => {
     done = true;
   });
-  await vi.waitFor(() => expect(done, "still pending").toBe(true));
+  await rs.waitFor(() => expect(done, "still pending").toBe(true));
   return promise;
 }
 
@@ -130,9 +130,9 @@ function compose(
         });
     }),
   });
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const warn = rs.spyOn(console, "warn").mockImplementation(() => {});
   onTestFinished(() => warn.mockRestore());
-  const load = vi.fn(async (release: NativePluginRelease) => {
+  const load = rs.fn(async (release: NativePluginRelease) => {
     await options.load?.(release);
     return {
       nativePlugin: defineNativePlugin(
@@ -337,16 +337,16 @@ describe("native page services", () => {
     const slow = Promise.withResolvers<void>();
     const { runtime, events, open } = compose({ start: Effect.promise(() => slow.promise) });
     await runtime.ready;
-    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    rs.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     onTestFinished(() => {
-      vi.useRealTimers();
+      rs.useRealTimers();
     });
     const { session, call } = open();
     const early = call("notes", notes, 41);
-    await vi.advanceTimersByTimeAsync(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+    await rs.advanceTimersByTimeAsync(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
     expect(await early).toEqual(unavailable);
     slow.resolve();
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(await call("notes", notes, 41)).toMatchObject({ ok: true, value: { next: 42 } });
     expect(events).toEqual(["start:1"]);
     session.dispose();
@@ -444,7 +444,7 @@ describe("native service admission", () => {
       load: (release) =>
         release.pluginId === provider.pluginId ? gate.promise : Promise.resolve(),
     });
-    await vi.waitFor(() => expect(page(plain.pluginId).status).toBe("available"));
+    await rs.waitFor(() => expect(page(plain.pluginId).status).toBe("available"));
     expect(page(consumer.pluginId).status).toBe("loading");
     gate.resolve();
     await runtime.ready;

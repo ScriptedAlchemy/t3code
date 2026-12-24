@@ -1,5 +1,5 @@
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   ProjectId,
   EnvironmentId,

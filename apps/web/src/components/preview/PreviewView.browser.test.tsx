@@ -9,26 +9,26 @@ import {
 } from "@t3tools/contracts";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { type ComponentProps } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
-const mocks = vi.hoisted(() => ({
-  navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
-  rememberPreviewUrl: vi.fn(),
-  readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
-  readEnvironmentScope: vi.fn((_environmentId?: unknown, _scope?: unknown) => true),
-  setAnnotationSendEnabled: vi.fn(async (_tabId: string, _enabled: boolean): Promise<void> => {}),
-  cancelPickElement: vi.fn(async (_tabId: string) => undefined),
-  openPictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
-  closePictureInPicture: vi.fn(async (_tabId: string): Promise<void> => undefined),
-  pickElement: vi.fn(),
-  addPreviewAnnotation: vi.fn(),
-  addImage: vi.fn(),
+const mocks = rs.hoisted(() => ({
+  navigate: rs.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
+  rememberPreviewUrl: rs.fn(),
+  readPreparedConnection: rs.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
+  readEnvironmentScope: rs.fn((_environmentId?: unknown, _scope?: unknown) => true),
+  setAnnotationSendEnabled: rs.fn(async (_tabId: string, _enabled: boolean): Promise<void> => {}),
+  cancelPickElement: rs.fn(async (_tabId: string) => undefined),
+  openPictureInPicture: rs.fn(async (_tabId: string): Promise<void> => undefined),
+  closePictureInPicture: rs.fn(async (_tabId: string): Promise<void> => undefined),
+  pickElement: rs.fn(),
+  addPreviewAnnotation: rs.fn(),
+  addImage: rs.fn(),
   pictureInPicture: false,
   showEmptyState: false,
   idleServerTab: false,
@@ -41,10 +41,10 @@ const mocks = vi.hoisted(() => ({
   servers: [] as PreviewableServer[],
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
-  recordVisitForThread: vi.fn(),
-  captureScreenshot: vi.fn(),
-  stopBrowserRecording: vi.fn(),
-  readArtifact: vi.fn(async (_path: string) => new Uint8Array([1, 2, 3])),
+  recordVisitForThread: rs.fn(),
+  captureScreenshot: rs.fn(),
+  stopBrowserRecording: rs.fn(),
+  readArtifact: rs.fn(async (_path: string) => new Uint8Array([1, 2, 3])),
 }));
 
 const STUB_BROWSER_DEFAULTS = {
@@ -57,54 +57,54 @@ const STUB_BROWSER_DEFAULTS = {
 };
 
 // The desktop bridge only exists inside Electron; the view reads it once at import.
-vi.mock(import("./previewBridge"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./previewBridge"), () => ({
+  ...rs.requireActual<typeof import("./previewBridge")>("./previewBridge"),
   previewBridge: {
     navigate: mocks.navigate,
     pickElement: mocks.pickElement,
     captureScreenshot: mocks.captureScreenshot,
     readArtifact: mocks.readArtifact,
-    revealArtifact: vi.fn(async () => undefined),
+    revealArtifact: rs.fn(async () => undefined),
     annotationVoice: { onEvent: () => () => {}, update: async () => {} },
     setAnnotationSendEnabled: mocks.setAnnotationSendEnabled,
     cancelPickElement: mocks.cancelPickElement,
-    refresh: vi.fn(async () => undefined),
-    goBack: vi.fn(async () => undefined),
-    goForward: vi.fn(async () => undefined),
-    hardReload: vi.fn(async () => undefined),
-    openDevTools: vi.fn(async () => undefined),
-    setColorScheme: vi.fn(async () => undefined),
-    zoomIn: vi.fn(async () => undefined),
-    zoomOut: vi.fn(async () => undefined),
-    resetZoom: vi.fn(async () => undefined),
-    clearCookies: vi.fn(async () => undefined),
-    clearCache: vi.fn(async () => undefined),
+    refresh: rs.fn(async () => undefined),
+    goBack: rs.fn(async () => undefined),
+    goForward: rs.fn(async () => undefined),
+    hardReload: rs.fn(async () => undefined),
+    openDevTools: rs.fn(async () => undefined),
+    setColorScheme: rs.fn(async () => undefined),
+    zoomIn: rs.fn(async () => undefined),
+    zoomOut: rs.fn(async () => undefined),
+    resetZoom: rs.fn(async () => undefined),
+    clearCookies: rs.fn(async () => undefined),
+    clearCache: rs.fn(async () => undefined),
     pictureInPicture: {
       open: mocks.openPictureInPicture,
       close: mocks.closePictureInPicture,
     },
-    findInPage: vi.fn(async () => undefined),
-    stopFindInPage: vi.fn(async () => undefined),
-    onFindResult: vi.fn(() => () => undefined),
+    findInPage: rs.fn(async () => undefined),
+    stopFindInPage: rs.fn(async () => undefined),
+    onFindResult: rs.fn(() => () => undefined),
   } as never,
 }));
-vi.mock(import("~/browserHistoryStore"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/browserHistoryStore"), () => ({
+  ...rs.requireActual<typeof import("~/browserHistoryStore")>("~/browserHistoryStore"),
   recordVisitForThread: mocks.recordVisitForThread,
 }));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   readPreparedConnection: mocks.readPreparedConnection as never,
   readEnvironmentScope: mocks.readEnvironmentScope,
   useEnvironmentScope: mocks.readEnvironmentScope,
 }));
-vi.mock(import("~/browser/browserDefaults"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/browser/browserDefaults"), () => ({
+  ...rs.requireActual<typeof import("~/browser/browserDefaults")>("~/browser/browserDefaults"),
   useBrowserDefaults: () => STUB_BROWSER_DEFAULTS,
   getBrowserDefaults: () => STUB_BROWSER_DEFAULTS,
 }));
-vi.mock(import("~/previewStateStore"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/previewStateStore"), () => ({
+  ...rs.requireActual<typeof import("~/previewStateStore")>("~/previewStateStore"),
   rememberPreviewUrl: mocks.rememberPreviewUrl,
   useThreadPreviewState: (() => ({
     activeTabId: "tab-1",
@@ -154,45 +154,49 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
           },
   })) as never,
 }));
-vi.mock(import("~/state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/environments"), () => ({
+  ...rs.requireActual<typeof import("~/state/environments")>("~/state/environments"),
   useEnvironment: (() => ({ label: "WSL" })) as never,
   useEnvironmentHttpBaseUrl: () => "http://172.25.85.75:3773",
   usePrimaryEnvironmentId: () => null,
 }));
-vi.mock(import("~/browser/browserRecording"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/browser/browserRecording"), () => ({
+  ...rs.requireActual<typeof import("~/browser/browserRecording")>("~/browser/browserRecording"),
   findActiveBrowserRecordingRuntimeTabId: () => mocks.recordingRuntimeTabId,
   useActiveBrowserRecordingTabIds: () => mocks.recordingTabIds,
   stopBrowserRecording: mocks.stopBrowserRecording,
 }));
-vi.mock(import("./useDiscoveredLocalServers"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./useDiscoveredLocalServers"), () => ({
+  ...rs.requireActual<typeof import("./useDiscoveredLocalServers")>("./useDiscoveredLocalServers"),
   useDiscoveredLocalServers: () => mocks.servers,
 }));
-vi.mock(import("./usePreviewSession"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./usePreviewSession"), () => ({
+  ...rs.requireActual<typeof import("./usePreviewSession")>("./usePreviewSession"),
   usePreviewSession: () => {},
 }));
 
 // Capture toasts belong to the capture's thread and only render while it is open.
-vi.mock(import("~/hooks/useThreadRouteTarget"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/hooks/useThreadRouteTarget"), () => ({
+  ...rs.requireActual<typeof import("~/hooks/useThreadRouteTarget")>(
+    "~/hooks/useThreadRouteTarget",
+  ),
   useThreadRouteTarget: () => ({
     kind: "server" as const,
     threadRef: { environmentId: "environment-1", threadId: "thread-1" } as never,
   }),
 }));
 
-vi.mock(import("~/browser/previewRuntime"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/browser/previewRuntime"), () => ({
+  ...rs.requireActual<typeof import("~/browser/previewRuntime")>("~/browser/previewRuntime"),
   useRendersServerTabNatively: () => mocks.nativeServerTab,
 }));
 
-vi.mock(import("~/browser/browserViewportActions"), { spy: true });
+rs.mock(import("~/browser/browserViewportActions"), { spy: true });
 // The real surface opens a preview stream to the server; only its box matters here.
-vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/browser/ServerBrowserSurface"), () => ({
+  ...rs.requireActual<typeof import("~/browser/ServerBrowserSurface")>(
+    "~/browser/ServerBrowserSurface",
+  ),
   ServerBrowserSurface: ((props: { className?: string }) => (
     <div data-testid="server-browser-surface" className={props.className} />
   )) as never,
@@ -207,6 +211,8 @@ import { PreviewView } from "./PreviewView";
 import { ToastProvider } from "~/components/ui/toast";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
+
+import { pressKeys } from "../../../test/browserActions";
 
 const TEST_THREAD_REF = {
   environmentId: EnvironmentId.make("environment-1"),
@@ -228,7 +234,7 @@ function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnot
 // The mocked modules and stores are shared by the whole file, so every test starts by
 // resetting them.
 function setup() {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
   mocks.setAnnotationSendEnabled.mockReset().mockResolvedValue(undefined);
   mocks.pickElement.mockReset();
@@ -297,18 +303,18 @@ describe("PreviewView", () => {
     );
     const address = screen.getByRole("textbox", { name: "Search or enter URL" });
     await address.fill("https://BLOCKED.example:443/page");
-    await userEvent.keyboard("{Enter}");
+    await pressKeys("{Enter}");
     expect(mocks.navigate).not.toHaveBeenCalled();
     const blocked = page.getByText("A browser extension blocked this address", { exact: true });
     await expect.element(blocked).toBeVisible();
 
-    await userEvent.click(page.getByRole("button", { name: /Fixture server/ }));
+    await page.getByRole("button", { name: /Fixture server/ }).click();
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(mocks.rememberPreviewUrl).not.toHaveBeenCalled();
     expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
 
     using _disabled = { [Symbol.dispose]: await act(() => install(false)) };
-    await userEvent.click(page.getByRole("button", { name: /Fixture server/ }));
+    await page.getByRole("button", { name: /Fixture server/ }).click();
     expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(
       TEST_RUNTIME_TAB_ID,
       "https://172.25.85.75:4443/site",
@@ -345,16 +351,16 @@ describe("PreviewView", () => {
   ] as const)("stages a saved $kind in its chat from Attach to chat", async (capture) => {
     setup();
     const artifact = savedCapture(capture.kind);
-    const attachFilesToThread = vi.fn(async (_threadRef: unknown, _files: File[]) => true);
-    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
+    const attachFilesToThread = rs.fn(async (_threadRef: unknown, _files: File[]) => true);
+    const attachmentLimitFor = rs.fn(() => ({ maxBytes: 1024 }));
     await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
-    await userEvent.click(page.getByRole("button", { name: capture.capture }));
+    await page.getByRole("button", { name: capture.capture }).click();
     await expect.element(page.getByText(capture.saved)).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Copy image" })).not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+    await expect.element(page.getByRole("button", { name: "Copy image" })).not.toBeAttached();
+    await page.getByRole("button", { name: "Attach to chat" }).click();
 
-    await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
+    await rs.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
     expect(attachmentLimitFor).toHaveBeenCalledWith(TEST_THREAD_REF, {
       name: artifact.path.slice(11),
       type: artifact.mimeType,
@@ -365,7 +371,7 @@ describe("PreviewView", () => {
     expect(file).toMatchObject({ name: artifact.path.slice(11), type: artifact.mimeType, size: 3 });
 
     attachmentLimitFor.mockReturnValue(null as never);
-    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+    await page.getByRole("button", { name: "Attach to chat" }).click();
     await expect
       .element(page.getByText("Open the chat this capture came from and try again."))
       .toBeVisible();

@@ -1,11 +1,11 @@
 import * as NodeHttp2 from "node:http2";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Undici from "undici";
-import { afterAll, afterEach, beforeAll, describe, expect } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, describe, expect } from "@rstest/core";
 
 import {
   builtinFetchUsesHttp2,

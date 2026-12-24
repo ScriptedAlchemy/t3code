@@ -12,15 +12,15 @@ import {
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+
 import { startWorkspaceFocusIn, workspaceAreaProps } from "~/lib/workspaceFocus";
 import { focusRuntimeRequest, pageRequestDestination } from "../plugins/workspaceRuntimeRequests";
 import { createRuntimeRequestFocusPort } from "../plugins/workspaceFocusPort";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
-vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
-  ...(await importOriginal()),
+rs.mock(import("../ChatMarkdown"), () => ({
+  ...rs.requireActual<typeof import("../ChatMarkdown")>("../ChatMarkdown"),
   default: (({ text }: { text: string }) => <p>{text}</p>) as never,
 }));
 
@@ -34,6 +34,9 @@ import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { usePendingThreadRequests, usePendingUserInputDraft } from "./usePendingThreadRequests";
+
+import { asLocator, pressKeys, accessibleName } from "../../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -192,10 +195,10 @@ it("stays on an unanswered question or one with pending draft work when the comp
     />,
   );
   const submit = screen.getByRole("button", { name: "Submit" });
-  await userEvent.click(submit);
-  await expect.element(screen.getByRole("status")).toHaveTextContent("Question 1");
+  await asLocator(submit).click();
+  await expect.element(screen.getByRole("status")).toContainText("Question 1");
 
-  await userEvent.click(screen.getByRole("button", { name: "Choose Incremental" }));
+  await screen.getByRole("button", { name: "Choose Incremental" }).click();
   const questionKey = questionAttachmentDraftId(
     environmentId,
     threadRef.threadId,
@@ -204,14 +207,14 @@ it("stays on an unanswered question or one with pending draft work when the comp
   );
   pendingDraftWork.begin(questionKey);
   try {
-    await userEvent.click(submit);
-    await expect.element(screen.getByRole("status")).toHaveTextContent("Question 1");
+    await asLocator(submit).click();
+    await expect.element(screen.getByRole("status")).toContainText("Question 1");
   } finally {
     pendingDraftWork.end(questionKey);
   }
 
-  await userEvent.click(submit);
-  await expect.element(screen.getByRole("status")).toHaveTextContent("Question 2");
+  await asLocator(submit).click();
+  await expect.element(screen.getByRole("status")).toContainText("Question 2");
 });
 
 function PanelProbe(props: ProbeProps) {
@@ -251,7 +254,7 @@ it("opens a later pending request without changing the earlier answer draft", as
   focus.defer(startWorkspaceFocusIn(document));
   const requestElement = (id: string) =>
     screen.container.querySelector(`[data-runtime-request-id="${id}"]`);
-  await vi.waitFor(() => expect(requestElement("first")).not.toBeNull());
+  await rs.waitFor(() => expect(requestElement("first")).not.toBeNull());
   const firstDraftKey = userInputDraftKey(environmentId, target.threadId, "first");
   const firstDraft = { "question-0": { customAnswer: "Keep this draft" } };
   await act(() => usePendingUserInputAnswers.setState({ [firstDraftKey]: firstDraft }));
@@ -281,21 +284,30 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
   );
   using _timers = fakeTimers();
   const option = screen.getByRole("button", { name: /Incremental/ });
-  option.element().focus();
-  await userEvent.keyboard("{Enter}");
-  await act(() => vi.advanceTimersByTime(200));
+  within(screen.container)
+    .getByRole("button", { name: /Incremental/ })
+    .focus();
+  await pressKeys("{Enter}");
+  await act(() => rs.advanceTimersByTime(200));
   await expect.element(screen.getByText("Choose for question 2")).toBeVisible();
-  await expect.element(option).toHaveFocus();
-  await expect
-    .element(screen.getByRole("group", { name: "Choose for question 2" }))
-    .toContainElement(option.element() as HTMLElement);
+  await expect.element(option).toBeFocused();
+  await rs.waitFor(() => {
+    const queries = within(screen.container);
+    expect(
+      queries
+        .getByRole("group", { name: /Choose for question 2/i })
+        .contains(queries.getByRole("button", { name: /Incremental/ })),
+    ).toBe(true);
+  });
 
   const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
-  elsewhere.element().focus();
-  await userEvent.keyboard("1");
-  await act(() => vi.advanceTimersByTime(200));
+  within(screen.container)
+    .getByRole("button", { name: accessibleName("Elsewhere", false) })
+    .focus();
+  await pressKeys("1");
+  await act(() => rs.advanceTimersByTime(200));
   await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
-  await expect.element(elsewhere).toHaveFocus();
+  await expect.element(elsewhere).toBeFocused();
 });
 
 it("isolates drafts by environment, thread and request and discards only resolved requests", async () => {

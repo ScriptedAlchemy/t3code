@@ -97,7 +97,7 @@ export interface Step<R> {
   readonly run: Effect.Effect<{ readonly ok: boolean; readonly output: string }, never, R>;
   // Budget slots the step holds: one per worker it runs in parallel.
   readonly weight?: number;
-  // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
+  // Bound test process concurrency independently of the check budget.
   readonly serial?: boolean;
 }
 
@@ -305,14 +305,14 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
-// CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
+// CI runs the .github/scripts tests with `node --test`; those files use a separate test harness.
 const NODE_TEST = /^\.github\/scripts\//;
 export const splitTests = (tests: Iterable<string>, platform: NodeJS.Platform) => {
   const paths =
     platform === "win32" ? Array.from(tests, (file) => file.replaceAll("\\", "/")) : tests;
   const all = [...new Set(paths)];
   return {
-    vitestTests: all.filter((file) => !NODE_TEST.test(file)),
+    rstestTests: all.filter((file) => !NODE_TEST.test(file)),
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
   };
 };
@@ -440,7 +440,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       install: yield* hashFiles(["node_modules/.modules.yaml", "node_modules/.pnpm/lock.yaml"]),
     };
     const keyHash = NodeCrypto.createHash("sha256");
-    // CI changes test behavior (vite.config.ts rejects .only under CI). A --skip-tests pass
+    // CI changes test behavior (Rstest rejects .only under CI). A --skip-tests pass
     // proves nothing about the tests, so it must not answer a run that would execute them.
     keyHash.update(`${process.version}\0${base}\0${ci}\0${input.skipTests}\0`);
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
@@ -549,12 +549,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const packages = readWorkspace();
   const { affected, outputs } = decide(files, packages, false);
 
-  // The project-memory binding uses node:test; KDE's native helper tests use Vitest.
+  // The project-memory binding uses node:test; KDE's native helper tests use Rstest.
   const isNative = (file: string) => file.startsWith("native/project-memory/");
 
   // Changed test files, and the test files beside a changed source file
-  // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
-  // `related` reaches most of a package: one leaf server file pulled in 252 of
+  // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Import-graph
+  // `--related` selection reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => !isNative(file) && TEST.test(file)));
   const nativeTests = new Set(code.filter((file) => isNative(file) && TEST.test(file)));
@@ -571,7 +571,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   for (const test of fileReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
-  const { vitestTests, nodeTests } = splitTests(tests, platform);
+  const { rstestTests, nodeTests } = splitTests(tests, platform);
 
   // React Compiler coverage compiles every client source file, so run only the
   // changed files' cases, in one extra step: a -t filter in the main test step
@@ -724,11 +724,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : undefined;
   const needsMemory = (step: Step<never>) =>
     memoryBuild === undefined ? step : afterBuild(memoryBuild, step);
-  const vitestStep = command(`test (${vitestTests.length} files)`, [
+  const rstestStep = command(`test (${rstestTests.length} files)`, [
+    "exec",
+    "rs",
     "test",
     "run",
     "--passWithNoTests",
-    ...vitestTests,
+    ...rstestTests,
   ]);
 
   const steps: Array<Step<never>> = [
@@ -769,11 +771,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       const step = command(`native test (${file})`, ["exec", "node", "--test", file]);
       return isMemoryTest(file) ? needsMemory(step) : step;
     }),
-    // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(vitestTests.length > 0 && !input.skipTests
+    // From the repo root, rstack.config.ts hands each file to its package's config.
+    ...(rstestTests.length > 0 && !input.skipTests
       ? [
           {
-            ...(serverTests ? needsMemory(vitestStep) : vitestStep),
+            ...(serverTests ? needsMemory(rstestStep) : rstestStep),
             serial: true,
           },
         ]
@@ -792,6 +794,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       ? [
           {
             ...command(`react compiler (${compilerFiles} files)`, [
+              "exec",
+              "rs",
               "test",
               "run",
               ...compilerApps.map((app) => app.test),
@@ -829,8 +833,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
-  if (input.skipTests && vitestTests.length > 0)
-    summary.push(`  tests skipped: --skip-tests left ${vitestTests.length} files to the test jobs`);
+  if (input.skipTests && rstestTests.length > 0)
+    summary.push(`  tests skipped: --skip-tests left ${rstestTests.length} files to the test jobs`);
   yield* Console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => result.outcome !== "pass")) return false;

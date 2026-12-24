@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import {
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   type AuthEnvironmentScope,

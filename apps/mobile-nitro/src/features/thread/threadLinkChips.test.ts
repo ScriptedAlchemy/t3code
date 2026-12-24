@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 import {
   mentionedSkills,
   mentionLinkPattern,

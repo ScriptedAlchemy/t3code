@@ -1,20 +1,20 @@
 import { createRef, useImperativeHandle } from "react";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { act, render } from "../../../test/render.tsx";
 
-const mocks = vi.hoisted(() => ({ consume: vi.fn(), canManage: vi.fn() }));
-vi.mock("../../state/session", () => ({
+const mocks = rs.hoisted(() => ({ consume: rs.fn(), canManage: rs.fn() }));
+rs.mock("../../state/session", () => ({
   readEnvironmentScope: mocks.canManage,
   useEnvironmentScope: () => true,
 }));
-vi.mock("../../state/server", () => ({ serverEnvironment: { consumeResetCredit: {} } }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.consume }));
-vi.mock("../../hooks/useSettings", () => ({ usePrimarySettings: vi.fn() }));
-vi.mock("../../state/presentation", () => ({ environmentPresentations: {} }));
-vi.mock("./UsageLimitsPooled", () => ({ UsageLimitsPooled: () => null }));
+rs.mock("../../state/server", () => ({ serverEnvironment: { consumeResetCredit: {} } }));
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.consume }));
+rs.mock("../../hooks/useSettings", () => ({ usePrimarySettings: rs.fn() }));
+rs.mock("../../state/presentation", () => ({ environmentPresentations: {} }));
+rs.mock("./UsageLimitsPooled", () => ({ UsageLimitsPooled: () => null }));
 
 import { useResetCredit } from "./UsageLimits";
 

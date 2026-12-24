@@ -1,8 +1,8 @@
-import { assert, beforeEach, it, vi } from "vite-plus/test";
+import { assert, beforeEach, it, rs } from "@rstest/core";
 
-const { execFileMock } = vi.hoisted(() => ({ execFileMock: vi.fn() }));
+const { execFileMock } = rs.hoisted(() => ({ execFileMock: rs.fn() }));
 
-vi.mock("node:child_process", () => ({ execFile: execFileMock }));
+rs.mock("node:child_process", () => ({ execFile: execFileMock }));
 
 import { activeWindow } from "./ActiveWindow.ts";
 

@@ -8,7 +8,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { runOwnedCommand } from "./ownedCommand.ts";
 
@@ -72,7 +72,7 @@ it.skipIf(windows)("kills a command that overflows before a slow shell continues
     "node:child_process",
   );
   const { execFile } = childProcess;
-  const slow = vi
+  const slow = rs
     .spyOn(childProcess, "execFile")
     .mockImplementation(((
       file: string,

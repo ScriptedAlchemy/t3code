@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import type { MuseItem } from "./protocol.ts";
 import { museItemStatus, museToolPresentation } from "./itemPresentation.ts";

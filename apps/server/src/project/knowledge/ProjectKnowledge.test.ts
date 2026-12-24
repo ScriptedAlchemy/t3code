@@ -4,7 +4,7 @@ import { readKnowledgeDeliveryState } from "./delivery.ts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as FeaturePlanners from "../../plugins/FeaturePlanners.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   ComposerContextId,
   CommandId,

@@ -1,6 +1,6 @@
 import * as NodeSqlite from "node:sqlite";
 
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   CommandId,
   MessageId,

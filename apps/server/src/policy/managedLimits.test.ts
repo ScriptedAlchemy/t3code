@@ -1,5 +1,5 @@
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as PlatformError from "effect/PlatformError";

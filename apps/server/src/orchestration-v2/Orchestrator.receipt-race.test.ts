@@ -1,5 +1,5 @@
-import { vi } from "vite-plus/test";
-import { assert, it } from "@effect/vitest";
+import { rs } from "@rstest/core";
+import { assert, it } from "effect-rstest";
 import {
   CommandId,
   ProjectId,
@@ -113,7 +113,7 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
     const noOpArrived = yield* Ref.make(0);
     const bothNoOpsArrived = yield* Deferred.make<void>();
     const getThreadRecords = projections.getThreadRecords;
-    using _records = vi.spyOn(projections, "getThreadRecords").mockImplementation((...args) =>
+    using _records = rs.spyOn(projections, "getThreadRecords").mockImplementation((...args) =>
       Effect.gen(function* () {
         if ((yield* Ref.updateAndGet(noOpArrived, (count) => count + 1)) === 2) {
           yield* Deferred.succeed(bothNoOpsArrived, undefined);

@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { createActivityController } from "./activity.ts";
 import { defineFeatureOperation } from "./feature.ts";
@@ -75,8 +75,8 @@ describe("workspace contribution lifetimes", () => {
         entries: [],
         truncated: false,
       });
-      const attach = vi.fn(() => ({ status: "completed" as const }));
-      const open = vi.fn(() => ({ status: "completed" as const }));
+      const attach = rs.fn(() => ({ status: "completed" as const }));
+      const open = rs.fn(() => ({ status: "completed" as const }));
       const props: WorkspacePanelProps = {
         scope,
         activity: owner.controller,
@@ -167,13 +167,13 @@ describe("workspace contribution lifetimes", () => {
       entries: [],
       truncated: false,
     });
-    const attach = vi.fn(() => ({ status: "completed" as const }));
-    const open = vi.fn(() => ({ status: "completed" as const }));
+    const attach = rs.fn(() => ({ status: "completed" as const }));
+    const open = rs.fn(() => ({ status: "completed" as const }));
     const destinations = Object.freeze([
       { projectId: "project-b", label: "Same label", generation: "first" },
     ]);
-    const travel = vi.fn(async () => ({ status: "completed" as const }));
-    const stopProjects = vi.fn();
+    const travel = rs.fn(async () => ({ status: "completed" as const }));
+    const stopProjects = rs.fn();
     const props: WorkspacePanelProps = {
       scope,
       activity: owner.controller,
@@ -193,7 +193,7 @@ describe("workspace contribution lifetimes", () => {
     expect(await navigation.openProject("project-b", "example/workspace/project")).toEqual({
       status: "completed",
     });
-    const projectsChanged = vi.fn();
+    const projectsChanged = rs.fn();
     const stopNavigation = navigation.subscribe(projectsChanged);
     const observation = {
       id: "capture-a",
@@ -201,7 +201,7 @@ describe("workspace contribution lifetimes", () => {
       resource: { ...scope, kind: "file" as const, path: "src/a.ts" },
     };
     expect(scoped.actions.attachObservation(observation)).toEqual({ status: "completed" });
-    const notified = vi.fn();
+    const notified = rs.fn();
     const unwatch = scoped.activity.subscribe(notified);
     unregister();
     expect(projectsChanged).toHaveBeenCalledTimes(1);
@@ -268,16 +268,16 @@ describe("workspace contribution lifetimes", () => {
       entries: [],
       truncated: true,
     });
-    const activitySnapshot = vi.fn(owner.controller.getSnapshot);
-    const stopActivity = vi.fn();
-    const subscribeActivity = vi.fn(() => stopActivity);
+    const activitySnapshot = rs.fn(owner.controller.getSnapshot);
+    const stopActivity = rs.fn();
+    const subscribeActivity = rs.fn(() => stopActivity);
     const read = Promise.withResolvers<{ ok: false; code: "unavailable"; retryable: true }>();
     const travel = Promise.withResolvers<WorkspaceActionResult>();
     const source = Promise.withResolvers<WorkspaceSourceResult>();
     const resourceOpen = Promise.withResolvers<WorkspaceSourceResult>();
-    const readProject = vi.fn(() => read.promise);
-    const openProject = vi.fn(() => travel.promise);
-    const openSource = vi.fn(() => source.promise);
+    const readProject = rs.fn(() => read.promise);
+    const openProject = rs.fn(() => travel.promise);
+    const openSource = rs.fn(() => source.promise);
     const openResource = () => ({ status: "pending" as const, result: resourceOpen.promise });
     const followSession = {};
     const presentation = {};
@@ -322,7 +322,7 @@ describe("workspace contribution lifetimes", () => {
     expect(scoped.operatorPresence).toBe("composing");
     expect(scoped.operatorActivity).toEqual({ kind: "file", path: "src/a.ts" });
     expect(scoped.activity.getSnapshot().status).toBe("live");
-    const notified = vi.fn();
+    const notified = rs.fn();
     const stop = scoped.activity.subscribe(notified);
     const scopedNavigation = scoped.projectNavigation!;
     const reading = scopedNavigation.readProject!(release, operation, {}, { scope });

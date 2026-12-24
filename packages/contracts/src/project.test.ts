@@ -1,4 +1,4 @@
-import { assert, it as effectIt } from "@effect/vitest";
+import { assert, it as effectIt } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";

@@ -1,7 +1,10 @@
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
-import { defineConfig, normalizePath } from "vite-plus";
-import "vite-plus/test/config";
+import type { RstestConfig } from "@rstest/core";
+import { define } from "rstack";
+import { defineInlineProject } from "rstack/test";
+
+import { sharedConfig, sharedTest } from "../../rstack.shared.ts";
 
 const reactTests = [
   "src/features/connection/LinkedEnvironmentsSection.test.tsx",
@@ -72,97 +75,92 @@ const reactTests = [
   "src/federation/nativeFixture.test.tsx",
 ];
 
-const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;
-// The native federation fixture is Metro source: JSX in `.js`, compiled like the host's own pages.
-const nativeFixtureRoot = normalizePath(
-  NodeURL.fileURLToPath(new URL("../../scripts/fixtures/native-federation/", import.meta.url)),
-);
+const fromMobile = (path: string) => NodeURL.fileURLToPath(new URL(path, import.meta.url));
 const require = NodeModule.createRequire(import.meta.url);
-const babel: {
-  transformAsync: (
-    code: string,
-    options: Record<string, unknown>,
-  ) => Promise<{ code?: string | null; map?: object | null } | null>;
-} = require("@babel/core");
-const babelConfig = require("./babel.config.js")({ cache: () => {} });
+const expoLinkingPackage = require.resolve("expo-linking/package.json");
+const resolve = {
+  ...sharedTest.resolve,
+  alias: {
+    ...sharedTest.resolve.alias,
+    // The testing entry renders English without loading React Native.
+    "gt-react-native$": require.resolve("gt-react-native/testing"),
+    // Workspace selection mocks the same peer that Expo Linking resolves for createURL.
+    "expo-modules-core$": NodeModule.createRequire(expoLinkingPackage).resolve("expo-modules-core"),
+  },
+};
+const externals: NonNullable<NonNullable<RstestConfig["output"]>["externals"]> = [
+  {
+    "react-native": "commonjs react-native",
+    "expo-paste-input": "commonjs expo-paste-input",
+    "react-native-image-viewing": "commonjs react-native-image-viewing",
+  },
+  ({ request }, callback) => {
+    // React Native's Flow internals must stay lazy so component mocks can intercept their entry.
+    if (request?.startsWith("react-native/")) {
+      callback(undefined, `commonjs ${request}`);
+    } else {
+      callback();
+    }
+  },
+];
+const swc = { jsc: { transform: { react: { runtime: "automatic" as const } } } };
+const sourceRoot = fromMobile("./src/").replaceAll("\\", "/");
+// The native federation fixture is Metro source, with JSX in .js files.
+const nativeFixtureRoot = fromMobile("../../scripts/fixtures/native-federation/").replaceAll(
+  "\\",
+  "/",
+);
 const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios";
+const nativeSetup = "./src/i18n/testing.ts";
+const runnerSetup = [
+  "../../packages/shared/src/testing/providerEnv.ts",
+  "../../packages/shared/src/testing/gitEnv.ts",
+];
 
-export default defineConfig({
-  resolve: {
-    // gt-react-native loads react-native; its testing entry does not, and renders English with no provider.
-    alias: [{ find: /^gt-react-native$/, replacement: "gt-react-native/testing" }],
-  },
-  test: {
-    hookTimeout: 60_000,
-    testTimeout: 60_000,
-    projects: [
-      {
-        extends: true,
-        test: {
-          name: "unit",
-          include: ["**/*.test.{ts,tsx,mjs}"],
-          exclude: ["**/node_modules/**", ...reactTests],
-          setupFiles: [
-            "./src/i18n/testing.ts",
-            "../../packages/shared/src/testing/longTempDir.ts",
-            "../../packages/shared/src/testing/providerEnv.ts",
-            "../../packages/shared/src/testing/gitEnv.ts",
-          ],
+const usesReleaseCompiler = (resource: string) => {
+  const file = resource.replaceAll("\\", "/");
+  return (
+    (file.startsWith(nativeFixtureRoot) && file.endsWith(".js")) ||
+    (file.startsWith(sourceRoot) && /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+  );
+};
+
+define.extends([sharedConfig]);
+define.test({
+  projects: [
+    defineInlineProject({
+      ...sharedTest,
+      name: "mobile",
+      include: ["**/*.test.{ts,tsx,mjs}"],
+      exclude: ["**/node_modules/**", ...reactTests],
+      setupFiles: [nativeSetup, "../../packages/shared/src/testing/longTempDir.ts", ...runnerSetup],
+      resolve,
+      source: { assetsInclude: [/\.xml$/] },
+      output: { externals, bundleDependencies: true },
+      tools: { swc },
+    }),
+    defineInlineProject({
+      ...sharedTest,
+      name: "mobile-react",
+      include: reactTests,
+      setupFiles: [nativeSetup, ...runnerSetup],
+      // Native components mock React Native and render through react-dom in these tests.
+      testEnvironment: { name: "jsdom", prebundle: false },
+      resolve,
+      source: { assetsInclude: [/\.xml$/] },
+      output: { externals },
+      tools: {
+        swc,
+        bundlerChain(chain) {
+          chain.module
+            .rule("mobile-release-react-compiler")
+            .test(usesReleaseCompiler)
+            .enforce("pre")
+            .use("babel")
+            .loader(fromMobile("./test/release-babel-loader.cjs"))
+            .options({ platform: testPlatform });
         },
       },
-      {
-        extends: true,
-        plugins: [
-          {
-            name: `mobile-release-react-compiler-${testPlatform}`,
-            enforce: "pre",
-            async transform(code, id) {
-              const file = normalizePath(id);
-              const fixture = file.startsWith(nativeFixtureRoot) && /\.js$/.test(id);
-              if (
-                !fixture &&
-                (!file.startsWith(sourceRoot) || !/\.tsx?$/.test(id) || /\.test\.tsx?$/.test(id))
-              ) {
-                return;
-              }
-              const result = await babel.transformAsync(code, {
-                ...babelConfig,
-                presets: babelConfig.presets.map(([name, options]: [string, object]) => [
-                  require.resolve(name),
-                  // Vite runs in Node; inline Babel helpers instead of Metro runtime imports.
-                  { ...options, enableBabelRuntime: false },
-                ]),
-                filename: id,
-                babelrc: false,
-                configFile: false,
-                sourceMaps: true,
-                caller: {
-                  name: "metro",
-                  bundler: "metro",
-                  platform: testPlatform,
-                  isDev: false,
-                  isServer: false,
-                  isNodeModule: false,
-                  supportsStaticESM: true,
-                  supportsReactCompiler: true,
-                },
-              });
-              if (result?.code) return { code: result.code, map: result.map };
-            },
-          },
-        ],
-        test: {
-          name: "react",
-          include: reactTests,
-          // Native components mock React Native and render through react-dom in these tests.
-          environment: "jsdom",
-          setupFiles: [
-            "./src/i18n/testing.ts",
-            "../../packages/shared/src/testing/providerEnv.ts",
-            "../../packages/shared/src/testing/gitEnv.ts",
-          ],
-        },
-      },
-    ],
-  },
+    }),
+  ],
 });

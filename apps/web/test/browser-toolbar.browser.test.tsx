@@ -13,8 +13,8 @@ import {
   type UiPlugin,
 } from "@t3tools/plugin-api/ui";
 import { StrictMode, useRef, useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
@@ -41,6 +41,8 @@ import {
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, fakeTimers, render, stubGlobal } from "./render";
+import { accessibleName, pressKeys } from "./browserActions";
+import { within } from "@testing-library/dom";
 
 const threadRef = {
   environmentId: ENVIRONMENT_ID,
@@ -207,8 +209,8 @@ function expectToolbarFits(panel: HTMLElement, input: HTMLInputElement, ...contr
 it("runs emitted toolbar actions on the live preview route and revokes them when withdrawn", async () => {
   if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
   const native = {
-    navigate: vi.mocked(previewBridge.navigate),
-    refresh: vi.mocked(previewBridge.refresh),
+    navigate: rs.mocked(previewBridge.navigate),
+    refresh: rs.mocked(previewBridge.refresh),
   };
   createTestFederationHost();
   using _environment = installFakeEnvironment([]);
@@ -233,9 +235,9 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
     favicon: null,
   });
   const stream = {
-    navigate: vi.fn((_url: string) => true),
-    reload: vi.fn(() => true),
-    withControl: vi.fn<ServerBrowserHandle["withControl"]>(async (signal, run) => {
+    navigate: rs.fn((_url: string) => true),
+    reload: rs.fn(() => true),
+    withControl: rs.fn<ServerBrowserHandle["withControl"]>(async (signal, run) => {
       return !signal.aborted && run();
     }),
     history: () => {},
@@ -243,9 +245,9 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
     viewport: () => {},
     canvas: () => null,
   } satisfies ServerBrowserHandle;
-  const onStop = vi.fn();
-  const onFloat = vi.fn();
-  const onSubmit = vi.fn();
+  const onStop = rs.fn();
+  const onFloat = rs.fn();
+  const onSubmit = rs.fn();
   const view = (visible = true, loading = false) => (
     <AppAtomRegistryProvider>
       <div data-right-panel-surface-content>
@@ -270,11 +272,13 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   panel.style.width = "480px";
   await using screen = await render(view(), { container: panel });
   const url = screen.getByRole("textbox", { name: "Search or enter URL" });
-  const input = url.element() as HTMLInputElement;
+  const input = within(screen.container).getByRole("textbox", {
+    name: accessibleName("Search or enter URL", false),
+  }) as HTMLInputElement;
   const open = screen.getByRole("button", { name: "Open test page" });
   const reload = screen.getByRole("button", { name: "Reload test page" });
   const status = screen.getByRole("status");
-  await expect.element(open).not.toBeInTheDocument();
+  await expect.element(open).not.toBeAttached();
   const nativeRowHeight = input.form!.getBoundingClientRect().height;
   expectToolbarFits(panel, input);
 
@@ -286,7 +290,7 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
     if (!controller) throw new Error("The emitted toolbar did not receive a controller.");
     return controller;
   };
-  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const consoleError = rs.spyOn(console, "error").mockImplementation(() => {});
   using _console = { [Symbol.dispose]: () => consoleError.mockRestore() };
   const install = await act(() =>
     composeUiPlugins(
@@ -304,26 +308,49 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   await expect.element(open).toBeEnabled();
   const runtimeTab = previewRuntimeTabId(threadRef, "desktop", desktop.tabId);
   await url.fill(address);
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   expect(onSubmit).toHaveBeenCalledExactlyOnceWith(address);
   await open.click();
-  await expect.element(status).toHaveTextContent("Sent");
+  await expect.element(status).toContainText("Sent");
   expect(native.navigate).toHaveBeenCalledExactlyOnceWith(runtimeTab, address);
   expect(stream.navigate).not.toHaveBeenCalled();
-  await userEvent.keyboard("{Tab}");
-  await expect.element(reload).toHaveFocus();
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Tab}");
+  await expect.element(reload).toBeFocused();
+  await pressKeys("{Enter}");
   expect(native.refresh).toHaveBeenCalledExactlyOnceWith(runtimeTab);
-  expectToolbarFits(panel, input, open.element(), reload.element(), status.element());
+  expectToolbarFits(
+    panel,
+    input,
+    within(screen.container).getByRole("button", { name: accessibleName("Open test page", false) }),
+    within(screen.container).getByRole("button", {
+      name: accessibleName("Reload test page", false),
+    }),
+    within(screen.container).getByRole("status"),
+  );
 
   panel.style.width = "900px";
-  expectToolbarFits(panel, input, open.element(), reload.element(), status.element());
+  expectToolbarFits(
+    panel,
+    input,
+    within(screen.container).getByRole("button", { name: accessibleName("Open test page", false) }),
+    within(screen.container).getByRole("button", {
+      name: accessibleName("Reload test page", false),
+    }),
+    within(screen.container).getByRole("status"),
+  );
   expect(input.form!.getBoundingClientRect().height).toBe(nativeRowHeight);
   panel.style.width = "480px";
   await screen.rerender(view(true, true));
   const stop = screen.getByRole("button", { name: "Stop", exact: true });
   const float = screen.getByRole("button", { name: "Float preview over chat" });
-  expectToolbarFits(panel, input, stop.element(), float.element());
+  expectToolbarFits(
+    panel,
+    input,
+    within(screen.container).getByRole("button", { name: accessibleName("Stop", true) }),
+    within(screen.container).getByRole("button", {
+      name: accessibleName("Float preview over chat", false),
+    }),
+  );
   await stop.click();
   await float.click();
   expect(onStop).toHaveBeenCalledTimes(1);
@@ -351,20 +378,28 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   expect(stream.withControl).toHaveBeenCalledTimes(1);
   expect(stream.reload).not.toHaveBeenCalled();
   grant.resolve();
-  await expect.element(status).toHaveTextContent("Sent");
+  await expect.element(status).toContainText("Sent");
   expect(stream.reload).toHaveBeenCalledTimes(1);
 
   stream.withControl.mockResolvedValueOnce(false);
   await open.click();
-  await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
-  expectToolbarFits(panel, input, open.element(), reload.element(), status.element());
+  await expect.element(status).toContainText("Couldn’t take control of this page");
+  expectToolbarFits(
+    panel,
+    input,
+    within(screen.container).getByRole("button", { name: accessibleName("Open test page", false) }),
+    within(screen.container).getByRole("button", {
+      name: accessibleName("Reload test page", false),
+    }),
+    within(screen.container).getByRole("status"),
+  );
   expect(stream.navigate).not.toHaveBeenCalled();
   expect(native.navigate).toHaveBeenCalledTimes(1);
   expect(native.refresh).toHaveBeenCalledTimes(1);
 
   const oldSurface = retained();
   await screen.rerender(view(false));
-  await expect.element(reload).not.toBeInTheDocument();
+  await expect.element(reload).not.toBeAttached();
   expectToolbarFits(panel, input);
   expect(input.form!.getBoundingClientRect().height).toBe(nativeRowHeight);
   expect(await oldSurface.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
@@ -387,7 +422,7 @@ it("runs emitted toolbar actions on the live preview route and revokes them when
   expect(stream.navigate).not.toHaveBeenCalled();
   expect(await oldContribution.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
   await expect.element(screen.getByText("Other extension")).toBeVisible();
-  await expect.element(reload).not.toBeInTheDocument();
+  await expect.element(reload).not.toBeAttached();
 });
 
 const actingSibling = {
@@ -422,8 +457,8 @@ const actingSiblingModule = {
 it("shows action feedback only while it describes the contribution's current preview", async () => {
   if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
   const native = {
-    navigate: vi.mocked(previewBridge.navigate),
-    refresh: vi.mocked(previewBridge.refresh),
+    navigate: rs.mocked(previewBridge.navigate),
+    refresh: rs.mocked(previewBridge.refresh),
   };
   createTestFederationHost();
   using _environment = installFakeEnvironment([]);
@@ -454,9 +489,9 @@ it("shows action feedback only while it describes the contribution's current pre
   await setOverlay({});
   let grant = Promise.withResolvers<boolean>();
   const stream = {
-    navigate: vi.fn((_url: string) => true),
-    reload: vi.fn(() => true),
-    withControl: vi.fn<ServerBrowserHandle["withControl"]>(async () => grant.promise),
+    navigate: rs.fn((_url: string) => true),
+    reload: rs.fn(() => true),
+    withControl: rs.fn<ServerBrowserHandle["withControl"]>(async () => grant.promise),
     history: () => {},
     stopLoading: () => {},
     viewport: () => {},
@@ -481,7 +516,7 @@ it("shows action feedback only while it describes the contribution's current pre
   panel.dataset.previewPanelMode = "inline";
   panel.style.width = "480px";
   await using screen = await render(view(), { container: panel });
-  const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const consoleError = rs.spyOn(console, "error").mockImplementation(() => {});
   using _console = { [Symbol.dispose]: () => consoleError.mockRestore() };
   const fixture = await loadHostRemote<{ readRetainedController(): BrowserController | null }>({
     ...browserActionRelease.artifacts.web,
@@ -514,12 +549,12 @@ it("shows action feedback only while it describes the contribution's current pre
   const status = screen.getByRole("status");
   const sent = async () => {
     await open.click();
-    await expect.element(status).toHaveTextContent("Sent");
+    await expect.element(status).toContainText("Sent");
   };
   const siblingFails = async () => {
     native.refresh.mockRejectedValueOnce(new Error("Renderer crashed"));
     await siblingReload.click();
-    await expect.element(status).toHaveTextContent("Browser action failed");
+    await expect.element(status).toContainText("Browser action failed");
   };
   const held = () => {
     const navigation = Promise.withResolvers<void>();
@@ -530,13 +565,13 @@ it("shows action feedback only while it describes the contribution's current pre
   // A new title or address is not a new context; control, loading and availability are.
   await sent();
   await setOverlay({ navStatus: { _tag: "Success", url: address, title: "Federated" } });
-  await expect.element(status).toHaveTextContent("Sent");
+  await expect.element(status).toContainText("Sent");
   await setOverlay({ controller: "agent" });
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
   await setOverlay({});
   await sent();
   await setOverlay({ loading: true });
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
   await setOverlay({});
 
   // An action that outlived another party's control cannot replace newer feedback.
@@ -547,7 +582,7 @@ it("shows action feedback only while it describes the contribution's current pre
   await siblingFails();
   navigation.resolve();
   expect(await act(() => pending)).toEqual({ status: "dispatched" });
-  await expect.element(status).toHaveTextContent("Browser action failed");
+  await expect.element(status).toContainText("Browser action failed");
 
   await setOverlay({ controller: "agent" });
   const agent = retained().getSnapshot();
@@ -557,7 +592,7 @@ it("shows action feedback only while it describes the contribution's current pre
   expect(retained().getSnapshot()).toEqual({ ...agent, control: "human", loading: true });
   navigation.resolve();
   expect(await act(() => pending)).toEqual({ status: "dispatched" });
-  await expect.element(status).toHaveTextContent("Sent");
+  await expect.element(status).toContainText("Sent");
 
   await setOverlay({ controller: "agent" });
   navigation = held();
@@ -569,7 +604,7 @@ it("shows action feedback only while it describes the contribution's current pre
   await siblingFails();
   navigation.resolve();
   expect(await act(() => pending)).toEqual({ status: "dispatched" });
-  await expect.element(status).toHaveTextContent("Browser action failed");
+  await expect.element(status).toContainText("Browser action failed");
   await setOverlay({});
 
   // A replacement installation reuses instance numbers but not the old feedback.
@@ -581,10 +616,10 @@ it("shows action feedback only while it describes the contribution's current pre
   registry = await install();
   expect(instances()).toEqual(previous);
   await expect.element(open).toBeEnabled();
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
   navigation.resolve();
   expect(await act(() => pending)).toEqual({ status: "dispatched" });
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
 
   // Withdrawing one contribution keeps a sibling's feedback, and its retained actions stay silent.
   await siblingFails();
@@ -592,19 +627,19 @@ it("shows action feedback only while it describes the contribution's current pre
   await act(() =>
     registry.markUnavailable(browserActionRelease.pluginId, new Error("Fixture removed")),
   );
-  await expect.element(open).not.toBeInTheDocument();
-  await expect.element(status).toHaveTextContent("Browser action failed");
+  await expect.element(open).not.toBeAttached();
+  await expect.element(status).toContainText("Browser action failed");
   expect(await act(() => withdrawn.actions.reload())).toEqual({
     status: "refused",
     reason: "inactive",
   });
-  await expect.element(status).toHaveTextContent("Browser action failed");
+  await expect.element(status).toContainText("Browser action failed");
 
   // Feedback leaves with the contribution that produced it.
   registry = await install();
   await siblingFails();
   await act(() => registry.markUnavailable(actingSibling.pluginId, new Error("Sibling removed")));
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
   await expect.element(open).toBeEnabled();
 
   // A new tab lifetime starts clean, and a refusal that outlived its control is not shown.
@@ -617,18 +652,18 @@ it("shows action feedback only while it describes the contribution's current pre
     }),
   );
   await expect.element(open).toBeEnabled();
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
   const refused = retained().actions.reload();
   expect(stream.withControl).toHaveBeenCalledTimes(1);
   await screen.rerender(view("other"));
   grant.resolve(false);
   expect(await act(() => refused)).toEqual({ status: "refused", reason: "not-controlling" });
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
   grant = Promise.withResolvers<boolean>();
   const shown = retained().actions.reload();
   grant.resolve(false);
   expect(await act(() => shown)).toEqual({ status: "refused", reason: "not-controlling" });
-  await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
+  await expect.element(status).toContainText("Couldn’t take control of this page");
 });
 
 it.each(["navigate", "reload"] as const)(
@@ -661,7 +696,7 @@ it.each(["navigate", "reload"] as const)(
     const client = (() => {
       using _socket = stubGlobal(
         "WebSocket",
-        vi.fn(function () {
+        rs.fn(function () {
           return wire;
         }),
       );
@@ -764,7 +799,7 @@ it.each(["navigate", "reload"] as const)(
     };
     const expire = async (pending: Promise<unknown>) => {
       const result = await act(async () => {
-        await vi.advanceTimersByTimeAsync(3_000);
+        await rs.advanceTimersByTimeAsync(3_000);
         return pending;
       });
       expect(result).toEqual(refused);
@@ -879,9 +914,9 @@ it.each([
           : idle,
     );
     const stream = {
-      navigate: vi.fn((_url: string) => true),
-      reload: vi.fn(() => true),
-      withControl: vi.fn<ServerBrowserHandle["withControl"]>().mockResolvedValue(false),
+      navigate: rs.fn((_url: string) => true),
+      reload: rs.fn(() => true),
+      withControl: rs.fn<ServerBrowserHandle["withControl"]>().mockResolvedValue(false),
       history: noop,
       stopLoading: noop,
       viewport: noop,
@@ -947,7 +982,7 @@ it.each([
       expect(actionState()).toEqual({ ...start, loading: false, canReload: false });
       expect(await act(() => pending)).toEqual({ status: "refused", reason: "unavailable" });
       expect(stream.reload).not.toHaveBeenCalled();
-      await expect.element(status).not.toBeInTheDocument();
+      await expect.element(status).not.toBeAttached();
       return;
     }
 
@@ -955,7 +990,7 @@ it.each([
     else await expect.element(reload).toBeDisabled();
     const navigation = Promise.withResolvers<void>();
     const grant = Promise.withResolvers<boolean>();
-    const navigate = vi.mocked(previewBridge.navigate);
+    const navigate = rs.mocked(previewBridge.navigate);
     if (runtime === "desktop") navigate.mockReturnValueOnce(navigation.promise);
     else stream.withControl.mockReturnValueOnce(grant.promise);
     const pending = controller.actions.navigate(address);
@@ -988,22 +1023,22 @@ it.each([
     }
 
     if (runtime === "desktop" && matchingLoad) {
-      await expect.element(status).not.toBeInTheDocument();
+      await expect.element(status).not.toBeAttached();
       const outcome = await act(() => {
         navigation.resolve();
         return pending;
       });
       expect(outcome).toEqual({ status: "dispatched" });
-      await expect.element(status).toHaveTextContent("Sent");
+      await expect.element(status).toContainText("Sent");
     } else if (runtime === "desktop") {
       await reload.click();
-      await expect.element(status).toHaveTextContent("Sent");
+      await expect.element(status).toContainText("Sent");
       const outcome = await act(() => {
         navigation.reject(new Error("Renderer crashed"));
         return pending;
       });
       expect(outcome).toEqual({ status: "failed" });
-      await expect.element(status).toHaveTextContent("Sent");
+      await expect.element(status).toContainText("Sent");
     } else {
       const outcome = await act(() => {
         grant.resolve(false);
@@ -1011,9 +1046,9 @@ it.each([
       });
       expect(outcome).toEqual({ status: "refused", reason: "not-controlling" });
       expect(stream.navigate).not.toHaveBeenCalled();
-      await expect.element(status).not.toBeInTheDocument();
+      await expect.element(status).not.toBeAttached();
       await open.click();
-      await expect.element(status).toHaveTextContent("Couldn’t take control of this page");
+      await expect.element(status).toContainText("Couldn’t take control of this page");
     }
   },
 );
@@ -1081,7 +1116,7 @@ it.each(["desktop", "server"] as const)(
   "composes the emitted menu and panel on a %s preview",
   async (runtime) => {
     if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
-    const nativeReload = vi.mocked(previewBridge.refresh);
+    const nativeReload = rs.mocked(previewBridge.refresh);
     createTestFederationHost();
     using _environment = installFakeEnvironment([threadWithHistory(threadRef.threadId, 1)], {
       featurePlugins: [
@@ -1119,9 +1154,9 @@ it.each(["desktop", "server"] as const)(
     await showPage({ _tag: "Idle" });
 
     const stream = {
-      navigate: vi.fn((_url: string) => true),
-      reload: vi.fn(() => true),
-      withControl: vi.fn<ServerBrowserHandle["withControl"]>(async (signal, run) => {
+      navigate: rs.fn((_url: string) => true),
+      reload: rs.fn(() => true),
+      withControl: rs.fn<ServerBrowserHandle["withControl"]>(async (signal, run) => {
         return !signal.aborted && run();
       }),
       history: noop,
@@ -1129,7 +1164,7 @@ it.each(["desktop", "server"] as const)(
       viewport: noop,
       canvas: () => null,
     } satisfies ServerBrowserHandle;
-    const onSubmit = vi.fn();
+    const onSubmit = rs.fn();
     function PreviewWithPanels() {
       const [panelContainer, setPanelContainer] = useState<HTMLDivElement | null>(null);
       return (
@@ -1177,10 +1212,10 @@ it.each(["desktop", "server"] as const)(
         ),
       );
     using _disabled = { [Symbol.dispose]: (await install(false)).dispose };
-    await expect.element(trigger).not.toBeInTheDocument();
-    await expect.element(panel).not.toBeInTheDocument();
+    await expect.element(trigger).not.toBeAttached();
+    await expect.element(panel).not.toBeAttached();
 
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const consoleError = rs.spyOn(console, "error").mockImplementation(() => {});
     using _console = { [Symbol.dispose]: () => consoleError.mockRestore() };
     const installed = await install(true);
     using _plugins = { [Symbol.dispose]: () => installed.dispose() };
@@ -1189,20 +1224,20 @@ it.each(["desktop", "server"] as const)(
     await expect.element(reload).toHaveAttribute("aria-disabled", "true");
     expect(nativeReload).not.toHaveBeenCalled();
     expect(stream.withControl).not.toHaveBeenCalled();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(trigger).toHaveFocus();
+    await pressKeys("{Escape}");
+    await expect.element(trigger).toBeFocused();
 
     const focusReload = async () => {
-      await userEvent.keyboard("{Enter}");
-      await expect.element(scopedAction).toHaveFocus();
-      await userEvent.keyboard("{ArrowDown}");
-      await expect.element(reload).toHaveFocus();
+      await pressKeys("{Enter}");
+      await expect.element(scopedAction).toBeFocused();
+      await pressKeys("{ArrowDown}");
+      await expect.element(reload).toBeFocused();
     };
     await showPage(desktop.navStatus);
     await focusReload();
-    await userEvent.keyboard("{Enter}");
-    await expect.element(status).toHaveTextContent("Sent");
-    await expect.element(trigger).toHaveFocus();
+    await pressKeys("{Enter}");
+    await expect.element(status).toContainText("Sent");
+    await expect.element(trigger).toBeFocused();
     if (runtime === "desktop") {
       expect(nativeReload).toHaveBeenCalledExactlyOnceWith(
         previewRuntimeTabId(threadRef, serverEpoch, session.tabId),
@@ -1217,25 +1252,31 @@ it.each(["desktop", "server"] as const)(
 
     const togglePanel = async (name: string) => {
       await focusReload();
-      await userEvent.keyboard("{ArrowDown}");
-      await expect.element(page.getByRole("menuitem", { name })).toHaveFocus();
-      await userEvent.keyboard("{Enter}");
-      await expect.element(trigger).toHaveFocus();
+      await pressKeys("{ArrowDown}");
+      await expect.element(page.getByRole("menuitem", { name })).toBeFocused();
+      await pressKeys("{Enter}");
+      await expect.element(trigger).toBeFocused();
     };
     await togglePanel("Show extension panels");
     await expect.element(panel).toBeVisible();
-    expect(panel.element().parentElement).toBe(
-      screen.getByTestId("extension-panel-outlet").element(),
-    );
+    expect(
+      within(document.body).getByRole("region", {
+        name: accessibleName("Browser extension panels", false),
+      }).parentElement,
+    ).toBe(within(screen.container).getByTestId("extension-panel-outlet"));
     await expect.element(panel.getByText("Example", { exact: true })).toBeVisible();
-    expect(Array.from(panel.element().children, (child) => child.textContent)).toEqual([
-      "Scoped panel",
-      "Example",
-    ]);
+    expect(
+      Array.from(
+        within(document.body).getByRole("region", {
+          name: accessibleName("Browser extension panels", false),
+        }).children,
+        (child) => child.textContent,
+      ),
+    ).toEqual(["Scoped panel", "Example"]);
     await showPage({ _tag: "Success", url: address, title: "New browser title" });
     await expect.element(panel.getByText("New browser title")).toBeVisible();
     await togglePanel("Hide extension panels");
-    await expect.element(panel).not.toBeInTheDocument();
+    await expect.element(panel).not.toBeAttached();
     await togglePanel("Show extension panels");
     await expect.element(panel.getByText("New browser title")).toBeVisible();
     expect(installed.registry.getSnapshot().diagnostics).toEqual(
@@ -1256,7 +1297,7 @@ it.each(["desktop", "server"] as const)(
         return !signal.aborted && run();
       });
       await focusReload();
-      await userEvent.keyboard("{Enter}");
+      await pressKeys("{Enter}");
       expect(stream.withControl).toHaveBeenCalledTimes(2);
       expect(stream.reload).toHaveBeenCalledTimes(1);
     }
@@ -1267,12 +1308,12 @@ it.each(["desktop", "server"] as const)(
       ),
     );
     await act(() => grant.resolve());
-    await expect.element(panel.getByText("New browser title")).not.toBeInTheDocument();
+    await expect.element(panel.getByText("New browser title")).not.toBeAttached();
     await expect.element(panel.getByText("Scoped panel")).toBeVisible();
-    await expect.element(status).not.toBeInTheDocument();
+    await expect.element(status).not.toBeAttached();
     await trigger.click();
     await expect.element(scopedAction).toBeVisible();
-    await expect.element(reload).not.toBeInTheDocument();
+    await expect.element(reload).not.toBeAttached();
     expect(stream.reload).toHaveBeenCalledTimes(runtime === "server" ? 1 : 0);
   },
 );
@@ -1281,7 +1322,7 @@ it.each(["desktop", "server"] as const)(
   "applies the emitted format 29 selection before %s extension navigation",
   async (runtime) => {
     if (!previewBridge) throw new Error("The fixture needs a native preview bridge.");
-    const nativeNavigate = vi.mocked(previewBridge.navigate);
+    const nativeNavigate = rs.mocked(previewBridge.navigate);
     createTestFederationHost();
     using _environment = installFakeEnvironment([]);
     const session = runtime === "desktop" ? desktop : { ...desktop, runtime, headless: true };
@@ -1306,9 +1347,9 @@ it.each(["desktop", "server"] as const)(
     }
 
     const stream = {
-      navigate: vi.fn((_url: string) => true),
-      reload: vi.fn(() => true),
-      withControl: vi.fn<ServerBrowserHandle["withControl"]>(
+      navigate: rs.fn((_url: string) => true),
+      reload: rs.fn(() => true),
+      withControl: rs.fn<ServerBrowserHandle["withControl"]>(
         async (signal, run) => !signal.aborted && run(),
       ),
       history: noop,
@@ -1361,7 +1402,7 @@ it.each(["desktop", "server"] as const)(
     expect(stream.navigate).not.toHaveBeenCalled();
 
     await open.click();
-    await expect.element(screen.getByRole("status")).toHaveTextContent("Sent");
+    await expect.element(screen.getByRole("status")).toContainText("Sent");
     if (runtime === "desktop") {
       expect(nativeNavigate).toHaveBeenCalledExactlyOnceWith(
         previewRuntimeTabId(threadRef, serverEpoch, session.tabId),

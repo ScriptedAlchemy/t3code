@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { describe, expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { render } from "../../../test/render";
 import { __resetClientSettingsPersistenceForTests } from "../../hooks/useSettings";
@@ -10,14 +10,15 @@ import {
   themeColorToHex,
 } from "../../themePalette";
 import { ThemeImportDialog } from "./ThemeImportDialog";
+import { asLocator } from "../../../test/browserActions";
 
-const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
+const searchOpenVsxThemes = rs.hoisted(() => rs.fn());
 
-vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
-vi.mock("../../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
-vi.mock("../../openVsxThemes", () => ({
+rs.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+rs.mock("../../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
+rs.mock("../../openVsxThemes", () => ({
   searchOpenVsxThemes,
-  importOpenVsxThemeExtension: vi.fn(),
+  importOpenVsxThemeExtension: rs.fn(),
 }));
 
 function isolateThemes() {
@@ -62,7 +63,9 @@ describe("ThemeImportDialog JSONC imports", () => {
       await page.getByRole("textbox", { name: "Theme JSON" }).fill(json);
     } else {
       const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
-      await userEvent.upload(input, new File([json], "night.json", { type: "application/json" }));
+      await asLocator(input).setInputFiles(
+        new File([json], "night.json", { type: "application/json" }),
+      );
       await expect.element(page.getByRole("textbox", { name: "Theme JSON" })).toHaveValue(json);
     }
     expect(

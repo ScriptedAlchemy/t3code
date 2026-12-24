@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import { DEFAULT_TERMINAL_ID, ThreadId } from "@t3tools/contracts";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { expect, vi } from "vite-plus/test";
+import { expect, rs } from "@rstest/core";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { makeWithOptions } from "./Manager.ts";
@@ -50,8 +50,8 @@ it.layer(Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node))), {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const logsDir = yield* fs.makeTempDirectoryScoped();
-      const onData = vi.fn<(callback: (data: string) => void) => () => void>(() => () => {});
-      const onExit = vi.fn<
+      const onData = rs.fn<(callback: (data: string) => void) => () => void>(() => () => {});
+      const onExit = rs.fn<
         (callback: (event: { exitCode: number; signal: number | null }) => void) => () => void
       >(() => () => {});
       const manager = yield* makeWithOptions({

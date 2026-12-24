@@ -3,7 +3,7 @@ import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,

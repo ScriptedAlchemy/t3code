@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { openDraftTab } from "../test/draftTab";
 import { visibleDraftVersions } from "./composerDraftRules";
@@ -35,7 +35,7 @@ it("two real tabs that type in the same threads at once lose none of 800 changes
     ),
   );
   // What another process wrote last reaches this page a little later.
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     const versions = readDraftVersions(localStorage);
     const texts = threads.map((threadId) =>
       visibleDraftVersions(versions, scopedThreadKey({ environmentId, threadId })).map(

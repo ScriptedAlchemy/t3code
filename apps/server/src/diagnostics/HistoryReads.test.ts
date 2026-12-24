@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { type OrchestrationV2TurnItem, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { afterEach, vi } from "vite-plus/test";
+import { afterEach, rs } from "@rstest/core";
 
 import * as ServerConfig from "../config.ts";
 import * as HistoryReads from "./HistoryReads.ts";
@@ -22,7 +22,7 @@ const dependencies = Layer.mergeAll(
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
 afterEach(() => {
-  vi.unstubAllEnvs();
+  rs.unstubAllEnvs();
 });
 
 it.effect("only opts in for the exact server flag", () =>
@@ -31,7 +31,7 @@ it.effect("only opts in for the exact server flag", () =>
     const path = yield* Path.Path;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     for (const flag of [undefined, "", "0", "true", " 1"]) {
-      vi.stubEnv("T3CODE_DEBUG_HISTORY_READS", flag);
+      rs.stubEnv("T3CODE_DEBUG_HISTORY_READS", flag);
       const reads = yield* Effect.service(HistoryReads.HistoryReads).pipe(
         Effect.provide(HistoryReads.layer),
       );
@@ -43,7 +43,7 @@ it.effect("only opts in for the exact server flag", () =>
 
 it.effect("only persists aggregate counts, including inherited and selected history", () =>
   Effect.gen(function* () {
-    vi.stubEnv("T3CODE_DEBUG_HISTORY_READS", "1");
+    rs.stubEnv("T3CODE_DEBUG_HISTORY_READS", "1");
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const { stateDir } = yield* ServerConfig.ServerConfig;

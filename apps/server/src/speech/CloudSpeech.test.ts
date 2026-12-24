@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
@@ -10,7 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
-import { expect, vi } from "vite-plus/test";
+import { expect, rs } from "@rstest/core";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
@@ -31,8 +31,8 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       };
       let resolved: string | undefined;
       let cached: string | undefined;
-      const read = vi.fn(() => Effect.sync(() => [(cached ??= resolved)]));
-      const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
+      const read = rs.fn(() => Effect.sync(() => [(cached ??= resolved)]));
+      const upstream = rs.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
       const service = yield* CloudSpeech.CloudSpeech.pipe(
         Effect.provide(
           CloudSpeech.layer.pipe(
@@ -158,7 +158,7 @@ it.effect.each([
         reference: "op://Work/Voice/key",
       };
       let secret: string | undefined = "vault-key";
-      const upstream = vi.fn<typeof fetch>(async (input) => {
+      const upstream = rs.fn<typeof fetch>(async (input) => {
         secret = undefined;
         return new URL(String(input)).pathname.endsWith("/models")
           ? Response.json({ data: [{ id: "acme/voice", supported_voices: ["reader"] }] })
@@ -196,7 +196,7 @@ it.effect.each([
 
 it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(
+    const upstream = rs.fn<typeof fetch>(
       async () =>
         new Response(Uint8Array.of(0xff, 0xfb), { headers: { "content-type": "audio/mpeg" } }),
     );
@@ -231,7 +231,7 @@ it.effect("splits CJK replies into pieces of at most 1,000 characters", () =>
 
 it.effect("uploads to OpenRouter only for a listed exact model, as zero-retention JSON WAV", () =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>(async (input) =>
+    const upstream = rs.fn<typeof fetch>(async (input) =>
       new URL(String(input)).pathname.endsWith("/models")
         ? Response.json({ data: [{ id: "acme/transcribe-1" }, { id: "acme/transcribe-2" }] })
         : Response.json({ text: "hello" }),
@@ -296,7 +296,7 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
 
 it.effect("keeps what the provider said on a failed transcription, for the server trace", () =>
   Effect.gen(function* () {
-    const upstream = vi.fn<typeof fetch>();
+    const upstream = rs.fn<typeof fetch>();
     const service = yield* CloudSpeech.CloudSpeech.pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
@@ -334,7 +334,7 @@ it.effect("keeps the status-specific reason when the provider's error body stall
     const sending = new Promise<void>((resolve) => (sent = resolve));
     let answer!: () => void;
     const answered = new Promise<void>((resolve) => (answer = resolve));
-    const upstream = vi.fn<typeof fetch>(async () => {
+    const upstream = rs.fn<typeof fetch>(async () => {
       sent();
       await answered;
       const body = new ReadableStream<Uint8Array>({

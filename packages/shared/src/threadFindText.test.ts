@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { searchableMessageSegments, searchablePlanSegments } from "./threadFindText.ts";
 
 it("skips the footnotes label that only screen readers get", () => {

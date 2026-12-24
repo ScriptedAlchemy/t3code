@@ -2,8 +2,8 @@ import "~/index.css";
 
 import { EnvironmentId, type PluginSettings } from "@t3tools/contracts";
 import { useState } from "react";
-import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { render } from "../../../test/render";
 import type { PluginSettingsEdit, usePluginSettings } from "./pluginCatalog";
@@ -78,15 +78,15 @@ it("keeps a saved key unless it is replaced or removed, and forgets the test aft
     await field.fill("");
   }
   await button("Save").click();
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
   expect(edits.at(-1)).toMatchObject({ action: "updateRow", values: {} });
   expect(edits.at(-1)).not.toHaveProperty("values.key");
   expect(edits.at(-1)).not.toHaveProperty("values.token");
-  await expect.element(page.getByText("Connected.")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Connected.")).not.toBeAttached();
 
   await button("Edit Home").click();
   await button("Remove the saved value").click();
   await button("Save").click();
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
   expect(edits.at(-1)).toMatchObject({ action: "updateRow", values: { token: null } });
 });

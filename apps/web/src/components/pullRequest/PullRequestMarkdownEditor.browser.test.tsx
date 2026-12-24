@@ -1,19 +1,19 @@
 import { act, render, type Screen } from "../../../test/render";
 import { AuthSourceControlWriteScope, EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
-const permissions = vi.hoisted(() => ({
+const permissions = rs.hoisted(() => ({
   allowed: new Set<string>(),
   listeners: new Set<() => void>(),
 }));
 
-vi.mock(import("~/state/session"), async (original) => {
-  const { useSyncExternalStore } = await import("react");
+rs.mock(import("~/state/session"), () => {
+  const { useSyncExternalStore } = rs.requireActual<typeof import("react")>("react");
   const canWrite = (environmentId: string | null, scope: string) =>
     scope === AuthSourceControlWriteScope && permissions.allowed.has(environmentId ?? "");
   return {
-    ...(await original()),
+    ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
     readEnvironmentScope: canWrite,
     useEnvironmentScope: (environmentId, scope) =>
       useSyncExternalStore(
@@ -26,8 +26,8 @@ vi.mock(import("~/state/session"), async (original) => {
   };
 });
 
-vi.mock(import("~/state/pullRequests"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/pullRequests"), () => ({
+  ...rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests"),
   usePullRequestFilterOptions: (targets: ReadonlyArray<unknown>) => ({
     labels: [],
     authors:
@@ -50,9 +50,11 @@ vi.mock(import("~/state/pullRequests"), async (original) => ({
 }));
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 
+import { asLocator, typeKeys, pressKeys } from "../../../test/browserActions";
+
 const secondary = EnvironmentId.make("secondary");
-const onSave = vi.fn<(next: string) => void>();
-const onCancel = vi.fn<() => void>();
+const onSave = rs.fn<(next: string) => void>();
+const onCancel = rs.fn<() => void>();
 
 function setup() {
   permissions.allowed.clear();
@@ -104,8 +106,8 @@ it("keeps an edited draft through revocation and saves it after access returns w
   permissions.allowed.add(secondary);
   await using screen = await openEditor();
   const textarea = screen.container.querySelector("textarea")!;
-  await userEvent.clear(textarea);
-  await userEvent.type(textarea, "Keep these unsaved edits");
+  await asLocator(textarea).clear();
+  await typeKeys(textarea, "Keep these unsaved edits");
 
   await grant(false);
   expect(button(screen, "Save").disabled).toBe(true);
@@ -121,23 +123,23 @@ it("completes @mentions and !references on Enter, and Escape closes the list unt
   permissions.allowed.add(secondary);
   await using screen = await openEditor({ value: "" });
   const textarea = screen.container.querySelector("textarea")!;
-  await userEvent.type(textarea, "Thanks @ju");
+  await typeKeys(textarea, "Thanks @ju");
   await expect.element(page.getByRole("option", { name: /julius/ })).toBeVisible();
 
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   expect(textarea.value).toBe("Thanks @julius ");
-  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("listbox")).not.toBeAttached();
 
-  await userEvent.type(textarea, "and @");
+  await typeKeys(textarea, "and @");
   await expect.element(page.getByRole("option", { name: /theo/ })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
-  await userEvent.type(textarea, "t");
+  await pressKeys("{Escape}");
+  await expect.element(page.getByRole("listbox")).not.toBeAttached();
+  await typeKeys(textarea, "t");
   await expect.element(page.getByRole("option", { name: /theo/ })).toBeVisible();
 
-  await userEvent.type(textarea, " fixes !1");
+  await typeKeys(textarea, " fixes !1");
   await expect.element(page.getByRole("option", { name: /Fix/ })).toBeVisible();
-  await userEvent.keyboard("{Enter}");
+  await pressKeys("{Enter}");
   expect(textarea.value).toBe("Thanks @julius and @t fixes !12 ");
   expect(onCancel).not.toHaveBeenCalled();
   expect(onSave).not.toHaveBeenCalled();

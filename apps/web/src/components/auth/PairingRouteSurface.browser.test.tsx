@@ -1,18 +1,18 @@
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({ connect: vi.fn() }));
+const state = rs.hoisted(() => ({ connect: rs.fn() }));
 
-vi.mock("../../connection/onboarding", () => ({ connectPairing: {} }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.connect }));
-vi.mock("../../environments/primary", () => ({
+rs.mock("../../connection/onboarding", () => ({ connectPairing: {} }));
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.connect }));
+rs.mock("../../environments/primary", () => ({
   peekPairingTokenFromUrl: () => null,
   stripPairingTokenFromUrl: () => undefined,
   submitServerAuthCredential: () => Promise.resolve(),
 }));
-vi.mock("../../hostedPairing", () => ({
+rs.mock("../../hostedPairing", () => ({
   readHostedPairingRequest: () => ({ host: "backend.example.com", token: "one-time", label: "" }),
 }));
 
@@ -27,7 +27,7 @@ it("sends a link's pairing token only after the user confirms the backend", asyn
   expect(state.connect).not.toHaveBeenCalled();
 
   await screen.getByRole("button", { name: "Add backend" }).click();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(state.connect).toHaveBeenCalledExactlyOnceWith({
       host: "backend.example.com",
       pairingCode: "one-time",

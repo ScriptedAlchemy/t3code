@@ -1,8 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import type * as Context from "effect/Context";
-import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 
@@ -15,19 +14,24 @@ import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
-  type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
-vi.mock("~/environments/primary/auth", { spy: true });
-vi.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }));
+import { asLocator, pressKeys, accessibleName } from "../../test/browserActions";
+import { commands } from "@rstest/browser";
+import { within } from "@testing-library/dom";
 
-vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../test/fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
+rs.mock("~/environments/primary/auth", { spy: true });
+rs.mock("~/components/ThreadRouteView", () => ({ ThreadRouteView: () => null }));
+
+rs.mock("../../../../packages/client-runtime/src/connection/driver.ts", () => {
+  const [actual, { fakeDriver }, Layer] = [
+    rs.requireActual<typeof import("../../../../packages/client-runtime/src/connection/driver.ts")>(
+      "../../../../packages/client-runtime/src/connection/driver.ts",
+    ),
+    rs.requireActual<typeof import("../../test/fakeEnvironment")>("../../test/fakeEnvironment"),
+    rs.requireActual<typeof import("effect/Layer")>("effect/Layer"),
+  ];
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
@@ -48,7 +52,7 @@ async function openSearchApp(history: ReadonlyArray<string> = []) {
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   stack.use(
-    vi
+    rs
       .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
       .mockResolvedValue({ status: "authenticated" }),
   );
@@ -59,7 +63,7 @@ async function openSearchApp(history: ReadonlyArray<string> = []) {
   await router.load();
   // AppRoot owns the application router.
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
   });
   return {
@@ -77,40 +81,40 @@ const menuItem = (name: string) => page.getByRole("menuitem", { name, exact: tru
 it("keeps the search query and results after opening a result", async () => {
   const { app, router, search, results } = await openSearchApp();
   await using _app = app;
-  await userEvent.fill(search, "search-");
-  await expect.element(results.getByRole("option")).toHaveLength(2);
+  await asLocator(search).fill("search-");
+  await expect.element(results.getByRole("option")).toHaveCount(2);
 
   await results.getByRole("option", { name: new RegExp(first.title) }).click();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`);
   });
   await expect.element(search).toHaveValue("search-");
-  await expect.element(results.getByRole("option")).toHaveLength(2);
+  await expect.element(results.getByRole("option")).toHaveCount(2);
 });
 
 it("reopens and clears recent searches", async () => {
   const { app, search, results, recent, clearSearch } = await openSearchApp(["search-"]);
   await using _app = app;
-  await userEvent.fill(search, "no matching thread");
+  await asLocator(search).fill("no matching thread");
   await search.click();
-  await userEvent.keyboard("{Escape}");
+  await pressKeys("{Escape}");
   await expect.element(search).toHaveValue("");
   await recent.click();
   await expect.element(menuItem("no matching thread")).toBeVisible();
   await menuItem("search-").click();
   await expect.element(search).toHaveValue("search-");
-  await expect.element(search).toHaveFocus();
-  await expect.element(results.getByRole("option")).toHaveLength(2);
+  await expect.element(search).toBeFocused();
+  await expect.element(results.getByRole("option")).toHaveCount(2);
   await clearSearch.click();
   await recent.click();
-  await expect.element(menuItem("search-")).toHaveLength(1);
+  await expect.element(menuItem("search-")).toHaveCount(1);
   await menuItem("search-").click();
   await recent.click();
   await page.getByRole("menuitem", { name: "Clear search history" }).click();
   await expect.element(search).toHaveValue("");
   await search.click();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(recent).not.toBeInTheDocument();
+  await pressKeys("{Escape}");
+  await expect.element(recent).not.toBeAttached();
 });
 
 it("shares recent searches across tabs and keeps them for the session when storage is full", async () => {
@@ -120,17 +124,17 @@ it("shares recent searches across tabs and keeps them for the session when stora
     storageKey,
     JSON.stringify({ state: { queries: ["other tab"] }, version: 0 }),
   );
-  await userEvent.fill(search, "current tab");
-  await userEvent.keyboard("{Escape}");
+  await asLocator(search).fill("current tab");
+  await pressKeys("{Escape}");
   await recent.click();
   await expect.element(menuItem("other tab")).toBeVisible();
   await menuItem("current tab").click();
   localStorage.removeItem(storageKey);
   window.dispatchEvent(new StorageEvent("storage", { key: storageKey, storageArea: localStorage }));
-  await expect.element(recent).not.toBeInTheDocument();
+  await expect.element(recent).not.toBeAttached();
 
   const setItem = Storage.prototype.setItem;
-  using _quota = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+  using _quota = rs.spyOn(Storage.prototype, "setItem").mockImplementation(function (
     this: Storage,
     key,
     value,
@@ -138,24 +142,24 @@ it("shares recent searches across tabs and keeps them for the session when stora
     if (key === storageKey) throw new DOMException("Storage is full", "QuotaExceededError");
     setItem.call(this, key, value);
   });
-  await userEvent.fill(search, "search-");
+  await asLocator(search).fill("search-");
   await results.getByRole("option", { name: new RegExp(first.title) }).click();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`);
   });
-  await userEvent.fill(search, "session only");
-  await userEvent.keyboard("{Escape}");
+  await asLocator(search).fill("session only");
+  await pressKeys("{Escape}");
   await expect.element(search).toHaveValue("");
   await recent.click();
   await expect.element(menuItem("search-")).toBeVisible();
   await expect.element(menuItem("session only")).toBeVisible();
   await page.getByRole("menuitem", { name: "Clear search history" }).click();
-  await expect.element(recent).not.toBeInTheDocument();
+  await expect.element(recent).not.toBeAttached();
 });
 
 it("widens the header icon buttons' touch targets without covering each other", async () => {
   const touch = async (enabled: boolean) => {
-    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+    await commands.sendCdp("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
   };
   await touch(true);
   await using _touch = { [Symbol.asyncDispose]: () => touch(false) };
@@ -163,8 +167,12 @@ it("widens the header icon buttons' touch targets without covering each other", 
   await using _app = app;
   const projectsLocator = page.getByRole("combobox", { name: "Projects" });
   await expect.element(projectsLocator).toBeVisible();
-  const projects = projectsLocator.element();
-  const newThread = page.getByRole("button", { name: "New thread" }).element();
+  const projects = within(document.body).getByRole("combobox", {
+    name: accessibleName("Projects", false),
+  });
+  const newThread = within(document.body).getByRole("button", {
+    name: accessibleName("New thread", false),
+  });
   const hit = (x: number, y: number) => document.elementFromPoint(x, y)?.closest("button");
   const box = newThread.getBoundingClientRect();
   expect(hit(box.left + box.width / 2, box.bottom + 8)).toBe(newThread);

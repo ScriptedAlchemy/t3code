@@ -1,7 +1,7 @@
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
 import { disabledLayer } from "../pstack/PstackPack.testkit.ts";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   EventId,
   MessageId,

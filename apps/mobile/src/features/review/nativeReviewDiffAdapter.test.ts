@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { diffWordsWithSpace } from "diff";
 import { AsyncResult } from "effect/reactivity";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -19,7 +19,7 @@ import {
 } from "./reviewCommentSelection";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
-vi.mock("diff", { spy: true });
+rs.mock("diff", { spy: true });
 
 function makeComment(text: string): ReviewInlineComment {
   return {
@@ -145,7 +145,7 @@ describe("getCachedNativeReviewDiffData", () => {
       },
     };
     const contents = { oldContents: "old source", newContents: "new source" };
-    const fetch = vi.fn(async () => AsyncResult.success(contents));
+    const fetch = rs.fn(async () => AsyncResult.success(contents));
     const highlightFiles = createPullRequestDiffHighlightFiles(
       { target },
       filtered,
@@ -298,7 +298,7 @@ describe("buildNativeReviewDiffData word comparison bound", () => {
 
   it("bounds eager word comparisons without truncating a large modified file", () => {
     const parsedDiff = buildReviewParsedDiff(modifiedFilePatch(20_000), "native-word-bound");
-    const comparisons = vi.mocked(diffWordsWithSpace).mockClear();
+    const comparisons = rs.mocked(diffWordsWithSpace).mockClear();
     const data = buildNativeReviewDiffData(parsedDiff);
 
     expect(comparisons).toHaveBeenCalledTimes(1_000);

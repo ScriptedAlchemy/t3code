@@ -9,7 +9,7 @@ import { createBrowserHistory } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { HttpClientError, HttpClientRequest } from "effect/http";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { installEnvironmentHttpTest } from "../test/environmentHttpTest";
 import { __setPrimaryHttpRunnerForTests } from "./lib/runtime";
@@ -71,8 +71,8 @@ function installTestBrowser(url: string) {
     },
   };
 
-  vi.stubGlobal("window", testWindow);
-  vi.stubGlobal("document", { title: "T3 Code" });
+  rs.stubGlobal("window", testWindow);
+  rs.stubGlobal("document", { title: "T3 Code" });
 
   return testWindow;
 }
@@ -119,8 +119,8 @@ async function installAuthApi(input: {
 
 describe("resolveInitialServerAuthGateState", () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
-    vi.useRealTimers();
+    rs.restoreAllMocks();
+    rs.useRealTimers();
     installTestBrowser("http://localhost/");
   });
 
@@ -130,9 +130,9 @@ describe("resolveInitialServerAuthGateState", () => {
     const { __resetServerAuthBootstrapForTests } = await import("./environments/primary");
     __resetServerAuthBootstrapForTests();
     __setPrimaryHttpRunnerForTests();
-    vi.unstubAllEnvs();
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    rs.unstubAllEnvs();
+    rs.useRealTimers();
+    rs.restoreAllMocks();
   });
 
   it("reuses an in-flight silent bootstrap attempt", async () => {
@@ -206,10 +206,10 @@ describe("resolveInitialServerAuthGateState", () => {
 
     const { resolveInitialServerAuthGateState } = await import("./environments/primary");
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    rs.useFakeTimers({ toFake: ["setTimeout", "Date"] });
     await Promise.all([
       expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" }),
-      vi.advanceTimersByTimeAsync(1_000),
+      rs.advanceTimersByTimeAsync(1_000),
     ]);
     expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
   });

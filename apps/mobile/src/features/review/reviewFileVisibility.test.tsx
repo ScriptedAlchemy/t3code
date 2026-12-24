@@ -1,14 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { buildReviewParsedDiff, type ReviewRenderableFile } from "./reviewModel";
 import { useReviewFileVisibility } from "./reviewFileVisibility";
 
-const stored = vi.hoisted(() => ({
+const stored = rs.hoisted(() => ({
   expanded: undefined as ReadonlyArray<string> | undefined,
   viewed: undefined as ReadonlyArray<string> | undefined,
 }));
-vi.mock("./reviewState", () => ({
+rs.mock("./reviewState", () => ({
   updateReviewExpandedFileIds: (
     _threadKey: string,
     _sectionId: string,

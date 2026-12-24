@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { assert, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import {
   CommandId,
   EventId,
@@ -578,7 +578,7 @@ it.effect("a message being sent while Stop is pressed keeps its turn and is deli
           const planned = yield* Deferred.make<void>();
           const commit = yield* Deferred.make<void>();
           const real = sink.commitCommand;
-          using _pause = vi
+          using _pause = rs
             .spyOn(sink, "commitCommand")
             .mockImplementation((input) =>
               input.commandId === message.commandId
@@ -1374,7 +1374,7 @@ it.effect("a turn ending during the notice write leaves no stale running notice"
           const reading = yield* Deferred.make<void>();
           const resume = yield* Deferred.make<void>();
           const get = store.getTurnItem;
-          using _pause = vi.spyOn(store, "getTurnItem").mockImplementation((input) =>
+          using _pause = rs.spyOn(store, "getTurnItem").mockImplementation((input) =>
             get(input).pipe(
               Effect.tap(() =>
                 Effect.gen(function* () {

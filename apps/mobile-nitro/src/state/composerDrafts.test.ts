@@ -4,12 +4,12 @@ import {
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { heldMessageDraftContent } from "../features/thread/heldMessageDraft.ts";
 
-const saved = vi.hoisted(() => ({ document: "" }));
-vi.mock("../platform/native.ts", () => ({
+const saved = rs.hoisted(() => ({ document: "" }));
+rs.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () =>
       JSON.stringify({
@@ -28,7 +28,7 @@ vi.mock("../platform/native.ts", () => ({
     },
   }),
 }));
-vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
+rs.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const {
   addComposerDraftRecord,
@@ -120,8 +120,8 @@ it("recognises a held message after an edit is undone, and never saves its delet
     expect(missing()).toBeNull();
   }
 
-  await vi.waitFor(() => expect(saved.document).toContain("Rotate the key"));
+  await rs.waitFor(() => expect(saved.document).toContain("Rotate the key"));
   setComposerDraftText("undo", "Never mind");
-  await vi.waitFor(() => expect(saved.document).toContain("Never mind"));
+  await rs.waitFor(() => expect(saved.document).toContain("Never mind"));
   expect(saved.document).not.toContain("Rotate the key");
 });

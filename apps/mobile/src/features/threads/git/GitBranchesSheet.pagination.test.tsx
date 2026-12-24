@@ -3,12 +3,12 @@ import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { GitBranchesSheet } from "./GitBranchesSheet";
 
 type PressProps = { label: string; disabled?: boolean; onPress: () => void };
-const harness = vi.hoisted(() => ({
+const harness = rs.hoisted(() => ({
   cwd: "",
   rows: new Map<string, PressProps>(),
   buttons: new Map<string, PressProps>(),
@@ -30,43 +30,43 @@ function useMounted(mounted: Map<string, PressProps>, props: PressProps) {
   });
 }
 
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   useFocusEffect: () => {},
   useNavigation: () => ({ goBack: () => {}, isFocused: () => true }),
 }));
-vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
-vi.mock("../../../components/ui/FitSheet", () => ({
+rs.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+rs.mock("../../../components/ui/FitSheet", () => ({
   FitSheet: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("../../../components/ui/FormSection", () => ({
+rs.mock("../../../components/ui/FormSection", () => ({
   FormSection: () => null,
   FormField: () => null,
 }));
-vi.mock("../../../components/ui/ListSection", () => ({
+rs.mock("../../../components/ui/ListSection", () => ({
   ListSection: (props: { children: ReactNode; footer?: string }) => {
     harness.footer = props.footer;
     return props.children;
   },
 }));
-vi.mock("../../../components/ui/ListChoiceRow", () => ({
+rs.mock("../../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: (props: PressProps) => {
     useMounted(harness.rows, props);
     return null;
   },
 }));
-vi.mock("./gitSheetComponents", () => ({
+rs.mock("./gitSheetComponents", () => ({
   SheetActionButton: (props: PressProps) => {
     useMounted(harness.buttons, props);
     return null;
   },
 }));
-vi.mock("../../../state/use-thread-selection", () => ({
+rs.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: { environmentId: "environment-1", branch: null } }),
 }));
-vi.mock("../../../state/use-selected-thread-worktree", () => ({
+rs.mock("../../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: harness.cwd }),
 }));
-vi.mock("../../../state/use-selected-thread-git-actions", () => ({
+rs.mock("../../../state/use-selected-thread-git-actions", () => ({
   useSelectedThreadGitActions: () => ({
     canChangeThreadBranch: true,
     onCheckoutSelectedThreadBranch: (name: string) => {
@@ -75,20 +75,20 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
     },
   }),
 }));
-vi.mock("../../../state/use-vcs-action-state", () => ({
+rs.mock("../../../state/use-vcs-action-state", () => ({
   useVcsActionState: () => ({ currentLabel: null, hookName: null }),
 }));
-vi.mock("../../../state/sourceControl", () => ({
+rs.mock("../../../state/sourceControl", () => ({
   sourceControlEnvironment: { discovery: () => null },
 }));
-vi.mock("../../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
-vi.mock("../../../state/session", () => ({ environmentSession: {} }));
-vi.mock("../../../state/presentation", () => ({ useEnvironmentPresentation: () => ({}) }));
-vi.mock("../../../state/pull-requests", () => ({ composerPullRequests: {} }));
-vi.mock("../../../state/projects", () => ({ projectEnvironment: {} }));
-vi.mock("../../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("../../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
-vi.mock("../../../state/vcs", () => ({
+rs.mock("../../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
+rs.mock("../../../state/session", () => ({ environmentSession: {} }));
+rs.mock("../../../state/presentation", () => ({ useEnvironmentPresentation: () => ({}) }));
+rs.mock("../../../state/pull-requests", () => ({ composerPullRequests: {} }));
+rs.mock("../../../state/projects", () => ({ projectEnvironment: {} }));
+rs.mock("../../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
+rs.mock("../../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
+rs.mock("../../../state/vcs", () => ({
   vcsEnvironment: {
     branch: () => null,
     listRefs: ({ input }: { input: VcsListRefsInput }) => {

@@ -1,6 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import type * as SshTunnel from "@t3tools/ssh/tunnel";
 import { SshReadinessError } from "@t3tools/ssh/errors";
 import * as Context from "effect/Context";

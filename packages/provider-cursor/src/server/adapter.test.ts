@@ -3,7 +3,7 @@ import * as NodeHttp from "node:http";
 
 import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import {
   CheckpointId,
   EnvironmentId,
@@ -32,7 +32,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
@@ -41,7 +41,7 @@ import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCur
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 // The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
-const cursorBackendUrl = await vi.hoisted(async () => {
+const cursorBackendUrl = await rs.hoisted(async () => {
   const NodeNet = await import("node:net");
   const probe = NodeNet.createServer();
   await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
@@ -2019,10 +2019,10 @@ const liveCursorEnv = Effect.fn("CursorTest.liveEnv")(function* (prefix: string)
         USERPROFILE: home,
         CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
       })) {
-        vi.stubEnv(k, v);
+        rs.stubEnv(k, v);
       }
     }),
-    () => Effect.sync(() => vi.unstubAllEnvs()),
+    () => Effect.sync(() => rs.unstubAllEnvs()),
   );
   return { fileSystem, path, home, backend };
 });

@@ -4,7 +4,7 @@ import {
   type NativeHostCompatibility,
   type NativePluginRelease,
 } from "@t3tools/plugin-api/native-release";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { initializeNativePluginRuntime } from "./nativeLoader";
 import { resolveNativeRuntimeVersion } from "./runtimeVersion";
@@ -136,7 +136,7 @@ describe("native runtime version resolution", () => {
 
 describe("native artifact loading", () => {
   it("refuses an incompatible installed binary before contacting the artifact origin", async () => {
-    const load = vi.fn(async () => remote());
+    const load = rs.fn(async () => remote());
     for (const incompatible of [
       { ...host, runtimeVersion: null },
       { ...host, capabilities: [] },
@@ -184,7 +184,7 @@ describe("native artifact loading", () => {
   });
 
   it("bounds an unavailable origin without leaving the selection loading", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     try {
       const runtime = initializeNativePluginRuntime(
         selected(),
@@ -192,13 +192,13 @@ describe("native artifact loading", () => {
         identity,
         () => new Promise(() => {}),
       );
-      await vi.advanceTimersByTimeAsync(10_000);
+      await rs.advanceTimersByTimeAsync(10_000);
       await runtime.ready;
       expect(runtime.registry.getSnapshot()[0]?.status).toBe("unavailable");
       runtime.dispose();
-      expect(vi.getTimerCount()).toBe(0);
+      expect(rs.getTimerCount()).toBe(0);
     } finally {
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   });
 });

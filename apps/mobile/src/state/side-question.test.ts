@@ -1,6 +1,6 @@
 import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import {

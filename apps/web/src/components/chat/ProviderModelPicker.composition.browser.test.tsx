@@ -5,14 +5,16 @@ import {
 } from "@t3tools/contracts";
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { within } from "@testing-library/dom";
+import { pressKeys } from "../../../test/browserActions";
 
 const instanceId = ProviderInstanceId.make("codex");
 
@@ -75,24 +77,28 @@ it("keeps composition keys out of model selection and dismissal", async () => {
         bubbles: true,
         cancelable: true,
       });
-      await act(() => search.element().dispatchEvent(event));
+      await act(() =>
+        within(document.body)
+          .getByPlaceholderText("Search models...", { exact: false })
+          .dispatchEvent(event),
+      );
       expect(event.defaultPrevented).toBe(false);
       await expect.element(search).toBeVisible();
       await expect
         .element(screen.getByRole("status", { name: "Selected model" }))
-        .toHaveTextContent("original");
+        .toContainText("original");
     }
   }
 
-  await userEvent.keyboard("{Enter}");
-  await expect.element(search).not.toBeInTheDocument();
+  await pressKeys("{Enter}");
+  await expect.element(search).not.toBeAttached();
   await expect
     .element(screen.getByRole("status", { name: "Selected model" }))
-    .toHaveTextContent("target");
+    .toContainText("target");
   await page.getByRole("button", { name: "Choose model" }).click();
   await expect.element(search).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(search).not.toBeInTheDocument();
+  await pressKeys("{Escape}");
+  await expect.element(search).not.toBeAttached();
 });
 
 it("locks background scroll on the owning pop-out window instead of the main window", async () => {
@@ -116,7 +122,7 @@ it("locks background scroll on the owning pop-out window instead of the main win
   );
   if (trigger === null) throw new Error("expected model picker trigger in pop-out");
   await act(() => trigger.click());
-  const pickerContent = await vi.waitFor(() => {
+  const pickerContent = await rs.waitFor(() => {
     const node = popout.document.querySelector<HTMLElement>("[data-model-picker-content]");
     expect(node).not.toBeNull();
     return node!;
@@ -136,7 +142,7 @@ it("locks background scroll on the owning pop-out window instead of the main win
   expect(document.body.style.overflow).not.toBe("hidden");
 
   await act(() => trigger.click());
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(popout.document.querySelector("[data-model-picker-content]")).toBeNull(),
   );
   expect(wheel(popout.document.body)).toBe(false);

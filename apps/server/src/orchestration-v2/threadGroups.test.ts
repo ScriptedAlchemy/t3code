@@ -1,5 +1,5 @@
 import { ThreadId } from "@t3tools/contracts";
-import { assert, it } from "vite-plus/test";
+import { assert, it } from "@rstest/core";
 import { newGroupFor } from "./threadGroups.ts";
 
 it("keeps a Myanmar vowel sign with its letter when the name is cut", () => {

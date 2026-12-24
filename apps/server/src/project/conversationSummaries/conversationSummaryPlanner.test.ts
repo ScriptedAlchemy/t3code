@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { conversationSummarySourceKey, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { FeatureServiceError } from "@t3tools/plugin-api/feature-services";
 import * as HostProcess from "@t3tools/shared/HostProcess";

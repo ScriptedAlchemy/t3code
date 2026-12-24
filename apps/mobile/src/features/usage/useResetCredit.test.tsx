@@ -3,16 +3,16 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-const mocks = vi.hoisted(() => ({ consume: vi.fn(), canManage: vi.fn() }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../../state/server", () => ({ serverEnvironment: { consumeResetCredit: {} } }));
-vi.mock("../../state/session", () => ({
+const mocks = rs.hoisted(() => ({ consume: rs.fn(), canManage: rs.fn() }));
+rs.mock("../../components/ui/Dialog", () => ({ alert: rs.fn() }));
+rs.mock("../../state/server", () => ({ serverEnvironment: { consumeResetCredit: {} } }));
+rs.mock("../../state/session", () => ({
   readEnvironmentScope: mocks.canManage,
   useEnvironmentScope: () => true,
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.consume }));
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.consume }));
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useResetCredit } from "./useResetCredit";
@@ -25,7 +25,7 @@ type Result = typeof success | { readonly _tag: "Failure"; readonly cause: Cause
 function setup() {
   mocks.consume.mockReset().mockResolvedValue(success);
   mocks.canManage.mockReset().mockReturnValue(true);
-  vi.mocked(Dialog.alert).mockClear();
+  rs.mocked(Dialog.alert).mockClear();
   const root = createRoot(document.createElement("div"));
   const ref = createRef<ReturnType<typeof useResetCredit>>();
   function Probe() {
@@ -44,7 +44,7 @@ function setup() {
 }
 
 function approval() {
-  const action = vi
+  const action = rs
     .mocked(Dialog.alert)
     .mock.lastCall?.[2]?.find((button) => button.text === "Use credit")?.onPress;
   if (action === undefined) throw new Error("Missing reset-credit confirmation");
@@ -74,7 +74,7 @@ it.each(["success", "failure", "rejection"] as const)(
     expect(mocks.consume).toHaveBeenCalledTimes(1);
     expect(mocks.consume).toHaveBeenCalledWith({ environmentId, input });
     expect(fixture.value.busy).toBe(true);
-    const prompts = vi.mocked(Dialog.alert).mock.calls.length;
+    const prompts = rs.mocked(Dialog.alert).mock.calls.length;
     fixture.value.confirm();
     expect(Dialog.alert).toHaveBeenCalledTimes(prompts);
 
@@ -116,7 +116,7 @@ it("redeems the confirmed choice's credit", async () => {
   using fixture = setup();
   const choiceInput = { ...input, creditId: "fable" };
   fixture.value.confirm({ input: choiceInput, confirmDescription: "Fable reset." });
-  expect(vi.mocked(Dialog.alert).mock.lastCall?.[1]).toBe("Fable reset.");
+  expect(rs.mocked(Dialog.alert).mock.lastCall?.[1]).toBe("Fable reset.");
   await act(async () => approval()());
   expect(mocks.consume).toHaveBeenCalledWith({ environmentId, input: choiceInput });
 });

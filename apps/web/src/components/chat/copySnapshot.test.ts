@@ -4,7 +4,7 @@ import {
   decodeComposerContextClipboardHtml,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { copySnapshot } from "./copySnapshot";
 

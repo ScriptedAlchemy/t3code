@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

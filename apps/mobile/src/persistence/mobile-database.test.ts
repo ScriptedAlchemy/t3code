@@ -1,11 +1,11 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-const openDatabaseAsync = vi.hoisted(() => vi.fn());
+const openDatabaseAsync = rs.hoisted(() => rs.fn());
 
-vi.mock("expo-sqlite", () => ({ openDatabaseAsync }));
+rs.mock("expo-sqlite", () => ({ openDatabaseAsync }));
 
 import * as MobileDatabase from "./mobile-database";
 
@@ -64,7 +64,7 @@ describe("offline pull request cache", () => {
         const sqlite = yield* Effect.promise(sqliteDatabase);
         const database = yield* MobileDatabase.make;
         const now = 1_700_000_000_000;
-        using _now = vi.spyOn(Date, "now").mockReturnValue(now);
+        using _now = rs.spyOn(Date, "now").mockReturnValue(now);
 
         const insert = sqlite.prepare(
           `INSERT INTO client_cache (environment_id, kind, cache_key, schema_version, payload, updated_at)
@@ -152,7 +152,7 @@ describe("offline pull request cache", () => {
       const { DatabaseSync } = yield* Effect.promise(() => import("node:sqlite"));
       const sqlite = new DatabaseSync(":memory:");
       sqlite.exec("PRAGMA user_version = 1");
-      const withExclusiveTransactionAsync = vi.fn(
+      const withExclusiveTransactionAsync = rs.fn(
         async (run: (transaction: unknown) => Promise<void>) => {
           await run(database);
         },

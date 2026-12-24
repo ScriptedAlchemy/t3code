@@ -1,7 +1,7 @@
 import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   resolveToolCallDiffTarget,
@@ -54,7 +54,7 @@ describe("diffPanelStore", () => {
     const store = useDiffPanelStore.getState();
     store.selectTurn(ref, previousTurnId, "src/app.ts");
     const { storage } = useDiffPanelStore.persist.getOptions();
-    using persistWrite = vi.spyOn(storage!, "setItem");
+    using persistWrite = rs.spyOn(storage!, "setItem");
 
     store.reconcileTurnSelection(ref, [latestTurnId, previousTurnId]);
     expect(persistWrite).not.toHaveBeenCalled();

@@ -27,8 +27,8 @@ import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { use, useEffect, useState } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -207,7 +207,7 @@ async function openWorld(
     client.invoke(plugin, survey, "survey", { scope: projectScope(projectId) });
   const last = () => renders.at(-1)!;
   const ready = (projectId: string) =>
-    vi.waitFor(() =>
+    rs.waitFor(() =>
       expect(last().client.availability(plugin, survey, projectScope(projectId)).available).toBe(
         true,
       ),
@@ -215,7 +215,7 @@ async function openWorld(
   if (!options.thread) {
     await expect.element(scene(PROJECT_ID)).toBeVisible();
     await ready(PROJECT_ID);
-    await vi.waitFor(() => expect(last().props.presentation).toBeDefined());
+    await rs.waitFor(() => expect(last().props.presentation).toBeDefined());
   }
   return {
     app: stack.move(),
@@ -263,7 +263,7 @@ it("keeps an opted-in page across projects and revokes the old project before sh
   const origin = last();
   const oldClient = world.hold();
   const pending = read(oldClient, PROJECT_ID);
-  await vi.waitFor(() => expect(reads).toHaveLength(1));
+  await rs.waitFor(() => expect(reads).toHaveLength(1));
   const before = renders.length;
 
   await expect(
@@ -318,7 +318,7 @@ it("keeps an opted-in page across projects and revokes the old project before sh
   expect(mounts).toEqual({ opened: 1, closed: 0 });
   await expectOriginRevoked();
   const returned = read(last().client, PROJECT_ID);
-  await vi.waitFor(() => expect(reads).toHaveLength(2));
+  await rs.waitFor(() => expect(reads).toHaveLength(2));
   reads[1]!.answer("fresh");
   await expect(returned).resolves.toEqual({ ok: true, value: "fresh" });
 });
@@ -351,7 +351,7 @@ it("gives a retained page a working client after an abandoned navigation", async
     chunk.resolve();
   });
   await act(() => void world.router.navigate({ to: "/settings" }));
-  await vi.waitFor(() => expect(world.router.state.location.pathname).toBe("/settings"));
+  await rs.waitFor(() => expect(world.router.state.location.pathname).toBe("/settings"));
   await act(() => grant(AuthStandardClientScopes));
   await act(() => world.router.history.back());
   await world.ready(PROJECT_ID);
@@ -388,7 +388,7 @@ it("ends a client from a render that suspended once another visit mounts", async
   });
   await using _app = world.app;
   await act(() => world.router.navigate(link(other.id)));
-  await vi.waitFor(() => expect(world.last().props.scope.projectId).toBe(other.id));
+  await rs.waitFor(() => expect(world.last().props.scope.projectId).toBe(other.id));
   const abandoned = world.last().client;
   await act(() => world.router.navigate(link(PROJECT_ID)));
   await world.ready(PROJECT_ID);
@@ -434,7 +434,7 @@ it("closes an open source when the page moves to another project", async () => {
   await expect.element(page.getByRole("dialog", { name: /src\/a\.ts/ })).toBeVisible();
   await act(() => world.router.navigate(link(other.id)));
   await expect.element(world.scene(other.id)).toBeVisible();
-  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog")).not.toBeAttached();
 });
 
 it("remounts a page that did not opt in, and a retained page whose own project is replaced", async () => {
@@ -481,8 +481,8 @@ it.for(["access", "disable", "reload", "error"] as const)(
     const origin = world.last();
     const oldClient = world.hold();
     const pending = world.read(oldClient, PROJECT_ID);
-    await vi.waitFor(() => expect(world.reads).toHaveLength(1));
-    using _silenced = vi.spyOn(console, "error").mockImplementation(() => {});
+    await rs.waitFor(() => expect(world.reads).toHaveLength(1));
+    using _silenced = rs.spyOn(console, "error").mockImplementation(() => {});
 
     await act(async () => {
       const travel = world.router.navigate(link(other.id));
@@ -494,7 +494,7 @@ it.for(["access", "disable", "reload", "error"] as const)(
     if (interruption === "reload") {
       await expect.element(world.scene(other.id)).toHaveAttribute("aria-pressed", "false");
       expect(world.mounts).toEqual({ opened: 2, closed: 1 });
-      await vi.waitFor(() => expect(world.last().props.presentation).toBeDefined());
+      await rs.waitFor(() => expect(world.last().props.presentation).toBeDefined());
       expect(world.last().props.presentation).not.toBe(origin.props.presentation);
       expect(world.last().props.pageInstance).not.toBe(origin.props.pageInstance);
     } else {
@@ -518,7 +518,7 @@ it("shares one presentation identity between the thread panel and the project pa
   const paneText = world.screen.getByText("World pane", { exact: true }).last();
   await act(() => useRightPanelStore.getState().openPluginPanel(ref, paneId, pane.title));
   await expect.element(paneText).toBeVisible();
-  await vi.waitFor(() => expect(world.panels.at(-1)?.presentation).toBeDefined(), 10_000);
+  await rs.waitFor(() => expect(world.panels.at(-1)?.presentation).toBeDefined(), 10_000);
   const shared = world.panels.at(-1)!.presentation!;
   expect(Object.isFrozen(shared)).toBe(true);
   expect(Reflect.ownKeys(shared)).toEqual([]);
@@ -531,7 +531,7 @@ it("shares one presentation identity between the thread panel and the project pa
   const openThread = async () => {
     const seen = world.panels.length;
     await act(() => world.router.navigate({ href: world.threadPath }));
-    await vi.waitFor(() => expect(world.panels.length).toBeGreaterThan(seen));
+    await rs.waitFor(() => expect(world.panels.length).toBeGreaterThan(seen));
     return world.panels.at(-1)!.presentation;
   };
   const leave = () => act(() => world.router.navigate({ to: "/settings" }));
@@ -552,7 +552,7 @@ it("shares one presentation identity between the thread panel and the project pa
   expect(restored).not.toBe(shared);
 
   await act(() => publishFeaturePlugins([{ ...plugin, generation: "next" }]));
-  await vi.waitFor(() => expect(world.last().props.presentation).not.toBe(restored));
+  await rs.waitFor(() => expect(world.last().props.presentation).not.toBe(restored));
   const republished = world.last().props.presentation;
   expect(republished).toBeDefined();
   expect(await openThread()).toBe(republished);
@@ -575,13 +575,13 @@ it("withholds the identity from a panel drawn in another window", async () => {
       frame.remove();
     },
   };
-  using _window = vi.spyOn(window, "open").mockReturnValue(frame.contentWindow);
+  using _window = rs.spyOn(window, "open").mockReturnValue(frame.contentWindow);
   await act(() => useRightPanelStore.getState().openPluginPanel(ref, paneId, pane.title));
-  await vi.waitFor(() => expect(world.panels.at(-1)?.presentation).toBeDefined());
+  await rs.waitFor(() => expect(world.panels.at(-1)?.presentation).toBeDefined());
   const seen = world.panels.length;
   await act(() => world.router.navigate({ to: "/settings" }));
   await act(() => openThreadPopout(ref, () => import("~/components/threadPopoutChat")));
   await act(() => useRightPanelStore.getState().openPluginPanel(ref, paneId, pane.title));
-  await vi.waitFor(() => expect(world.panels.length).toBeGreaterThan(seen));
+  await rs.waitFor(() => expect(world.panels.length).toBeGreaterThan(seen));
   expect(world.panels.at(-1)!.presentation).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 import { SecretProviderId, SourceControlProviderKind } from "@t3tools/contracts";
-import { assert, it, vi } from "@effect/vitest";
+import { assert, it, rs } from "effect-rstest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
@@ -78,7 +78,7 @@ function makeLayer(input: {
   readonly env?: Record<string, string>;
   readonly remoteUrl?: string;
 }) {
-  const execute = vi.fn((request: HttpClientRequest.HttpClientRequest, _signal: AbortSignal) =>
+  const execute = rs.fn((request: HttpClientRequest.HttpClientRequest, _signal: AbortSignal) =>
     input.stall
       ? Effect.never
       : input.requestFailure
@@ -88,30 +88,30 @@ function makeLayer(input: {
           ),
   );
   const gitMock = {
-    execute: vi.fn<HostGit["execute"]>(() =>
+    execute: rs.fn<HostGit["execute"]>(() =>
       Effect.succeed(gitOutput("git@bitbucket.org:pingdotgg/t3code.git\n")),
     ),
-    readConfigValue: vi.fn<HostGit["readConfigValue"]>(() =>
+    readConfigValue: rs.fn<HostGit["readConfigValue"]>(() =>
       Effect.succeed<string | null>("git@bitbucket.org:pingdotgg/t3code.git"),
     ),
-    resolvePrimaryRemoteName: vi.fn<HostGit["resolvePrimaryRemoteName"]>(() =>
+    resolvePrimaryRemoteName: rs.fn<HostGit["resolvePrimaryRemoteName"]>(() =>
       Effect.succeed("origin"),
     ),
-    ensureRemote: vi.fn<HostGit["ensureRemote"]>(() => Effect.succeed("octocat")),
-    fetchRemoteBranch: vi.fn<HostGit["fetchRemoteBranch"]>(() => Effect.void),
-    fetchRemoteTrackingBranch: vi.fn<HostGit["fetchRemoteTrackingBranch"]>(() => Effect.void),
-    setBranchUpstream: vi.fn<HostGit["setBranchUpstream"]>(() => Effect.void),
-    switchRef: vi.fn<HostGit["switchRef"]>((request) =>
+    ensureRemote: rs.fn<HostGit["ensureRemote"]>(() => Effect.succeed("octocat")),
+    fetchRemoteBranch: rs.fn<HostGit["fetchRemoteBranch"]>(() => Effect.void),
+    fetchRemoteTrackingBranch: rs.fn<HostGit["fetchRemoteTrackingBranch"]>(() => Effect.void),
+    setBranchUpstream: rs.fn<HostGit["setBranchUpstream"]>(() => Effect.void),
+    switchRef: rs.fn<HostGit["switchRef"]>((request) =>
       Effect.succeed({ refName: request.refName }),
     ),
-    listLocalBranchNames: vi.fn<HostGit["listLocalBranchNames"]>(() => Effect.succeed([])),
+    listLocalBranchNames: rs.fn<HostGit["listLocalBranchNames"]>(() => Effect.succeed([])),
   };
   const git = {
     ...gitMock,
     ...input.git,
   } satisfies Partial<HostGit>;
 
-  const listRemotes = vi.fn(() =>
+  const listRemotes = rs.fn(() =>
     Effect.succeed({
       remotes: [
         {
@@ -129,7 +129,7 @@ function makeLayer(input: {
     }),
   );
   // The outer effect resolves the repository; the inner one lists its remotes.
-  const resolve = vi.fn((_cwd: string) => Effect.succeed(Effect.suspend(listRemotes)));
+  const resolve = rs.fn((_cwd: string) => Effect.succeed(Effect.suspend(listRemotes)));
 
   const layer = BitbucketApi.layer.pipe(
     Layer.provide(SourceControlRateLimit.layer),

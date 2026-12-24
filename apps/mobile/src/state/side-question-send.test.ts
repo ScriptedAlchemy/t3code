@@ -13,9 +13,11 @@ import {
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const fileMocks = vi.hoisted(() => {
+import { sourceGT } from "../i18n/testing.ts";
+
+const fileMocks = rs.hoisted(() => {
   let document = JSON.stringify({ schemaVersion: 1, drafts: {} });
   return {
     getDocument: () => document,
@@ -48,18 +50,18 @@ const fileMocks = vi.hoisted(() => {
     },
   };
 });
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   Directory: fileMocks.Directory,
   File: fileMocks.File,
   FileMode: {},
   Paths: { document: { uri: "file:///documents" } },
 }));
 
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   serverConfig: null as unknown,
   pendingRequests: { approvals: [], userInputs: [] } as unknown,
-  enqueue: vi.fn(async (_input: unknown) => undefined),
-  approve: vi.fn(),
+  enqueue: rs.fn(async (_input: unknown) => undefined),
+  approve: rs.fn(),
   thread: {
     id: "thread",
     environmentId: "secondary",
@@ -74,7 +76,7 @@ const state = vi.hoisted(() => ({
   uuid: 0,
 }));
 
-vi.mock("react", () => ({
+rs.mock("react", () => ({
   useCallback: <A>(callback: A) => callback,
   useEffect: () => {},
   useLayoutEffect: () => {},
@@ -82,21 +84,20 @@ vi.mock("react", () => ({
   useMemo: <A>(factory: () => A) => factory(),
   useState: <A>(initial: A | (() => A)) => [
     typeof initial === "function" ? (initial as () => A)() : initial,
-    vi.fn(),
+    rs.fn(),
   ],
 }));
-vi.mock("expo-crypto", () => ({ randomUUID: () => `crypto-${state.uuid++}` }));
-vi.mock("gt-react-native", async (importOriginal) => {
-  const gt = await importOriginal<typeof import("gt-react-native")>();
-  const sourceGT = await gt.getGT();
+rs.mock("expo-crypto", () => ({ randomUUID: () => `crypto-${state.uuid++}` }));
+rs.mock("gt-react-native", () => {
+  const gt = actualGtReactNative;
   return { ...gt, useGT: () => sourceGT, useLocale: () => "en", useMessages: () => gt.mSource };
 });
-vi.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
-vi.mock("../lib/attachmentUpload", async () => {
-  const { Effect } = await import("effect");
+rs.mock("../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
+rs.mock("../lib/attachmentUpload", () => {
+  const { Effect } = effect2;
   return {
-    releasePendingAttachmentUploads: vi.fn(async () => undefined),
-    prepareTurnAttachments: vi.fn(
+    releasePendingAttachmentUploads: rs.fn(async () => undefined),
+    prepareTurnAttachments: rs.fn(
       (input: { readonly attachments: ReadonlyArray<{ readonly id: string }> }) =>
         Effect.succeed({
           status: "ready",
@@ -111,59 +112,58 @@ vi.mock("../lib/attachmentUpload", async () => {
     ),
   };
 });
-vi.mock("../lib/uuid", () => ({ uuidv4: () => `u${state.uuid++}` }));
-vi.mock("../lib/composerAttachmentPreviewRetention", () => ({
+rs.mock("../lib/uuid", () => ({ uuidv4: () => `u${state.uuid++}` }));
+rs.mock("../lib/composerAttachmentPreviewRetention", () => ({
   registerComposerAttachmentUnusedHandler: () => {},
   retainComposerAttachmentFileForPreview: () => () => {},
 }));
-vi.mock("../lib/composerImages", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/composerImages")>()),
-  removePersistedComposerAttachmentFile: vi.fn(async () => undefined),
+rs.mock("../lib/composerImages", () => ({
+  ...rs.requireActual<typeof import("../lib/composerImages")>("../lib/composerImages"),
+  removePersistedComposerAttachmentFile: rs.fn(async () => undefined),
 }));
-vi.mock("./assets", () => ({ assetEnvironment: {} }));
-vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
-vi.mock("./queued-run-edit", async () => ({
-  ...(await import("./queued-edit-draft-key")),
+rs.mock("./assets", () => ({ assetEnvironment: {} }));
+rs.mock("./attachments", () => ({ attachmentEnvironment: {} }));
+rs.mock("./queued-run-edit", () => ({
+  ...queuedEditDraftKey,
   useQueuedRunEdit: () => null,
   getQueuedRunEdit: () => null,
   keptQueuedEditAttachments: () => [],
   startQueuedRunEditSave: () => () => true,
   resolveQueuedEditPayload: () => ({ attachments: [] }),
 }));
-vi.mock("./preferences", async () => {
-  const { Atom, AsyncResult } = await import("effect/reactivity");
+rs.mock("./preferences", () => {
+  const { Atom, AsyncResult } = effectReactivity;
   return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
 });
-vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
-vi.mock("@effect/atom-react", async () => {
-  const { appAtomRegistry } = await import("./atom-registry");
-  return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
-});
-vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
-vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
-vi.mock("./session", () => ({
+rs.mock("react-native", () => ({ Alert: { alert: rs.fn() } }));
+rs.mock("@effect/atom-react", () => ({
+  useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom),
+}));
+rs.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
+rs.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+rs.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
+rs.mock("./session", () => ({
   environmentSession: {},
   readEnvironmentScope: (_environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope,
 }));
-vi.mock("./use-thread-selection", () => ({
+rs.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
     selectedThread: state.thread,
     selectedThreadCreation: null,
     selectedEnvironmentRuntime: { connectionState: "connected", serverConfig: state.serverConfig },
   }),
 }));
-vi.mock("./use-thread-detail", () => ({
+rs.mock("./use-thread-detail", () => ({
   useSelectedThreadProjection: () => null,
   useSelectedQuietThreadStructure: () => null,
   useSelectedThreadVisibleTurnItems: () => [],
   useSelectedQuietVisibleTurnItems: () => [],
   useSelectedThreadPendingRequests: () => state.pendingRequests,
 }));
-vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
-vi.mock("./threads", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
+rs.mock("./threads", () => {
+  const { Atom } = effectReactivity;
   return {
     environmentThreadDetails: {
       queueWorkflowAtom: () => Atom.make(null),
@@ -173,42 +173,42 @@ vi.mock("./threads", async () => {
     },
     threadEnvironment: {
       respondToApproval: state.approve,
-      respondToUserInput: vi.fn(),
-      uploadFeedback: vi.fn(),
-      editQueuedRun: vi.fn(),
+      respondToUserInput: rs.fn(),
+      uploadFeedback: rs.fn(),
+      editQueuedRun: rs.fn(),
     },
   };
 });
-vi.mock("./use-thread-outbox", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./use-thread-outbox", () => {
+  const { Atom } = effectReactivity;
   return { dispatchingQueuedMessageIdsAtom: Atom.make({}), useThreadOutboxMessages: () => ({}) };
 });
-vi.mock("./thread-outbox", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./thread-outbox", () => {
+  const { Atom } = effectReactivity;
   return {
     enqueueThreadOutboxMessage: state.enqueue,
     flushThreadOutbox: async () => undefined,
     threadOutboxManager: { load: async () => true, queuedMessagesByThreadKeyAtom: Atom.make({}) },
   };
 });
-vi.mock("./composer-attachment-uploads", async () => {
-  const { Atom } = await import("effect/reactivity");
+rs.mock("./composer-attachment-uploads", () => {
+  const { Atom } = effectReactivity;
   return {
     composerAttachmentUploadsAtom: Atom.make({}),
     composerAttachmentUploadBlockReason: () => null,
     composerAttachmentsStillUploading: () => false,
-    uploadComposerAttachmentShared: vi.fn(),
+    uploadComposerAttachmentShared: rs.fn(),
   };
 });
-vi.mock("../lib/commandMetadata", () => ({
+rs.mock("../lib/commandMetadata", () => ({
   makeQueuedMessageMetadata: () => ({
     messageId: `main-${state.uuid++}`,
     commandId: `maincmd-${state.uuid++}`,
     createdAt: "2026-09-05T00:00:00.000Z",
   }),
 }));
-vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
-vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
+rs.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: rs.fn() }));
+rs.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: rs.fn() }));
 
 import { Alert } from "react-native";
 import { parseSideChatCommand, splitSideQuestion } from "@t3tools/shared/composerTrigger";
@@ -223,6 +223,10 @@ import { appAtomRegistry } from "./atom-registry";
 import { hasInlineSideMarker, savedQuestionStillInText } from "./side-question";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import * as Drafts from "./use-composer-drafts";
+import * as actualGtReactNative from "gt-react-native" with { rstest: "importActual" };
+import * as effect2 from "effect" with { rstest: "importActual" };
+import * as queuedEditDraftKey from "./queued-edit-draft-key" with { rstest: "importActual" };
+import * as effectReactivity from "effect/reactivity" with { rstest: "importActual" };
 
 const KEY = "secondary:thread";
 
@@ -279,7 +283,7 @@ function resetWorld() {
   state.enqueue.mockClear();
   state.approve.mockReset();
   state.approve.mockResolvedValue(AsyncResult.success(undefined));
-  vi.mocked(Alert.alert).mockClear();
+  rs.mocked(Alert.alert).mockClear();
 }
 
 const live = () => Drafts.getComposerDraftSnapshot(KEY);
@@ -322,7 +326,7 @@ function makeServer() {
   const callWaiters: Array<{ count: number; resolve: () => void }> = [];
   let next: Outcome = "ok";
   const holds: Array<(o: Outcome) => void> = [];
-  const startSideChat = vi.fn(
+  const startSideChat = rs.fn(
     async (
       _ref: unknown,
       message: {
@@ -617,7 +621,7 @@ describe("a side question line in the phone composer", () => {
 
   it("never answers or declines a pending approval when sending a question", async () => {
     const s = makeServer();
-    const beforeDispatch = vi.fn(async () => true);
+    const beforeDispatch = rs.fn(async () => true);
     Drafts.setComposerDraftText(KEY, `${NOTE}\n\n/side secret question`);
     const r = await realSend(s, beforeDispatch);
     expect(beforeDispatch).not.toHaveBeenCalled();
@@ -794,7 +798,7 @@ describe("a side question line in the phone composer", () => {
     state.thread.modelSelection = { instanceId: "codex", model: "gpt-5.5" };
     Drafts.setComposerDraftText(KEY, `${NOTE}\n\nsecret question`);
     const shown = displayed(s);
-    const beforeDispatch = vi.fn(async () => true);
+    const beforeDispatch = rs.fn(async () => true);
     const r = await realSend(s, beforeDispatch);
     expect(beforeDispatch).toHaveBeenCalledOnce();
     expect(r.side).toEqual([]);
@@ -1457,7 +1461,7 @@ describe("a side question line in the phone composer", () => {
       sideChat: true,
     } as never;
     Drafts.setComposerDraftText(KEY, "explain this:\n/side is a command");
-    vi.mocked(Alert.alert).mockClear();
+    rs.mocked(Alert.alert).mockClear();
     const r = await realSend(s);
     expect(r.main).toEqual([]);
     expect(r.side).toEqual([]);
@@ -1477,7 +1481,7 @@ describe("a side question line in the phone composer", () => {
       sideChat: true,
     } as never;
     Drafts.setComposerDraftText(KEY, "explain this:\n/side is a command");
-    vi.mocked(Alert.alert).mockClear();
+    rs.mocked(Alert.alert).mockClear();
     const r = await realSend(s);
     expect(r.main).toEqual([]);
     expect(r.side).toEqual([]);
@@ -1713,7 +1717,7 @@ describe("random side-question histories", () => {
         sideBefore: number,
         mainBefore: number,
         outcome: Outcome,
-        beforeDispatch?: ReturnType<typeof vi.fn>,
+        beforeDispatch?: ReturnType<typeof rs.fn>,
         typedDuring = false,
       ) => {
         const after = live();
@@ -1842,7 +1846,7 @@ describe("random side-question histories", () => {
               fail("safety-stop-answered-approval", beforeDispatch.mock.calls);
             if (after.text !== before.text)
               fail("safety-stop-changed-text", { before: before.text, after: after.text });
-            if (vi.mocked(Alert.alert).mock.calls.length === 0)
+            if (rs.mocked(Alert.alert).mock.calls.length === 0)
               fail("safety-stop-without-alert", before.text);
           } else if (before.text.trim().length > 0 || before.attachments.length > 0) {
             if (!typedDuring && main.length !== 1)
@@ -1906,7 +1910,7 @@ describe("random side-question histories", () => {
           const sideBefore = server.calls.length;
           const mainBefore = state.enqueue.mock.calls.length;
           const shownAtStart = displayed(server);
-          vi.mocked(Alert.alert).mockClear();
+          rs.mocked(Alert.alert).mockClear();
           const roll = rnd();
           let kind = "";
 
@@ -2319,7 +2323,7 @@ describe("random side-question histories", () => {
           } else {
             kind = "approval";
             const outcome = pick(["fail", "ok", "lostAck"] as const);
-            const beforeDispatch = vi.fn(async () => true);
+            const beforeDispatch = rs.fn(async () => true);
             server.setNext(outcome);
             await realSend(server, beforeDispatch);
             trace.push(

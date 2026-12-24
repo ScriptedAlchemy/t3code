@@ -1,9 +1,9 @@
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as NetService from "./Net.ts";
 
@@ -58,7 +58,7 @@ it.layer(NetService.layer)("NetService", (it) => {
           const net = yield* NetService.NetService;
           const port = yield* net.reserveLoopbackPort();
           const listen = NodeNet.Server.prototype.listen;
-          const spy = vi.spyOn(NodeNet.Server.prototype, "listen").mockImplementation(function (
+          const spy = rs.spyOn(NodeNet.Server.prototype, "listen").mockImplementation(function (
             this: NodeNet.Server,
             ...args
           ) {

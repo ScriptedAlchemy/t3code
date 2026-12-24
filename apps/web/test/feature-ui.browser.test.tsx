@@ -14,8 +14,8 @@ import {
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { expect, it, vi } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -33,6 +33,8 @@ import {
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
+import { commands } from "@rstest/browser";
+import { asLocator, pressKeys } from "./browserActions";
 
 function FixtureActionButton(props: ComposerActionButtonProps) {
   return <ComposerControl {...props} />;
@@ -135,7 +137,7 @@ it("keeps a pending context read when only composer submission status changes", 
   );
   await expect
     .element(screen.getByTestId("federated-thread-context-status"))
-    .toHaveTextContent("Thread context inserted.");
+    .toContainText("Thread context inserted.");
   expect(appended).toEqual(["Project: Status project\nThread: Status thread"]);
 });
 
@@ -209,19 +211,17 @@ it("keeps a focused mobile composer's pending emitted context read alive and pre
   const action = page.getByTestId("federated-thread-context");
   const editor = page.getByTestId("composer-editor");
   await page.getByRole("button", { name: "Expand composer" }).click();
-  await expect.element(editor).toHaveFocus();
-  await cdp().send("Input.insertText", { text: "Retained context draft" });
-  await expect.element(editor).toHaveFocus();
-  await expect.element(editor).toMatchTextContent(/Retained context draft/);
+  await expect.element(editor).toBeFocused();
+  await commands.sendCdp("Input.insertText", { text: "Retained context draft" });
+  await expect.element(editor).toBeFocused();
+  await expect.element(editor).toContainText(/Retained context draft/);
   await expect.element(action).toBeEnabled();
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(1));
+  await rs.waitFor(() => expect(pending).toHaveLength(1));
   // Becoming disabled used to blur the editor, unmount the mobile footer and abort this RPC.
   await expect.element(action).toBeDisabled();
-  await expect.element(editor).toHaveFocus();
-  await expect
-    .element(screen.container.querySelector<HTMLDivElement>('[data-chat-composer-footer="true"]'))
-    .toBeVisible();
+  await expect.element(editor).toBeFocused();
+  await expect.element(screen.locator.locator('[data-chat-composer-footer="true"]')).toBeVisible();
   expect(pending[0]!.input).toMatchObject({
     pluginId: release.pluginId,
     releaseId: release.releaseId,
@@ -232,46 +232,46 @@ it("keeps a focused mobile composer's pending emitted context read alive and pre
   });
   expect(pending[0]!.finished).toBe(false);
   await act(() => pending[0]!.reply("First thread"));
-  await expect.element(editor).toMatchTextContent(/Retained context draft/);
+  await expect.element(editor).toContainText(/Retained context draft/);
   await expect
     .element(editor)
-    .toMatchTextContent(/Workspace: Shared project\s*Conversation: First thread/);
+    .toContainText(/Workspace: Shared project\s*Conversation: First thread/);
   await expect
     .element(page.getByTestId("federated-thread-context-status"))
-    .toHaveTextContent("Thread context inserted.");
+    .toContainText("Thread context inserted.");
 
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(2));
-  await userEvent.click(editor);
-  await userEvent.keyboard("{End}");
-  await cdp().send("Input.insertText", { text: " preserved edit" });
-  await vi.waitFor(() => expect(pending[1]!.finished).toBe(true));
+  await rs.waitFor(() => expect(pending).toHaveLength(2));
+  await asLocator(editor).click();
+  await pressKeys("{End}");
+  await commands.sendCdp("Input.insertText", { text: " preserved edit" });
+  await rs.waitFor(() => expect(pending[1]!.finished).toBe(true));
   await act(() => pending[1]!.reply("Must not overwrite an edit"));
-  await expect.element(editor).toMatchTextContent(/preserved edit/);
-  await expect.element(editor).not.toMatchTextContent(/Must not overwrite/);
+  await expect.element(editor).toContainText(/preserved edit/);
+  await expect.element(editor).not.toContainText(/Must not overwrite/);
 
   await expect.element(action).toBeEnabled();
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(3));
+  await rs.waitFor(() => expect(pending).toHaveLength(3));
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
   await expect.element(action).toBeEnabled();
-  await vi.waitFor(() => expect(pending[2]!.finished).toBe(true));
+  await rs.waitFor(() => expect(pending[2]!.finished).toBe(true));
   await act(() => pending[2]!.reply("Must not enter another thread"));
-  await expect.element(editor).not.toMatchTextContent(/Must not enter/);
+  await expect.element(editor).not.toContainText(/Must not enter/);
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(4));
+  await rs.waitFor(() => expect(pending).toHaveLength(4));
   expect(pending[3]!.input.scope.threadId).toBe(second.id);
   await act(() => publishFeaturePlugins([]));
-  await vi.waitFor(() => expect(pending[3]!.finished).toBe(true));
+  await rs.waitFor(() => expect(pending[3]!.finished).toBe(true));
   await expect.element(action).toBeDisabled();
   await act(() => pending[3]!.reply("Must not survive revocation"));
-  await expect.element(editor).not.toMatchTextContent(/Must not survive/);
+  await expect.element(editor).not.toContainText(/Must not survive/);
 
   await act(() => publishFeaturePlugins([{ ...plugin, generation: "next-generation" }]));
   await expect.element(action).toBeEnabled();
   await action.click();
-  await vi.waitFor(() => expect(pending).toHaveLength(5));
+  await rs.waitFor(() => expect(pending).toHaveLength(5));
   expect(pending[4]!.input.generation).toBe("next-generation");
   await screen.unmount();
-  await vi.waitFor(() => expect(pending[4]!.finished).toBe(true));
+  await rs.waitFor(() => expect(pending[4]!.finished).toBe(true));
 });

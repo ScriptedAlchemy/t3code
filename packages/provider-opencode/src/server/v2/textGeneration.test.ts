@@ -1,14 +1,14 @@
 import { ProviderInstanceId, type TextGenerationError } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { it } from "@effect/vitest";
+import { it } from "effect-rstest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";
-import { beforeEach, expect } from "vite-plus/test";
+import { beforeEach, expect } from "@rstest/core";
 
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";

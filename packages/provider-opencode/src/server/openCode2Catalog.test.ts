@@ -1,11 +1,11 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { describe } from "vite-plus/test";
+import { describe } from "@rstest/core";
 
 import { loadOpenCode2Catalog } from "./openCode2Catalog.ts";
 import { makeOpenCode2ModelLoader } from "./status.ts";

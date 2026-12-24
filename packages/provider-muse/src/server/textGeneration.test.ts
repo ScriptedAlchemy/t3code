@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import type { NotificationHandler } from "@muse-code/sdk";
 import { ProviderInstanceId, type ServerProviderModel } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import type { MuseSdkHost } from "./sdk.ts";
 import { makeMuseTextGeneration } from "./textGeneration.ts";
@@ -58,7 +58,7 @@ function fixture(
   const host: MuseSdkHost = {
     initializeResult: { grantedCapabilities: [] },
     connection: {
-      command: vi.fn(async (method, _params, options) => {
+      command: rs.fn(async (method, _params, options) => {
         // Connection.command overwrites params.commandId unless supplied in options.
         const commandId = options?.commandId ?? mintCommandId();
         if (method === "session/start") return { session: { sessionId: "session-1" } };
@@ -71,7 +71,7 @@ function fixture(
         }
         return {};
       }),
-      request: vi.fn(async () => ({})),
+      request: rs.fn(async () => ({})),
       mintCommandId,
       onNotification: (nextHandler) => {
         handler = nextHandler;
@@ -80,12 +80,12 @@ function fixture(
       onServerRequest: () => {},
       closed: closed.promise,
     },
-    close: vi.fn(async () => {
+    close: rs.fn(async () => {
       closed.resolve();
     }),
     exited: new Promise(() => {}),
   };
-  const createHost = vi.fn(async () => host);
+  const createHost = rs.fn(async () => host);
   const make = makeMuseTextGeneration(settings, {
     createHost,
     ...(modelCatalog ? { modelCatalog } : {}),

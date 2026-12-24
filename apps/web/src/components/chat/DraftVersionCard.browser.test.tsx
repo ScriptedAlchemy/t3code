@@ -1,7 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { openDraftTab } from "../../../test/draftTab";
 import { render } from "../../../test/render";
@@ -24,7 +24,7 @@ it("the Discard question closes when the other tab's text changes", async () => 
   await other.type("Same start");
   await other.save();
   const store = useComposerDraftStore.getState;
-  await vi.waitFor(() => expect(store().getComposerDraft(ref)?.prompt).toBe("Same start"));
+  await rs.waitFor(() => expect(store().getComposerDraft(ref)?.prompt).toBe("Same start"));
   // An open menu keeps the other tab from taking over this one's text.
   await other.openMenu();
   store().setPrompt(ref, "Mine");
@@ -35,9 +35,9 @@ it("the Discard question closes when the other tab's text changes", async () => 
   const card = page.getByRole("region", { name: "Another version of this draft" });
   await expect.element(card.getByText("Short")).toBeVisible();
   await card.getByRole("button", { name: "Discard" }).click();
-  await expect.element(page.getByRole("alertdialog")).toBeInTheDocument();
+  await expect.element(page.getByRole("alertdialog")).toBeAttached();
   await other.type("New work in the other window");
   await other.save();
-  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("alertdialog")).not.toBeAttached();
   expect(saved()).toEqual(["Mine", "New work in the other window"]);
 });

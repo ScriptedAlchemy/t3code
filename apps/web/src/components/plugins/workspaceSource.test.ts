@@ -14,7 +14,7 @@ import type { WorkspaceSourceLocation } from "@t3tools/plugin-api/ui";
 import { sha256 as hash } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { makeThreadProjectionFixture } from "~/test-fixtures";
 import { createWorkspaceSourceAction, type WorkspaceSourceIo } from "./workspaceSource";

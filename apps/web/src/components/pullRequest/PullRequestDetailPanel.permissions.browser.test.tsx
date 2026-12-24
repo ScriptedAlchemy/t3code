@@ -14,21 +14,21 @@ import {
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { ToastProvider } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import appCss from "~/index.css?inline";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { act, render } from "../../../test/render";
 
-const { command, executeQuery, newThread, permissions, prepareThread, reads, shown } = vi.hoisted(
+const { command, executeQuery, newThread, permissions, prepareThread, reads, shown } = rs.hoisted(
   () => ({
-    command: vi.fn(),
-    executeQuery: vi.fn(),
-    newThread: vi.fn(),
+    command: rs.fn(),
+    executeQuery: rs.fn(),
+    newThread: rs.fn(),
     permissions: { checkout: true, operate: true },
-    prepareThread: vi.fn(),
+    prepareThread: rs.fn(),
     reads: { diff: [] as unknown[] },
     shown: {
       detail: null as PullRequestDetailView | null,
@@ -38,54 +38,59 @@ const { command, executeQuery, newThread, permissions, prepareThread, reads, sho
   }),
 );
 
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
-  ...(await original()),
+rs.mock(import("@t3tools/client-runtime/state/runtime"), () => ({
+  ...rs.requireActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  ),
   executeAtomQuery: ((...args: unknown[]) => executeQuery(...args)) as never,
 }));
 
-vi.mock(import("~/hooks/useHandleNewThread"), () => ({
+rs.mock(import("~/hooks/useHandleNewThread"), () => ({
   useNewThreadHandler: (() => newThread) as never,
 }));
-vi.mock(import("~/state/session"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/session"), () => ({
+  ...rs.requireActual<typeof import("~/state/session")>("~/state/session"),
   useEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
     scope === AuthOrchestrationOperateScope ? permissions.operate : permissions.checkout,
   readEnvironmentScope: (_environmentId: unknown, scope: unknown) =>
     scope === AuthOrchestrationOperateScope ? permissions.operate : permissions.checkout,
 }));
-vi.mock(import("~/state/sourceControlActions"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/sourceControlActions"), () => ({
+  ...rs.requireActual<typeof import("~/state/sourceControlActions")>(
+    "~/state/sourceControlActions",
+  ),
   usePreparePullRequestThreadAction: (() => ({
     isAllowed: permissions.checkout,
     run: prepareThread,
     error: null,
   })) as never,
 }));
-vi.mock(import("./usePullRequestDetail"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./usePullRequestDetail"), () => ({
+  ...rs.requireActual<typeof import("./usePullRequestDetail")>("./usePullRequestDetail"),
   usePullRequestDetail: (() => ({
     canWriteSourceControl: permissions.checkout,
-    detailQuery: { isPending: false, refresh: vi.fn() },
-    activityQuery: { isPending: false, refresh: vi.fn(), error: null, dataUpdatedAt: 100 },
+    detailQuery: { isPending: false, refresh: rs.fn() },
+    activityQuery: { isPending: false, refresh: rs.fn(), error: null, dataUpdatedAt: 100 },
     activity: null,
     sharedSummary: shown.detail,
     coreDetail: shown.detail,
     detail: shown.detail,
   })) as never,
 }));
-vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/usePullRequestStack"), () => ({
+  ...rs.requireActual<typeof import("~/state/usePullRequestStack")>("~/state/usePullRequestStack"),
   usePullRequestStack: (() => ({
     data: null,
     isFresh: true,
     isPending: false,
     error: null,
-    refresh: vi.fn(),
+    refresh: rs.fn(),
   })) as never,
 }));
-vi.mock(import("~/state/pullRequests"), async (original) => {
-  const actual = await original();
-  const { AsyncResult, Atom } = await import("effect/reactivity");
+rs.mock(import("~/state/pullRequests"), () => {
+  const actual = rs.requireActual<typeof import("~/state/pullRequests")>("~/state/pullRequests");
+  const { AsyncResult, Atom } =
+    rs.requireActual<typeof import("effect/reactivity")>("effect/reactivity");
   const diff = Atom.family((value: PullRequestDiffResult) => Atom.make(AsyncResult.success(value)));
   const breakdown = Atom.family((value: PullRequestChangeBreakdown) =>
     Atom.make(AsyncResult.success(value)),
@@ -109,8 +114,8 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     },
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
+rs.mock(import("~/state/use-atom-command"), () => ({
+  ...rs.requireActual<typeof import("~/state/use-atom-command")>("~/state/use-atom-command"),
   useAtomCommand: (() => command) as never,
 }));
 import { BackgroundThreadContext } from "../chat/backgroundThread";
@@ -118,6 +123,8 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
+
+import { asLocator, pressKeys } from "../../../test/browserActions";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -267,7 +274,7 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   await screen.getByRole("button", { name: "Review pull request" }).click();
   // The composer popup is portalled outside the rendered tree.
   await page.getByRole("button", { name: "Submit review" }).click();
-  await vi.waitFor(() => expect(sent("verdict")).toEqual(["shown-head"]));
+  await rs.waitFor(() => expect(sent("verdict")).toEqual(["shown-head"]));
   expect(sent("action")).toEqual(["shown-head"]);
 
   // The pin moves once the reload has been asked of the host, not at the click.
@@ -279,11 +286,11 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   );
   await screen.getByRole("button", { name: "Load new commits" }).click();
   await merge();
-  await vi.waitFor(() => expect(sent("action")).toEqual(["shown-head", "shown-head"]));
+  await rs.waitFor(() => expect(sent("action")).toEqual(["shown-head", "shown-head"]));
   reload.resolve({ _tag: "Success", value: undefined });
-  await expect.element(screen.getByText(/still applies to/)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/still applies to/)).not.toBeAttached();
   await merge();
-  await vi.waitFor(() =>
+  await rs.waitFor(() =>
     expect(sent("action")).toEqual(["shown-head", "shown-head", "pushed-head"]),
   );
 });
@@ -313,18 +320,18 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
 
   await using screen = await render(<ToastProvider>{panel()}</ToastProvider>);
   const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
-  await userEvent.click(resolve);
+  await asLocator(resolve).click();
   const toast = page.getByRole("dialog", { name: "Preparing the pull request checkout..." });
   await expect.element(toast).toBeVisible();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(prepareThread).toHaveBeenCalledTimes(1);
   });
   const waitingSend = readPendingWorkspaceDefault(checkoutDraftId);
   expect(waitingSend).not.toBeNull();
-  await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
-  await expect.element(toast).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(toast).not.toBeInTheDocument();
+  await toast.getByText("Preparing the pull request checkout...").click();
+  await expect.element(toast).toBeFocused();
+  await pressKeys("{Escape}");
+  await expect.element(toast).not.toBeAttached();
   await expect(waitingSend).resolves.toBe(false);
   expect(readPendingWorkspaceDefault(checkoutDraftId)).toBeNull();
 
@@ -342,7 +349,7 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
   });
 
   await expect.element(resolve).toBeEnabled();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(
       useComposerDraftStore.getState().getDraftSession(checkoutDraftId)?.branch ?? null,
     ).toBeNull();
@@ -402,7 +409,7 @@ it("updates the PR header line totals when test files and mocks are hidden", asy
       .map((section) => section.textContent)
       .join(" ");
   const expectTotals = (additions: number, deletions: number) =>
-    vi.waitFor(() => {
+    rs.waitFor(() => {
       expect(header()).toContain(`+${additions}-${deletions}`);
     });
 
@@ -440,7 +447,7 @@ it("does not request a host refresh for a missing reveal anchor while the thread
 
   // Becoming visible enables activity loading and checks the host once when the item is absent.
   await screen.rerender(view(false));
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     expect(command).toHaveBeenCalledTimes(1);
   });
 });
@@ -448,7 +455,7 @@ it("does not request a host refresh for a missing reveal anchor while the thread
 it("surfaces activity load failure on Fix findings, refreshes expired cached activity, and keeps retries working", async () => {
   setup();
   const now = 100_000;
-  using _now = vi.spyOn(Date, "now").mockReturnValue(now);
+  using _now = rs.spyOn(Date, "now").mockReturnValue(now);
   const activityAtom = pullRequestEnvironment.activity({ environmentId, input: detail });
   const freshFindingActivity = {
     comments: [],
@@ -516,7 +523,7 @@ it("surfaces activity load failure on Fix findings, refreshes expired cached act
   const retryItem = page.getByRole("menuitem", { name: "Fix findings in this thread" });
   await expect.element(retryItem).toBeVisible();
   await retryItem.click();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
     expect(draft?.prompt).toContain(detail.url);
     expect(draft?.reviewComments).toEqual(
@@ -545,7 +552,7 @@ it("surfaces activity load failure on Fix findings, refreshes expired cached act
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   await openActions();
   await page.getByRole("menuitem", { name: "Fix findings in this thread" }).click();
-  await vi.waitFor(() => {
+  await rs.waitFor(() => {
     const draft = useComposerDraftStore.getState().getComposerDraft(draftId);
     expect(draft?.prompt).toContain(detail.url);
   });

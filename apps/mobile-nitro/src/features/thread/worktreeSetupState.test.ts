@@ -1,6 +1,6 @@
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import {
   resolveWorktreeSetupAnchorIndex,

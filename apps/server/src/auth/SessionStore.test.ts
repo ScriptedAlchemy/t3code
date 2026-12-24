@@ -6,7 +6,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- The test independently checks the Node HMAC output.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

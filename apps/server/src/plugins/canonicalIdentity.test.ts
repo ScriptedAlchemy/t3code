@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it } from "effect-rstest";
 
 import { canonicalJson, isStableId, stableId } from "./canonicalIdentity.ts";
 

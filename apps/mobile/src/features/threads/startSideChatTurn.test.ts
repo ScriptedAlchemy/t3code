@@ -10,7 +10,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
 import { startSideChatTurn, readSideMessage, startSavedSideChat } from "./startSideChatTurn";
 
@@ -306,13 +306,13 @@ function retryCommands() {
     settings,
     message: { text: "question", attachments: [], titleSeed: "question" },
     title: "Side chat",
-    attempt: { ids: savedIds, sentBefore: true, replaceIds: vi.fn(async () => false) },
-    discard: vi.fn(),
+    attempt: { ids: savedIds, sentBefore: true, replaceIds: rs.fn(async () => false) },
+    discard: rs.fn(),
     hasMessage: async () => false,
     forkSideChat: success,
     setRuntimeMode: success,
     setInteractionMode: success,
-    startTurn: vi.fn(success),
+    startTurn: rs.fn(success),
     loadSideChat: async (id: ThreadId) => ({
       id,
       lineage: { parentThreadId: source.threadId, sideChat: true },

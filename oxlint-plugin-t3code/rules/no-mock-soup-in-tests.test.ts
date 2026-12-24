@@ -1,4 +1,4 @@
-import { assert, describe } from "@effect/vitest";
+import { assert, describe } from "effect-rstest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
@@ -10,7 +10,7 @@ describe("t3code/no-mock-soup-in-tests", () => {
   rule.valid(
     "allows zero-mock pure unit tests and Story tests",
     `
-      import { assert, it } from "@effect/vitest";
+      import { assert, it } from "effect-rstest";
       import * as Effect from "effect/Effect";
 
       it.effect("checks behavior without mocks", () => Effect.sync(() => assert.equal(1 + 1, 2)));
@@ -18,36 +18,36 @@ describe("t3code/no-mock-soup-in-tests", () => {
   );
 
   rule.invalid(
-    "reports vi.mock in tests",
+    "reports rs.mock in tests",
     `
-      import { vi } from "vite-plus/test";
+      import { rs } from "@rstest/core";
 
-      vi.mock("./entities", { spy: true });
+      rs.mock("./entities", { spy: true });
     `,
     (output) => {
-      assert.match(output, /Do not use vi\.mock in tests/);
+      assert.match(output, /Do not use rs\.mock in tests/);
     },
   );
 
   rule.invalid(
-    "reports vi.doMock in tests",
+    "reports rs.doMock in tests",
     `
-      import { vi } from "vite-plus/test";
+      import { rs } from "@rstest/core";
 
-      vi.doMock("./entities", () => ({}));
+      rs.doMock("./entities", () => ({}));
     `,
     (output) => {
-      assert.match(output, /Do not use vi\.doMock in tests/);
+      assert.match(output, /Do not use rs\.doMock in tests/);
     },
   );
 
   rule.valid(
-    "ignores computed identifier lookups like vi[mock]()",
+    "ignores computed identifier lookups like rs[mock]()",
     `
-      import { vi } from "vite-plus/test";
+      import { rs } from "@rstest/core";
 
       const mock = "fn" as const;
-      vi[mock]();
+      rs[mock]();
     `,
   );
 

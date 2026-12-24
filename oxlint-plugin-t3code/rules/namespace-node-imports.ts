@@ -56,6 +56,8 @@ export default defineRule({
       ImportDeclaration(node) {
         const source = literalStringValue(node.source);
         if (source === undefined || !source.startsWith("node:")) return;
+        // `with { rstest: "importActual" }` feeds a mock factory, so it names the real module apart.
+        if (node.attributes.some((attribute) => identifierName(attribute.key) === "rstest")) return;
 
         const expectedAlias = expectedNamespaceAlias(source);
         const namespaceImport =

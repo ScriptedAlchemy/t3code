@@ -13,7 +13,7 @@ const USE_FAKE_TIMERS = new Set(["useFakeTimers"]);
 const FUNCTIONS = new Set(["ArrowFunctionExpression", "FunctionExpression"]);
 
 const MESSAGE =
-  "Frame and transition waits race the renderer. Assert with `expect.element`/`vi.waitFor` (auto-retry), or install `fakeTimers()` (full set) and advance the timer the component sets.";
+  "Frame and transition waits race the renderer. Assert with `expect.element`/`rs.waitFor` (auto-retry), or install `fakeTimers()` (full set) and advance the timer the component sets.";
 
 /** Name of a bare global (`requestAnimationFrame`) or one read off `window`/`globalThis`/`self`. */
 const globalName = (node: unknown): Option.Option<string> => {
@@ -32,7 +32,7 @@ const isViCall = (callee: unknown, names: ReadonlySet<string>): boolean => {
   if (Option.isNone(expression) || expression.value.type !== "MemberExpression") return false;
   const property = getPropertyName(expression.value.property);
   return (
-    isIdentifier(unwrapExpression(expression.value.object), "vi") &&
+    isIdentifier(unwrapExpression(expression.value.object), "rs") &&
     Option.isSome(property) &&
     names.has(property.value)
   );

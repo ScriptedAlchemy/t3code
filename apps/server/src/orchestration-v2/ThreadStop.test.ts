@@ -1,5 +1,5 @@
-import { vi } from "vite-plus/test";
-import { assert, it } from "@effect/vitest";
+import { rs } from "@rstest/core";
+import { assert, it } from "effect-rstest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
   CommandId,
@@ -1080,7 +1080,7 @@ it.effect("a parent's Stop also stops what its child was delegating when it arri
     const source = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
 
     const commit = sink.commitCommand;
-    using _pauseDelegation = vi
+    using _pauseDelegation = rs
       .spyOn(sink, "commitCommand")
       .mockImplementation((input) =>
         input.commandType === "delegated_task.request"

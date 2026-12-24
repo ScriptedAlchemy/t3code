@@ -12,8 +12,8 @@ import {
   transactionRelease,
 } from "@t3tools/plugin-thread-context/transaction-metadata";
 import * as Effect from "effect/Effect";
-import { expect, it } from "vite-plus/test";
-import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -32,6 +32,9 @@ import {
 import { createTestFederationHost } from "./federationHost";
 import { composerLayoutRelease, draftActionRelease } from "./uiReleases.ts";
 import { act, render } from "./render";
+import { asLocator } from "./browserActions";
+import { commands as commands2 } from "@rstest/browser";
+import { within } from "@testing-library/dom";
 
 it.each(["default", "compact"])("recovers a notice in the %s composer", async (layout) => {
   createTestFederationHost();
@@ -141,43 +144,46 @@ it.each(["default", "compact"])("recovers a notice in the %s composer", async (l
     router: false,
   });
   const action = page.getByTestId("federated-transaction");
-  const contextAction = page.getByRole("button", { name: "Insert thread context", exact: true });
   const editor = page.getByTestId("composer-editor");
   const status = page.getByTestId("federated-transaction-status");
   const attachment = page.getByRole("img", { name: "retained.png", exact: true });
   const attach = page.getByRole("button", { name: "Attach files", exact: true });
-  const submit = page.getByRole("button", { name: "Submit message", exact: true });
-  const picker = page.getByRole("button", { name: "GPT-5.4", exact: true });
   const checkComposer = async (width: number, posting: "enabled" | "disabled" = "enabled") => {
     await page.viewport(width, 860);
-    await expect.element(editor).toMatchTextContent(/Keep this draft unchanged/);
+    await expect.element(editor).toContainText(/Keep this draft unchanged/);
     await expect.element(attachment).toBeVisible();
-    if (width < 640) await expect.element(editor).toHaveFocus();
+    if (width < 640) await expect.element(editor).toBeFocused();
     await attach.click();
-    const controls = [picker, contextAction, submit];
+    const queries = within(document.body);
+    const controls = [
+      queries.getByRole("button", { name: "Attach files" }),
+      queries.getByRole("button", { name: "GPT-5.4" }),
+      queries.getByRole("button", { name: "Insert thread context" }),
+      queries.getByRole("button", { name: "Submit message" }),
+    ];
     if (layout === "compact") {
       await expect.element(page.getByTestId("federated-composer-compact")).toBeVisible();
-      controls.push(page.getByRole("button", { name: "Insert fixture draft", exact: true }));
+      controls.push(queries.getByRole("button", { name: "Insert fixture draft" }));
     }
+    const post = queries.getByTestId("federated-transaction");
 
-    for (const control of [attach, ...controls, action]) {
-      const button = control.element();
+    for (const button of [...controls, post]) {
       const { left, right, top, bottom } = button.getBoundingClientRect();
       expect(left, button.textContent).toBeGreaterThanOrEqual(0);
       expect(right, button.textContent).toBeLessThanOrEqual(width);
-      if (control === action && posting === "disabled") {
-        await expect.element(control).toBeVisible();
-        await expect.element(control).toBeDisabled();
+      if (button === post && posting === "disabled") {
+        await expect.element(button).toBeVisible();
+        await expect.element(button).toBeDisabled();
         continue;
       }
-      await expect.element(control).toBeEnabled();
+      await expect.element(button).toBeEnabled();
       const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
       expect(hit?.closest("button"), button.textContent).toBe(button);
     }
   };
   await expect.element(action).toBeEnabled();
-  await userEvent.click(editor);
-  await cdp().send("Input.insertText", { text: "Keep this draft unchanged" });
+  await asLocator(editor).click();
+  await commands2.sendCdp("Input.insertText", { text: "Keep this draft unchanged" });
   const clipboardData = new DataTransfer();
   const png = Uint8Array.from(
     atob(
@@ -186,15 +192,15 @@ it.each(["default", "compact"])("recovers a notice in the %s composer", async (l
     (char) => char.charCodeAt(0),
   );
   clipboardData.items.add(new File([png], "retained.png", { type: "image/png" }));
-  editor
-    .element()
+  within(document.body)
+    .getByTestId("composer-editor")
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
   for (const plugins of [
     [contextPlugin],
     [contextPlugin, { ...transactionPlugin, releaseId: "other" }],
   ]) {
     await act(() => publishFeaturePlugins(plugins));
-    await expect.element(status).toHaveTextContent("Publishing unavailable.");
+    await expect.element(status).toContainText("Publishing unavailable.");
     for (const width of [320, 360, 390]) await checkComposer(width, "disabled");
     await act(() => publishFeaturePlugins([contextPlugin, transactionPlugin]));
     await expect.element(action).toBeEnabled();
@@ -204,7 +210,7 @@ it.each(["default", "compact"])("recovers a notice in the %s composer", async (l
   for (const width of [360, 390, 320]) await checkComposer(width);
   await action.click();
   await expect.element(action).toHaveAccessibleName("Retry notice");
-  await expect.element(status).toHaveTextContent("May be saved.");
+  await expect.element(status).toContainText("May be saved.");
   for (const width of [320, 360, 390, 414, 1280]) {
     await checkComposer(width);
     await action.click({ trial: true });
@@ -221,33 +227,33 @@ it.each(["default", "compact"])("recovers a notice in the %s composer", async (l
     input: {},
   });
   await action.click();
-  await expect.element(status).toHaveTextContent("No access.");
-  await expect.element(action).toHaveTextContent("Retry notice");
+  await expect.element(status).toContainText("No access.");
+  await expect.element(action).toContainText("Retry notice");
   expect(requests).toHaveLength(2);
   await action.click();
-  await expect.element(status).toHaveTextContent("Could not confirm.");
+  await expect.element(status).toContainText("Could not confirm.");
   await expect.element(action).toHaveAccessibleName("Retry notice");
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
-  await expect.element(action).toHaveTextContent("Post notice");
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(action).toContainText("Post notice");
+  await expect.element(status).not.toBeAttached();
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${first.id}` }));
-  await expect.element(action).toHaveTextContent("Retry notice");
+  await expect.element(action).toContainText("Retry notice");
   expect(requests).toHaveLength(3);
   await action.click();
-  await expect.element(status).toHaveTextContent("Already posted.");
+  await expect.element(status).toContainText("Already posted.");
   await checkComposer(1280);
   expect(requests).toHaveLength(4);
   expect(new Set(requests.map((request) => request.commandId)).size).toBe(1);
   expect(new Set(requests.map((request) => request.requestId)).size).toBe(4);
   await action.click();
-  await expect.element(status).toHaveTextContent("Notice 2 posted.");
+  await expect.element(status).toContainText("Notice 2 posted.");
   expect(requests).toHaveLength(5);
   expect(requests[4]?.commandId).not.toBe(requests[0]?.commandId);
   await checkComposer(1280);
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
-  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(status).not.toBeAttached();
   await action.click();
-  await expect.element(status).toHaveTextContent("Notice 1 posted.");
+  await expect.element(status).toContainText("Notice 1 posted.");
   expect(requests).toHaveLength(6);
   expect(requests[5]?.scope.threadId).toBe(second.id);
   expect(requests[5]?.commandId).not.toBe(requests[4]?.commandId);

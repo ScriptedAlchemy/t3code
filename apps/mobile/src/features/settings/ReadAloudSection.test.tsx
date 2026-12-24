@@ -9,10 +9,10 @@ import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import { ReadAloudSection } from "./ReadAloudSection";
 
-const mocks = vi.hoisted(() => ({
+const mocks = rs.hoisted(() => ({
   settings: null as ReadAloudSettings | null,
   failures: 0,
   pendingKey: null as Promise<void> | null,
@@ -20,28 +20,28 @@ const mocks = vi.hoisted(() => ({
   connection: { environmentId: "voice-host" },
   playback: { id: null, status: "idle" },
 }));
-vi.mock("@effect/atom-react", () => ({
+rs.mock("@effect/atom-react", () => ({
   useAtomValue: () => AsyncResult.success({ readAloud: mocks.settings }),
 }));
 // Its provider logo loads Expo's image module, which this test environment does not run.
-vi.mock("./OpenRouterSignIn", () => ({ OpenRouterSignIn: () => null }));
-vi.mock("../../state/preferences", () => ({
+rs.mock("./OpenRouterSignIn", () => ({ OpenRouterSignIn: () => null }));
+rs.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
   saveMobilePreferences: {},
 }));
-vi.mock("../../state/use-atom-command", () => ({
+rs.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => async (patch: { readAloud: ReadAloudSettings }) => {
     mocks.settings = patch.readAloud;
   },
 }));
-vi.mock("../../state/environments", () => ({
+rs.mock("../../state/environments", () => ({
   useEnvironments: () => ({ environments: [{ environmentId: "voice-host", label: "Voice host" }] }),
 }));
-vi.mock("../../state/session", () => ({
+rs.mock("../../state/session", () => ({
   useEnvironmentScope: () => true,
   usePreparedConnection: () => Option.some(mocks.connection),
 }));
-vi.mock("react-native", () => ({
+rs.mock("react-native", () => ({
   View: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   ScrollView: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   TextInput: ({
@@ -60,8 +60,8 @@ vi.mock("react-native", () => ({
     />
   ),
 }));
-vi.mock("expo-speech", () => ({ getAvailableVoicesAsync: async () => [] }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("expo-speech", () => ({ getAvailableVoicesAsync: async () => [] }));
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({
     children,
     accessibilityRole,
@@ -70,24 +70,24 @@ vi.mock("../../components/ui/AppText", () => ({
     accessibilityRole?: "alert";
   }) => <p role={accessibilityRole}>{children}</p>,
 }));
-vi.mock("../../components/ui/ListSection", () => ({
+rs.mock("../../components/ui/ListSection", () => ({
   ListSection: (props: { children?: ReactNode }) => <section>{props.children}</section>,
 }));
-vi.mock("../../components/ui/ListActionRow", () => ({
+rs.mock("../../components/ui/ListActionRow", () => ({
   ListActionRow: ({ label, onPress }: { label: string; onPress(): void }) => (
     <button onClick={onPress}>{label}</button>
   ),
 }));
-vi.mock("../../components/ui/ListChoiceRow", () => ({
+rs.mock("../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: ({ label, onPress }: { label: string; onPress(): void }) => (
     <button onClick={onPress}>{label}</button>
   ),
 }));
-vi.mock("../../components/ui/ListToggleRow", () => ({ ListToggleRow: () => null }));
-vi.mock("../../components/ui/Sheet", () => ({
+rs.mock("../../components/ui/ListToggleRow", () => ({ ListToggleRow: () => null }));
+rs.mock("../../components/ui/Sheet", () => ({
   Sheet: (props: { children?: ReactNode }) => <div>{props.children}</div>,
 }));
-vi.mock("../../components/ui/Button", () => ({
+rs.mock("../../components/ui/Button", () => ({
   Button: ({
     label,
     disabled,
@@ -102,19 +102,19 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../read-aloud/playback", () => ({
+rs.mock("../read-aloud/playback", () => ({
   readAloudController: { subscribe: () => () => {}, getSnapshot: () => mocks.playback, stop() {} },
 }));
-vi.mock("@t3tools/client-runtime/voice-input", () => ({
+rs.mock("@t3tools/client-runtime/voice-input", () => ({
   getSpeechSynthesisModels: () => "catalog",
   getCloudSpeechKeys: () => "keys",
   setCloudSpeechKey: () => "key",
 }));
 // Confirms at once, as if the user accepted every dialog.
-vi.mock("../../components/ui/Dialog", () => ({
+rs.mock("../../components/ui/Dialog", () => ({
   confirm: (request: { onConfirm(): void }) => request.onConfirm(),
 }));
-vi.mock("../voice-input/voiceDestination", () => ({
+rs.mock("../voice-input/voiceDestination", () => ({
   runSpeech: async (operation: string) => {
     if (operation === "catalog")
       return {

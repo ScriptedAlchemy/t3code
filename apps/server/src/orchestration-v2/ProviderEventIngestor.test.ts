@@ -1,6 +1,6 @@
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {

@@ -1,6 +1,6 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import * as HostProcess from "./HostProcess.ts";
 
@@ -8,7 +8,7 @@ import * as HostProcess from "./HostProcess.ts";
 it.effect("never builds a Node diagnostic report on Windows", () =>
   Effect.gen(function* () {
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-    const getReport = vi
+    const getReport = rs
       .spyOn(process.report, "getReport")
       .mockReturnValue({ header: { glibcVersionRuntime: "2.39" } });
     yield* Effect.addFinalizer(() =>

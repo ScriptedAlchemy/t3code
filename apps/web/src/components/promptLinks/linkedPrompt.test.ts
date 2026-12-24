@@ -1,6 +1,6 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 
@@ -11,8 +11,8 @@ import {
 import { toastManager } from "../ui/toast";
 import { placeLinkedPrompt } from "./linkedPrompt";
 
-vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn(() => "toast"), close: vi.fn() } }));
-vi.mock("~/lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
+rs.mock("../ui/toast", () => ({ toastManager: { add: rs.fn(() => "toast"), close: rs.fn() } }));
+rs.mock("~/lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: rs.fn() }));
 
 const environmentId = EnvironmentId.make("environment-local");
 const threadId = ThreadId.make("thread-1");
@@ -26,7 +26,7 @@ function preparingImage() {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  rs.clearAllMocks();
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},
@@ -50,7 +50,7 @@ describe("placeLinkedPrompt", () => {
     placeLinkedPrompt(threadRef, linked);
 
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "").toBe("");
-    const ask = vi.mocked(toastManager.add).mock.calls.at(-1)?.[0];
+    const ask = rs.mocked(toastManager.add).mock.calls.at(-1)?.[0];
     expect(ask?.actionProps?.children).toBe("Replace draft");
 
     ask?.actionProps?.onClick?.({} as never);

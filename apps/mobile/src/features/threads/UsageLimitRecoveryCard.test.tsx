@@ -7,12 +7,12 @@ import {
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 type ButtonProps = { label: string; disabled?: boolean; onPress: () => void };
 
-vi.mock("react-native", () => ({
-  Linking: { openURL: vi.fn() },
+rs.mock("react-native", () => ({
+  Linking: { openURL: rs.fn() },
   Pressable: ({ children, disabled, onPress }: ButtonProps & { children: ReactNode }) => (
     <button type="button" disabled={disabled} onClick={onPress}>
       {children}
@@ -20,21 +20,21 @@ vi.mock("react-native", () => ({
   ),
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
-vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
-vi.mock("../../components/ui/AppText", () => ({
+rs.mock("expo-clipboard", () => ({ setStringAsync: rs.fn() }));
+rs.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
+rs.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("../../components/ui/Button", () => ({
+rs.mock("../../components/ui/Button", () => ({
   Button: ({ label, disabled, onPress }: ButtonProps) => (
     <button type="button" disabled={disabled} onClick={onPress}>
       {label}
     </button>
   ),
 }));
-vi.mock("../../state/threads", () => ({ threadEnvironment: { updateMetadata: {} } }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
-vi.mock("../usage/useResetCredit", () => ({ useResetCredit: vi.fn() }));
+rs.mock("../../state/threads", () => ({ threadEnvironment: { updateMetadata: {} } }));
+rs.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => rs.fn() }));
+rs.mock("../usage/useResetCredit", () => ({ useResetCredit: rs.fn() }));
 
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 
@@ -67,8 +67,8 @@ describe("UsageLimitRecoveryCard", () => {
       ["Manage usage", "Resume at reset", "Snooze until reset"],
     ],
   ])("shows one ChatGPT notice for %s (%s, reset %s)", (code, errorClass, resetAt, actions) => {
-    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-    vi.useFakeTimers({ now: 0 });
+    using _timers = { [Symbol.dispose]: () => rs.useRealTimers() };
+    rs.useFakeTimers({ now: 0 });
     const container = document.createElement("div");
     const root = createRoot(container);
     using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };

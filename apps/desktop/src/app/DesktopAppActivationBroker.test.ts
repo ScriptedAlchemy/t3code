@@ -1,5 +1,5 @@
 import { ProjectId, ThreadId, type DesktopAppActivationRequest } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 
 import { DesktopAppActivationBroker } from "./DesktopAppActivationBroker.ts";
 
@@ -13,8 +13,8 @@ const request: DesktopAppActivationRequest = {
 
 describe("DesktopAppActivationBroker", () => {
   it("focuses immediately and waits for renderer readiness", async () => {
-    const activate = vi.fn();
-    const send = vi.fn();
+    const activate = rs.fn();
+    const send = rs.fn();
     const broker = new DesktopAppActivationBroker({ requestTimeoutMs: 1_000, activate });
 
     const response = broker.request(request);

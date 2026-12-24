@@ -1,18 +1,21 @@
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { highlightCode } from "../../lib/highlights";
 
 import type { NativeReviewDiffRow } from "./nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "./nativeReviewDiffTypes";
 import { highlightNativeReviewDiffVisibleRows } from "./nativeReviewDiffHighlighter";
+import * as libHighlightsTesting from "../../lib/highlights.testing" with {
+  rstest: "importActual",
+};
 
-const tokenization = vi.hoisted(() => ({
+const tokenization = rs.hoisted(() => ({
   calls: [] as string[],
   afterCall: undefined as (() => void) | undefined,
 }));
 
-vi.mock("react-native-nitro-modules", async () => {
-  const { createWasmHighlightsModule } = await import("../../lib/highlights.testing");
+rs.mock("react-native-nitro-modules", () => {
+  const { createWasmHighlightsModule } = libHighlightsTesting;
   const module = createWasmHighlightsModule();
   return {
     NitroModules: {
@@ -253,7 +256,7 @@ it("does not tokenize or publish a source that arrives after cancellation", asyn
   const controller = new AbortController();
   const started = Promise.withResolvers<void>();
   const response = Promise.withResolvers<{ oldContents: string; newContents: string }>();
-  const chunks = vi.fn();
+  const chunks = rs.fn();
   const work = highlightNativeReviewDiffVisibleRows({
     rows: [sourceRow("add", 3)],
     files: [

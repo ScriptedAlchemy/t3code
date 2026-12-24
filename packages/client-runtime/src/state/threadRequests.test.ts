@@ -12,7 +12,7 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, rs } from "@rstest/core";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import {
@@ -60,10 +60,10 @@ describe("declining approvals before sending", () => {
     const firstResponse = new Promise<Awaited<ReturnType<ApprovalResponder>>>((done) => {
       resolve = done;
     });
-    const respond = vi.fn<ApprovalResponder>(async (id) =>
+    const respond = rs.fn<ApprovalResponder>(async (id) =>
       id === requestId ? firstResponse : AsyncResult.success(undefined),
     );
-    const send = vi.fn();
+    const send = rs.fn();
     const submission = (async () => {
       if (await declinePendingApprovals([approval, second], respond)) send();
     })();
@@ -78,14 +78,14 @@ describe("declining approvals before sending", () => {
   it.each([AsyncResult.failure(Cause.fail("decline failed"))])(
     "does not send when a decline is unsuccessful: %s",
     async (response) => {
-      const send = vi.fn();
+      const send = rs.fn();
       if (await declinePendingApprovals([approval], async () => response)) send();
       expect(send).not.toHaveBeenCalled();
     },
   );
 
   it("skips approvals the provider can no longer answer", async () => {
-    const respond = vi.fn(async () => AsyncResult.success(undefined));
+    const respond = rs.fn(async () => AsyncResult.success(undefined));
     expect(
       await declinePendingApprovals(
         [{ ...approval, responseCapability: "not_resumable" }],
@@ -96,7 +96,7 @@ describe("declining approvals before sending", () => {
   });
 
   it("sends feedback only to the displayed request, leaving other approvals pending", async () => {
-    const respond = vi.fn<ApprovalResponder>(async () => AsyncResult.success(undefined));
+    const respond = rs.fn<ApprovalResponder>(async () => AsyncResult.success(undefined));
     const pending = derivePendingThreadRequests({
       runtimeRequests: [
         {
@@ -471,7 +471,7 @@ it("loads only child approvals and retains their destination across environments
       userInputs: [],
     }),
   );
-  const readDetails = vi.fn((ref: ScopedThreadRef) => details(threadKey(ref)));
+  const readDetails = rs.fn((ref: ScopedThreadRef) => details(threadKey(ref)));
   const approvalsAtom = createChildThreadApprovalsAtom({
     childThreadInputsAtom: () => children,
     pendingRequestsAtom: readDetails,

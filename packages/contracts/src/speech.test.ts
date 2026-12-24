@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 
 import { EnvironmentSpeechModel } from "./speech.ts";
 const decodeModel = Schema.decodeUnknownSync(EnvironmentSpeechModel);

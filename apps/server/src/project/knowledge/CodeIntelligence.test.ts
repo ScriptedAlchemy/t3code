@@ -11,8 +11,8 @@ import * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCryptoEffect from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
+import { assert, it } from "effect-rstest";
+import { rs } from "@rstest/core";
 import {
   EnvironmentId,
   OrchestrationV2AppThread,
@@ -1991,7 +1991,7 @@ it.effect("clears an older version's folders from checkouts and leaves their ind
       });
 
       // A permission prompt in the server process would block every HTTP request.
-      const localScan = vi.spyOn(CodeIndexLocks, "hasLegacyIndexFiles");
+      const localScan = rs.spyOn(CodeIndexLocks, "hasLegacyIndexFiles");
       try {
         yield* removeLegacyIndexes([broken, fixture.root]);
         assert.strictEqual(localScan.mock.calls.length, 0);

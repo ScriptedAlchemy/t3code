@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import { cases } from "./cases.ts";
 import { grade } from "./grade.ts";
 

@@ -1,4 +1,4 @@
-import { afterEach, assert, it } from "vite-plus/test";
+import { afterEach, assert, it } from "@rstest/core";
 import { getKeyboardLayoutMap, trackKeyboardLayout } from "./keyboardLayout";
 import { keybindingFromKeyboardEvent } from "./components/settings/KeybindingsSettings.logic";
 

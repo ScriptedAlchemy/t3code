@@ -9,8 +9,8 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createMemoryHistory } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -30,6 +30,8 @@ import {
   publishServerConfig,
 } from "./fakeEnvironment";
 import { act, render } from "./render";
+import { asLocator, accessibleName } from "./browserActions";
+import { within } from "@testing-library/dom";
 
 const threadType = () => page.getByRole("combobox", { name: "Default thread type" });
 
@@ -74,10 +76,10 @@ async function openThreadSettings(
 
 it("opts an environment into the distribution's default thread type", async () => {
   await using settings = await openThreadSettings("", {});
-  await expect.element(threadType()).toHaveTextContent("Built-in chat");
-  await userEvent.click(threadType());
-  await userEvent.click(page.getByRole("option", { name: /^Distribution default/ }));
-  await vi.waitFor(() =>
+  await expect.element(threadType()).toContainText("Built-in chat");
+  await asLocator(threadType()).click();
+  await page.getByRole("option", { name: /^Distribution default/ }).click();
+  await rs.waitFor(() =>
     expect(settings.writes).toEqual([{ defaultThreadPolicySelection: "distribution" }]),
   );
 });
@@ -87,10 +89,10 @@ it("a project choosing built-in chat leaves the environment's default alone", as
   await using settings = await openThreadSettings(`?project=${encodeURIComponent(project)}`, {
     settings: { defaultThreadPolicySelection: "distribution" },
   });
-  await expect.element(threadType()).toHaveTextContent("Distribution default");
-  await userEvent.click(threadType());
-  await userEvent.click(page.getByRole("option", { name: /^Built-in chat/ }));
-  await vi.waitFor(() =>
+  await expect.element(threadType()).toContainText("Distribution default");
+  await asLocator(threadType()).click();
+  await page.getByRole("option", { name: /^Built-in chat/ }).click();
+  await rs.waitFor(() =>
     expect(settings.writes).toEqual([
       {
         projectSettingsOverrides: { [PROJECT_ID]: { defaultThreadPolicySelection: null } },
@@ -104,8 +106,8 @@ it("resets an environment to built-in chat", async () => {
   await using settings = await openThreadSettings("", {
     settings: { defaultThreadPolicySelection: "distribution" },
   });
-  await userEvent.click(page.getByRole("button", { name: "Reset default thread type to default" }));
-  await vi.waitFor(() => expect(settings.writes).toEqual([{ defaultThreadPolicySelection: null }]));
+  await page.getByRole("button", { name: "Reset default thread type to default" }).click();
+  await rs.waitFor(() => expect(settings.writes).toEqual([{ defaultThreadPolicySelection: null }]));
 });
 
 it("a project can see and remove built-in chat after the default is gone", async () => {
@@ -117,9 +119,9 @@ it("a project can see and remove built-in chat after the default is gone", async
       projectSettingsOverrides: { [PROJECT_ID]: { defaultThreadPolicySelection: null } },
     },
   });
-  await expect.element(threadType()).toHaveTextContent("Built-in chat");
-  await userEvent.click(page.getByRole("button", { name: "Reset Default thread type to default" }));
-  await vi.waitFor(() =>
+  await expect.element(threadType()).toContainText("Built-in chat");
+  await page.getByRole("button", { name: "Reset Default thread type to default" }).click();
+  await rs.waitFor(() =>
     expect(settings.writes).toMatchObject([
       { projectSettingsOverrideKeys: { [PROJECT_ID]: ["defaultThreadPolicySelection"] } },
     ]),
@@ -131,7 +133,10 @@ it("a project can see and remove built-in chat after the default is gone", async
 
 const fits = (element: Element) =>
   expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth);
-const selectedValue = () => threadType().element().querySelector('[data-slot="select-value"]')!;
+const selectedValue = () =>
+  within(document.body)
+    .getByRole("combobox", { name: accessibleName("Default thread type", false) })
+    .querySelector('[data-slot="select-value"]')!;
 
 it("shows a whole plugin kind name on a narrow screen", async () => {
   await page.viewport(390, 844);
@@ -143,7 +148,7 @@ it("shows a whole plugin kind name on a narrow screen", async () => {
   await using _settings = await openThreadSettings("", {
     settings: { defaultThreadPolicySelection: { kind, configVersion: 1, config: {} } },
   });
-  await expect.element(threadType()).toHaveTextContent(`${kind.pluginId}/${kind.localId}`);
+  await expect.element(threadType()).toContainText(`${kind.pluginId}/${kind.localId}`);
   fits(selectedValue());
 });
 
@@ -155,20 +160,35 @@ it("shows the whole reason on a narrow screen", async () => {
   });
   const reason = page.getByText(/^The distribution default cannot run on .+ are refused there\.$/);
   await expect.element(reason).toBeVisible();
-  fits(reason.element());
+  fits(
+    within(document.body).getByText(
+      /^The distribution default cannot run on .+ are refused there\.$/,
+    ),
+  );
   fits(selectedValue());
 
   // The plugin recovers while this page is open.
   await act(() => publishServerConfig({ distributionThreadPolicyDefaultAvailable: true }));
-  await expect.element(reason).not.toBeInTheDocument();
-  await expect.element(threadType()).toHaveTextContent("Distribution default");
+  await expect.element(reason).not.toBeAttached();
+  await expect.element(threadType()).toContainText("Distribution default");
 });
 
 it("locks only the thread type for a session that cannot run agents", async () => {
   await using _settings = await openThreadSettings("", {
     permissions: [AuthOrchestrationReadScope, AuthSettingsWriteScope],
   });
-  await vi.waitFor(() => expect(threadType().element().closest("[inert]")).not.toBeNull());
-  const permissions = page.getByRole("combobox", { name: "Default permissions" });
-  await vi.waitFor(() => expect(permissions.element().closest("[inert]")).toBeNull());
+  await rs.waitFor(() =>
+    expect(
+      within(document.body)
+        .getByRole("combobox", { name: accessibleName("Default thread type", false) })
+        .closest("[inert]"),
+    ).not.toBeNull(),
+  );
+  await rs.waitFor(() =>
+    expect(
+      within(document.body)
+        .getByRole("combobox", { name: accessibleName("Default permissions", false) })
+        .closest("[inert]"),
+    ).toBeNull(),
+  );
 });

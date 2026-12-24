@@ -1,32 +1,32 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { createPermissionPoller } from "./usePermissionStatus";
 
 describe("createPermissionPoller", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
   });
   afterEach(() => {
-    vi.useRealTimers();
+    rs.useRealTimers();
   });
 
   it("checks on subscribe and on every interval, publishing each result", async () => {
-    const onChange = vi.fn();
+    const onChange = rs.fn();
     let granted = false;
-    const check = vi.fn(async () => ({ screen: granted }));
+    const check = rs.fn(async () => ({ screen: granted }));
     const poller = createPermissionPoller(check, { screen: false });
     const stop = poller.subscribe(onChange);
 
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     expect(check).toHaveBeenCalledTimes(1);
     granted = true;
-    await vi.advanceTimersByTimeAsync(1500);
+    await rs.advanceTimersByTimeAsync(1500);
     expect(check).toHaveBeenCalledTimes(2);
     expect(poller.getSnapshot()).toEqual({ status: { screen: true }, error: null });
     expect(onChange).toHaveBeenCalledTimes(2);
 
     stop();
-    await vi.advanceTimersByTimeAsync(3000);
+    await rs.advanceTimersByTimeAsync(3000);
     expect(check).toHaveBeenCalledTimes(2);
   });
 });

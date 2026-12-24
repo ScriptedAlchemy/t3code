@@ -9,20 +9,20 @@ import {
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { StrictMode, type ReactNode } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import "../../index.css";
 import type { ScopedSettingsPatch } from "./scopedSettings";
 
 type WritingStyle = typeof DEFAULT_UNIFIED_SETTINGS.sourceControlWritingStyle;
-const state = vi.hoisted(() => ({
+const state = rs.hoisted(() => ({
   styles: [] as WritingStyle[],
   settings: {} as UnifiedSettings,
   providers: [] as ServerProvider[],
   otherProviders: null as ServerProvider[] | null,
   connected: false,
-  updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
+  updateSettings: rs.fn<(patch: ScopedSettingsPatch) => void>(),
 }));
 
 function environment() {
@@ -47,12 +47,12 @@ function environments() {
   ];
 }
 
-vi.mock(import("@tanstack/react-router"), async (original) => ({
-  ...(await original()),
-  useNavigate: (() => vi.fn()) as never,
+rs.mock(import("@tanstack/react-router"), () => ({
+  ...rs.requireActual<typeof import("@tanstack/react-router")>("@tanstack/react-router"),
+  useNavigate: (() => rs.fn()) as never,
 }));
-vi.mock(import("./useScopedSettings"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./useScopedSettings"), () => ({
+  ...rs.requireActual<typeof import("./useScopedSettings")>("./useScopedSettings"),
   useScopedSettings: (() => ({
     ...state.settings,
     sourceControlWritingStyle: state.styles[0],
@@ -63,8 +63,8 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
     JSON.stringify(state.styles[0]) !== JSON.stringify(state.styles[1]),
   useUpdateScopedSettings: () => state.updateSettings,
 }));
-vi.mock(import("./SettingsScopeContext"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./SettingsScopeContext"), () => ({
+  ...rs.requireActual<typeof import("./SettingsScopeContext")>("./SettingsScopeContext"),
   useSettingsScope: (() => {
     const selected = environment();
     const connected = environments();
@@ -84,8 +84,8 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
     };
   }) as never,
 }));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
+rs.mock(import("../../state/environments"), () => ({
+  ...rs.requireActual<typeof import("../../state/environments")>("../../state/environments"),
   useEnvironmentProviders: () =>
     new Map([
       [EnvironmentId.make("writing-settings"), state.providers],
@@ -95,8 +95,8 @@ vi.mock(import("../../state/environments"), async (original) => ({
     ]),
   useEnvironments: (() => ({ environments: environments() })) as never,
 }));
-vi.mock(import("./settingsLayout"), async (original) => ({
-  ...(await original()),
+rs.mock(import("./settingsLayout"), () => ({
+  ...rs.requireActual<typeof import("./settingsLayout")>("./settingsLayout"),
   SettingsRow: ({ title, control, resetAction, children }) => (
     <div>
       <h3>{title}</h3>
@@ -109,6 +109,8 @@ vi.mock(import("./settingsLayout"), async (original) => ({
 }));
 
 import { SourceControlWritingSettingsSection } from "./SourceControlWritingSettings";
+
+import { asLocator } from "../../../test/browserActions";
 
 const content = () => (
   <StrictMode>
@@ -212,7 +214,7 @@ it.each([false, true])(
     });
     const toggle = page.getByRole("switch", { name: "Use a separate review guide model" });
     await expect.element(toggle).toBeEnabled();
-    await userEvent.click(toggle);
+    await asLocator(toggle).click();
     await expect.element(toggle).toBeChecked();
     expect(state.settings.reviewGuideModelSelection).toMatchObject({
       instanceId: reviewId,
@@ -223,7 +225,7 @@ it.each([false, true])(
       model: "writer-model",
     });
 
-    await userEvent.click(toggle);
+    await asLocator(toggle).click();
     await expect.element(toggle).not.toBeChecked();
     state.providers = [writer];
     await screen.rerender(content());

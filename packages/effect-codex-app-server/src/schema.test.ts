@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Schema from "effect/Schema";
 
 import * as CodexSchema from "./schema.ts";

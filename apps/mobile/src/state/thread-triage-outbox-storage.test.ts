@@ -1,16 +1,16 @@
 import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { expect, it } from "@effect/vitest";
+import { expect, it } from "effect-rstest";
 import * as Effect from "effect/Effect";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
-const disk = vi.hoisted(() => ({
+const disk = rs.hoisted(() => ({
   text: null as string | null,
   reads: 0,
   failWrites: false,
 }));
 
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   Paths: { document: "documents" },
   File: class {
     get exists() {
@@ -22,7 +22,7 @@ vi.mock("expo-file-system", () => ({
     }
   },
 }));
-vi.mock("../lib/atomic-file", () => ({
+rs.mock("../lib/atomic-file", () => ({
   writeFileAtomically: async (_file: unknown, contents: string) => {
     if (disk.failWrites) throw new Error("disk full");
     disk.text = contents;

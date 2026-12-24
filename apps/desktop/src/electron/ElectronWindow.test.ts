@@ -1,9 +1,9 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it } from "effect-rstest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Electron from "electron";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, rs } from "@rstest/core";
 
 const {
   activateWindowsForegroundMock,
@@ -18,32 +18,32 @@ const {
   windowsForegroundFocusMock,
   windowsForegroundPrepareMock,
   windowsForegroundCloseMock,
-} = vi.hoisted(() => ({
-  activateWindowsForegroundMock: vi.fn(),
-  appFocusMock: vi.fn(),
-  browserWindowMock: vi.fn(function BrowserWindowMock() {}),
-  foregroundWindowMock: vi.fn<() => bigint>(),
-  getAllWindowsMock: vi.fn(),
-  getFocusedWindowMock: vi.fn(),
-  loadWindowsForegroundApiMock: vi.fn<() => Promise<{ getForegroundWindow: () => bigint }>>(),
-  shellHostedForegroundMock: vi.fn(),
-  startWindowsForegroundFocusThreadMock: vi.fn(),
-  windowsForegroundFocusMock: vi.fn(),
-  windowsForegroundPrepareMock: vi.fn(),
-  windowsForegroundCloseMock: vi.fn(),
+} = rs.hoisted(() => ({
+  activateWindowsForegroundMock: rs.fn(),
+  appFocusMock: rs.fn(),
+  browserWindowMock: rs.fn(function BrowserWindowMock() {}),
+  foregroundWindowMock: rs.fn<() => bigint>(),
+  getAllWindowsMock: rs.fn(),
+  getFocusedWindowMock: rs.fn(),
+  loadWindowsForegroundApiMock: rs.fn<() => Promise<{ getForegroundWindow: () => bigint }>>(),
+  shellHostedForegroundMock: rs.fn(),
+  startWindowsForegroundFocusThreadMock: rs.fn(),
+  windowsForegroundFocusMock: rs.fn(),
+  windowsForegroundPrepareMock: rs.fn(),
+  windowsForegroundCloseMock: rs.fn(),
 }));
 
-vi.mock("./WindowsForeground.ts", () => ({
+rs.mock("./WindowsForeground.ts", () => ({
   activateWindowsForeground: activateWindowsForegroundMock,
   isWindowsShellHostedForeground: shellHostedForegroundMock,
   loadWindowsForegroundApi: loadWindowsForegroundApiMock,
 }));
 
-vi.mock("./WindowsForegroundFocusThread.ts", () => ({
+rs.mock("./WindowsForegroundFocusThread.ts", () => ({
   startWindowsForegroundFocusThread: startWindowsForegroundFocusThreadMock,
 }));
 
-vi.mock("electron", () => ({
+rs.mock("electron", () => ({
   app: {
     focus: appFocusMock,
   },

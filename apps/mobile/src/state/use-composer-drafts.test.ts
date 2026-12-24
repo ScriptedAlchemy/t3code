@@ -14,7 +14,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it } from "effect-rstest";
 import {
   ChatAttachmentId,
   CommandId,
@@ -31,12 +31,12 @@ import {
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
 } from "@t3tools/contracts";
-import { onTestFinished, vi } from "vite-plus/test";
+import { onTestFinished, rs } from "@rstest/core";
 
 import { buildIncomingShareDraft } from "../features/sharing/incoming-share-model";
 import { composerContextSendBlockReason } from "../lib/composerContext";
 
-const composerDraftFileMocks = vi.hoisted(() => {
+const composerDraftFileMocks = rs.hoisted(() => {
   let document = JSON.stringify({ schemaVersion: 1, drafts: {} });
   let readError: Error | null = null;
   let writeError: Error | null = null;
@@ -45,7 +45,7 @@ const composerDraftFileMocks = vi.hoisted(() => {
   let nextWriteBarrier: Promise<void> | null = null;
   let onWrite: (() => void) | null = null;
   const writes: string[] = [];
-  const readImage = vi.fn(async () => "YWJj");
+  const readImage = rs.fn(async () => "YWJj");
 
   return {
     readImage,
@@ -132,38 +132,38 @@ const composerDraftFileMocks = vi.hoisted(() => {
   };
 });
 
-const composerAttachmentCleanupMocks = vi.hoisted(() => ({
-  remove: vi.fn(async (_uri: string) => undefined),
-  releaseUploads: vi.fn(async () => undefined),
+const composerAttachmentCleanupMocks = rs.hoisted(() => ({
+  remove: rs.fn(async (_uri: string) => undefined),
+  releaseUploads: rs.fn(async () => undefined),
 }));
 
-const pickMedia = vi.hoisted(() => vi.fn());
-vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: pickMedia }));
+const pickMedia = rs.hoisted(() => rs.fn());
+rs.mock("expo-image-picker", () => ({ launchImageLibraryAsync: pickMedia }));
 
-const incomingShareStorageMocks = vi.hoisted(() => ({
-  load: vi.fn<typeof import("../features/sharing/incoming-share-storage").loadIncomingShareDrafts>(
+const incomingShareStorageMocks = rs.hoisted(() => ({
+  load: rs.fn<typeof import("../features/sharing/incoming-share-storage").loadIncomingShareDrafts>(
     async () => [],
   ),
 }));
 
-vi.mock("expo-file-system", () => ({
+rs.mock("expo-file-system", () => ({
   Directory: composerDraftFileMocks.Directory,
   File: composerDraftFileMocks.File,
   FileMode: {},
   Paths: { document: { uri: "file:///documents" } },
 }));
 
-vi.mock("../lib/composerImages", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/composerImages")>()),
+rs.mock("../lib/composerImages", () => ({
+  ...actualLibComposerImages,
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
 }));
 
-const uuid = vi.hoisted(() => vi.fn(() => "uuid"));
-vi.mock("../lib/uuid", () => ({ uuidv4: uuid }));
-vi.mock("./assets", () => ({ assetEnvironment: {} }));
-vi.mock("./attachments", () => ({ attachmentEnvironment: {} }));
-vi.mock("./session", () => ({ environmentSession: {} }));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+const uuid = rs.hoisted(() => rs.fn(() => "uuid"));
+rs.mock("../lib/uuid", () => ({ uuidv4: uuid }));
+rs.mock("./assets", () => ({ assetEnvironment: {} }));
+rs.mock("./attachments", () => ({ attachmentEnvironment: {} }));
+rs.mock("./session", () => ({ environmentSession: {} }));
+rs.mock("@t3tools/client-runtime/state/runtime", () => ({
   createEnvironmentRpcCommand: () => Symbol("rpc-command"),
   executeAtomQuery: () => {
     throw new Error("Unexpected network query in the inline read test");
@@ -178,11 +178,11 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
 }));
 
-vi.mock("../lib/attachmentUpload", () => ({
+rs.mock("../lib/attachmentUpload", () => ({
   releasePendingAttachmentUploads: composerAttachmentCleanupMocks.releaseUploads,
 }));
 
-vi.mock("../features/sharing/incoming-share-storage", () => ({
+rs.mock("../features/sharing/incoming-share-storage", () => ({
   loadIncomingShareDrafts: incomingShareStorageMocks.load,
 }));
 
@@ -242,6 +242,7 @@ import {
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
 } from "./use-composer-drafts";
+import * as actualLibComposerImages from "../lib/composerImages" with { rstest: "importActual" };
 
 const DRAFT: ComposerDraft = {
   text: "hello",
@@ -249,7 +250,7 @@ const DRAFT: ComposerDraft = {
 };
 
 afterEach(() => {
-  vi.useRealTimers();
+  rs.useRealTimers();
   resetComposerDraftsLoadState();
   composerDraftFileMocks.setDocument({ schemaVersion: 1, drafts: {} });
   composerDraftFileMocks.setReadError(null);
@@ -587,7 +588,7 @@ describe("mobile composer drafts", () => {
   ])(
     "removes $name after its last reference is deleted, while retaining native images",
     async ({ name, mimeType }) => {
-      const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+      const outboxLoad = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
       onTestFinished(() => outboxLoad.mockRestore());
       const cleanup = Promise.withResolvers<void>();
       composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
@@ -716,7 +717,7 @@ describe("mobile composer drafts", () => {
   });
 
   it("moves none of a question's images when the thread draft has no room for every chip", async () => {
-    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    const outboxLoad = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
     const records = Array.from({ length: 199 }, (_, index) => ({
       version: 1 as const,
@@ -761,13 +762,9 @@ describe("mobile composer drafts", () => {
   });
 
   it.each(["attachment"])("releases a selected file when replaced by %s", async (kind) => {
-    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    const outboxLoad = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
     const cleanup = Promise.withResolvers<void>();
-    composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
-      cleanup.resolve();
-      return undefined;
-    });
     const key = "environment-1:replace-file";
     const files = Array.from({ length: 100 }, (_, index) => ({
       id: `file-${index}`,
@@ -777,6 +774,12 @@ describe("mobile composer drafts", () => {
       sizeBytes: 4,
       fileUri: `file:///notes-${index}.txt`,
     }));
+    composerAttachmentCleanupMocks.remove.mockImplementation(async (uri) => {
+      if (uri === files[0]!.fileUri) cleanup.resolve();
+    });
+    onTestFinished(() => {
+      composerAttachmentCleanupMocks.remove.mockReset();
+    });
     appendComposerDraftAttachments(key, files, { appendReference: true });
     const firstLink = "[notes-0.txt](t3-context://v1/file/file-0)";
     const insertion = captureComposerDraftInsertion(key, { start: 0, end: firstLink.length });
@@ -915,7 +918,7 @@ describe("mobile composer drafts", () => {
   });
 
   it("drops duplicate attachments, releases their files, and keeps them on restore", async () => {
-    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    const outboxLoad = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
     const cleanup = Promise.withResolvers<void>();
     composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
@@ -999,7 +1002,7 @@ describe("mobile composer drafts", () => {
   });
 
   it("keeps shared attachment files until every draft releases them", async () => {
-    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    const outboxLoad = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
     const file = {
       id: "file-1",
@@ -1029,7 +1032,7 @@ describe("mobile composer drafts", () => {
   });
 
   it("retains a referenced file-backed image and releases it once unreferenced", async () => {
-    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    const outboxLoad = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
     const image = {
       id: "image-1",
@@ -1107,7 +1110,7 @@ describe("mobile composer drafts", () => {
   it.each(["file", "image"] as const)(
     "keeps signed-out %s attachments through cleanup and restart, and restores only the owning account",
     async (type) => {
-      const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+      const load = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
       onTestFinished(() => load.mockRestore());
       await waitForComposerDraftsLoaded();
       const environmentId = EnvironmentId.make("cloud-environment");
@@ -1162,7 +1165,7 @@ describe("mobile composer drafts", () => {
       await restoreCloudComposerDrafts("account-b");
       expect(getComposerDraftSnapshot(key).attachments).toEqual([]);
       expect(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)).toEqual({});
-      const enqueue = vi.spyOn(threadOutboxManager, "enqueue").mockResolvedValue();
+      const enqueue = rs.spyOn(threadOutboxManager, "enqueue").mockResolvedValue();
       onTestFinished(() => enqueue.mockRestore());
       await restoreCloudComposerDrafts("account-a");
       expect(getComposerDraftSnapshot(key)).toEqual(
@@ -1204,7 +1207,7 @@ describe("mobile composer drafts", () => {
   );
 
   it("removes an unreferenced local file and its pending upload", async () => {
-    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    const outboxLoad = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
     const environmentId = EnvironmentId.make("environment-1");
     const file = {
@@ -1235,7 +1238,7 @@ describe("mobile composer drafts", () => {
       sizeBytes: 42,
       fileUri: "file:///documents/t3-composer-attachments/report.pdf",
     };
-    const load = vi.spyOn(threadOutboxManager, "load").mockImplementation(async () => {
+    const load = rs.spyOn(threadOutboxManager, "load").mockImplementation(async () => {
       appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {
         "environment-1:thread-1": [
           {
@@ -1263,7 +1266,7 @@ describe("mobile composer drafts", () => {
   });
 
   it("keeps a file until its incoming share is consumed", async () => {
-    const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+    const outboxLoad = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
     onTestFinished(() => outboxLoad.mockRestore());
     const file = {
       id: "file-incoming",
@@ -1313,7 +1316,7 @@ describe("mobile composer drafts", () => {
         ...oldFile,
         fileUri: `file:///var/mobile/Containers/Data/Application/22222222-2222-4222-8222-222222222222/Documents/t3-composer-attachments/${fileName}`,
       };
-      const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+      const outboxLoad = rs.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
       onTestFinished(() => outboxLoad.mockRestore());
       if (owner === "draft") {
         composerDraftFileMocks.setDocument({
@@ -1509,7 +1512,7 @@ describe("mobile composer drafts", () => {
   });
 
   it("flush waits for pending hydration instead of clobbering disk", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     composerDraftFileMocks.setDocument({
       schemaVersion: 1,
       drafts: {
@@ -1529,7 +1532,7 @@ describe("mobile composer drafts", () => {
     setComposerDraftText("new-task:environment-1:project-1", "New prompt");
 
     const flush = flushComposerDrafts();
-    await vi.advanceTimersByTimeAsync(200);
+    await rs.advanceTimersByTimeAsync(200);
 
     expect(composerDraftFileMocks.getWrites()).toHaveLength(0);
 
@@ -1551,7 +1554,7 @@ describe("mobile composer drafts", () => {
   it.each(["read", "decode"] as const)(
     "preserves saved drafts and attachment files when the draft %s fails",
     async (failure) => {
-      vi.useFakeTimers();
+      rs.useFakeTimers();
       const file = {
         id: "saved-file",
         type: "file" as const,
@@ -1859,7 +1862,7 @@ describe("mobile composer drafts", () => {
         "environment-1:thread-1": { text: "Persisted draft", attachments: [file] },
       },
     });
-    vi.resetModules();
+    rs.resetModules();
     const fresh = await import("./use-composer-drafts");
     const freshRegistry = (await import("./atom-registry")).appAtomRegistry;
 
@@ -2145,6 +2148,8 @@ describe("a /side message while its side chat starts", () => {
       await again.done;
       expect(messages()).toEqual([]);
       expect(draft()).toMatchObject({ text: "", attachments: [] });
+      // Sending cleans up in the background; finish that before the next case checks for removals.
+      await releaseUnusedComposerAttachmentFiles([attachment]);
     },
   );
 
@@ -2287,7 +2292,7 @@ describe("a /side message while its side chat starts", () => {
         threadId: ThreadId.make("thread-1"),
         environmentId: EnvironmentId.make("environment-1"),
       };
-      const discard = vi.fn();
+      const discard = rs.fn();
       const success = async () => AsyncResult.success(undefined);
       const denied = (commandType: string, commandId: CommandId) =>
         AsyncResult.failure(
@@ -2384,7 +2389,7 @@ describe("a /side message while its side chat starts", () => {
     const first = await send();
     first.finish(false);
     await first.done;
-    const discard = vi.fn();
+    const discard = rs.fn();
     settleSentSideMessage(draftKey, first.attempt.ids.messageId, false, undefined, discard);
     expect(messages()).toMatchObject([{ status: "shown" }]);
     clearComposerDraftContent(draftKey);
@@ -2398,7 +2403,7 @@ describe("a /side message while its side chat starts", () => {
     const first = await send();
     first.finish(false);
     await first.done;
-    const discard = vi.fn();
+    const discard = rs.fn();
     settleSentSideMessage(draftKey, first.attempt.ids.messageId, false, undefined, discard);
     expect(messages()).toMatchObject([{ status: "shown" }]);
     clearComposerDraft(draftKey);
@@ -2444,7 +2449,7 @@ describe("a /side message while its side chat starts", () => {
     first.finish(false);
     await first.done;
     await flushComposerDrafts();
-    const discard = vi.fn();
+    const discard = rs.fn();
     const watch = (read: (controller: AbortController) => Promise<boolean | null>) =>
       watchSideMessage(draftKey, first.attempt.ids.messageId, read, discard, settleSentSideMessage);
     return { watch, discard };
@@ -2452,16 +2457,16 @@ describe("a /side message while its side chat starts", () => {
 
   it("bounds unanswered checks, releases each reply and cancels a waiting recheck", async () => {
     const { watch, discard } = await returnedQuestion();
-    vi.useFakeTimers();
-    const read = vi.fn(async () => null);
+    rs.useFakeTimers();
+    const read = rs.fn(async () => null);
     const stop = watch(read);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await rs.advanceTimersByTimeAsync(60_000);
     expect(read).toHaveBeenCalledTimes(3);
     stop();
     const close = watch(read);
-    await vi.advanceTimersByTimeAsync(0);
+    await rs.advanceTimersByTimeAsync(0);
     close();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await rs.advanceTimersByTimeAsync(60_000);
     expect(read).toHaveBeenCalledTimes(4);
     setComposerDraftText(draftKey, "edited");
     expect(discard).not.toHaveBeenCalled();
@@ -2470,7 +2475,7 @@ describe("a /side message while its side chat starts", () => {
   it("shares a check until the last screen closes and ignores a late receipt", async () => {
     const { watch } = await returnedQuestion();
     const answer = Promise.withResolvers<boolean>();
-    const read = vi.fn((_controller: AbortController) => answer.promise);
+    const read = rs.fn((_controller: AbortController) => answer.promise);
     const first = watch(read);
     const second = watch(read);
     expect(read).toHaveBeenCalledOnce();
@@ -2490,7 +2495,7 @@ describe("a /side message while its side chat starts", () => {
     async (arrived) => {
       const { watch, discard } = await returnedQuestion();
       const answer = Promise.withResolvers<boolean | null>();
-      const read = vi.fn((_controller: AbortController) => answer.promise);
+      const read = rs.fn((_controller: AbortController) => answer.promise);
       const first = watch(read);
       const second = watch(read);
       setComposerDraftText(draftKey, "edited");
@@ -2511,7 +2516,7 @@ describe("a /side message while its side chat starts", () => {
     const first = await send();
     first.finish(false);
     await first.done;
-    const discard = vi.fn();
+    const discard = rs.fn();
     settleSentSideMessage(draftKey, first.attempt.ids.messageId, false, undefined, discard);
     setComposerDraftText(draftKey, "later\n\n" + text);
     expect(discard).not.toHaveBeenCalled();
@@ -2586,10 +2591,10 @@ describe("a /side message while its side chat starts", () => {
 
   it("does not schedule another check after an empty result", async () => {
     const { watch } = await returnedQuestion();
-    vi.useFakeTimers();
-    const read = vi.fn(async () => false);
+    rs.useFakeTimers();
+    const read = rs.fn(async () => false);
     const close = watch(read);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await rs.advanceTimersByTimeAsync(60_000);
     close();
     expect(read).toHaveBeenCalledOnce();
   });
@@ -2648,7 +2653,7 @@ describe("a /side message while its side chat starts", () => {
   it("revokes an in-flight save when its draft is removed", async () => {
     write();
     composerDraftFileMocks.setOnWrite(() => appAtomRegistry.set(composerDraftsAtom, {}));
-    const outbound = vi.fn(async () => true);
+    const outbound = rs.fn(async () => true);
     await sendSideMessage({ draftKey, settings, send: outbound });
     expect(outbound).not.toHaveBeenCalled();
   });
@@ -2769,7 +2774,7 @@ describe("a /side message while its side chat starts", () => {
   it("does not send when persistence fails", async () => {
     write();
     composerDraftFileMocks.setWriteError(new Error("full"));
-    const outbound = vi.fn(async () => true);
+    const outbound = rs.fn(async () => true);
     const result = await sendSideMessage({ draftKey, settings, send: outbound });
     expect(outbound).not.toHaveBeenCalled();
     expect(result._tag).toBe("Failure");
@@ -2777,17 +2782,17 @@ describe("a /side message while its side chat starts", () => {
   });
 
   it("times out a stalled save and never sends its late completion, even during retry", async () => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     write();
     const gate = Promise.withResolvers<void>();
     let timedOut = false;
     composerDraftFileMocks.setNextWriteBarrier(gate.promise);
-    const outbound = vi.fn(async () => true);
+    const outbound = rs.fn(async () => true);
     const first = sendSideMessage({ draftKey, settings, send: outbound });
     void first.then(() => {
       timedOut = true;
     });
-    await vi.advanceTimersByTimeAsync(6000);
+    await rs.advanceTimersByTimeAsync(6000);
     const beforeRelease = timedOut;
     const restored = draft();
     const retry = sendSideMessage({ draftKey, settings, send: outbound });

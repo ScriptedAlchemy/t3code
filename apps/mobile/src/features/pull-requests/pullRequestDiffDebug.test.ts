@@ -1,9 +1,9 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 
-vi.mock("react-native", () => ({ View: () => null }));
-vi.mock("expo", () => ({ requireNativeView: vi.fn() }));
-vi.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
-vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
+rs.mock("react-native", () => ({ View: () => null }));
+rs.mock("expo", () => ({ requireNativeView: rs.fn() }));
+rs.mock("../../components/ui/EmptyState", () => ({ EmptyState: () => null }));
+rs.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 
 import {
   handlePullRequestDiffDebugEvent,
@@ -15,12 +15,12 @@ import type { NativeReviewDiffViewProps } from "../diffs/nativeReviewDiffSurface
 it.each([true])(
   "starts warm highlighting at the declared file without a JS jump (iOS: %s)",
   async (isIos) => {
-    vi.useFakeTimers();
+    rs.useFakeTimers();
     // A warm engine can issue its source RPC immediately when the scheduler flushes.
-    const sourceRequest = vi.fn();
+    const sourceRequest = rs.fn();
     const scheduler = createReviewDiffHighlightScheduler(sourceRequest);
-    const scrollToFile = vi.fn(async () => {});
-    const loadMore = vi.fn();
+    const scrollToFile = rs.fn(async () => {});
+    const loadMore = rs.fn();
     const onDebug: NonNullable<NativeReviewDiffViewProps["onDebug"]> = ({ nativeEvent }) => {
       if (nativeEvent.message === "visible-range")
         scheduler.update({
@@ -36,7 +36,7 @@ it.each([true])(
         targetFileId: "last-file",
         focusIndex: -1,
         isIos,
-        nativeView: { current: { scrollToFile, scrollToTop: vi.fn(async () => {}) } },
+        nativeView: { current: { scrollToFile, scrollToTop: rs.fn(async () => {}) } },
         jumpStarted: () => true,
         setJumpStarted: () => {},
         onDebug,
@@ -54,7 +54,7 @@ it.each([true])(
         lastRowIndex: first + 40,
         totalRows: 1000,
       });
-      await vi.runOnlyPendingTimersAsync();
+      await rs.runOnlyPendingTimersAsync();
       expect(sourceRequest.mock.calls).toEqual([[{ firstRowIndex: 900, lastRowIndex: 940 }]]);
       expect(scrollToFile).not.toHaveBeenCalled();
       // Near-end pagination and stale-payload filtering still use native ranges.
@@ -68,7 +68,7 @@ it.each([true])(
       expect(loadMore).toHaveBeenCalledTimes(2);
     } finally {
       scheduler.cancel();
-      vi.useRealTimers();
+      rs.useRealTimers();
     }
   },
 );

@@ -11,7 +11,7 @@ import {
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
 } from "@t3tools/contracts";
 import { splitSocketFrame } from "@t3tools/shared/socketFrameParts";
-import { expect } from "@effect/vitest";
+import { expect } from "effect-rstest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

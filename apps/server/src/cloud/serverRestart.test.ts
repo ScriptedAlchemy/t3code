@@ -3,7 +3,7 @@ import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   SERVER_EXIT_CODE_RESTART_REQUESTED,
 } from "@t3tools/contracts";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

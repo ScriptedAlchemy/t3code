@@ -1,16 +1,18 @@
 import "~/index.css";
 
-import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, rs } from "@rstest/core";
+import { page } from "@rstest/browser";
 
 import { render } from "../../test/render";
 import { RightPanelSheet } from "../components/RightPanelSheet";
 import { BrowserSurfaceSlot } from "./BrowserSurfaceSlot";
 import { browserSurfaceElementId, useBrowserSurfaceStore } from "./browserSurfaceStore";
+import { accessibleName } from "../../test/browserActions";
+import { within } from "@testing-library/dom";
 
 it("presents a webview in the right panel sheet above the sheet, and its overlays above the webview", async () => {
-  const onFind = vi.fn();
-  const onClose = vi.fn();
+  const onFind = rs.fn();
+  const onClose = rs.fn();
   await using _screen = await render(
     <RightPanelSheet open animationDurationMs={0} onClose={onClose}>
       <BrowserSurfaceSlot tabId="sheet-tab" visible className="h-40 w-40">
@@ -33,7 +35,9 @@ it("presents a webview in the right panel sheet above the sheet, and its overlay
 
   const find = page.getByRole("button", { name: "Find in page" });
   await expect.element(find).toBeVisible();
-  const layer = find.element().closest<HTMLElement>("[data-browser-surface-overlay]");
+  const layer = within(document.body)
+    .getByRole("button", { name: accessibleName("Find in page", false) })
+    .closest<HTMLElement>("[data-browser-surface-overlay]");
   expect(Number(layer && getComputedStyle(layer).zIndex)).toBeGreaterThan(webviewZIndex);
 
   await find.click();

@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it } from "@rstest/core";
 import { AuthMcpClientAccess, RuntimeMode } from "@t3tools/contracts";
 
 import {

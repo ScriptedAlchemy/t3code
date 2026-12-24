@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@rstest/core";
 
 import { PREVIEW_WEBVIEW_PREFERENCES } from "./WebviewPreferences.ts";
 

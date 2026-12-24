@@ -1,5 +1,5 @@
-import { expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it } from "@rstest/core";
+import { page } from "@rstest/browser";
 import { render } from "../../../test/render";
 import "~/index.css";
 import EpubViewer from "./EpubViewer";
@@ -26,7 +26,7 @@ it("lays out right-to-left chapter titles right to left in the chapter list", as
       loadPage={() => {}}
     />,
   );
-  await userEvent.click(page.getByRole("combobox", { name: "Chapter" }));
+  await page.getByRole("combobox", { name: "Chapter" }).click();
   const option = page.getByRole("option", { name: "פרק שני" });
   await expect.element(option.getByText("פרק שני")).toHaveAttribute("dir", "rtl");
 });

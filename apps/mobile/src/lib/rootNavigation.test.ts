@@ -1,7 +1,7 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, rs } from "@rstest/core";
 import type { NavigationContainerRef } from "@react-navigation/native";
 
-vi.mock("@react-navigation/native", () => ({
+rs.mock("@react-navigation/native", () => ({
   createNavigationContainerRef: () => ({
     current: null as { isReady(): boolean } | null,
     isReady() {
@@ -23,11 +23,11 @@ function fakeContainer() {
 }
 
 it("holds navigation until the container is ready, then runs it once", () => {
-  const navigate = vi.fn();
-  const failing = vi.fn(() => {
+  const navigate = rs.fn();
+  const failing = rs.fn(() => {
     throw new Error("unknown route");
   });
-  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const logged = rs.spyOn(console, "error").mockImplementation(() => undefined);
   whenRootNavigationReady(failing);
   whenRootNavigationReady(navigate);
   expect(navigate).not.toHaveBeenCalled();

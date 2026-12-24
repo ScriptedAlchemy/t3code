@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it } from "effect-rstest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -24,7 +24,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { vi } from "vite-plus/test";
+import { rs } from "@rstest/core";
 
 import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
@@ -89,7 +89,7 @@ it.effect("rolls back both starts and receipts when the routing plugin unloads d
     const before = yield* sink.latestSequence();
     const enqueue = outbox.enqueue;
     let inserted: ReadonlyArray<ThreadId> = [];
-    using _retire = vi.spyOn(outbox, "enqueue").mockImplementation((effects) =>
+    using _retire = rs.spyOn(outbox, "enqueue").mockImplementation((effects) =>
       enqueue(effects).pipe(
         Effect.tap(() => {
           inserted = effects
@@ -140,7 +140,7 @@ it.effect.each([
         WHERE thread_id = ${threadId}
       `;
       }).pipe(Effect.orDie);
-      using _invalidate = vi
+      using _invalidate = rs
         .spyOn(sink, "commitCommand")
         .mockImplementation((input) => Effect.andThen(invalidate, commit(input)));
       const refusal = yield* api.dispatch(source).pipe(Effect.flip);
@@ -572,7 +572,7 @@ it.effect.each(["same", "missing", "different"] as const)(
         yield* sql`UPDATE plugin_thread_policy_approvals
           SET record_json = json_set(record_json, ${field + ".createdBy"}, 'agent')`;
 
-      const commit = vi.spyOn(sink, "commitCommand");
+      const commit = rs.spyOn(sink, "commitCommand");
       const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
       const { scope } = identity(threadId);
       const [proposal] = yield* api.listThreadPolicyApprovals({ scope }, scopes);

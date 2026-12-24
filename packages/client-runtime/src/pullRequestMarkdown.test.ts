@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it, rs } from "effect-rstest";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import type { Root, RootContent } from "mdast";
@@ -278,8 +278,8 @@ describe("extensionless pull request media", () => {
     [200, "text/html", null],
   ] as const)("classifies HTTP %i with Content-Type %s", ([status, contentType, kind]) =>
     Effect.gen(function* () {
-      const cancel = vi.fn();
-      const fetchMedia = vi.fn(
+      const cancel = rs.fn();
+      const fetchMedia = rs.fn(
         async () =>
           new Response(new ReadableStream({ cancel }), {
             status,
