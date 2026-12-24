@@ -18,6 +18,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   EventId,
+  type FeatureCompanionManagementResult,
   MessageId,
   PluginPreviewHandle,
   PluginPreviewObservation,
@@ -40,7 +41,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 // oxlint-disable-next-line t3code/no-raw-mcp-registration -- Read the in-process server built by McpHttpServer.layerFeatureToolkit to exercise its installed tools.
 import { McpSchema, McpServer } from "effect/ai";
-import * as Digest from "effect/crypto/Digest";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
@@ -69,10 +69,11 @@ import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeaturePreviews from "../src/plugins/FeaturePreviews.ts";
 import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import { serveInstalledNode } from "../src/plugins/installedNodeArtifacts.ts";
-import { peekabooSelection } from "../src/plugins/Peekaboo.ts";
+import { PEEKABOO_ACCESS_FILE, peekabooSelection } from "../src/plugins/Peekaboo.ts";
 import * as PeekabooAccess from "../src/plugins/PeekabooAccess.ts";
 
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
+const encodeGrant = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4AWP4DwQACfsD/c8LaHIAAAAASUVORK5CYII=",
   "base64",
@@ -258,9 +259,11 @@ const stores = Layer.mergeAll(
 const check = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
-  const pin = "c6aa32b79eb702e4b68012040986896a9297c5d7926b413b0dd8f8802c1e61b8";
-  const digest = yield* Digest.Digest;
+  const dist = "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v3/c6467f2b4ddd/";
+  const pin = "c6467f2b4ddd873739f402d65275c016d41f498dc74530a62b81b5e4c102e37a";
+  const priorDist =
+    "https://scriptedalchemy.github.io/t3-plugins/peekaboo/peekaboo-v2/c6aa32b79eb7/";
+  const priorPin = "c6aa32b79eb702e4b68012040986896a9297c5d7926b413b0dd8f8802c1e61b8";
   yield* Effect.gen(function* () {
     const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
     const unsupported = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
@@ -281,6 +284,10 @@ const check = Effect.gen(function* () {
   const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const installer = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
     Effect.provide(FeaturePluginInstaller.layer(root)),
+    // The address does not resolve, so enabling this release again must use the saved copy.
+    Effect.provideService(HostProcess.Environment, {
+      T3CODE_FEATURE_COMPANION_CATALOG: `[{"title":"Peekaboo","source":"https://releases.invalid/peekaboo/","manifestSha256":"${pin}"}]`,
+    }),
   );
   yield* Effect.flip(installer.enable(dist, "0".repeat(64)));
   const previous = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
@@ -288,18 +295,14 @@ const check = Effect.gen(function* () {
   const download = yield* FeaturePluginInstaller.FeaturePluginInstaller.pipe(
     Effect.provide(FeaturePluginInstaller.layer(staging)),
   );
-  yield* download.stage(dist, pin);
+  yield* download.stage(priorDist, priorPin);
   const store = yield* featureInstallationRoot(staging);
   yield* fs.copy(path.join(store, "installed"), path.join(previous, "plugin-artifacts/installed"));
   const manifest = path.join(previous, FEATURE_COMPANION_MANIFEST);
-  const older = (yield* fs.readFileString(path.join(store, "locks", pin + ".json"))).replaceAll(
-    '"minNapi":8',
-    '"minNapi":7',
-  );
-  yield* fs.writeFileString(manifest, older);
-  const priorPin = yield* digest.digestHex(Digest.sha256, yield* fs.readFile(manifest));
-  NodeAssert.notEqual(priorPin, pin);
+  yield* fs.copyFile(path.join(store, "locks", priorPin + ".json"), manifest);
   yield* installer.enable(previous, priorPin);
+  const prior = yield* readFeatureInstallation(root);
+  NodeAssert.equal(prior?.selection.plugins[0]?.release.releaseId, "peekaboo-v2");
   yield* installer.stage(dist, pin);
   NodeAssert.equal((yield* installer.status())?.lockSha256, priorPin);
   NodeAssert.equal((yield* installer.enable(dist, pin)).lockSha256, pin);
@@ -308,6 +311,7 @@ const check = Effect.gen(function* () {
   NodeAssert.equal(peekabooSelection(installed), "installed");
   const release = installed.selection.plugins[0]!.release;
   NodeAssert.ok("operations" in release);
+  NodeAssert.equal(release.releaseId, peekabooRelease.releaseId);
   NodeAssert.deepStrictEqual(release.tools, peekabooRelease.tools);
   const selection = yield* serveInstalledNode({
     selection: projectServerFeatures(installed.selection),
@@ -858,6 +862,49 @@ const check = Effect.gen(function* () {
     const beforeDisable = yield* observe();
     NodeAssert.equal(clicks, 3);
     const companions = { installer, access, previews };
+    const granted = access.current();
+    NodeAssert.ok(granted);
+    // Enabling a release can clear the file directly without invoking the test access service.
+    const accessFile = path.join(root, PEEKABOO_ACCESS_FILE);
+    const savedGrant = yield* encodeGrant(granted);
+    yield* fs.writeFileString(accessFile, savedGrant);
+    // Roll back with every v2 source gone. Only the copy saved by the upgrade is left.
+    yield* fs.remove(previous, { recursive: true });
+    yield* fs.remove(staging, { recursive: true });
+    const saved = ({ companions, canRollback }: FeatureCompanionManagementResult) => ({
+      companions,
+      canRollback,
+    });
+    const companion = (releaseId: string, manifestSha256: string) => ({
+      companions: [{ pluginId: "t3/peekaboo", releaseId, manifestSha256, enabled: true }],
+      canRollback: true,
+    });
+    NodeAssert.deepEqual(
+      saved(yield* PeekabooAccess.manageCompanions({ action: "rollback" }, companions)),
+      companion("peekaboo-v2", priorPin),
+    );
+    NodeAssert.equal(access.current(), granted);
+    NodeAssert.equal(yield* fs.readFileString(accessFile), savedGrant);
+    const rolledBack = yield* readFeatureInstallation(root);
+    NodeAssert.equal(peekabooSelection(rolledBack), "installed");
+    NodeAssert.deepEqual(rolledBack?.selection, prior?.selection);
+    NodeAssert.deepEqual(rolledBack?.nodeFiles, prior?.nodeFiles);
+    NodeAssert.deepEqual(
+      saved(
+        yield* PeekabooAccess.manageCompanions(
+          { action: "enable", manifestSha256: pin },
+          companions,
+        ),
+      ),
+      companion(peekabooRelease.releaseId, pin),
+    );
+    const restored = yield* readFeatureInstallation(root);
+    NodeAssert.deepEqual(restored?.selection, installed.selection);
+    NodeAssert.deepEqual(restored?.nodeFiles, installed.nodeFiles);
+    // Neither install has a registry record, so there is no recorded publisher change.
+    NodeAssert.equal(yield* fs.readFileString(accessFile), savedGrant);
+    yield* fs.remove(accessFile);
+    NodeAssert.equal(access.current(), granted);
     yield* PeekabooAccess.manageCompanions(
       { action: "disable", pluginId: "t3/peekaboo" },
       companions,

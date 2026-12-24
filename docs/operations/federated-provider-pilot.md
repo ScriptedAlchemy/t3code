@@ -622,7 +622,9 @@ For an existing installation, run the CLI against the same T3 home as the app. P
 - `t3 plugins feature status` shows the saved selection and whether a previous one exists.
 - `t3 plugins feature disable [plugin-id]` turns off one feature, or every feature when you omit the ID.
 - `t3 plugins feature uninstall <plugin-id>` removes one feature from the current and previous selections and deletes its files. Rollback cannot restore it. Feature data stays. Whenever a plugin leaves the selection, T3 first removes what the user allowed it: model use and Codex tools allowed for a project. A reinstall starts without them. Updating from the same registry and publisher, or disabling, keeps them. Files from another source count as a new plugin. Removing the last feature also clears the rollback selection.
-- `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version.
+- `t3 plugins feature rollback` restores the entire previous selection. It preserves feature data and respects its minimum reader version. It uses the copy T3 saved at installation, so it works after the publisher removes that release. Uninstalling deletes the copy.
+
+[t3-plugins](https://github.com/ScriptedAlchemy/t3-plugins) keeps only the three newest published builds of each companion. A rebuild for a new plugin API or Effect version counts as a build. Peekaboo v2 therefore goes offline after two more Peekaboo builds. A host that already has v2 can still roll back to it, but no other host can install it. `apps/server/scripts/check-peekaboo-companion.ts` downloads both the current release and the one before it. After a Peekaboo release, move both pins forward before the older build is removed, or the check fails with a 404.
 
 Restart the server and reload the browser after changes. On desktop, fully quit and reopen the app. The hosted web client and mobile apps do not load locally installed UI code.
 
