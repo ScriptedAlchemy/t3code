@@ -207,15 +207,30 @@ describe.each(["web", "node"] as const)("%s feature types", (target) => {
       it.effect("sync keeps the published types when the archive is partial", () =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-          const { api, archive, published, types } = yield* copyPublished;
+          const path = yield* Path.Path;
+          const { api, archive, types } = yield* copyPublished;
+          // Include the publication marker as well as every generated declaration.
+          const snapshot = Effect.gen(function* () {
+            const entries = [];
+            for (const name of (yield* fs.readDirectory(types, { recursive: true })).sort()) {
+              const file = path.join(types, name);
+              const { type } = yield* fs.lstat(file);
+              entries.push({
+                name,
+                type,
+                bytes: type === "File" ? yield* fs.readFile(file) : undefined,
+              });
+            }
+            return entries;
+          });
           const complete = yield* fs.readFileString(api);
-          const previous = yield* fs.readFileString(published);
+          const previous = yield* snapshot;
           yield* fs.writeFileString(api, complete.slice(0, complete.indexOf("type PackageType")));
           const partial = yield* Effect.flip(sync(target, types, archive)).pipe(
             logDuration("web sync of a partial archive"),
           );
           assert.match(partial.message, /PackageType/);
-          assert.equal(yield* fs.readFileString(published), previous);
+          assert.deepEqual(yield* snapshot, previous);
         }),
       );
 
