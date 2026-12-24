@@ -736,6 +736,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   }
 
   const exit = yield* handle.exitCode.pipe(
+    Effect.tap((exitCode) => Effect.annotateCurrentSpan("process.exit.code", exitCode)),
     Effect.withSpan("desktop.backendProcess.awaitExit"),
     Effect.map((exitCode) => ({
       code: Option.some(exitCode),

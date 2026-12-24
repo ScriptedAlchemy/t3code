@@ -37,6 +37,12 @@ let pendingWarmUp: WarmUp | undefined;
 /** The marker a warm-up of this build has to write, if one is needed. */
 export const compileCacheMarker = () => pendingWarmUp?.marker;
 
+/** Whether Node is caching compiled modules in this process, and if the desktop prepared the cache. */
+export const compileCacheState = () => {
+  if (NodeModule.getCompileCacheDir() === undefined) return "off";
+  return Reflect.get(globalThis, Symbol.for("t3code.preparedServerCache")) ? "prepared" : "on";
+};
+
 function openCompileCacheDirectory(): string | undefined {
   const cacheRoot =
     process.env.XDG_CACHE_HOME ||

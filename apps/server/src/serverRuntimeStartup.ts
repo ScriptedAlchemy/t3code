@@ -32,6 +32,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as DeviceService from "./device/DeviceService.ts";
+import { compileCacheState } from "./cliCompileCache.ts";
 import { warmCompileCache } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -763,6 +764,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         "server.mode": serverConfig.mode,
         "server.port": serverConfig.port,
         "server.host": serverConfig.host ?? "default",
+        "server.compile_cache": compileCacheState(),
       },
     }),
   );

@@ -227,6 +227,7 @@ const packagedResources = (file: string) => {
 };
 
 let step = "launching the app";
+let smokePassed = false;
 let quitCache: ReturnType<typeof watchServerQuitCache> | undefined;
 let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
@@ -1170,6 +1171,7 @@ ${scoringSeed.resultText}
     }
     throw error;
   }
+  smokePassed = true;
   console.log("Desktop launch check passed: the app opened and showed the seeded thread.");
 } catch (error) {
   console.error(`Desktop launch check failed while ${step}.`);
@@ -1197,29 +1199,40 @@ ${scoringSeed.resultText}
   }
   process.exitCode = 1;
 } finally {
+  try {
+    quitCache?.quitting();
+  } catch (error) {
+    console.error("Could not read the server's compile cache before quitting.", error);
+  }
   await browser?.close().catch(() => {});
+  let quitMs: number | null = null;
   if (child?.pid !== undefined && child.exitCode === null && child.signalCode === null) {
     // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
     const exited = new Promise((resolve) => child?.once("exit", resolve));
-    quitCache?.quitting();
     const quitAt = performance.now();
     child.kill("SIGTERM");
     await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
-    const quitMs = performance.now() - quitAt;
+    quitMs = performance.now() - quitAt;
     child.kill("SIGKILL");
+  }
+  if (child?.pid !== undefined) {
     try {
-      const report = quitCache?.report(
-        NodePath.join(t3Home, "userdata/logs/desktop.trace.ndjson"),
-        { code: child.exitCode, ms: quitMs },
-      );
+      const report = quitCache?.report({
+        logs: NodePath.join(t3Home, "userdata/logs"),
+        smokePassed,
+        quitMs,
+        exitCode: child.exitCode,
+      });
       if (report) {
         NodeFS.mkdirSync(artifactsDir, { recursive: true });
         NodeFS.writeFileSync(
           NodePath.join(artifactsDir, "server-quit-cache.json"),
           JSON.stringify(report, null, 2),
         );
-        const { modules: _, ...summary } = report;
-        console.log(`Server compile cache at quit: ${JSON.stringify(summary)}`);
+        const summary = JSON.stringify(report, (key, value) =>
+          key === "modules" ? undefined : value,
+        );
+        console.log(`Server compile cache at quit: ${summary}`);
       }
     } catch (error) {
       console.error("Could not measure the server's compile cache at quit.", error);

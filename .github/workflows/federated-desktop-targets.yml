@@ -11,6 +11,8 @@ on:
       - scripts/build-desktop-artifact.ts
       - scripts/prepare-server-compile-cache.cjs
       - scripts/lib/server-compile-cache.ts
+      - scripts/lib/server-quit-cache-report.ts
+      - apps/desktop/src/compileCache.ts
       - apps/server/src/cliCompileCache.ts
       - apps/server/src/compileCache.test.ts
       - scripts/provider-plugin-smoke-selection.ts
