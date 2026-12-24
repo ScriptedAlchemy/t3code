@@ -229,6 +229,8 @@ jobs:
           };
           try {
             await once(child, "message");
+            // The first read loads code into the parent, which is not the growth under test.
+            await sample("settle");
             const before = await sample("settle");
             const after = await sample("allocate");
             const report = JSON.stringify({ before, after }, null, 2);
@@ -236,7 +238,8 @@ jobs:
             appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
               "### Linux memory attribution (bytes)",
               "Synthetic Node parent and child before and after touching 64 MiB in the child.",
-              "Cgroup counters cover the whole group. No T3 server or provider workload.",
+              `Cgroup counters cover everything in ${after.parent.cgroupPath} and below it, including the runner's own processes there.`,
+              "No T3 server or provider workload.",
               "~~~json", report, "~~~", "",
             ].join("\n"));
             for (const { parent, child, cgroup } of [before, after]) {
@@ -244,6 +247,8 @@ jobs:
                 assert(memory?.rssBytes > 0, "process RSS is unavailable");
                 assert(memory.pssBytes > 0, "process PSS is unavailable");
               }
+              assert(parent.cgroupPath, "the parent's cgroup is unknown");
+              assert.equal(child.cgroupPath, parent.cgroupPath, "the child left the measured cgroup");
               assert(cgroup, "cgroup v2 memory is unavailable");
               for (const [counter, value] of Object.entries(cgroup)) {
                 assert(value > 0, `cgroup ${counter} is unavailable`);
@@ -254,6 +259,9 @@ jobs:
             for (const counter of ["rssBytes", "pssBytes"]) {
               const growth = after.child[counter] - before.child[counter];
               assert(growth >= 48 * 1024 * 1024, `child ${counter} grew by only ${growth}`);
+              // The child's pages must not be charged to the parent.
+              const parentGrowth = after.parent[counter] - before.parent[counter];
+              assert(parentGrowth < 16 * 1024 * 1024, `parent ${counter} grew by ${parentGrowth}`);
             }
           } finally {
             child.kill();

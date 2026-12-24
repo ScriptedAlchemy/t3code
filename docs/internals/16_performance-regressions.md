@@ -80,17 +80,27 @@ Anthropic API and the real `claude` CLI:
 - Test macOS, Windows, and Linux with `--no-agent-scope`: Linux systemd agent scopes mask
   per-process polling paths that other platforms run.
 
-On Linux, the last run’s `memorySamples` record process RSS, high-water RSS and proportional set
-size (PSS) in bytes for the server and each descendant, alongside cgroup v2 current, peak, anonymous
-and file memory. Compare `working.active` with `working.completed` at the same thread count. Compare
-`soak.beforeRetire` with the next `soak.retired`: only the removal of one thread lies between them,
-before its replacement starts. `working.completed` and both retirement samples follow the same idle
-time and a forced GC; `working.active` follows a forced GC while turns still run. The streaming
-sample captures five concurrent replies. Match processes across samples by pid and `startTicks`,
-since the kernel reuses pids. Elapsed milliseconds are relative to the run start. Missing counters
-are null. A cgroup peak covers its entire lifetime, potentially including unrelated processes and
-file cache. Never add it to process memory or sum process high-water marks as a simultaneous peak.
-Agent scopes can put descendants outside the server’s cgroup, and heap snapshots affect RSS.
+On Linux, the last run’s `memorySamples` separate the server, each descendant and the server’s
+cgroup. Reading them wrongly is easy:
+
+- Compare `working.active` with `working.completed` at the same thread count. The client stays
+  connected for both, but only the completed sample waits for the idle time before its forced GC.
+  Threads outside that window sit idle, so their providers can exit between the two samples.
+- Compare `soak.beforeRetire` with the next `soak.retired`, using the matching `soakRetirements`
+  entry. Providers exit after a while idle, so the retiring thread runs one more turn first to keep
+  its process live. Other threads’ providers can still exit between the samples: subtract the
+  processes in `unrelatedExits` from the first sample. An empty `retiring` list means no process
+  could be tied to the thread (an older checkout, or an unreadable environment), so do not credit
+  that pair’s savings to retirement.
+- Match processes by pid and `startTicks`, since the kernel reuses pids. Missing counters are null.
+- Subtracting exits corrects process memory, not everything. The server’s own heap also drops when
+  an unrelated provider ends, PSS moves to the remaining sharers when one exits, and processes that
+  start or live entirely between two samples are not listed.
+- Cgroup counters cover the server’s `cgroupPath` and every group below it. That can include
+  unrelated processes and file cache, and exits cannot be subtracted from it. Agent scopes put
+  descendants under another path, outside those counters; `--no-agent-scope` keeps them inside.
+- A cgroup peak covers the group’s entire lifetime. Never add it to process memory, or sum process
+  high-water marks as a simultaneous peak. Heap snapshots also raise RSS.
 
 ## Client switch metrics
 

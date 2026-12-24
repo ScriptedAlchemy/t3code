@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import { descendantProcesses, parseLinuxStat } from "../core/run.ts";
+import type { MemorySample, SoakRetirement } from "./report.ts";
 
 const bytes = (text: string, field: RegExp, unit = 1) => {
   const value = field.exec(text)?.[1];
@@ -27,6 +28,34 @@ export function cgroupMemory(stat: string, current: string, peak: string) {
   };
 }
 
+/**
+ * Splits the processes sampled before a thread's retirement into its own, with whether each has
+ * exited since, and others that exited meanwhile, such as another thread's idle provider.
+ */
+export function retirementExits(
+  threadId: string,
+  before: MemorySample,
+  after: MemorySample,
+): SoakRetirement | null {
+  if (before.children === null || after.children === null) return null;
+  const alive = new Map(after.children.map((child) => [child.pid, child.startTicks]));
+  const retiring: Array<SoakRetirement["retiring"][number]> = [];
+  const unrelatedExits: Array<SoakRetirement["unrelatedExits"][number]> = [];
+  for (const { pid, startTicks, threadId: owner } of before.children) {
+    if (startTicks === null) continue;
+    const exited = alive.get(pid) !== startTicks;
+    if (owner === threadId) retiring.push({ pid, startTicks, exited });
+    else if (exited) unrelatedExits.push({ pid, startTicks });
+  }
+  return {
+    threadId,
+    beforeMs: before.elapsedMs,
+    afterMs: after.elapsedMs,
+    retiring,
+    unrelatedExits,
+  };
+}
+
 export const linuxMemory = Effect.fn("serverMetrics.linuxMemory")(function* (pid: number) {
   const fs = yield* FileSystem.FileSystem;
   // A short-lived child can disappear or deny smaps access. Keep missing values distinct from zero.
@@ -41,18 +70,27 @@ export const linuxMemory = Effect.fn("serverMetrics.linuxMemory")(function* (pid
   ) {
     const status = yield* read(`/proc/${id}/status`);
     const rollup = yield* read(`/proc/${id}/smaps_rollup`);
+    const cgroupPath = /^0::(\/.*)$/m.exec(yield* read(`/proc/${id}/cgroup`))?.[1] ?? null;
+    // The server starts each agent with its thread's id. Nothing else in the environment is kept.
+    const threadId =
+      (yield* read(`/proc/${id}/environ`))
+        .split("\0")
+        .find((entry) => entry.startsWith("T3CODE_THREAD_ID="))
+        ?.slice("T3CODE_THREAD_ID=".length) || null;
     const same = startTicks !== null && (yield* startOf(id)) === startTicks;
     return {
       pid: id,
       startTicks: same ? startTicks : null,
+      threadId: same ? threadId : null,
+      cgroupPath: same ? cgroupPath : null,
       ...(same ? processMemory(status, rollup) : processMemory("", "")),
     };
   });
   const serverStart = yield* startOf(pid);
-  const group = /^0::(\/.*)$/m.exec(yield* read(`/proc/${pid}/cgroup`))?.[1];
   const server = yield* processInfo(pid, serverStart);
+  const group = server.cgroupPath;
   let cgroup = null;
-  if (server.startTicks !== null && group && !group.split("/").includes("..")) {
+  if (group && !group.split("/").includes("..")) {
     const root = `/sys/fs/cgroup${group}`;
     cgroup = cgroupMemory(
       yield* read(`${root}/memory.stat`),
