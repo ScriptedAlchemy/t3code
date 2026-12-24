@@ -3856,14 +3856,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         replaceExtensionContexts: (target, previous, next) => {
           const key = resolveComposerDraftKey(get(), target);
           const existing = key ? get().draftsByThreadKey[key] : undefined;
-          const held = existing?.extensionContexts;
-          // Typing rebuilds the list but keeps its records, so compare the records.
           if (
             !key ||
             !existing ||
-            held?.length !== previous.length ||
-            next.length !== previous.length ||
-            held.some((record, index) => record !== previous[index])
+            existing.extensionContexts !== previous ||
+            next.length !== previous.length
           )
             return false;
           set((state) => ({
@@ -3885,9 +3882,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = { ...existing, prompt };
             if (existing.extensionContexts?.length) {
               const refs = collectComposerContextReferences(prompt);
-              nextDraft.extensionContexts = existing.extensionContexts.filter((record) =>
+              const kept = existing.extensionContexts.filter((record) =>
                 refs.some((ref) => ref.kind === "plugin" && ref.contextId === record.contextId),
               );
+              // Sends compare this list by identity, and a finished image rewrites the prompt.
+              if (kept.length < existing.extensionContexts.length)
+                nextDraft.extensionContexts = kept;
             }
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

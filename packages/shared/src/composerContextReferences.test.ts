@@ -12,6 +12,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   formatComposerContextHref,
+  hasUnavailablePluginContext,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
@@ -168,6 +169,11 @@ describe("provider projection", () => {
     const withoutText = project({ ...receipt, payload: { codecId: "private-codec" } });
     expect(withoutText).toContain('unavailable="true"');
     expect(withoutText).not.toContain("private-codec");
+    // A saved receipt never authorizes another send, even from inside backticks.
+    const link = "[Build](t3-context://v1/plugin/ctx_p)";
+    expect(hasUnavailablePluginContext(`Check ${link}`, [receipt])).toBe(true);
+    expect(hasUnavailablePluginContext(`Check \`${link}\``, [receipt])).toBe(true);
+    expect(hasUnavailablePluginContext(`Check \`${link}\``)).toBe(false);
   });
 
   it("lists a preview annotation's elements in its payload", () => {

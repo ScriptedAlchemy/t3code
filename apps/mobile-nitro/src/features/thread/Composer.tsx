@@ -1053,8 +1053,10 @@ export const Composer = memo(function Composer(props: {
     const sending = attachments;
     const text = trimMessageText(draftRef.current);
     const records = composerDraftContext(draftKey, text);
+    // Saving an edit keeps the queued message's own records, which this draft does not hold.
+    const carried = [...(queuedEdit?.context?.records ?? []), ...records];
     if (
-      hasUnavailablePluginContext(text, records, {
+      hasUnavailablePluginContext(text, carried, {
         environmentId,
         projectId: picks.projectId ?? null,
         threadId: props.threadRef.threadId,

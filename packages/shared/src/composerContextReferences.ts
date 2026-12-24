@@ -294,12 +294,16 @@ export function hasUnavailablePluginContext(
     if (record.payload !== undefined) available.add(record.contextId);
   }
   if (!text.includes("](t3-context://v1/plugin/")) return false;
+  // As in the provider projection, a link in backticks is an example only while nothing is attached
+  // to it. An attached receipt would otherwise send its old prepared text again.
+  const attached = new Set(records.map((record) => record.contextId));
   const examples = codeRanges(text, true);
   return collectComposerContextReferences(text).some(
     (ref) =>
       ref.kind === "plugin" &&
       !available.has(ref.contextId) &&
-      !examples.some((range) => range.start <= ref.start && ref.end <= range.end),
+      (attached.has(ref.contextId) ||
+        !examples.some((range) => range.start <= ref.start && ref.end <= range.end)),
   );
 }
 
