@@ -51,8 +51,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Hex from "effect/encoding/Hex";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Observability from "effect/observability";
@@ -125,8 +128,11 @@ const providerNodeModules = {
   "effect/Stream": Stream,
   "effect/SubscriptionRef": SubscriptionRef,
   "effect/Tracer": Tracer,
+  "effect/crypto/Digest": Digest,
   "effect/crypto/SecureRandom": SecureRandom,
+  "effect/encoding/Hex": Hex,
   "effect/http/HttpClient": HttpClient,
+  "effect/http/HttpClientError": HttpClientError,
   "effect/http/HttpClientRequest": HttpClientRequest,
   "effect/http/HttpClientResponse": HttpClientResponse,
   "effect/observability": Observability,
