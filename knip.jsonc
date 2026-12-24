@@ -237,11 +237,6 @@
       "includeEntryExports": true,
       "entry": ["rstack.config.ts", "stories/*.story.ts"],
     },
-    "packages/pstack": {
-      "includeEntryExports": true,
-      "entry": ["rstack.config.ts"],
-      "ignore": ["content/**"],
-    },
     "packages/provider-cursor": {
       "includeEntryExports": true,
       // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.

@@ -1,4 +1,5 @@
 import * as SkillsLibrary from "./skills/SkillsLibrary.ts";
+import * as PstackFeatureHost from "./pstack/PstackFeatureHost.ts";
 import * as PstackPack from "./pstack/PstackPack.ts";
 import * as HolographicMemory from "./project/knowledge/HolographicMemory.ts";
 import * as ProjectKnowledge from "./project/knowledge/ProjectKnowledge.ts";
@@ -1032,7 +1033,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(SecretResolver.layer.pipe(Layer.provide(layerServerSettings))),
     // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
     // reference, so the runtime layer shares it.
-    Layer.provideMerge(ProviderInstallationGate.layer),
+    // The adapters ask the host whether the pstack plugin replaces a harness's own install.
+    Layer.provideMerge(Layer.merge(ProviderInstallationGate.layer, PstackFeatureHost.layer)),
     // Provider hydration builds the Claude runner, which reports agents to the same scanner the
     // terminal and preview layers share.
     Layer.provideMerge(layerPortScanner),

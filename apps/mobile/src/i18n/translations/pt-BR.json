@@ -15214,7 +15214,7 @@
   "01abb29a31d9a92b": "When a Codex thread's context reaches the limit, continue in a fresh conversation built from summaries and the newest messages. Needs summaries.",
   "60493c31e2a8039c": ["Above ", ["count"], " tokens"],
   "1ffdf863970808a6": "LCM: external history",
-  "badf102c8f664ec5": "Offer Lauren Tan's pstack workflows as skills in every provider. Run $pstack:setup-pstack once to choose models.",
+  "8d2047ced2ba5214": "Oferece os fluxos de trabalho do plugin pstack como skills em todos os provedores. Instale o pstack em Configurações → Plugins na web ou no desktop e execute $pstack:setup-pstack uma vez para escolher os modelos.",
   "bfc709fe24d24e25": "Skills library",
   "ea50d5b1a0a37d61": "Share skills across providers and accounts. Off restores separate skill folders.",
   "c7567355e92abb14": "Refresh skills library",

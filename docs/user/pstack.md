@@ -1,16 +1,27 @@
 # pstack
 
 pstack is [Lauren Tan's](https://github.com/cursor/plugins/tree/main/pstack) set of rigorous agent
-workflows, such as `architect`, `arena`, `how`, `why`, and `poteto-mode`. T3 Code ships it built in
-and runs it through its orchestration tools across supported providers. Its multi-model steps can mix providers. For example,
+workflows, such as `architect`, `arena`, `how`, `why`, and `poteto-mode`. It is a T3 Code plugin that
+runs through T3 Code's orchestration tools across supported providers. Its multi-model steps can mix providers. For example,
 one `$pstack:architect` can run an Opus runner and a GPT runner side by side, whichever provider
 your thread uses.
 
+## Install it
+
+1. On web or desktop, open **Settings → Plugins** and pick the environment that runs your threads.
+2. Select **Install** next to **pstack**, then **Restart**. This stops running agents there.
+
+The `pstack:` skills then appear in the composer, on your phone too. If they don't, type
+`$pstack:architect` and send it: the reply says whether the plugin is missing, off, or still starting.
+
+T3 Code used to include pstack. After you update from such a release, install the plugin once to get
+the skills back. Your model choices are kept.
+
 ## Turn it off
 
-pstack is on by default. To turn it off, open **Settings → Labs → Zack** and turn off **pstack**. The
-setting applies to one environment. Turning it off removes the `pstack:` skills from the composer
-and keeps your model choices.
+Open **Settings → Labs → Zack** and turn off **pstack**. The setting applies to one environment, takes
+effect without a restart, and keeps your model choices. You can also disable or uninstall the plugin in
+**Settings → Plugins**.
 
 ## Choose models once
 
@@ -34,7 +45,7 @@ Type `$` or `/` in the composer and pick a `pstack:` skill, for example `$pstack
 cache layer`. Start rigorous work with `$pstack:poteto-mode`; it picks the other skills as it goes.
 Helper agents appear under the thread as tasks you can open, follow, or stop.
 Use `$pstack:automate-maintainer` or `$pstack:automate-team` to capture a maintainer’s or team’s engineering conventions.
-Mentioning pstack without a skill, such as “use pstack principles”, points the agent at T3 Code’s copy so it can read the skills, but runs no workflow.
+Mentioning pstack without a skill, such as “use pstack principles”, points the agent at the plugin’s files so it can read the skills, but runs no workflow.
 
 When a model becomes unavailable, pools use their remaining choices; if none remain, they use your
 thread’s model. Panels keep every seat, using your thread’s model for unavailable entries. The reply
@@ -42,15 +53,9 @@ explains each unavailable choice with `Fallback: …`; run `$pstack:setup-pstack
 If your thread's provider cannot start a child either, pstack reports the unavailable seat and checks
 the current capabilities before choosing another target.
 
-## Install pstack separately
-
-On releases whose **Settings → Plugins** list offers it, you can install pstack as the `t3/pstack` plugin and update it apart from T3 Code. Install it on the machine that runs your threads, then start that server with `T3CODE_PSTACK_PLUGIN=t3/pstack` set. Your model choices and `$pstack:setup-pstack` work the same way.
-
-While that setting is on, T3 Code uses only the plugin's pstack. If the plugin is disabled, missing or still starting, the composer shows no `pstack:` skills and running one tells you why. To go back to the built-in pstack, unset `T3CODE_PSTACK_PLUGIN` and restart the server.
-
 ## Good to know
 
-- pstack runs on the machine the thread runs on. A linked machine needs pstack on and its own
+- pstack runs on the machine the thread runs on. A linked machine needs the plugin and its own
   `$pstack:setup-pstack`, since its providers differ.
 - OpenCode sessions using an external **Server URL** do not expose T3's orchestration tools. Leave
   that setting blank to let T3 manage the server before running a pstack workflow.
@@ -59,6 +64,6 @@ While that setting is on, T3 Code uses only the plugin's pstack. If the plugin i
 - Steps that need a Cursor-only feature, such as Bugbot setup or a Cursor cloud machine, are skipped
   with a one-line note in the reply.
 - If you also installed pstack as a Codex or Claude Code plugin, T3 Code turns that plugin off in
-  the sessions it starts while pstack is on, so agents see one copy. Your own Codex and Claude Code
+  the sessions it starts while the T3 Code plugin runs, so agents see one copy. Your own Codex and Claude Code
   sessions outside T3 Code keep it. A Cursor install is only replaced in the composer. Only the
   T3 Code skills can mix providers.

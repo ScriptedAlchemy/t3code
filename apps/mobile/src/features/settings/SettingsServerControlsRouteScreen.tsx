@@ -731,7 +731,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     subtitle={
                       projectSelected
                         ? gt`Environment-wide setting. Select All projects to change it.`
-                        : gt`Offer Lauren Tan's pstack workflows as skills in every provider. Run $pstack:setup-pstack once to choose models.`
+                        : gt`Offer the pstack plugin's workflows as skills in every provider. Install pstack in Settings → Plugins on web or desktop, then run $pstack:setup-pstack once to choose models.`
                     }
                     value={uniform("pstackEnabled")}
                     disabled={disabledFor("pstackEnabled")}

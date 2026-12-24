@@ -5589,7 +5589,7 @@ effectIt.effect.each([
   "scheduled",
   "project-disabled",
   "pack-failure",
-] as const)("start delivers bundled pstack records before native projection, enabled=%s", (mode) =>
+] as const)("start delivers pstack records before native projection, enabled=%s", (mode) =>
   Effect.gen(function* () {
     const enabled = mode !== false;
     const authoredByUser = mode !== "agent-authored";
@@ -5600,7 +5600,7 @@ effectIt.effect.each([
       `${fixture.stateDir}/pstack/models.md`,
       "architect runners: claudeAgent/claude-opus-5-5 effort=xhigh fastMode=false",
     );
-    if (mode === "pack-failure") yield* fs.remove(fixture.sourceRoot, { recursive: true });
+    if (mode === "pack-failure") fixture.plugin.failing = true;
     yield* Effect.gen(function* () {
       const pstack = yield* PstackPack.PstackPack;
       const settings = yield* ServerSettings.ServerSettingsService;

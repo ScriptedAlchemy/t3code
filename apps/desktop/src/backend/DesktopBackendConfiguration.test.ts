@@ -232,30 +232,15 @@ const withPackagedWslHarness = <A, E, R>(
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("DesktopBackendConfiguration", () => {
-  it.effect.each(
-    (["darwin", "linux", "win32"] as const).flatMap((platform) =>
-      (["packaged", "missing", "file", "development"] as const).map((source) => ({
-        platform,
-        source,
-      })),
-    ),
-  )(
-    "passes the external pstack source only for a packaged directory ($platform, $source)",
-    ({ platform, source }) =>
+  it.effect.each(["packaged", "development"] as const)(
+    "passes the packaged plugin defaults only from a packaged app (%s)",
+    (source) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pstack-config-" });
-        const sourceRoot = path.join(baseDir, "pstack");
-        if (source === "file") yield* fs.writeFileString(sourceRoot, "not a directory");
-        else if (source !== "missing") yield* fs.makeDirectory(sourceRoot);
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-defaults-" });
         yield* Effect.gen(function* () {
           const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
           const config = yield* configuration.resolvePrimary;
-          assert.equal(
-            config.env?.T3CODE_PSTACK_SOURCE_ROOT,
-            source === "packaged" ? sourceRoot : undefined,
-          );
           assert.deepEqual(
             config.bootstrap.packagedPluginDefaults,
             source === "development" ? undefined : { appPath: "/repo", resourcesPath: baseDir },
@@ -269,7 +254,7 @@ describe("DesktopBackendConfiguration", () => {
               Layer.provideMerge(DesktopWslEnvironment.layerTest()),
               Layer.provideMerge(
                 layerEnvironment(baseDir, {
-                  platform,
+                  platform: "darwin",
                   resourcesPath: baseDir,
                   isPackaged: source !== "development",
                   ...(source === "development" ? { devServerUrl: "http://localhost:5173" } : {}),

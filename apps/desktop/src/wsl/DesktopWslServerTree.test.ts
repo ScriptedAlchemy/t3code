@@ -137,38 +137,4 @@ describe("DesktopWslServerTree", () => {
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
-
-  it.effect("includes the native pstack pack in the extracted WSL server tree", () =>
-    withTempDir((tempDir) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const resourcesPath = path.join(tempDir, "resources");
-        yield* fs.makeDirectory(path.join(resourcesPath, "server.asar/apps/server/dist"), {
-          recursive: true,
-        });
-        const files = [
-          "pstack/pack.json",
-          "pstack/content/roles.json",
-          "pstack/content/skills/poteto-mode/scripts/bun.lock",
-        ];
-        for (const file of files) {
-          yield* fs.makeDirectory(path.dirname(path.join(resourcesPath, file)), {
-            recursive: true,
-          });
-          yield* fs.writeFileString(path.join(resourcesPath, file), file);
-        }
-        const result = yield* ensureWith({ baseDir: tempDir, resourcesPath });
-        assert.isTrue(result.ok);
-        for (const file of files) {
-          assert.equal(
-            yield* fs.readFileString(
-              path.join(result.ok ? result.root : "", "apps/server/dist", file),
-            ),
-            file,
-          );
-        }
-      }),
-    ).pipe(Effect.provide(NodeServices.layer)),
-  );
 });

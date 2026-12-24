@@ -69,6 +69,7 @@ import {
   type OrchestrationProjectShell,
   type ProviderOptionDescriptor,
   type ServerProvider,
+  type ServerProviderSkill,
   type SettingsRejectedIssue,
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
@@ -510,7 +511,10 @@ const layerConfigSources = makeLayerConfigSources();
 
 const layerServerConfigRpcServices = (id: string) =>
   Layer.mergeAll(
-    overrideService(PstackPack.PstackPack, { catalog: Effect.undefined }),
+    overrideService(PstackPack.PstackPack, {
+      catalog: Effect.undefined,
+      catalogUpdates: Stream.empty,
+    }),
     Layer.succeed(
       ServerEnvironment.ServerEnvironment,
       ServerEnvironment.ServerEnvironment.of({
@@ -2248,6 +2252,9 @@ it.effect.each([
       let resolveAvailableCalls = 0;
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
       let editorDiscoveryCalls = 0;
+      const pstackUpdates = yield* Queue.unbounded<
+        ReadonlyArray<ServerProviderSkill> | undefined
+      >();
       const configRpcServices = Layer.mergeAll(
         layerServerConfigRpcServices("config-test"),
         overrideService(PstackPack.PstackPack, {
@@ -2266,6 +2273,7 @@ it.effect.each([
             ),
             Effect.orDie,
           ),
+          catalogUpdates: Stream.fromQueue(pstackUpdates),
         }),
 
         overrideService(ExternalLauncher.ExternalLauncher, {
@@ -2459,6 +2467,19 @@ it.effect.each([
           event.config.pstackSkills?.map((skill) => skill.name),
           enabled ? ["pstack:architect"] : undefined,
         );
+        yield* acknowledge;
+      }
+      // The plugin stops and starts while the client stays connected.
+      const lateSkills = [
+        { name: "pstack:late", path: "/pack/SKILL.md", scope: "t3", enabled: true },
+      ];
+      for (const skills of [undefined, lateSkills]) {
+        yield* Queue.offer(pstackUpdates, skills);
+        // An unchanged pack sends nothing, so the next event is the next change.
+        yield* Queue.offer(pstackUpdates, skills);
+        const event = yield* Queue.take(responses);
+        if (event.type !== "snapshot") return yield* Effect.die("Late skills were not published");
+        assert.deepEqual(event.config.pstackSkills, skills);
         yield* acknowledge;
       }
       if (discovery === "pending" || discovery === "expired-targets") {
