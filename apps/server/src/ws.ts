@@ -1361,7 +1361,9 @@ function toProjectCodeError(
         _tag: "analysis-failed",
         path: error.checkoutPath,
         reason: "worker-failed",
-        plugin: { id: error.pluginId, failure: error.failure },
+        ...(error.settingsUnavailable
+          ? { settingsProblem: error.message }
+          : { plugin: { id: error.pluginId, failure: error.failure } }),
       } as const;
     case "CodeIntelligenceProjectNotFound":
       return {

@@ -130,6 +130,9 @@ export const PluginCatalog = Schema.Struct({
   plugins: Schema.Array(PluginCatalogEntry),
   /** True when a restart is still needed to apply the saved selection. */
   restartRequired: Schema.Boolean,
+  intelligenceProblem: Schema.optionalKey(
+    Schema.Struct({ message: Schema.String, canReset: Schema.Boolean }),
+  ),
   canRollback: PluginKindFlags,
   /** An environment variable replaces the saved selection, so changes are refused. */
   overridden: PluginKindFlags,
@@ -171,6 +174,7 @@ export const PluginChangeInput = Schema.Union([
     capability: PluginIntelligenceCapability,
     selected: Schema.Boolean,
   }),
+  Schema.Struct({ action: Schema.Literal("resetInvalidIntelligence") }),
   /** Null restores the built-in editor. */
   Schema.Struct({
     action: Schema.Literal("setComposerEditor"),

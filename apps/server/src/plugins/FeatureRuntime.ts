@@ -2269,9 +2269,7 @@ const layerIntelligence = Layer.effect(
     return yield* IntelligencePlugins.read(root).pipe(
       Effect.catch(({ problem }) =>
         // An unreadable selection must not silently restart the built-in index or planners.
-        Effect.logWarning(problem).pipe(
-          Effect.as({ code: "(unreadable)", memory: "(unreadable)", summaries: "(unreadable)" }),
-        ),
+        Effect.logWarning(problem).pipe(Effect.as(IntelligencePlugins.unavailableChoices)),
       ),
     );
   }),
