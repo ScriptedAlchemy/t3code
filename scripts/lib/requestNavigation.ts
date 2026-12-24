@@ -32,7 +32,7 @@ interface Request {
 }
 
 /**
- * Opens pending approvals from an installed plugin with the keyboard alone, and answers them with
+ * Opens pending approvals from an installed plugin with Enter, and answers them with
  * the host's own buttons. The server's records decide whether anything was answered.
  */
 export async function checkRequestNavigation(input: {
@@ -257,30 +257,46 @@ export async function checkRequestNavigation(input: {
   enter("approving the nested child's request");
   await answer(nested, "Approve", "accept");
 
-  enter("resolving a request while the page is opening it");
-  const abandoned = await openPage(resolving, otherProjectId);
-  const opening = await holdOpening(resolving);
-  await press(enabled(requestPageButton));
-  await page.waitForFunction(({ held }) => held.length > 0, opening);
-  await Effect.runPromise(
-    client.rpc[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-      type: "runtime-request.respond",
-      commandId: CommandId.make(`${resolving.threadId}:respond`),
-      ...resolving,
-      decision: "accept",
-    }),
-  );
-  await page.waitForFunction(({ answered }) => answered, opening);
-  await opening.evaluate(({ release }) => release());
-  await page
-    .locator("output")
-    .filter({ hasText: JSON.stringify({ status: "refused", reason: "unavailable" }) })
-    .waitFor();
-  await chat(resolving.threadId).waitFor({ state: "detached" });
-  await focused(requestPageButton).waitFor();
-  NodeAssert.equal(page.url(), abandoned, "The page keeps its selection.");
-  // Another approval waits in the same project, and must be neither opened nor answered.
-  await requirePending(other);
+  const resolveWhileOpening = async (request: Request, owner?: ProjectId) => {
+    const origin = await openPage(request, owner);
+    const result = page.locator(`button[value="${request.requestId}"] + output`);
+    const opening = await holdOpening(request);
+    const started = performance.now();
+    try {
+      await press(enabled(requestPageButton));
+      await page.waitForFunction(({ held }) => held.length > 0, opening);
+      await Effect.runPromise(
+        client.rpc[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "runtime-request.respond",
+          commandId: CommandId.make(`${request.threadId}:respond`),
+          ...request,
+          decision: "accept",
+        }),
+      );
+      await page.waitForFunction(({ answered }) => answered, opening);
+      NodeAssert.equal(await result.textContent(), "", "Opening still waits for membership.");
+    } finally {
+      await opening.evaluate(({ release }) => release());
+    }
+    await result
+      .filter({ hasText: JSON.stringify({ status: "refused", reason: "unavailable" }) })
+      .waitFor();
+    // The host also returns unavailable when its five-second lookup expires.
+    NodeAssert.ok(performance.now() - started < 5000, "Refusal precedes the lookup timeout.");
+    await chat(request.threadId).waitFor({ state: "detached" });
+    await focused(requestPageButton).waitFor();
+    NodeAssert.equal(page.url(), origin, "The page keeps its selection.");
+    await requirePending(own);
+    await requirePending(other);
+  };
+
+  enter("resolving a nested child's request while the page is opening it");
+  const resolvingRoot = await send("resolving-root", projectId, heldPrompt);
+  const child = await delegate(resolvingRoot, heldPrompt);
+  await resolveWhileOpening(await pendingIn(await delegate(child, approvalPrompt)));
+
+  enter("resolving another project's request while the page is opening it");
+  await resolveWhileOpening(resolving, otherProjectId);
   await input.capture(`request-${surface}-resolved-while-opening`);
 
   enter("opening a request from the project page and returning");
