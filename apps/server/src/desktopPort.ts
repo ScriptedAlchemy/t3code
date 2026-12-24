@@ -13,10 +13,14 @@ import * as Scope from "effect/Scope";
 /** Tells the desktop app to choose another port instead of restarting on this one. */
 export class PortInUseError extends Schema.TaggedError<PortInUseError>()("PortInUseError", {
   port: Schema.Int,
+  host: Schema.optional(Schema.String),
 }) {
   override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_PORT_IN_USE;
 
   override get message(): string {
+    if (this.host === "127.0.0.1") {
+      return `Port ${this.port} is already in use on 127.0.0.1. A network server needs this address too. Use a different port for T3 or the local proxy.`;
+    }
     return `Port ${this.port} is already in use.`;
   }
 }
@@ -43,7 +47,7 @@ const listen = (host: string, port: number) =>
       server.once("error", (cause: NodeJS.ErrnoException) =>
         resume(
           cause.code === "EADDRINUSE"
-            ? Effect.fail(new PortInUseError({ port }))
+            ? Effect.fail(new PortInUseError({ port, host }))
             : // An address this machine lacks cannot be shared either.
               Effect.undefined,
         ),
@@ -85,8 +89,10 @@ const answerOn = (held: NodeNet.Server, server: NodeHttp.Server) => {
 export const holdOtherAddress = Effect.fn("desktopPort.holdOtherAddress")(function* (
   host: string | undefined,
   port: number,
+  desktop: boolean,
 ) {
-  const bound = host ?? "0.0.0.0";
+  const bound = host || "0.0.0.0";
+  if (!desktop && !isWildcardHost(bound)) return () => Effect.void;
   const other = isWildcardHost(bound) ? "127.0.0.1" : "0.0.0.0";
   // Where the system refuses such pairs, the held address would block the server itself.
   if (!(yield* canSharePort(bound, other))) return () => Effect.void;

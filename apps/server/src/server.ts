@@ -467,8 +467,8 @@ const layerHttpServer = Layer.unwrap(
     const desktop = config.mode === "desktop";
     let settleOtherAddress = (_server: NodeHttp.Server): Effect.Effect<void> => Effect.void;
     let httpServer: NodeHttp.Server | undefined;
-    if (desktop && ManagedLimits.allowsRemoteClients(policy)) {
-      settleOtherAddress = yield* holdOtherAddress(bindHost, config.port);
+    if (ManagedLimits.allowsRemoteClients(policy)) {
+      settleOtherAddress = yield* holdOtherAddress(bindHost, config.port, desktop);
     } else if (desktop) {
       yield* refuseAnsweredPort(config.port);
     }

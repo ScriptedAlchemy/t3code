@@ -27,7 +27,7 @@ it.live.each([
     Effect.gen(function* () {
       const { port } = (yield* listen(first, 0)).address() as NodeNet.AddressInfo;
       // Linux refuses the second listener; macOS and Windows accept it.
-      const start = holdOtherAddress(second, port).pipe(Effect.andThen(listen(second, port)));
+      const start = holdOtherAddress(second, port, true).pipe(Effect.andThen(listen(second, port)));
       assert.isTrue(Exit.isFailure(yield* Effect.exit(start)));
       // Under a policy without remote clients, the server may only ask who answers.
       assert.isTrue(Exit.isFailure(yield* Effect.exit(refuseAnsweredPort(port))));
@@ -37,21 +37,21 @@ it.live.each([
         Effect.scoped,
       );
       yield* refuseAnsweredPort(free);
-      const settle = yield* holdOtherAddress(second, free);
+      const settle = yield* holdOtherAddress(second, free, true);
       const server = yield* listen(second, free);
       yield* settle(server);
     }),
   ).pipe(Effect.provide(NetService.layer)),
 );
 
-it.live("a server on the network keeps 127.0.0.1, so nobody else can answer there", () =>
+it.live.each([false, true])("a network listener keeps 127.0.0.1 (desktop=%s)", (desktop) =>
   Effect.scoped(
     Effect.gen(function* () {
       const free = yield* listen("0.0.0.0", 0).pipe(
         Effect.map((server) => (server.address() as NodeNet.AddressInfo).port),
         Effect.scoped,
       );
-      const settle = yield* holdOtherAddress("0.0.0.0", free);
+      const settle = yield* holdOtherAddress("0.0.0.0", free, desktop);
       const server = yield* listen("0.0.0.0", free);
       yield* settle(server);
       assert.isTrue(Exit.isFailure(yield* Effect.exit(listen("127.0.0.1", free))));
