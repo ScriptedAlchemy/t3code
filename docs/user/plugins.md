@@ -31,6 +31,18 @@ T3 Code reads the context again when you send, so it can't wait in the queue or 
 its source changed, the message returns to the composer. Select **Attach again** to accept the
 current version.
 
+## Choose Peekaboo access
+
+Open Peekaboo in the environment that runs your threads and select **Manage access**.
+Check the Mac name before you turn on **Full access**. Agents can list apps and windows,
+capture a window and click in it. Choose **Observe only** to prevent clicks. Thread permissions,
+host policy and macOS privacy settings still apply.
+
+The choice covers all threads in that environment for your macOS user. It survives restarts.
+Restoring a complete backup on the same Mac under the same user can also restore that choice.
+After restoring a backup, check **Manage access** before starting an agent. To end access for
+all threads, select **Turn off Peekaboo access**.
+
 ## Change a plugin
 
 Open a plugin from the list to see its options and what uses it. Settings search finds plugins, also
