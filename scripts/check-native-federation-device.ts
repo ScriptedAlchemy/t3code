@@ -705,6 +705,7 @@ const main = Command.make(
         yield* readServerContext(device, SERVER_READ_UNAVAILABLE);
         const disconnected = yield* capture("server-read-disconnected");
         assertRoute(disconnected, otherTarget);
+        NodeAssert.equal(disconnected.pages.length, 2);
         NodeAssert.ok(disconnected.pages.every((page) => page.status === "available"));
         yield* passed([
           "authenticated-server-read",
