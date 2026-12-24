@@ -62,7 +62,6 @@ catalog:
   "@effect/platform-node-shared": 4.2.0
   "@effect/sql-pg": 4.2.0
   "@effect/sql-sqlite-do": 4.2.0
-  "@effect/vitest": 4.2.0
   "@rstest/core": 1.0.0-rc.1
   "@electron-webauthn/macos": 1.3.1
   "@formatjs/intl-displaynames": 6.8.13
@@ -153,7 +152,6 @@ overrides:
   "@react-navigation/native-stack": 7.21.0
   dbus-next: 0.10.2
   node-pty: 1.2.0-beta.15
-  "@vitest/browser": 5.1.2
   react-native-gesture-handler: 3.5.0
   react-native-reanimated: 4.8.0
   react-native-worklets: 0.14.0
@@ -202,8 +200,8 @@ overrides:
   "@effect/platform-node": "catalog:"
   "@effect/platform-node-shared": "catalog:"
   "@effect/sql-pg": "catalog:"
-  "@effect/vitest": "catalog:"
-  "@effect/vitest>vitest": "-"
+  # Our patch makes its Vitest entry import Rstest.
+  "@alchemy.run/test>@effect/vitest": "-"
   "@expo/dom-webview": 58.0.2
   expo-constants: 58.0.16
   "expo-sharing>@expo/config-plugins": 58.0.13
@@ -250,11 +248,11 @@ overrides:
   "@vercel/config>zod": 4.6.7
 
 packageExtensions:
-  # Our patch makes @effect/vitest import vite-plus/test. A catalog: spec here
-  # resolves through the vite-plus override above.
-  "@effect/vitest@*":
+  # Our patch makes @alchemy.run/test/Vitest import Rstest.
+  "@alchemy.run/test@*":
     dependencies:
-      vite-plus: "catalog:"
+      "@rstest/core": "catalog:"
+      effect-rstest: "catalog:"
   # Our patch makes react-native-image-viewing's Android item import expo-image.
   "react-native-image-viewing@*":
     peerDependencies:
@@ -279,7 +277,6 @@ patchedDependencies:
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   "@clerk/expo-native-components@1.1.3": patches/@clerk__expo-native-components@1.1.3.patch
   "@alchemy.run/test@2.0.0-beta.88": patches/@alchemy.run__test@2.0.0-beta.88.patch
-  "@effect/vitest@4.2.0": patches/@effect__vitest@4.2.0.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
   expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
   # Android: an RNHostView without a scrolling descendant (an app bar's buttons) is no longer the
@@ -325,10 +322,6 @@ patchedDependencies:
   react-native-pdf-jsi@6.1.0: patches/react-native-pdf-jsi@6.1.0.patch
   # The MCP Events extension (SEP-3415) on effect/ai, until Effect ships it.
   effect@4.2.0: patches/effect@4.2.0.patch
-  # A browser test's first tester socket can close before opening on a busy runner; the
-  # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
-  # https://github.com/vitest-dev/vitest/issues/10166
-  "@vitest/browser@5.1.2": patches/@vitest__browser@5.1.2.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of
@@ -417,7 +410,6 @@ minimumReleaseAgeExclude:
   - "@effect/platform-node@4.2.0"
   - "@effect/sql-pg@4.2.0"
   - "@effect/sql-sqlite-do@4.2.0"
-  - "@effect/vitest@4.2.0"
   - effect@4.2.0
   - "@voidzero-dev/vite-plus-core@8.4.0"
   - "@voidzero-dev/vite-plus-darwin-arm64@1.9.0"

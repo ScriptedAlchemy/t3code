@@ -940,7 +940,6 @@
     "effect-rstest": "catalog:",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
-    "unified": "catalog:",
-    "vite-plus": "catalog:"
+    "unified": "catalog:"
   }
 }

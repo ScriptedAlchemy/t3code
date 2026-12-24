@@ -117,7 +117,7 @@ on:
       - apps/web/test/uiReleases.ts
       - apps/web/package.json
       - apps/web/tsconfig.json
-      - apps/web/vite.config.ts
+      - apps/web/rstack.browser.ts
       - apps/web/rsbuild.config.ts
       - apps/web/rsbuild/**
       - apps/web/src/bootstrap*

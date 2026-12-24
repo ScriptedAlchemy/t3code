@@ -40,7 +40,7 @@ describe("t3code/require-disposable-render", () => {
     "rejects userEvent wrapped in the render helper's act",
     [
       'import { act } from "../../test/render";',
-      'import { userEvent } from "vite-plus/test/browser";',
+      'import { userEvent } from "@rstest/browser";',
       'it("types", async () => {',
       '  await act(() => userEvent.type(document.body, "a"));',
       "});",
@@ -51,7 +51,7 @@ describe("t3code/require-disposable-render", () => {
     "rejects a locator click wrapped in act",
     [
       'import { act } from "../test/render";',
-      'import { page } from "vite-plus/test/browser";',
+      'import { page } from "@rstest/browser";',
       'it("clicks", async () => {',
       '  await act(async () => page.getByRole("button", { name: "Save" }).nth(0).click());',
       "});",
@@ -72,7 +72,7 @@ describe("t3code/require-disposable-render", () => {
     "allows act around a DOM click and userEvent in a function act only defines",
     [
       'import { act } from "../test/render";',
-      'import { page, userEvent } from "vite-plus/test/browser";',
+      'import { page, userEvent } from "@rstest/browser";',
       'it("clicks", async () => {',
       '  await act(async () => page.getByRole("button").element().click());',
       "  await act(async () => {",

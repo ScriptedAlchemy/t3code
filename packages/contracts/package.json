@@ -28,7 +28,6 @@
   },
   "devDependencies": {
     "@rstest/core": "catalog:",
-    "effect-rstest": "catalog:",
-    "vite-plus": "catalog:"
+    "effect-rstest": "catalog:"
   }
 }

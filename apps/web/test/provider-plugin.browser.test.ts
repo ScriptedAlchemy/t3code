@@ -18,7 +18,7 @@ const FixtureSettings = Schema.Struct({
 });
 
 it("retains provider settings through an upgrade and rollback", async () => {
-  // Vitest has no Rsbuild compilation to install the host share scope.
+  // The test build does not install the host share scope.
   createTestFederationHost();
   const original = providerClients;
   const plugins = getProviderPluginClients();

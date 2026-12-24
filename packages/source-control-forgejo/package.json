@@ -27,7 +27,6 @@
     "@rstest/core": "catalog:",
     "@t3tools/source-control-testing": "workspace:*",
     "@types/node": "catalog:",
-    "effect-rstest": "catalog:",
-    "vite-plus": "catalog:"
+    "effect-rstest": "catalog:"
   }
 }

@@ -6,6 +6,7 @@ import { defineInlineProject } from "rstack/test";
 import { sharedTest, TEST_EXCLUDE } from "../../rstack.shared.ts";
 import { pluginQueryImports } from "./rsbuild/assets.ts";
 import { publicEnvDefine } from "./rsbuild/publicEnv.ts";
+import { browserProject } from "./rstack.browser.ts";
 // Vite's `?raw` and `?inline` work on any file; Rsbuild's cover only its known asset types.
 function pluginViteQueryImports(): RsbuildPlugin {
   return {
@@ -34,8 +35,7 @@ function pluginViteQueryImports(): RsbuildPlugin {
   };
 }
 
-// Vitest's `define` of `import.meta.env.*` stayed overridable by `stubEnv`; Rstest reads them from
-// the environment, so a build-time define would pin each value.
+// Tests override these with `rs.stubEnv`, which a build-time define would pin.
 const publicEnv = Object.fromEntries(
   Object.entries(publicEnvDefine(false)).map(([key, value]) => [
     key.replace("import.meta.env.", ""),
@@ -66,8 +66,5 @@ const unitProject = defineInlineProject({
 });
 
 define.test({
-  projects: [
-    unitProject,
-    // The browser project exported by ./rstack.browser.ts joins this list.
-  ],
+  projects: [unitProject, browserProject],
 });

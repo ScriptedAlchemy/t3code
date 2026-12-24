@@ -18,7 +18,6 @@
   },
   "devDependencies": {
     "@rstest/core": "catalog:",
-    "@types/node": "catalog:",
-    "vite-plus": "catalog:"
+    "@types/node": "catalog:"
   }
 }

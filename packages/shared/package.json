@@ -830,7 +830,6 @@
     "effect-rstest": "catalog:",
     "hast-util-to-html": "^9.0.5",
     "koffi": "3.3.6",
-    "micromark-util-types": "catalog:",
-    "vite-plus": "catalog:"
+    "micromark-util-types": "catalog:"
   }
 }

@@ -9,8 +9,8 @@
     "push:android:watch": "node scripts/android-push-watch.ts",
     "tunnels:census": "node scripts/tunnel-census.ts",
     "destroy": "alchemy destroy",
-    "test": "rs test run -c rstack.config.ts",
-    "test:live": "rs test run -c rstack.config.ts stories/LiveStage.e2e.test.ts"
+    "test": "rs test run -c ../../rstack.config.ts",
+    "test:live": "rs test run -c ../../rstack.config.ts stories/LiveStage.e2e.test.ts"
   },
   "dependencies": {
     "@alchemy.run/axiom": "catalog:",
@@ -41,7 +41,6 @@
     "drizzle-kit": "1.0.0-rc.5",
     "effect-rstest": "catalog:",
     "pg": "catalog:",
-    "vite": "catalog:",
-    "vite-plus": "catalog:"
+    "vite": "catalog:"
   }
 }

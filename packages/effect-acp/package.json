@@ -48,7 +48,6 @@
     "@effect/platform-node": "catalog:",
     "@rstest/core": "catalog:",
     "@types/node": "catalog:",
-    "effect-rstest": "catalog:",
-    "vite-plus": "catalog:"
+    "effect-rstest": "catalog:"
   }
 }

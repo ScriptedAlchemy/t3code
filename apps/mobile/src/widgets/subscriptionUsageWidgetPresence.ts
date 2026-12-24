@@ -17,7 +17,7 @@ interface IosNativeControlsWidgetModule {
 }
 
 async function checkSubscriptionUsageWidgetInstalled(): Promise<boolean> {
-  // Load expo lazily so Node/Vitest unit suites importing useSubscriptionUsage do not evaluate Expo's RN setup.
+  // Load expo lazily so Node unit suites importing useSubscriptionUsage do not evaluate Expo's RN setup.
   let requireOptionalNativeModule: (<T = unknown>(moduleName: string) => T | null) | undefined;
   try {
     ({ requireOptionalNativeModule } = await import("expo"));

@@ -68,6 +68,7 @@
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [
         "rstack.config.ts",
+        "src/testUtils/*.setup.ts",
         "stories/*.story.ts",
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
@@ -154,6 +155,7 @@
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
       // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.
+      "entry": ["rstack.config.ts"],
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
     "apps/mobile-nitro": {
@@ -237,12 +239,13 @@
     },
     "packages/pstack": {
       "includeEntryExports": true,
+      "entry": ["rstack.config.ts"],
       "ignore": ["content/**"],
     },
     "packages/provider-cursor": {
       "includeEntryExports": true,
       // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.
-      "entry": ["src/federation/{client,server}.ts!"],
+      "entry": ["rstack.config.ts", "src/federation/{client,server}.ts!"],
       "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
     },
     "examples/plugin-browser-action": {
@@ -300,7 +303,11 @@
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.
-      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
+      "entry": [
+        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!",
+        // rstack.shared.ts names these setup files by path.
+        "src/testing/{i18n,providerEnv}.ts",
+      ],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

@@ -1,4 +1,4 @@
 import { define } from "rstack";
 
-// The Vitest run used defaults (no setup files, no shared timeouts); keep that and skip sharedConfig.
+// These tests need no setup files or longer timeouts, so they skip sharedConfig.
 define.test({ testEnvironment: "node" });

@@ -26,6 +26,8 @@ function setup() {
   // Select MJPEG without starting a WebCodecs decoder. Input uses the real stream client.
   const decoder = stubGlobal("VideoDecoder", undefined);
   Reflect.deleteProperty(globalThis, "VideoDecoder");
+  // Closing the page while a peer gathers candidates stalls every other page's requests for 14 s.
+  const peer = stubGlobal("RTCPeerConnection", undefined);
   const fetch = stubGlobal("fetch", () => Promise.resolve(new Response("prime")));
   // The client opens its input socket only after the MJPEG prime resolves.
   type InputSocket = {
@@ -64,6 +66,7 @@ function setup() {
       socket[Symbol.dispose]();
       fetch[Symbol.dispose]();
       decoder[Symbol.dispose]();
+      peer[Symbol.dispose]();
     },
     touches,
     async configure(inputUnavailable = false) {

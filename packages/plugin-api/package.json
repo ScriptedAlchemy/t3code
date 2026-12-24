@@ -201,7 +201,6 @@
     "@module-federation/runtime": "2.9.4",
     "@rstest/core": "catalog:",
     "@types/node": "catalog:",
-    "@types/react": "catalog:",
-    "vite-plus": "catalog:"
+    "@types/react": "catalog:"
   }
 }

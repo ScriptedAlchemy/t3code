@@ -49,7 +49,6 @@
     "@t3tools/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "effect-acp": "workspace:*",
-    "effect-rstest": "catalog:",
-    "vite-plus": "catalog:"
+    "effect-rstest": "catalog:"
   }
 }

@@ -4,7 +4,7 @@ import { transform } from "oxc-transform-react";
 const NON_SOURCE_QUERY = /[?&](?:url|raw|inline|worker)(?:&|=|$)/;
 const REACT_COMPILER_CODE_FILTER = /forwardRef|memo|\b(?:[A-Z]|use[A-Z0-9])/;
 
-// The compiler Vitest's `react({ compiler: true })` runs. JSX is preserved so plugin-react's SWC
+// The app build and the browser tests share this compiler. JSX is preserved so plugin-react's SWC
 // pass still owns JSX and Fast Refresh.
 export function pluginReactCompiler(): RsbuildPlugin {
   return {
