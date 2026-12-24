@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
+import * as NodeProcess from "node:process";
 import * as NodeCryptoServices from "@effect/platform-node/NodeCrypto";
 import {
   lanDiscoveryProofMessage,
@@ -575,7 +576,7 @@ describe("DesktopBackendPool", () => {
                 : Queue.offer(looked, undefined).pipe(
                     Effect.map(() =>
                       publishes && ++looks > 2
-                        ? JSON.stringify({ pid: process.pid, port: 3773 })
+                        ? JSON.stringify({ pid: NodeProcess.pid, port: 3773 })
                         : "",
                     ),
                   ),
@@ -610,7 +611,7 @@ describe("DesktopBackendPool", () => {
           yield* TestClock.adjust(Duration.seconds(30));
           const message = yield* Deferred.await(errorBox);
           // This owner cannot be connected to, but it was found.
-          assert.equal(message.includes(`PID ${process.pid}`), publishes);
+          assert.equal(message.includes(`PID ${NodeProcess.pid}`), publishes, message);
         }).pipe(Effect.provide(layer));
       }),
     ).pipe(Effect.provide(TestClock.layer())),
@@ -650,7 +651,7 @@ describe("DesktopBackendPool", () => {
           "9f907b0c-c099-47b3-8568-eb4594cf5ef1",
           "9f907b0c-c099-47b3-8568-eb4594cf5ef2",
         ];
-        let ownerPid = process.pid;
+        let ownerPid = NodeProcess.pid;
         const commands: string[] = [];
         const layer = layerPool(Ref.makeUnsafe("Local"), {
           fileSystem: {
@@ -707,7 +708,7 @@ describe("DesktopBackendPool", () => {
           assert.isTrue(yield* pool.connectToHomeOwner);
           assert.isFalse(yield* pool.followHomeOwner);
           assert.equal(yield* readToken, "0");
-          ownerPid = process.ppid;
+          ownerPid = NodeProcess.ppid;
           port = movedPort;
           assert.isTrue(yield* pool.followHomeOwner);
           assert.equal(yield* readToken, "1");

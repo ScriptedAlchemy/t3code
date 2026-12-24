@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Probes the server's native SQLite ownership lock and an SSH-launched server's command line.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeProcess from "node:process";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 
@@ -45,7 +46,7 @@ const decodeHomeOwner = Schema.decodeUnknownOption(Schema.fromJsonString(HomeOwn
 const isProcessAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    process.kill(pid, 0);
+    NodeProcess.kill(pid, 0);
     return true;
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "EPERM";
@@ -114,16 +115,16 @@ const HOME_OWNER_PUBLISH_GRACE = Duration.seconds(20);
  * Like `readLiveHomeOwner`, for an owner that may still be starting: a server takes the lock first
  * and records itself only once it is ready.
  */
-export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(function* () {
-  return yield* readLiveHomeOwner().pipe(
-    Effect.repeat({
-      until: Option.isSome,
-      schedule: Schedule.spaced(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL),
-    }),
-    Effect.timeoutOption(HOME_OWNER_PUBLISH_GRACE),
-    Effect.map(Option.flatten),
-  );
-});
+export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(
+  function* () {
+    while (true) {
+      const owner = yield* readLiveHomeOwner();
+      if (Option.isSome(owner)) return owner.value;
+      yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
+    }
+  },
+  Effect.timeoutOption(HOME_OWNER_PUBLISH_GRACE),
+);
 
 const decodeSession = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ sessionId: AuthSessionId, token: Schema.String })),
