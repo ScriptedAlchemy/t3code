@@ -31,10 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON((github.event_name == 'pull_request' || inputs.simulator) && '["Linux", "macOS"]' || '["Linux"]') }}
-    runs-on: >-
-      ${{ matrix.platform == 'Linux' && 'ubuntu-latest' ||
-          (vars.MACBOOK_IOS_SIMULATOR != 'true' || github.repository != 'ScriptedAlchemy/t3code') && 'macos-15' ||
-          github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest' }}
+    runs-on: ${{ matrix.platform == 'Linux' && 'ubuntu-latest' || 'macos-15' }}
     timeout-minutes: 30
     steps:
       - name: Check out the exact fixture without credentials
@@ -53,10 +50,6 @@ jobs:
         if: runner.os == 'macOS'
         id: simulator
         run: |
-          if [[ "${{ runner.environment }}" != "github-hosted" ]]; then
-            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          fi
           udid=$(xcrun simctl create "Expo proof $GITHUB_RUN_ID" com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro)
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
           xcrun simctl bootstatus "$udid" -b

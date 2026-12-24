@@ -129,13 +129,9 @@ permissions:
 jobs:
   build:
     name: Build ${{ inputs.label }}
-    # Only literal pools can be selected. Windows cross-compiles on Linux. The owner's MacBook Pro
-    # builds both Mac architectures. Keep signed PR previews on hosted runners.
+    # Windows cross-compiles on Linux.
     runs-on: >-
-      ${{ inputs.platform == 'mac' && (github.repository == 'ScriptedAlchemy/t3code' &&
-          (!inputs.untrusted_bundle || inputs.validation_only) &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request') &&
-          github.actor_id == github.repository_owner_id && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == github.repository_owner_id && github.event.pull_request.head.repo.full_name == github.repository)) && 'macbook-pro' || 'macos-latest') ||
+      ${{ inputs.platform == 'mac' && 'macos-latest' ||
           inputs.platform == 'linux' && inputs.arch == 'arm64' && 'ubuntu-24.04-arm' ||
           'ubuntu-24.04' }}
     # Windows waits for the Linux CLI archive inside its own budget (see
